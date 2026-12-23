@@ -407,6 +407,45 @@ fn shifts_and_byte_loops_require_their_own_probe_and_stop_at_the_join() {
 }
 
 #[test]
+fn zero_requires_avx_on_every_path_to_the_block() {
+    let target = NativeTarget::linux_x64();
+    let environment = register_environment::baseline_target_register_environment(target).unwrap();
+    let key = environment.selected_keys().packed_materialize_zero.unwrap();
+    let zero = environment.constraint(key).unwrap();
+    let mut function = guarded_diamond(Feature::Avx);
+    let registers = &mut Arc::make_mut(&mut function.contracts).virtual_registers;
+    for block in function.blocks.iter_mut().skip(1) {
+        for row in &mut block.instructions {
+            let destination = row.operands[1].virtual_register;
+            let vector = &mut registers[destination.0 as usize];
+            *vector = make_vreg(destination, zero.operands[0].class, row.id, 0);
+            vector.scalar_type = packed_vector_scalar_type();
+            *row = instruction(row.id, Kind::PackedMaterializeZero, zero, &[destination]);
+        }
+    }
+    let mut plan = selected_instructions::test_support::placeholder_plan(1);
+    let input = Arc::make_mut(&mut plan);
+    input.target = target;
+    input.contracts = Arc::new(native_contracts(target, input.entry));
+    input.functions = vec![function].into();
+    assert!(select_x86_forms(&mut plan, &environment).unwrap());
+    let blocks = &plan.functions[0].blocks;
+    assert!(
+        blocks[1]
+            .instructions
+            .iter()
+            .all(|row| row.kind == Kind::PackedMaterializeZero)
+    );
+    assert!(
+        blocks[2]
+            .instructions
+            .iter()
+            .all(|row| row.kind == Kind::PackedSseMaterializeZero)
+    );
+    assert!(!select_x86_forms(&mut plan, &environment).unwrap());
+}
+
+#[test]
 fn bmi1_requires_a_guarantee_or_a_dominating_probe() {
     let target = NativeTarget::linux_x64();
     let environment = register_environment::baseline_target_register_environment(target).unwrap();

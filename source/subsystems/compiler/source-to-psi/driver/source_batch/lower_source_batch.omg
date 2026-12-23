@@ -49,7 +49,6 @@ public machine direct_storage(
                 _ -> false
             };
             layout && |record_storage|::explicit_bounds(program, @typed.pool, owner, definition.requires_facts.count as u64) && |record_storage|::plain_storage(
-                false,
                 @roots.tables,
                 resolved,
                 typed,
@@ -62,8 +61,7 @@ public machine direct_storage(
     }
 }
 
-// Standalone source has no installed module table. Only the unique,
-// unaliased bundled policy import can justify an erased integer policy.
+// Check the unique unaliased module import used by the standalone Nat path.
 machine bundled_module(
     directory: @[u8],
     module_name: @[u8],
@@ -191,18 +189,9 @@ machine emit(
                                 },
                                 false -> {}
                             };
-                            let policy_enabled: bool8 = !resolved.has_file_selection && bundled_module(
-                                "numeric",
-                                "numeric_policy",
-                                source,
-                                roots,
-                                roots.import_count,
-                                false
-                            );
                             |record_storage|::retain_candidate(
                                 prepared,
                                 @roots.clauses,
-                                policy_enabled,
                                 @roots.tables,
                                 resolved,
                                 typed,

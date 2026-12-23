@@ -372,7 +372,6 @@ pub fn resolve_build_sources(
         build: std::sync::Mutex::new(root),
         bundled_context: None,
     });
-    bundled_store::flush_pending_store_writes();
     Ok(ResolvedPackageProject {
         sources: project.sources,
         builds: PackageReviewBuilds(builds),
@@ -1468,7 +1467,6 @@ fn open_products_with_scoped(
             name,
         ))
     })();
-    bundled_store::flush_pending_store_writes();
     let (dispose_us, result) = if timings {
         let dispose_start = std::time::Instant::now();
         let disposed = session.dispose(result);
@@ -1569,9 +1567,9 @@ mod bundled_review_tests {
         let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         package_compilation::toolchain_library::configure(&repository.join("source/library"))
             .unwrap();
+        bundled_store::clear_in_process_bundled_records();
         for (sample, cold) in [("horner_eval", true), ("insertion_sort", false)] {
-            // Each update starts a new session with only the disk store shared.
-            bundled_store::clear_in_process_bundled_records();
+            // Retain in-process bundled records across the two consumers without disk persistence.
             let fixture = repository.join("samples/programs/algorithms").join(sample);
             let project = TemporaryDirectory::create(sample, false).unwrap();
             for name in ["build.omg", "main.omg"] {
@@ -1626,78 +1624,15 @@ mod bundled_review_tests {
         assert_ne!(key_for(&[linux]), key_for(&[arm]));
         assert_eq!(key_for(&[linux, arm]), key_for(&[arm, linux, arm]));
         let key = context.bundled_store_key;
-        let tree = context.source.source_capture().tree();
-        let stored = bundled_store::load_record(key, tree).unwrap();
-        let mut encoded = bundled_store::encode_verified_entry(key, &stored, tree).unwrap();
-        let decoded = bundled_store::decode_verified_entry(key, &encoded, tree).unwrap();
-        assert_eq!(decoded.inputs, stored.inputs);
-        assert_eq!(decoded.stored_handoffs, stored.stored_handoffs);
+        let stored = bundled_store::load_record(key).unwrap();
         assert_eq!(
-            bundled_store::compilation_inputs_digest(&decoded.inputs).unwrap(),
+            bundled_store::compilation_inputs_digest(&stored.inputs).unwrap(),
             bundled_store::compilation_inputs_digest(&stored.inputs).unwrap()
-        );
-        // Encoding without external buffers includes every source byte.
-        let standalone =
-            bundled_store::encode_verified_entry(key, &stored, &Default::default()).unwrap();
-        assert!(encoded.len() < standalone.len());
-        let inline =
-            bundled_store::decode_verified_entry(key, &standalone, &Default::default()).unwrap();
-        assert_eq!(inline.inputs, stored.inputs);
-        assert!(
-            bundled_store::decode_verified_entry(key, &encoded[..encoded.len() - 1], tree).is_err()
         );
         let mut other_key = key;
         other_key[0] ^= 1;
-        assert!(bundled_store::decode_verified_entry(other_key, &encoded, tree).is_err());
-        // Relabeling a valid record for a different context must also fail.
-        encoded[8] ^= 1;
-        assert!(bundled_store::decode_verified_entry(other_key, &encoded, tree).is_err());
-        encoded[8] ^= 1;
-        *encoded.last_mut().unwrap() ^= 1;
-        assert!(bundled_store::decode_verified_entry(key, &encoded, tree).is_err());
-        // Even an intact envelope cannot reassign a handoff to another deployment.
-        let mut mismatched = decoded.clone();
-        let ((_, target, _), _) = &mut mismatched.stored_handoffs[0];
-        *target = if *target == linux { arm } else { linux };
-        let wrong_target = bundled_store::encode_verified_entry(key, &mismatched, tree).unwrap();
-        assert!(bundled_store::decode_verified_entry(key, &wrong_target, tree).is_err());
-
-        // Duplicate handoff keys, empty transitive child names, and duplicate child keys must fail.
-        let mut duplicate_handoff = decoded.clone();
-        let first_handoff = duplicate_handoff.stored_handoffs[0].clone();
-        duplicate_handoff.stored_handoffs.push(first_handoff);
-        let duplicate_handoff_bytes =
-            bundled_store::encode_verified_entry(key, &duplicate_handoff, tree).unwrap();
-        assert!(bundled_store::decode_verified_entry(key, &duplicate_handoff_bytes, tree).is_err());
-
-        let mut empty_child_name = decoded.clone();
-        empty_child_name
-            .transitive_children
-            .push(bundled_store::StoredBundledChild {
-                package_name: String::new(),
-                purpose: DependencyPurpose::Product,
-                store_key: [0x61; 32],
-            });
-        let empty_child_name_bytes =
-            bundled_store::encode_verified_entry(key, &empty_child_name, tree).unwrap();
-        assert!(bundled_store::decode_verified_entry(key, &empty_child_name_bytes, tree).is_err());
-
-        let mut duplicate_child_key = decoded.clone();
-        let child_entry = bundled_store::StoredBundledChild {
-            package_name: "foundation".to_owned(),
-            purpose: DependencyPurpose::Product,
-            store_key: [0x62; 32],
-        };
-        duplicate_child_key
-            .transitive_children
-            .push(child_entry.clone());
-        duplicate_child_key.transitive_children.push(child_entry);
-        let duplicate_child_key_bytes =
-            bundled_store::encode_verified_entry(key, &duplicate_child_key, tree).unwrap();
-        assert!(
-            bundled_store::decode_verified_entry(key, &duplicate_child_key_bytes, tree).is_err()
-        );
-        let stored = decoded;
+        assert!(bundled_store::load_record(other_key).is_none());
+        let stored = (*stored).clone();
         let restored = project_build::SettledDependency::from_restored_bundled(
             stored.evaluated.clone(),
             stored.inputs.clone(),

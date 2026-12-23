@@ -5,13 +5,15 @@ use super::*;
 pub struct PreparedBuildPrelude {
     prepared: PreparedSideTable,
     expressions: [Vec<u32>; 4],
-    spare: std::sync::Mutex<Option<[Vec<u32>; 4]>>,
+    spare: std::sync::Mutex<Vec<[Vec<u32>; 4]>>,
     declarations: std::sync::Arc<DeclarationIndex>,
     roots: usize,
     counts: syntax_trees::SyntaxTableCounts,
     types: usize,
     default_calls: usize,
     inherited_defaults: usize,
+    coercions_len: usize,
+    call_routes_len: usize,
 }
 
 impl PreparedBuildPrelude {
@@ -39,6 +41,8 @@ impl PreparedBuildPrelude {
             types: typed.type_pool.rows.len(),
             default_calls: typed.trait_default_calls.len(),
             inherited_defaults: typed.inherited_conformance_defaults.len(),
+            coercions_len: typed.coercions.len(),
+            call_routes_len: resolved.call_routes.len(),
         }
     }
 
@@ -68,14 +72,16 @@ impl PreparedBuildPrelude {
             }
             column.truncate(installed.len());
         }
-        if let Ok(mut spare) = self.spare.lock() {
-            *spare = Some(expressions);
+        if let Ok(mut pool) = self.spare.lock()
+            && pool.len() < 32
+        {
+            pool.push(expressions);
         }
     }
 
     fn checkout(&self) -> PreparedSideTable {
         let mut table = self.prepared.clone();
-        let spare = self.spare.lock().ok().and_then(|mut slot| slot.take());
+        let spare = self.spare.lock().ok().and_then(|mut pool| pool.pop());
         [
             table.spec_expr_types,
             table.spec_expr_symbols,
@@ -131,16 +137,21 @@ pub fn prepare_appended_build_entry(
         prefix.roots,
         counts.type_reference_count,
     )?;
+    let call_route_start = if prefix.call_routes_len <= resolved.call_routes.len() {
+        prefix.call_routes_len
+    } else {
+        0
+    };
     if index.fixed_array_extent_calls.iter().any(|&expression| {
         !matches!(dense_index.expression_slot(expression), Some(slot) if (slot as usize) < first_expression)
-    }) || resolved.call_routes.iter().any(|entry| {
+    }) || resolved.call_routes[call_route_start..].iter().any(|entry| {
         entry.expression_slot as usize >= first_expression && matches!(entry.route.kind, CallRouteKind::DataLayout(_))
     }) {
         return None;
     }
     let mut prepared = prefix.checkout();
-    let mut worklist = SpecializationWorklist::with_capacity(1);
-    for record in &index.machines {
+    let mut worklist = SpecializationWorklist::with_capacity(index.machines.len().max(1));
+    for record in &mut index.machines {
         if (record.declaration_index as usize) < counts.item_count
             || record.generic_param_count != 0
             || record.enclosing_generic_param_count != 0
@@ -148,15 +159,23 @@ pub fn prepare_appended_build_entry(
         {
             return None;
         }
-        worklist.push(prepared.register_monomorphic_specialization(
+        let spec_id = prepared.register_monomorphic_specialization(
             record.symbol_id,
             record.declaration_index,
             record.is_nested,
             0,
             0,
-        )?);
+        )?;
+        record.monomorphic_spec_id = Some(spec_id);
+        worklist.push(spec_id);
     }
-    let mut folds = FoldIndex::new(dense_index.table_counts().expression_count);
-    close_specializations(inputs, &mut index, &mut prepared, &mut worklist, &mut folds);
+    close_specializations(
+        inputs,
+        &mut index,
+        &mut prepared,
+        &mut worklist,
+        first_expression,
+        prefix.coercions_len,
+    );
     prepared.is_ok().then_some(prepared)
 }

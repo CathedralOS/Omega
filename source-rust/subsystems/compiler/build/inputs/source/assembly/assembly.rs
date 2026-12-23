@@ -407,7 +407,6 @@ impl BuildScopeStageInputs {
         self,
         timings: &mut CompileTimings,
     ) -> Result<source_compiler::BuildStageSource, Vec<Diagnostic>> {
-        crate::core_artifact_store::ensure_registered();
         let loaded: source_admission::LoadedSources = self
             .files
             .selected_files()
@@ -471,7 +470,6 @@ impl ImmutableSourceParseCheckpoint {
         timings: &mut CompileTimings,
         catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<(usize, AssembledSyntax), Vec<Diagnostic>> {
-        crate::core_artifact_store::ensure_registered();
         let deferred_product = self.product_roots.is_some().then(|| self.fork());
         let source_scope = if deferred_product.is_some() {
             source_provenance::DependencyScope::Build
@@ -532,36 +530,56 @@ impl ImmutableSourceParseCheckpoint {
             };
         }
         let mut verified_selection_sources = crate::package::VerifiedSourceTable::default();
-        macro_rules! load_selection_seeds {
-            () => {
-                if let Some(inputs) = package_inputs {
-                    loop {
-                        let seeds = inputs.product_selection_source_seeds_in_filesystem(
-                            Some(&source_storage.sources),
-                            &source_storage.filesystem,
-                            &mut verified_selection_sources,
-                        )?;
-                        let mut added = false;
-                        for seed in seeds {
-                            let already_selected =
-                                source_storage.sources.selected_files().any(|file| {
-                                    file.dependency_scope
-                                        == source_provenance::DependencyScope::Product
-                                        && file.path == seed
-                                });
-                            if !already_selected {
-                                imports.seed(seed, source_provenance::DependencyScope::Product);
-                                added = true;
-                            }
+        let mut last_selection_seed_count: Option<usize> = None;
+        let load_selection_seeds =
+            |source_storage: &mut SourceStorage,
+             imports: &mut ImportQueue,
+             verified_selection_sources: &mut crate::package::VerifiedSourceTable,
+             last_selection_seed_count: &mut Option<usize>,
+             timings: &mut CompileTimings,
+             catalogue: &mut source_compiler::CompilationSources|
+             -> Result<(), Vec<Diagnostic>> {
+                let Some(inputs) = package_inputs else {
+                    return Ok(());
+                };
+                let current_selected_count = source_storage.sources.selected_files().count();
+                if *last_selection_seed_count == Some(current_selected_count) {
+                    return Ok(());
+                }
+                loop {
+                    let seeds = inputs.product_selection_source_seeds_in_filesystem(
+                        Some(&source_storage.sources),
+                        &source_storage.filesystem,
+                        verified_selection_sources,
+                    )?;
+                    let mut added = false;
+                    for seed in seeds {
+                        let already_selected = imports
+                            .contains(&seed, source_provenance::DependencyScope::Product)
+                            || source_storage.sources.selected_files().any(|file| {
+                                file.dependency_scope == source_provenance::DependencyScope::Product
+                                    && file.path == seed
+                            });
+                        if !already_selected {
+                            imports.seed(seed, source_provenance::DependencyScope::Product);
+                            added = true;
                         }
-                        if !added {
-                            break;
-                        }
-                        load_phase!(PackageImportPhase::FrozenView)?;
                     }
+                    if !added {
+                        *last_selection_seed_count =
+                            Some(source_storage.sources.selected_files().count());
+                        return Ok(());
+                    }
+                    load_imports(
+                        source_storage,
+                        imports,
+                        package_inputs,
+                        PackageImportPhase::FrozenView,
+                        timings,
+                        catalogue,
+                    )?;
                 }
             };
-        }
         if let Some(package_inputs) = package_inputs {
             for request in self.package_imports.iter() {
                 for resolved in request
@@ -580,7 +598,14 @@ impl ImmutableSourceParseCheckpoint {
                 }
             }
         }
-        load_phase!(PackageImportPhase::FrozenView)?;
+        load_imports(
+            &mut source_storage,
+            &mut imports,
+            package_inputs,
+            PackageImportPhase::FrozenView,
+            timings,
+            catalogue,
+        )?;
         imports::load_provider_sources(
             &mut source_storage,
             &mut imports,
@@ -593,7 +618,14 @@ impl ImmutableSourceParseCheckpoint {
             catalogue,
         )?;
         if deferred_product.is_none() {
-            load_selection_seeds!();
+            load_selection_seeds(
+                &mut source_storage,
+                &mut imports,
+                &mut verified_selection_sources,
+                &mut last_selection_seed_count,
+                timings,
+                catalogue,
+            )?;
         }
         let core_root = crate::source::source_imports::bundled_core_root()?;
         seed_core_vocabulary(&mut imports, &core_root, source_scope);
@@ -629,7 +661,14 @@ impl ImmutableSourceParseCheckpoint {
                 imports.seed(path, source_provenance::DependencyScope::Product);
             }
             load_phase!(PackageImportPhase::FrozenView)?;
-            load_selection_seeds!();
+            load_selection_seeds(
+                &mut source_storage,
+                &mut imports,
+                &mut verified_selection_sources,
+                &mut last_selection_seed_count,
+                timings,
+                catalogue,
+            )?;
         }
         if deferred_product.is_none() && source_storage.seal_product_owner()? {
             handoff_sources = None;
@@ -788,7 +827,6 @@ impl ImmutableSourceParseCheckpoint {
         timings: &mut CompileTimings,
         catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<BuildScopeStageInputs, Vec<Diagnostic>> {
-        crate::core_artifact_store::ensure_registered();
         let mut source_storage = Arc::unwrap_or_clone(self.source_storage);
         let mut imports = ImportQueue::default();
         for source in source_storage.sources.selected_files() {

@@ -131,14 +131,18 @@ impl ValidatedRuntimeSplit {
         let mut transformed = plan.clone();
         let body = &mut transformed.functions[function_index];
         let block_id = body.blocks[block_index].id;
+        let mut foreign_inputs = super::super::ForeignInputs::default();
+        let consumer = &mut body.blocks[block_index].instructions[instruction_index];
         for operand_index in matching_operands {
-            body.blocks[block_index].instructions[instruction_index].operands[operand_index]
-                .virtual_register = fresh;
+            foreign_inputs.rebind(consumer.kind, &mut consumer.operands[operand_index], fresh);
         }
         body.blocks[block_index]
             .instructions
             .insert(instruction_index, copy);
         body.virtual_registers.push(result);
+        foreign_inputs
+            .apply(body)
+            .ok_or(RuntimeSplitError::SourceMismatch)?;
         // Inserting `copy` at `instruction_index` shifts the consumer and every
         // later instruction forward by one slot; keep `ClaimCompletion` at the
         // pre-copy gap and advance instruction-anchored hosted settlements.

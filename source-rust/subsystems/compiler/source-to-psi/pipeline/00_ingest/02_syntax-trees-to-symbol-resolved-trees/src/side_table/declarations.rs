@@ -42,7 +42,26 @@ pub(crate) fn index_file_aliases(
     sources: Option<&SourceMap>,
     top_level_bindings: &[SourceScopedTopLevelBinding],
 ) {
-    index_scoped_aliases(ast, sink, symbols, sources, top_level_bindings, |_| true);
+    index_scoped_aliases(
+        ast,
+        sink,
+        symbols,
+        sources,
+        top_level_bindings,
+        false,
+        |_| true,
+    );
+}
+
+fn source_map_files<'a>(
+    source_map: &'a SourceMap,
+    selected_only: bool,
+) -> Box<dyn Iterator<Item = &'a source_admission::SourceFile> + 'a> {
+    if selected_only {
+        Box::new(source_map.selected_files())
+    } else {
+        Box::new(source_map.files())
+    }
 }
 
 pub(super) fn index_scoped_aliases(
@@ -51,13 +70,17 @@ pub(super) fn index_scoped_aliases(
     symbols: &mut SideTableSymbolIndex,
     sources: Option<&SourceMap>,
     top_level_bindings: &[SourceScopedTopLevelBinding],
-    include: impl Fn(SourceId) -> bool,
+    selected_only: bool,
+    include: impl Fn(&source_admission::SourceFile) -> bool,
 ) {
     // Ensure every source present in `SourceMap` or root items has a module scope.
-    let mut all_source_ids: Vec<SourceId> =
-        Vec::with_capacity(sources.map_or(0, |map| map.len()) + 4);
+    let mut all_source_ids: Vec<SourceId> = if selected_only {
+        Vec::with_capacity(32)
+    } else {
+        Vec::with_capacity(sources.map_or(0, |map| map.len()) + 4)
+    };
     if let Some(source_map) = sources {
-        for file in source_map.files().filter(|file| include(file.source_id)) {
+        for file in source_map_files(source_map, selected_only).filter(|file| include(file)) {
             all_source_ids.push(file.source_id);
         }
     }
@@ -83,11 +106,15 @@ pub(super) fn index_scoped_aliases(
         const PROOF_FOUNDATION_DECLARATIONS: &[&str] =
             &["Level", "Type", "Strict", "Squash", "Box", "Identity"];
         let prelude_root = source_admission::source_identity::BUILD_PRELUDE_ROOT;
-        for file in source_map.files().filter(|file| include(file.source_id)) {
+        let mut user_build_files: Vec<&source_admission::SourceFile> = Vec::new();
+        for file in source_map_files(source_map, selected_only).filter(|file| include(file)) {
             if file.dependency_scope == source_provenance::DependencyScope::Build {
                 symbols.mark_build_scope_source(file.source_id);
                 sink.side_table.build_sources.push(file.source_id);
-                if source_map.source_is_selected(file.source_id)
+                if file.origin != source_admission::SourceOrigin::Toolchain {
+                    user_build_files.push(file);
+                }
+                if (selected_only || source_map.source_is_selected(file.source_id))
                     && let Some(companion) = source_map.build_companion_file(file.source_id)
                 {
                     sink.side_table
@@ -342,21 +369,21 @@ pub(super) fn index_scoped_aliases(
         // Record same-package product module scopes visible to user `DependencyScope::Build`
         // sources (e.g. `build.omg` referencing `InitSlot` / `plugin_init` declared in sibling
         // `main.omg` under the same `package_root` and `package_identity`).
-        for build_file in source_map.files().filter(|file| include(file.source_id)) {
-            if build_file.dependency_scope != source_provenance::DependencyScope::Build
-                || build_file.origin == source_admission::SourceOrigin::Toolchain
-            {
-                continue;
-            }
-            for product_file in source_map.files() {
-                // Every Build file visits every Product file. Identity settles
-                // almost all pairs, so compare it before path components.
-                if product_file.dependency_scope == source_provenance::DependencyScope::Product
-                    && product_file.package_identity == build_file.package_identity
-                    && product_file.package_root == build_file.package_root
-                {
-                    let product_scope = symbols.ensure_source_module(product_file.source_id);
-                    symbols.add_build_package_product_module(build_file.source_id, product_scope);
+        if !user_build_files.is_empty() {
+            for product_file in source_map_files(source_map, selected_only) {
+                if product_file.dependency_scope != source_provenance::DependencyScope::Product {
+                    continue;
+                }
+                let mut product_scope = None;
+                for build_file in &user_build_files {
+                    if product_file.package_identity == build_file.package_identity
+                        && product_file.package_root == build_file.package_root
+                    {
+                        let scope = *product_scope.get_or_insert_with(|| {
+                            symbols.ensure_source_module(product_file.source_id)
+                        });
+                        symbols.add_build_package_product_module(build_file.source_id, scope);
+                    }
                 }
             }
         }
@@ -1238,7 +1265,7 @@ fn index_item(
             sink.side_table
                 .data_declarations
                 .push((data.name.source_span(), data_symbol));
-            if symbols.layout_modules.contains(&parent_scope)
+            if symbols.is_layout_module(parent_scope)
                 && SealedIntrinsicCatalog::classify_bundled(
                     BundledFile::CoreLayout,
                     data.name.as_str(ast),
@@ -2125,7 +2152,7 @@ pub(super) fn index_machine_item(
     let is_overload_peer = prior.is_some_and(|prior_symbol| {
         is_free_machine
             && symbols.record(prior_symbol).is_some_and(|prior_record| {
-                prior_record.overload_free && prior_record.source_id == source_id
+                prior_record.overload_free() && prior_record.source_id == source_id
             })
     });
 
@@ -2155,11 +2182,12 @@ pub(super) fn index_machine_item(
             .attached_owners
             .push((machine_symbol, parent_scope));
     }
-    if let Some(record) = symbols.record_mut(machine_symbol) {
-        record.overload_free = is_free_machine;
-        record.parameter_count = parameter_count;
-        record.first_parameter_slot = first_parameter_slot;
-    }
+    symbols.set_machine_signature_metadata(
+        machine_symbol,
+        is_free_machine,
+        parameter_count,
+        first_parameter_slot,
+    );
     if let Some(prior_symbol) = prior
         && is_overload_peer
     {
@@ -2296,7 +2324,7 @@ fn index_type_parameters(
                 .record(owner)
                 .is_some_and(|record| record.kind == SideTableSymbolKind::Data)
         {
-            symbols.non_inheritable_data_value_params.push(symbol);
+            symbols.mark_non_inheritable_data_value_param(symbol);
         }
         sink.side_table
             .parameter_symbols

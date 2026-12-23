@@ -92,6 +92,7 @@ pub(crate) fn publish(
     elaboration: &mut crate::Elaboration,
     selections: &[crate::Selected],
     finished_slots: &[bool],
+    seeded_semantics: &[(usize, terminal_semantics::BorrowedStorageMachineSemantics)],
     parallel: bool,
 ) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
     let published = (|| {
@@ -103,6 +104,7 @@ pub(crate) fn publish(
             &elaboration.tables,
             &elaboration.sources,
             finished_slots,
+            seeded_semantics,
         )?;
         let module = &elaboration.module;
         // Result publication can change contracts. From here to storage planning only
@@ -115,6 +117,9 @@ pub(crate) fn publish(
         }
         .map_err(|error| graph_unavailable(module, error))?
         .with_nominal_calls(&elaboration.nominal_calls);
+        if !seeded_semantics.is_empty() {
+            analyses.seed_borrowed_storage_semantics(seeded_semantics);
+        }
         let mut upgraded_views = publish_retained_call_loans(
             &analyses,
             &mut elaboration.tables,
@@ -406,8 +411,9 @@ fn publish_retained_call_loans(
             .flow_arc(machine.id)
             .map_err(|error| graph_unavailable(module, error))?;
         let predecessors = terminal_semantics::descriptor_lifetimes::FlowPredecessors::new(&flow);
-        let cutoff = terminal_semantics::reference_ends::dead_tail_cutoff(
+        let cutoff = terminal_semantics::reference_ends::dead_tail_cutoff_indexed(
             module,
+            types,
             machine,
             &flow,
             &predecessors,
@@ -834,6 +840,7 @@ fn capture_argument(
     Ok(captured)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn publish_results(
     module: &mut TerminalModule,
     selections: &[crate::Selected],
@@ -842,6 +849,7 @@ fn publish_results(
     tables: &terminal_check_tables::CheckTables,
     sources: &arena::IdTable<MachineId, crate::MachineSources>,
     finished_slots: &[bool],
+    seeded_semantics: &[(usize, terminal_semantics::BorrowedStorageMachineSemantics)],
 ) -> Checked<Option<(terminal_semantics::ReusableModuleAnalyses, Vec<usize>)>> {
     let selected: Vec<_> = module
         .machines
@@ -904,6 +912,9 @@ fn publish_results(
     let analyses = ModuleAnalyses::new(module)
         .map_err(|error| graph_unavailable(module, error))?
         .with_nominal_calls(nominal_calls);
+    if !seeded_semantics.is_empty() {
+        analyses.seed_borrowed_storage_semantics(seeded_semantics);
+    }
     let graph = analyses
         .borrowed_storage_closure(
             selected.iter().copied(),
@@ -1442,8 +1453,9 @@ fn publish_parents(
             .flow_arc(machine.id)
             .map_err(|error| graph_unavailable(module, error))?;
         let predecessors = FlowPredecessors::new(&flow);
-        let cutoff = terminal_semantics::reference_ends::dead_tail_cutoff(
+        let cutoff = terminal_semantics::reference_ends::dead_tail_cutoff_indexed(
             module,
+            types,
             machine,
             &flow,
             &predecessors,

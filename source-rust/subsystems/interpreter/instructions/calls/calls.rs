@@ -52,7 +52,6 @@ use terminal_psi::{
 };
 
 pub(crate) struct PendingBoundaryCall {
-    pub(crate) site: crate::boundary::results::TerminalEffectWait, // Re-checked on resume so a stale wait cannot complete another op.
     pub(crate) park: Option<crate::suspension::ParkOccurrence>, // Reused across repeated `AwaitingEffect` polls for the same wait.
     arguments: crate::boundary::effects::byte_buffers::BoundaryArguments,
     reference_result: bool,
@@ -66,6 +65,18 @@ impl PendingBoundaryCall {
     /// The request the provider was polled with while the guest waited.
     pub(crate) const fn effect(&self) -> &TerminalEffect {
         &self.effect
+    }
+
+    pub(crate) fn site(
+        &self,
+    ) -> Result<&crate::boundary::results::TerminalEffectWait, TerminalInterpretError> {
+        match &self.effect {
+            TerminalEffect::BoundaryCall { site, .. }
+            | TerminalEffect::ComponentCall { site, .. } => Ok(site),
+            TerminalEffect::MemoryFence { .. } | TerminalEffect::PortWrite { .. } => {
+                Err(malformed())
+            }
+        }
     }
 }
 
@@ -280,11 +291,12 @@ impl<'artifact> TerminalExecution<'artifact> {
     ) -> Result<OperationFlow, TerminalInterpretError> {
         if let Some(pending) = self.awaiting_effect.as_mut() {
             operation_kind!(operation => BoundaryCall { boundary, .. });
-            if pending.site.program != self.program.identity
-                || pending.site.machine != self.current_machine
-                || pending.site.block != self.current
-                || pending.site.operation != operation.id
-                || pending.site.boundary != *boundary
+            let pending_site = pending.site()?;
+            if pending_site.program != self.program.identity
+                || pending_site.machine != self.current_machine
+                || pending_site.block != self.current
+                || pending_site.operation != operation.id
+                || pending_site.boundary != *boundary
             {
                 return Err(malformed());
             }
@@ -707,7 +719,7 @@ impl<'artifact> TerminalExecution<'artifact> {
         };
         let effect = TerminalEffect::BoundaryCall {
             float_evaluation: self.float_evaluation,
-            site: site.clone(),
+            site,
             arguments: scalar_arguments,
             structural_arguments: exported_values,
             byte_sequence_arguments: std::mem::take(&mut boundary_arguments.bytes),
@@ -716,7 +728,6 @@ impl<'artifact> TerminalExecution<'artifact> {
         };
         let mut pending = PendingBoundaryCall {
             park: None,
-            site,
             arguments: boundary_arguments,
             reference_result,
             capture_candidate,
@@ -724,7 +735,14 @@ impl<'artifact> TerminalExecution<'artifact> {
             effect,
         };
         if layout_snapshot {
-            return self.complete_boundary_effect(operation, handler, pending);
+            return self.complete_boundary_effect_with(
+                operation,
+                handler,
+                pending,
+                &program,
+                boundary_declaration,
+                true,
+            );
         }
         if let Some(status) = Self::boundary_effect_wait(
             operation,
@@ -736,8 +754,15 @@ impl<'artifact> TerminalExecution<'artifact> {
             self.awaiting_effect = Some(Box::new(pending));
             Ok(OperationFlow::Yield(status))
         } else {
-            self.complete_boundary_effect(operation, handler, pending)
-                .map_err(|error| error.in_argument_preparation("execute captured host call"))
+            self.complete_boundary_effect_with(
+                operation,
+                handler,
+                pending,
+                &program,
+                boundary_declaration,
+                false,
+            )
+            .map_err(|error| error.in_argument_preparation("execute captured host call"))
         }
     }
 
@@ -770,7 +795,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             pending.park = Some(occurrence);
             return Ok(Some(TerminalExecutionStatus::AwaitingEffect(
                 crate::TerminalSuspension {
-                    site: pending.site.clone(),
+                    site: pending.site()?.clone(),
                     occurrence,
                 },
             )));
@@ -782,11 +807,13 @@ impl<'artifact> TerminalExecution<'artifact> {
                 rejection,
             })?;
         pending.park = None;
-        Ok(
-            (!computed).then_some(TerminalExecutionStatus::HostComputationPending(
-                pending.site.clone(),
-            )),
-        )
+        if computed {
+            Ok(None)
+        } else {
+            Ok(Some(TerminalExecutionStatus::HostComputationPending(
+                pending.site()?.clone(),
+            )))
+        }
     }
 
     fn complete_boundary_effect(
@@ -795,15 +822,7 @@ impl<'artifact> TerminalExecution<'artifact> {
         handler: &mut impl TerminalEffectHandler,
         pending: PendingBoundaryCall,
     ) -> Result<OperationFlow, TerminalInterpretError> {
-        operation_kind!(operation => BoundaryCall { boundary, structural_arguments, .. });
-        let PendingBoundaryCall {
-            arguments: mut boundary_arguments,
-            reference_result,
-            capture_candidate,
-            remaining_claims,
-            effect,
-            ..
-        } = pending;
+        operation_kind!(operation => BoundaryCall { boundary, .. });
         let program = std::sync::Arc::clone(&self.program);
         let boundary_declaration = program.verified_boundary_machine(boundary)?;
         let layout_snapshot =
@@ -814,6 +833,34 @@ impl<'artifact> TerminalExecution<'artifact> {
                     declaration.execution
                         == terminal_psi::CheckedBoundaryExecution::LayoutTargetFacts
                 });
+        self.complete_boundary_effect_with(
+            operation,
+            handler,
+            pending,
+            &program,
+            boundary_declaration,
+            layout_snapshot,
+        )
+    }
+
+    fn complete_boundary_effect_with(
+        &mut self,
+        operation: &terminal_psi::Operation,
+        handler: &mut impl TerminalEffectHandler,
+        pending: PendingBoundaryCall,
+        program: &crate::embedding::program::AdmittedTerminalProgram<'_>,
+        boundary_declaration: &terminal_psi::BoundaryMachineDeclaration,
+        layout_snapshot: bool,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        operation_kind!(operation => BoundaryCall { boundary, structural_arguments, .. });
+        let PendingBoundaryCall {
+            arguments: mut boundary_arguments,
+            reference_result,
+            capture_candidate,
+            remaining_claims,
+            effect,
+            ..
+        } = pending;
         let returned = if layout_snapshot {
             self.issued_layout_target
                 .as_ref()
@@ -963,7 +1010,9 @@ impl<'artifact> TerminalExecution<'artifact> {
                 remove_affine_root(&mut self.live_affine_frontier, argument.place);
             }
         }
-        self.live_claims = remaining_claims;
+        if !(self.live_claims.is_empty() && remaining_claims.is_empty()) {
+            self.live_claims = remaining_claims;
+        }
         if let terminal_psi::OperationResult::Structural(result) = &operation.result {
             for binding in &result.claims {
                 crate::engine::custody::bind_result_claim(&mut self.live_claims, binding, result)?;

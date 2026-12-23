@@ -1,4 +1,4 @@
-// Encodes and validates VEX-encoded raw bit transfers (`vmovd`/`vmovq`) between XMM and GPR registers.
+// Encodes and validates baseline SSE2 bit transfers between XMM and GPR registers.
 
 use super::*;
 
@@ -35,26 +35,15 @@ fn operands(
 }
 
 fn encode_bytes(float: u8, bits: u8, to_bits: bool, wide: bool) -> ([u8; 5], usize) {
-    // VEX.128.66.0F.{W0|W1} {6E|7E} /r: vmovd / vmovq (avoids AVX-SSE transition stalls).
-    let r_bar = ((!(float >> 3)) & 1) << 7;
-    let b_bar = ((!(bits >> 3)) & 1) << 5;
+    // MOVD and MOVQ are baseline SSE2. The post-allocation pass can still
+    // promote these to VEX when it has an AVX guarantee for the block.
+    let rex = 0x40 | (u8::from(wide) << 3) | ((float >> 3) << 2) | (bits >> 3);
     let opcode = if to_bits { 0x7e } else { 0x6e };
     let modrm = 0xc0 | ((float & 7) << 3) | (bits & 7);
-    // 2-byte VEX (`0xc5`) hardwires `W=0` and `B_bar=1`, so 64-bit `vmovq` or high GPRs
-    // (`r8`..`r15`) must use the 3-byte VEX (`0xc4`) form.
-    if !wide && bits < 8 {
-        ([0xc5, r_bar | 0x79, opcode, modrm, 0], 4)
+    if rex == 0x40 {
+        ([0x66, 0x0f, opcode, modrm, 0], 4)
     } else {
-        (
-            [
-                0xc4,
-                r_bar | 0x40 | b_bar | 0x01,
-                (u8::from(wide) << 7) | 0x79,
-                opcode,
-                modrm,
-            ],
-            5,
-        )
+        ([0x66, rex, 0x0f, opcode, modrm], 5)
     }
 }
 
@@ -90,7 +79,7 @@ pub(in super::super) fn validate(
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     let (float, bits, to_bits, wide) = operands(physical, kind, alternative, values)?;
     let (buf, len) = encode_bytes(float, bits, to_bits, wide);
-    if bytes.is_empty() || (bytes[0] != 0xc4 && bytes[0] != 0xc5) {
+    if bytes.first() != Some(&0x66) {
         return Err(Error::MalformedEncoding);
     }
     if bytes != &buf[..len] {

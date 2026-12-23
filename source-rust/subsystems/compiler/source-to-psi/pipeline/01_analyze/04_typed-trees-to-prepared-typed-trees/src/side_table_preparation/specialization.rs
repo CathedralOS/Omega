@@ -1,15 +1,607 @@
 use super::*;
+use syntax_trees::expression::{MatchFieldAction, MatchPattern};
+use syntax_trees::item::MachineBody;
+use syntax_trees::statement::StatementHandle;
 
 // =============================================================================
 // Pass 3: Specialization closure & per-specialization dense slice population
 // =============================================================================
+
+fn collect_machine_expressions<'a>(
+    syntax: &'a SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    machine: &Machine,
+    default_body: Option<MachineBody>,
+    guard_value: Option<&dyn Fn(ExpressionHandle) -> Option<bool>>,
+    out: &mut Vec<(ExpressionHandle, u32, &'a ExpressionNode)>,
+    minimum_slot: &mut u32,
+    maximum_slot: &mut u32,
+) {
+    if let Some(body) = default_body {
+        for &statement in syntax.items.statements(body.statements) {
+            collect_statement_expressions(
+                syntax,
+                dense_index,
+                statement,
+                guard_value,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+        }
+    }
+    for &state_handle in syntax.items.state_handles(machine.states) {
+        let state = syntax.items.state(state_handle);
+        for &statement_handle in syntax.items.statements(state.statements) {
+            collect_statement_expressions(
+                syntax,
+                dense_index,
+                statement_handle,
+                guard_value,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+        }
+    }
+}
+
+fn collect_statement_expressions<'a>(
+    syntax: &'a SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    statement_handle: StatementHandle,
+    guard_value: Option<&dyn Fn(ExpressionHandle) -> Option<bool>>,
+    out: &mut Vec<(ExpressionHandle, u32, &'a ExpressionNode)>,
+    minimum_slot: &mut u32,
+    maximum_slot: &mut u32,
+) {
+    if !statement_handle.is_valid() {
+        return;
+    }
+    match syntax.statements.statement(statement_handle) {
+        StatementNode::Expression(expression) => {
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                *expression,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+        }
+        StatementNode::Assignment(assignment) => {
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                assignment.target,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                assignment.value,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+        }
+        StatementNode::Call(call) => {
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                call.expression,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+        }
+        StatementNode::LocalData(local_handle) => {
+            let local = syntax.statements.local_data(*local_handle);
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                local.initial_value,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+        }
+        StatementNode::AssemblyFact(fact) => {
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                fact.expression,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+        }
+        StatementNode::ProofOutputBindingStatement(binding) => {
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                binding.call,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+        }
+        StatementNode::RootBinding(binding_handle) => {
+            let binding = syntax.statements.root_binding(*binding_handle);
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                binding.receiver,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                binding.implementation_operand,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+        }
+        StatementNode::Transition(transition_handle) => {
+            let transition = syntax.statements.transition(*transition_handle);
+            for pattern in syntax.statements.transition_patterns(transition.patterns) {
+                collect_expression_tree(
+                    syntax,
+                    dense_index,
+                    pattern.subject,
+                    out,
+                    minimum_slot,
+                    maximum_slot,
+                );
+                collect_expression_tree(
+                    syntax,
+                    dense_index,
+                    pattern.pattern.head,
+                    out,
+                    minimum_slot,
+                    maximum_slot,
+                );
+                for field in syntax.expressions.match_fields(pattern.pattern.fields) {
+                    if let MatchFieldAction::Equal(value) = field.action {
+                        collect_expression_tree(
+                            syntax,
+                            dense_index,
+                            value,
+                            out,
+                            minimum_slot,
+                            maximum_slot,
+                        );
+                    }
+                }
+                collect_expression_tree(
+                    syntax,
+                    dense_index,
+                    pattern.pattern.guard,
+                    out,
+                    minimum_slot,
+                    maximum_slot,
+                );
+            }
+            if let TransitionGuardNode::When(guard) = transition.guard {
+                collect_expression_tree(
+                    syntax,
+                    dense_index,
+                    guard,
+                    out,
+                    minimum_slot,
+                    maximum_slot,
+                );
+            }
+            for target_handle in transition.targets() {
+                if let Some(target_expression) = syntax
+                    .statements
+                    .transition_target(target_handle)
+                    .expression()
+                {
+                    collect_expression_tree(
+                        syntax,
+                        dense_index,
+                        target_expression,
+                        out,
+                        minimum_slot,
+                        maximum_slot,
+                    );
+                }
+            }
+        }
+        StatementNode::Dispatch(dispatch_handle) => {
+            let dispatch = syntax.statements.dispatch(*dispatch_handle);
+            if dispatch.subjects.is_empty() {
+                for arm in &dispatch.arms {
+                    let selected = match arm.guard {
+                        TransitionGuardNode::Always => Some(true),
+                        TransitionGuardNode::When(guard) => {
+                            collect_expression_tree(
+                                syntax,
+                                dense_index,
+                                guard,
+                                out,
+                                minimum_slot,
+                                maximum_slot,
+                            );
+                            guard_value.and_then(|eval| eval(guard))
+                        }
+                    };
+                    if selected != Some(false)
+                        && let Some(target) =
+                            syntax.statements.transition_target(arm.target).expression()
+                    {
+                        collect_expression_tree(
+                            syntax,
+                            dense_index,
+                            target,
+                            out,
+                            minimum_slot,
+                            maximum_slot,
+                        );
+                    }
+                    if selected == Some(true) {
+                        break;
+                    }
+                }
+                return;
+            }
+            dispatch.visit_operands(syntax, |operand| {
+                collect_expression_tree(
+                    syntax,
+                    dense_index,
+                    operand,
+                    out,
+                    minimum_slot,
+                    maximum_slot,
+                );
+            });
+        }
+        StatementNode::Assembly(_) | StatementNode::AuthoredAssembly(_) => {}
+    }
+}
+
+fn collect_expression_tree<'a>(
+    syntax: &'a SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    expression: ExpressionHandle,
+    out: &mut Vec<(ExpressionHandle, u32, &'a ExpressionNode)>,
+    minimum_slot: &mut u32,
+    maximum_slot: &mut u32,
+) {
+    if !expression.is_valid() {
+        return;
+    }
+    let node = syntax.expressions.expression(expression);
+    if let Some(global_slot) = dense_index.expression_slot(expression) {
+        if global_slot < *minimum_slot {
+            *minimum_slot = global_slot;
+        }
+        if global_slot > *maximum_slot {
+            *maximum_slot = global_slot;
+        }
+        out.push((expression, global_slot, node));
+    }
+    match node {
+        ExpressionNode::Boolean(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => {}
+        ExpressionNode::Unary(unary) => {
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                unary.operand,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+        }
+        ExpressionNode::Binary(binary) => {
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                binary.left,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                binary.right,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+        }
+        ExpressionNode::Cast(cast_handle) => {
+            let cast = syntax.expressions.cast(*cast_handle);
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                cast.value,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+        }
+        ExpressionNode::Borrow(borrow) => {
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                borrow.target,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+        }
+        ExpressionNode::Indexed(indexed) => {
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                indexed.collection,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                indexed.index,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+        }
+        ExpressionNode::Range(range) => {
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                range.start,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                range.end,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+        }
+        ExpressionNode::Membership(membership_handle) => {
+            let membership = syntax.expressions.membership(*membership_handle);
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                membership.value,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+        }
+        ExpressionNode::Member(member_handle) => {
+            let member = syntax.expressions.member(*member_handle);
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                member.receiver,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+        }
+        ExpressionNode::Atomic(atomic) => {
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                atomic.value,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                atomic.result,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+        }
+        ExpressionNode::RequirementBinding(binding) => {
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                binding.machine,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+        }
+        ExpressionNode::SavedSubject(saved) => {
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                saved.pattern_head,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+        }
+        ExpressionNode::ArrayLiteral(elements) => {
+            for &element in syntax.expressions.expression_handles(*elements) {
+                collect_expression_tree(
+                    syntax,
+                    dense_index,
+                    element,
+                    out,
+                    minimum_slot,
+                    maximum_slot,
+                );
+            }
+        }
+        ExpressionNode::StructLiteral(literal_handle) => {
+            let literal = syntax.expressions.struct_literal(*literal_handle);
+            for field in syntax.expressions.struct_fields(literal.fields) {
+                collect_expression_tree(
+                    syntax,
+                    dense_index,
+                    field.value,
+                    out,
+                    minimum_slot,
+                    maximum_slot,
+                );
+            }
+        }
+        ExpressionNode::Call(call) => {
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                call.callee,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                call.receiver,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+            for &argument in syntax.expressions.expression_handles(call.arguments) {
+                collect_expression_tree(
+                    syntax,
+                    dense_index,
+                    argument,
+                    out,
+                    minimum_slot,
+                    maximum_slot,
+                );
+            }
+        }
+        ExpressionNode::Block(block) => {
+            // Block statements do not inherit outer dispatch-guard pruning.
+            for &statement in syntax.statements.block_statements(block.statements) {
+                collect_statement_expressions(
+                    syntax,
+                    dense_index,
+                    statement,
+                    None,
+                    out,
+                    minimum_slot,
+                    maximum_slot,
+                );
+            }
+            collect_expression_tree(
+                syntax,
+                dense_index,
+                block.tail,
+                out,
+                minimum_slot,
+                maximum_slot,
+            );
+        }
+        ExpressionNode::Match(dispatch) => {
+            for &capture_handle in syntax.expressions.match_captures(*dispatch) {
+                let subject = syntax.expressions.match_subject(capture_handle).subject;
+                collect_expression_tree(
+                    syntax,
+                    dense_index,
+                    subject,
+                    out,
+                    minimum_slot,
+                    maximum_slot,
+                );
+            }
+            for arm in syntax.expressions.match_arms(dispatch.arms) {
+                for pattern in syntax.expressions.match_patterns(arm.patterns) {
+                    match pattern {
+                        MatchPattern::Wildcard => {}
+                        MatchPattern::Value(value) => {
+                            collect_expression_tree(
+                                syntax,
+                                dense_index,
+                                *value,
+                                out,
+                                minimum_slot,
+                                maximum_slot,
+                            );
+                        }
+                        MatchPattern::Destructure(destructure) => {
+                            collect_expression_tree(
+                                syntax,
+                                dense_index,
+                                destructure.head,
+                                out,
+                                minimum_slot,
+                                maximum_slot,
+                            );
+                            for field in syntax.expressions.match_fields(destructure.fields) {
+                                if let MatchFieldAction::Equal(value) = field.action {
+                                    collect_expression_tree(
+                                        syntax,
+                                        dense_index,
+                                        value,
+                                        out,
+                                        minimum_slot,
+                                        maximum_slot,
+                                    );
+                                }
+                            }
+                            collect_expression_tree(
+                                syntax,
+                                dense_index,
+                                destructure.guard,
+                                out,
+                                minimum_slot,
+                                maximum_slot,
+                            );
+                        }
+                    }
+                }
+                collect_expression_tree(
+                    syntax,
+                    dense_index,
+                    arm.guard,
+                    out,
+                    minimum_slot,
+                    maximum_slot,
+                );
+                collect_expression_tree(
+                    syntax,
+                    dense_index,
+                    arm.value,
+                    out,
+                    minimum_slot,
+                    maximum_slot,
+                );
+            }
+        }
+    }
+}
 
 pub(super) fn close_specializations(
     inputs: PreparationInputs<'_>,
     index: &mut DeclarationIndex,
     prepared: &mut PreparedSideTable,
     worklist: &mut SpecializationWorklist,
-    folds: &mut FoldIndex,
+    coercion_base: usize,
+    coercion_start: usize,
 ) {
     let PreparationInputs {
         syntax,
@@ -23,15 +615,27 @@ pub(super) fn close_specializations(
     let mut effective_caller_type_params: Vec<TypeParameter> = Vec::new();
     let mut effective_args: Vec<u32> = Vec::new();
     let mut call_arg_refs = Vec::new();
+    let mut compound_types = CompoundTypeIndex::default();
     // Each visit needs only the kind. Scatter the sparse entries once in
     // insertion order, preserving the last coercion at a repeated slot.
-    let mut coercions = vec![None; dense_index.table_counts().expression_count];
-    for entry in &typed.coercions {
-        if let Some(slot) = coercions.get_mut(entry.expression_slot as usize) {
+    let total_expressions = dense_index.table_counts().expression_count;
+    let coercion_len = total_expressions.saturating_sub(coercion_base);
+    let mut coercions = vec![None; coercion_len];
+    let start_entry = if coercion_start <= typed.coercions.len() {
+        coercion_start
+    } else {
+        0
+    };
+    for entry in &typed.coercions[start_entry..] {
+        if let Some(offset) = (entry.expression_slot as usize).checked_sub(coercion_base)
+            && let Some(slot) = coercions.get_mut(offset)
+        {
             *slot = Some(entry.kind);
         }
     }
-    let mut machine_expressions: Vec<(ExpressionHandle, u32)> = Vec::new();
+    let has_trait_defaults =
+        !typed.trait_default_calls.is_empty() || !typed.inherited_conformance_defaults.is_empty();
+    let mut machine_expressions: Vec<(ExpressionHandle, u32, &ExpressionNode)> = Vec::new();
 
     while let Some(next) = worklist.pop() {
         let caller_spec = match next {
@@ -130,7 +734,7 @@ pub(super) fn close_specializations(
             &active_spec_args,
         );
 
-        // Walk the frozen template body once to collect `(expression, global_slot)` and
+        // Walk the frozen template body once to collect `(expression, global_slot, node)` and
         // compute its dense `[base, base + count)` span, then iterate flat in memory.
         let default_body = match template_record.body_source {
             MachineBodySource::TraitDefault { signature, .. } => {
@@ -141,27 +745,37 @@ pub(super) fn close_specializations(
         machine_expressions.clear();
         let mut minimum_slot = u32::MAX;
         let mut maximum_slot = 0u32;
-        let guard_value = |guard| {
-            specialized_type_guard(
-                inputs,
-                guard,
-                &effective_caller_type_params,
-                &active_spec_args,
-            )
-        };
-        visit_machine_expressions(
-            syntax,
-            machine,
-            default_body,
-            &guard_value,
-            &mut |expression| {
-                if let Some(global_slot) = dense_index.expression_slot(expression) {
-                    minimum_slot = minimum_slot.min(global_slot);
-                    maximum_slot = maximum_slot.max(global_slot);
-                    machine_expressions.push((expression, global_slot));
-                }
-            },
-        );
+        if active_spec_args.is_empty() {
+            collect_machine_expressions(
+                syntax,
+                dense_index,
+                machine,
+                default_body,
+                None,
+                &mut machine_expressions,
+                &mut minimum_slot,
+                &mut maximum_slot,
+            );
+        } else {
+            let guard_value = |guard| {
+                specialized_type_guard(
+                    inputs,
+                    guard,
+                    &effective_caller_type_params,
+                    &active_spec_args,
+                )
+            };
+            collect_machine_expressions(
+                syntax,
+                dense_index,
+                machine,
+                default_body,
+                Some(&guard_value),
+                &mut machine_expressions,
+                &mut minimum_slot,
+                &mut maximum_slot,
+            );
+        }
         if machine_expressions.is_empty() {
             continue;
         }
@@ -176,14 +790,50 @@ pub(super) fn close_specializations(
         };
         let spec_base = spec_header.body_expression_base;
         let spec_count = spec_header.body_expression_count;
+        let types_offset = spec_header.specialized_types.offset as usize;
+        let symbols_offset = spec_header.specialized_symbols.offset as usize;
+        let coercions_offset = spec_header.specialized_coercions.offset as usize;
+        let consts_offset = spec_header.specialized_consts.offset as usize;
 
-        for &(expression, global_slot) in &machine_expressions {
+        // Pass A (reverse pre-order: children before parents): fold constant expressions
+        // directly into this specialization's L1-hot `spec_expr_consts` slice.
+        {
+            let indexed_inputs = inputs.with_index(index);
+            for &(expression, global_slot, expr_node) in machine_expressions.iter().rev() {
+                let Some(local_index) = global_slot
+                    .checked_sub(spec_base)
+                    .filter(|&local| local < spec_count)
+                else {
+                    continue;
+                };
+                if let Some(const_id) = fold_body_expression_const(
+                    indexed_inputs,
+                    prepared,
+                    expression,
+                    global_slot,
+                    expr_node,
+                    spec_base,
+                    spec_count,
+                    consts_offset,
+                    spec_header.declaration_symbol_id,
+                    &spec_const_env,
+                ) {
+                    prepared.spec_expr_consts[consts_offset + local_index as usize] =
+                        const_id.raw();
+                }
+            }
+        }
+
+        // Pass B (forward pre-order): populate specialized type/symbol/coercion slices
+        // and close call targets in deterministic discovery order.
+        for &(expression, global_slot, expr_node) in &machine_expressions {
             let Some(local_index) = global_slot
                 .checked_sub(spec_base)
-                .filter(|&index| index < spec_count)
+                .filter(|&local| local < spec_count)
             else {
                 continue;
             };
+            let local_usize = local_index as usize;
 
             // 1. Specialized type (substitute GenericParam when present).
             let specialized_type =
@@ -199,66 +849,38 @@ pub(super) fn close_specializations(
                                 typed,
                                 &effective_caller_type_params,
                                 &active_spec_args,
+                                Some(&mut compound_types),
                             )
                         }
                     });
+            if specialized_type != NONE_SENTINEL {
+                prepared.spec_expr_types[types_offset + local_usize] = specialized_type;
+            }
 
             // 2. Specialized resolved symbol (overloaded call target or resolved expr symbol).
-            let specialized_symbol = typed
-                .call_target_for_expression(global_slot)
-                .or_else(|| resolved_expression_symbol_by_slot(resolved, global_slot))
-                .unwrap_or(NONE_SENTINEL);
+            let specialized_symbol = if matches!(expr_node, ExpressionNode::Call(_)) {
+                typed
+                    .call_target_for_expression(global_slot)
+                    .or_else(|| resolved_expression_symbol_by_slot(resolved, global_slot))
+                    .unwrap_or(NONE_SENTINEL)
+            } else {
+                resolved_expression_symbol_by_slot(resolved, global_slot).unwrap_or(NONE_SENTINEL)
+            };
+            if specialized_symbol != NONE_SENTINEL {
+                prepared.spec_expr_symbols[symbols_offset + local_usize] = specialized_symbol;
+            }
 
             // 3. Specialized coercion.
-            let specialized_coercion =
-                coercions[global_slot as usize].map_or(NONE_SENTINEL, |kind| kind as u32);
+            let specialized_coercion = (global_slot as usize)
+                .checked_sub(coercion_base)
+                .and_then(|offset| coercions.get(offset).copied().flatten())
+                .map_or(NONE_SENTINEL, |kind| kind as u32);
+            if specialized_coercion != NONE_SENTINEL {
+                prepared.spec_expr_coercions[coercions_offset + local_usize] = specialized_coercion;
+            }
 
-            // 4. Specialized constant value.
-            let indexed_inputs = inputs.with_index(index);
-            let default_const_context = ConstEvalContext {
-                require_const: false,
-                owner_symbol_id: spec_header.declaration_symbol_id,
-                spec_const_env: &[],
-            };
-            let specialized_const = if !spec_const_env.is_empty() {
-                evaluate_const_expression_in_env(
-                    indexed_inputs,
-                    prepared,
-                    expression,
-                    ConstEvalContext {
-                        spec_const_env: &spec_const_env,
-                        ..default_const_context
-                    },
-                )
-                .or_else(|| {
-                    evaluate_const_expression_in_env_tracked(
-                        indexed_inputs,
-                        prepared,
-                        expression,
-                        default_const_context,
-                        Some(folds),
-                    )
-                })
-            } else {
-                evaluate_const_expression_in_env_tracked(
-                    indexed_inputs,
-                    prepared,
-                    expression,
-                    default_const_context,
-                    Some(folds),
-                )
-            };
-            prepared.set_specialized_expression(
-                caller_spec,
-                local_index,
-                specialized_type,
-                specialized_symbol,
-                specialized_coercion,
-                specialized_const.map_or(NONE_SENTINEL, ConstValueId::raw),
-            );
-
-            // 5. Call site target closure and generic specialization discovery.
-            if let ExpressionNode::Call(call) = syntax.expressions.expression(expression) {
+            // 4. Call site target closure and generic specialization discovery.
+            if let ExpressionNode::Call(call) = expr_node {
                 if let Some(route) = resolved.call_route_for_slot(global_slot)
                     && route.is_selection()
                 {
@@ -272,51 +894,61 @@ pub(super) fn close_specializations(
                     continue;
                 }
 
-                let inherited = typed.trait_default_call(global_slot).or_else(|| {
-                    // A bare requirement inside a default's lexical subtree uses
-                    // the selected conformance, including inherited defaults.
-                    if call.receiver.is_valid()
-                        || !call.callee.is_valid()
-                        || specialized_symbol != NONE_SENTINEL
-                            && index.machine_by_symbol(specialized_symbol).is_some()
-                    {
-                        return None;
-                    }
-                    let ExpressionNode::Name { members, .. } =
-                        syntax.expressions.expression(call.callee)
-                    else {
-                        return None;
-                    };
-                    let [name] = syntax.expressions.identifier_path_members(*members) else {
-                        return None;
-                    };
-                    let owner = spec_header.enclosing_method.unwrap_or(caller_spec);
-                    let (conformance, _) =
-                        prepared_source::side_table::decode_conformance_method_symbol(
-                            prepared.specialization(owner)?.declaration_symbol_id,
-                        )?;
-                    let mut candidates =
-                        typed
-                            .inherited_conformance_defaults
-                            .iter()
-                            .filter(|default| {
-                                if default.conformance_symbol != conformance {
-                                    return false;
-                                }
-                                let symbol = synthesized_conformance_method_symbol(
-                                    conformance,
-                                    default.member_index as usize,
-                                );
-                                index
-                                    .machine_by_symbol(symbol)
-                                    .and_then(|method| index.machine_syntax(syntax, method))
-                                    .is_some_and(|candidate| {
-                                        candidate.name.as_str(syntax) == name.as_str(syntax)
-                                    })
-                            });
-                    let selected = candidates.next()?;
-                    candidates.next().is_none().then_some(selected)
-                });
+                let mut pre_resolved_direct: Option<MachineTemplateRecord> = None;
+                let inherited = if has_trait_defaults {
+                    typed.trait_default_call(global_slot).or_else(|| {
+                        // A bare requirement inside a default's lexical subtree uses
+                        // the selected conformance, including inherited defaults.
+                        if call.receiver.is_valid()
+                            || !call.callee.is_valid()
+                            || typed.inherited_conformance_defaults.is_empty()
+                        {
+                            return None;
+                        }
+                        if specialized_symbol != NONE_SENTINEL {
+                            pre_resolved_direct = index.machine_by_symbol(specialized_symbol);
+                            if pre_resolved_direct.is_some() {
+                                return None;
+                            }
+                        }
+                        let ExpressionNode::Name { members, .. } =
+                            syntax.expressions.expression(call.callee)
+                        else {
+                            return None;
+                        };
+                        let [name] = syntax.expressions.identifier_path_members(*members) else {
+                            return None;
+                        };
+                        let owner = spec_header.enclosing_method.unwrap_or(caller_spec);
+                        let (conformance, _) =
+                            prepared_source::side_table::decode_conformance_method_symbol(
+                                prepared.specialization(owner)?.declaration_symbol_id,
+                            )?;
+                        let mut candidates =
+                            typed
+                                .inherited_conformance_defaults
+                                .iter()
+                                .filter(|default| {
+                                    if default.conformance_symbol != conformance {
+                                        return false;
+                                    }
+                                    let symbol = synthesized_conformance_method_symbol(
+                                        conformance,
+                                        default.member_index as usize,
+                                    );
+                                    index
+                                        .machine_by_symbol(symbol)
+                                        .and_then(|method| index.machine_syntax(syntax, method))
+                                        .is_some_and(|candidate| {
+                                            candidate.name.as_str(syntax) == name.as_str(syntax)
+                                        })
+                                });
+                        let selected = candidates.next()?;
+                        candidates.next().is_none().then_some(selected)
+                    })
+                } else {
+                    None
+                };
                 let mut callee_symbol_id = inherited
                     .map(|call| {
                         synthesized_conformance_method_symbol(
@@ -334,7 +966,8 @@ pub(super) fn close_specializations(
                     })
                     .unwrap_or(NONE_SENTINEL);
 
-                if !call.receiver.is_valid()
+                if !active_spec_args.is_empty()
+                    && !call.receiver.is_valid()
                     && call.callee.is_valid()
                     && let ExpressionNode::Name { members, .. } =
                         syntax.expressions.expression(call.callee)
@@ -370,9 +1003,10 @@ pub(super) fn close_specializations(
                             None
                         }
                         })
-                        && index.machine_by_symbol(poly_sym).is_some()
+                        && let Some(poly_template) = index.machine_by_symbol(poly_sym)
                     {
                         callee_symbol_id = poly_sym;
+                        pre_resolved_direct = Some(poly_template);
                     }
                 }
 
@@ -481,6 +1115,48 @@ pub(super) fn close_specializations(
                     } else {
                         &[]
                     };
+                let direct_template = if let Some(found) = pre_resolved_direct
+                    && found.symbol_id == callee_symbol_id
+                {
+                    Some(found)
+                } else {
+                    index.machine_by_symbol(callee_symbol_id)
+                };
+
+                // Fast path: monomorphic direct call with no explicit static arguments,
+                // no inherited trait default, and an already-registered monomorphic SpecId.
+                if explicit_static_args.is_empty()
+                    && inherited.is_none()
+                    && let Some(callee_template) = direct_template
+                    && !callee_template.is_bodyless
+                    && callee_template.generic_param_count == 0
+                    && callee_template.enclosing_generic_param_count == 0
+                    && let Some(callee_spec_id) = callee_template.monomorphic_spec_id
+                    && !(callee_template.is_nested
+                        && matches!(callee_template.body_source, MachineBodySource::RootItem(_))
+                        && (matches!(
+                            template_record.body_source,
+                            MachineBodySource::TraitDefault { .. }
+                                | MachineBodySource::ConformanceMember { .. }
+                        ) || spec_header.enclosing_method.is_some()))
+                {
+                    if matches!(
+                        callee_template.body_source,
+                        MachineBodySource::ConformanceMember { .. }
+                    ) {
+                        prepared.metrics.conformance_checks_count =
+                            prepared.metrics.conformance_checks_count.saturating_add(1);
+                    }
+                    prepared.record_closed_call(
+                        caller_spec,
+                        local_index,
+                        PreparedCallTarget::Machine {
+                            spec_id: callee_spec_id,
+                        },
+                    );
+                    continue;
+                }
+
                 let specialization_scope = ActiveSpecializationScope {
                     caller_type_params,
                     active_spec_args: &active_spec_args,
@@ -488,17 +1164,18 @@ pub(super) fn close_specializations(
                     owner_symbol_id: spec_header.declaration_symbol_id,
                 };
                 call_type_args.clear();
-                collect_static_call_args(
-                    inputs.with_index(index),
-                    prepared,
-                    StaticCallArguments {
-                        arguments: explicit_static_args,
-                        call_slot: Some(global_slot),
-                    },
-                    specialization_scope,
-                    &mut call_type_args,
-                );
-                let direct_template = index.machine_by_symbol(callee_symbol_id);
+                if !explicit_static_args.is_empty() {
+                    collect_static_call_args(
+                        inputs.with_index(index),
+                        prepared,
+                        StaticCallArguments {
+                            arguments: explicit_static_args,
+                            call_slot: Some(global_slot),
+                        },
+                        specialization_scope,
+                        &mut call_type_args,
+                    );
+                }
                 if !explicit_static_args.is_empty()
                     && let Some(callee_template) = direct_template
                     && let Some(callee_decl) = index.machine_syntax(syntax, callee_template)
@@ -674,38 +1351,43 @@ pub(super) fn close_specializations(
                     resolved,
                     declarations: index,
                 };
-                let witness = typed.trait_method(global_slot).and_then(|method| {
-                    if inherited.is_some()
-                        || explicit_static_args.is_empty()
-                        || explicit_static_args.len() != call_type_args.len()
-                    {
-                        return None;
-                    }
-                    let argument = *call_type_args.first()?;
-                    let implementation = prepared_source::side_table::decode_spec_symbol(argument)
+                let witness = if inherited.is_none()
+                    && !explicit_static_args.is_empty()
+                    && explicit_static_args.len() == call_type_args.len()
+                {
+                    typed.trait_method(global_slot).and_then(|method| {
+                        let argument = *call_type_args.first()?;
+                        let implementation = prepared_source::side_table::decode_spec_symbol(
+                            argument,
+                        )
                         .or_else(|| {
                             let descriptor = typed.type_pool.row(TypeId::new(argument)?)?;
                             (descriptor.kind == TypeKind::Data).then_some(descriptor.data_first)
                         })?;
-                    let symbol = symbol_resolved_trees::side_table::SymbolId::new(implementation)?;
-                    let implemented = resolved.conformance_trait(symbol)?;
-                    if !traits.satisfies(implemented.raw(), method.trait_symbol) {
-                        return None;
-                    }
-                    let definition = traits.definition(method.trait_symbol)?;
-                    let signature = *syntax
-                        .items
-                        .state_signatures(definition.machines)
-                        .get(method.signature_index as usize)?;
-                    let member_name = syntax.items.state_signature(signature).name.as_str(syntax);
-                    let (template, _) = index.find_conformance_method_for_argument(
-                        syntax,
-                        typed,
-                        argument,
-                        member_name,
-                    )?;
-                    Some(template)
-                });
+                        let symbol =
+                            symbol_resolved_trees::side_table::SymbolId::new(implementation)?;
+                        let implemented = resolved.conformance_trait(symbol)?;
+                        if !traits.satisfies(implemented.raw(), method.trait_symbol) {
+                            return None;
+                        }
+                        let definition = traits.definition(method.trait_symbol)?;
+                        let signature = *syntax
+                            .items
+                            .state_signatures(definition.machines)
+                            .get(method.signature_index as usize)?;
+                        let member_name =
+                            syntax.items.state_signature(signature).name.as_str(syntax);
+                        let (template, _) = index.find_conformance_method_for_argument(
+                            syntax,
+                            typed,
+                            argument,
+                            member_name,
+                        )?;
+                        Some(template)
+                    })
+                } else {
+                    None
+                };
                 let explicit_static_args = if witness.is_some() {
                     call_type_args.remove(0);
                     &explicit_static_args[1..]
@@ -713,16 +1395,16 @@ pub(super) fn close_specializations(
                     explicit_static_args
                 };
 
-                let receiver_specialized_type = call
-                    .receiver
-                    .is_valid()
-                    .then(|| dense_index.expression_slot(call.receiver))
-                    .flatten()
-                    .and_then(|slot| typed.expression_type(slot))
-                    .map(|raw_type| substitute_type_id(raw_type, typed, &active_spec_args))
-                    .unwrap_or(NONE_SENTINEL);
                 let mut direct_or_conformance_template =
                     witness.or(direct_template).or_else(|| {
+                        if !call.receiver.is_valid() {
+                            return None;
+                        }
+                        let receiver_specialized_type = dense_index
+                            .expression_slot(call.receiver)
+                            .and_then(|slot| typed.expression_type(slot))
+                            .map(|raw_type| substitute_type_id(raw_type, typed, &active_spec_args))
+                            .unwrap_or(NONE_SENTINEL);
                         let method_name = call.target.as_str(syntax);
                         index.find_conformance_method(
                             syntax,
@@ -1303,8 +1985,10 @@ pub(super) fn close_specializations(
                                                     machine,
                                                     arg_expr,
                                                 )
-                                                && prep_type_reference_has_constrained_descendant(
-                                                    syntax, arg_ref,
+                                                && prep_type_reference_has_constrained_descendant_indexed(
+                                                    syntax,
+                                                    Some(index),
+                                                    arg_ref,
                                                 )
                                             {
                                                 return Some(pack_type_reference_handle(arg_ref));
@@ -1450,8 +2134,9 @@ pub(super) fn close_specializations(
                             let mut has_any_ref = false;
                             for arg in explicit_static_args {
                                 let packed = if arg.type_reference.is_valid()
-                                    && prep_type_reference_has_constrained_descendant(
+                                    && prep_type_reference_has_constrained_descendant_indexed(
                                         syntax,
+                                        Some(index),
                                         arg.type_reference,
                                     ) {
                                     pack_type_reference_handle(arg.type_reference)
@@ -1471,8 +2156,10 @@ pub(super) fn close_specializations(
                                     && let Some(alias_target) =
                                         index.local_alias_targets(syntax, single).find(|&target| {
                                             target.is_valid()
-                                                && prep_type_reference_has_constrained_descendant(
-                                                    syntax, target,
+                                                && prep_type_reference_has_constrained_descendant_indexed(
+                                                    syntax,
+                                                    Some(index),
+                                                    target,
                                                 )
                                         })
                                 {
@@ -1611,7 +2298,7 @@ pub(super) fn close_specializations(
             } else if let ExpressionNode::Name {
                 members,
                 application: Some(app),
-            } = syntax.expressions.expression(expression)
+            } = expr_node
                 && !app.arguments.is_empty()
             {
                 let template = if app.member.is_valid() {
@@ -1767,10 +2454,15 @@ fn pack_type_reference_handle(handle: TypeReferenceHandle) -> u64 {
 
 fn prep_static_argument_has_constrained_descendant(
     syntax: &SyntaxTrees,
+    index: Option<&DeclarationIndex>,
     argument: &syntax_trees::expression::StaticMachineArgument,
 ) -> bool {
     if argument.type_reference.is_valid()
-        && prep_type_reference_has_constrained_descendant(syntax, argument.type_reference)
+        && prep_type_reference_has_constrained_descendant_indexed(
+            syntax,
+            index,
+            argument.type_reference,
+        )
     {
         return true;
     }
@@ -1780,7 +2472,7 @@ fn prep_static_argument_has_constrained_descendant(
     if application
         .arguments
         .iter()
-        .any(|sub_arg| prep_static_argument_has_constrained_descendant(syntax, sub_arg))
+        .any(|sub_arg| prep_static_argument_has_constrained_descendant(syntax, index, sub_arg))
     {
         return true;
     }
@@ -1788,18 +2480,30 @@ fn prep_static_argument_has_constrained_descendant(
         && syntax
             .expressions
             .static_member(application.member)
-            .is_some_and(|member| prep_static_argument_has_constrained_descendant(syntax, member))
+            .is_some_and(|member| {
+                prep_static_argument_has_constrained_descendant(syntax, index, member)
+            })
 }
 
+#[cfg(test)]
 fn prep_type_reference_has_constrained_descendant(
     syntax: &SyntaxTrees,
     handle: TypeReferenceHandle,
 ) -> bool {
-    prep_type_reference_has_constrained_descendant_depth(syntax, handle, 0)
+    prep_type_reference_has_constrained_descendant_depth(syntax, None, handle, 0)
+}
+
+fn prep_type_reference_has_constrained_descendant_indexed(
+    syntax: &SyntaxTrees,
+    index: Option<&DeclarationIndex>,
+    handle: TypeReferenceHandle,
+) -> bool {
+    prep_type_reference_has_constrained_descendant_depth(syntax, index, handle, 0)
 }
 
 fn prep_type_reference_has_constrained_descendant_depth(
     syntax: &SyntaxTrees,
+    index: Option<&DeclarationIndex>,
     handle: TypeReferenceHandle,
     depth: usize,
 ) -> bool {
@@ -1809,6 +2513,18 @@ fn prep_type_reference_has_constrained_descendant_depth(
     match syntax.type_references.type_reference(handle) {
         TypeReferenceNode::Constrained { .. } => true,
         TypeReferenceNode::Named(ident) => {
+            if let Some(index) = index {
+                return index.local_alias_targets(syntax, ident).any(|target| {
+                    target.is_valid()
+                        && target != handle
+                        && prep_type_reference_has_constrained_descendant_depth(
+                            syntax,
+                            Some(index),
+                            target,
+                            depth + 1,
+                        )
+                });
+            }
             let source_id = ident.source_span().source_id;
             let name = ident.as_str(syntax);
             syntax.root_items().any(|item| {
@@ -1830,6 +2546,7 @@ fn prep_type_reference_has_constrained_descendant_depth(
                     && target != handle
                     && prep_type_reference_has_constrained_descendant_depth(
                         syntax,
+                        None,
                         target,
                         depth + 1,
                     )
@@ -1840,18 +2557,23 @@ fn prep_type_reference_has_constrained_descendant_depth(
             .type_reference_handles(*arguments)
             .iter()
             .any(|&arg| {
-                prep_type_reference_has_constrained_descendant_depth(syntax, arg, depth + 1)
+                prep_type_reference_has_constrained_descendant_depth(syntax, index, arg, depth + 1)
             }),
         TypeReferenceNode::Reference { referee, .. } => {
-            prep_type_reference_has_constrained_descendant_depth(syntax, *referee, depth + 1)
+            prep_type_reference_has_constrained_descendant_depth(syntax, index, *referee, depth + 1)
         }
         TypeReferenceNode::Slice { element_type }
         | TypeReferenceNode::FixedArray { element_type, .. } => {
-            prep_type_reference_has_constrained_descendant_depth(syntax, *element_type, depth + 1)
+            prep_type_reference_has_constrained_descendant_depth(
+                syntax,
+                index,
+                *element_type,
+                depth + 1,
+            )
         }
         TypeReferenceNode::StaticSelection(argument)
         | TypeReferenceNode::ConstructorCarrier(argument) => {
-            prep_static_argument_has_constrained_descendant(syntax, argument)
+            prep_static_argument_has_constrained_descendant(syntax, index, argument)
         }
         TypeReferenceNode::Callable { signature } => {
             let signature = syntax.items.state_signature(*signature);
@@ -1862,12 +2584,14 @@ fn prep_type_reference_has_constrained_descendant_depth(
                 .any(|&param_handle| {
                     prep_type_reference_has_constrained_descendant_depth(
                         syntax,
+                        index,
                         syntax.items.state_parameter(param_handle).type_reference,
                         depth + 1,
                     )
                 })
                 || prep_type_reference_has_constrained_descendant_depth(
                     syntax,
+                    index,
                     signature.return_type,
                     depth + 1,
                 )

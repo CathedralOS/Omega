@@ -57,7 +57,9 @@ mod providers_and_policies;
 mod reachability;
 mod signatures;
 
-pub(super) use self::boundary_methods::{register_boundary_trait_method, written_lifetimes};
+pub(super) use self::boundary_methods::{
+    register_boundary_trait_method, register_boundary_trait_method_with_owner, written_lifetimes,
+};
 pub(super) use self::data_and_indexing::{
     NominalSource, needs_static_arguments, nominal_source, qualify_cleanup_owners,
 };
@@ -78,6 +80,22 @@ pub(super) use self::callback_dependencies::CallbackDependencies;
 use self::data_and_indexing::*;
 pub(super) use self::data_and_indexing::{index_item_tree, lower_monomorphic_data_topological};
 pub(super) use self::positivity::check as positivity_check_prelude;
+
+pub(super) fn collect_prelude_non_scalar_math_defs(context: &SideTableContext<'_>) -> Vec<u32> {
+    let mut out = Vec::new();
+    for &(known, def_handle) in &context.resolved.mathematical_definitions {
+        if math_def_is_non_scalar_predicate(context, def_handle) {
+            out.push(known.raw());
+        }
+    }
+    out
+}
+
+pub(super) fn collect_prelude_array_extent_machine_symbols(
+    context: &SideTableContext<'_>,
+) -> Vec<SymbolId> {
+    reachability::collect_array_extent_machine_symbols_in_root_items(context)
+}
 use self::providers_and_policies::*;
 pub(super) use self::reachability::preregister_builtin_atomic_in_type_ref;
 use self::reachability::*;
@@ -757,7 +775,7 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
         if !in_scope(trait_def.name.source_span().source_id) {
             continue;
         }
-        let trait_name = trait_def.name.as_str(context.syntax).to_owned();
+        let trait_name = trait_def.name.as_str(context.syntax);
         let is_imported_trait = has_multiple_sources
             && Some(trait_def.name.source_span().source_id) != primary_source_id;
         // Keep the complete declaration surface when a default service is
@@ -796,6 +814,21 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
             .items
             .state_signatures(trait_def.machines)
             .to_vec();
+        let trait_has_overloads = sig_handles.len() > 1 && {
+            let mut names: Vec<&str> = sig_handles
+                .iter()
+                .map(|&handle| {
+                    context
+                        .syntax
+                        .items
+                        .state_signature(handle)
+                        .name
+                        .as_str(context.syntax)
+                })
+                .collect();
+            names.sort_unstable();
+            names.windows(2).any(|pair| pair[0] == pair[1])
+        };
         for sig_handle in sig_handles {
             let state_sig = context.syntax.items.state_signature(sig_handle);
             let trait_params = context
@@ -818,7 +851,7 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
                 }
                 continue;
             }
-            let method_name = state_sig.name.as_str(context.syntax).to_owned();
+            let method_name = state_sig.name.as_str(context.syntax);
             // Generated selection calls have no authored edge to their protocol
             // members. Keep the installed requirements through reachability filtering.
             let installed_selection = trait_name
@@ -841,7 +874,7 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
             let satisfied = context
                 .resolved
                 .item_symbol(context.dense_index, *item_handle)
-                .is_some_and(|owner| satisfied_members.contains(&(owner, method_name.as_str())));
+                .is_some_and(|owner| satisfied_members.contains(&(owner, method_name)));
             if is_imported_trait
                 && !selected_service
                 && !satisfied
@@ -862,7 +895,7 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
                     .find(|(signature, _)| *signature == sig_handle)
             {
                 let operation =
-                    super::build_ops::request_operation(&method_name).ok_or_else(|| {
+                    super::build_ops::request_operation(method_name).ok_or_else(|| {
                         refuse(
                             bootstrap_machine,
                             Construct::Machine,
@@ -873,15 +906,16 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
             } else {
                 None
             };
-            let boundary = register_boundary_trait_method(
+            let boundary = register_boundary_trait_method_with_owner(
                 context,
                 bootstrap_machine,
-                &trait_name,
-                &method_name,
+                trait_name,
+                method_name,
                 sig_handle,
                 &[],
                 request,
                 description,
+                Some((*item_handle, trait_has_overloads)),
             );
             if let Some(boundary) = boundary
                 && let Some(owner) = context
@@ -977,7 +1011,7 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
                 let boundary = register_boundary_trait_method(
                     context,
                     bootstrap_machine,
-                    &trait_name,
+                    trait_name,
                     &method_name,
                     sig_handle,
                     &parent_type_args,
@@ -1012,7 +1046,17 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
     let mut signatures: IdTable<MachineId, Signature> = IdTable::default();
 
     let mut non_scalar_math_defs: arena::FlatFnvMap<u32, ()> = arena::FlatFnvMap::new();
-    for &(known, def_handle) in &context.resolved.mathematical_definitions {
+    let math_def_start = if let Some(snapshot) = prelude_snapshot
+        && context.resolved.mathematical_definitions.len() >= snapshot.prefix_math_def_count
+    {
+        for &raw in &snapshot.prefix_non_scalar_math_defs {
+            non_scalar_math_defs.insert(raw, ());
+        }
+        snapshot.prefix_math_def_count
+    } else {
+        0
+    };
+    for &(known, def_handle) in &context.resolved.mathematical_definitions[math_def_start..] {
         if math_def_is_non_scalar_predicate(context, def_handle) {
             non_scalar_math_defs.insert(known.raw(), ());
         }
@@ -1165,8 +1209,11 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
             }
         }
         ordered_slots.extend(toolchain_slots);
-        let extent_symbols =
-            reachability::collect_array_extent_machine_symbols_in_root_items(context);
+        let extent_symbols = if let Some(snapshot) = prelude_snapshot {
+            snapshot.prefix_array_extent_symbols.clone()
+        } else {
+            reachability::collect_array_extent_machine_symbols_in_root_items(context)
+        };
         let mut extent_planned = false;
         for spec_slot in ordered_slots {
             if !extent_planned && Some(spec_slot) != selected {

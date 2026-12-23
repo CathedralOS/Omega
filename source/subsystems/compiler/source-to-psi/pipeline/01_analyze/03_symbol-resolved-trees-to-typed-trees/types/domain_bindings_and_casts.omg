@@ -642,60 +642,6 @@ machine resolve_cast_domain_symbol(
     }
 }
 
-machine slice_equals(
-    left: @[u8],
-    right: @[u8]
-) -> bool8 {
-    transition left.length == right.length {
-        false -> false,
-        true -> step(left, right, 0)
-    }
-
-    machine step(
-        left: @[u8],
-        right: @[u8],
-        index: u64
-    ) -> bool8
-        requires left.length == right.length && index <= left.length
-        terminates by left.length - index {
-        transition index < left.length {
-            false -> true,
-            true ->
-                match left[index] == right[index] {
-                    false -> false,
-                    true -> step(left, right, index + 1)
-                }
-        }
-    }
-}
-
-machine is_builtin_numeric_policy_cast(
-    source: @|spelling_pool|::StringPool,
-    page: @|types|::TypeReferenceTable,
-    constraint: |types|::DomainConstraint
-) -> bool8 {
-    let name: |types|::StaticName = constraint.name;
-    let qspan: |rel|::SyntaxSpan = name.qualifier.source_span.span;
-    let count: u64 = name.path.count as u64;
-    let first: u64 = name.path.start.arena_index as u64;
-    transition {
-        name.qualifier.kind != |ids|::IDENT_KIND_SOURCE_BACKED || qspan.start >= qspan.end || qspan.end > source.length -> false,
-        !slice_equals(|spelling_pool|::spelling(source, qspan.start, qspan.end), "numeric_policy") -> false,
-        count != 1 || first == 0 || first > page.names.length -> false,
-        _ -> {
-            let leaf: |ids|::Identifier = page.names[first - 1];
-            let lspan: |rel|::SyntaxSpan = leaf.source_span.span;
-            match leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED && lspan.start < lspan.end && lspan.end <= source.length {
-                false -> false,
-                true -> {
-                    let text: @[u8] = |spelling_pool|::spelling(source, lspan.start, lspan.end);
-                    slice_equals(text, "Wrapping") || slice_equals(text, "Saturating") || slice_equals(text, "Trapping")
-                }
-            }
-        }
-    }
-}
-
 // A cast destination or the other operand supplies a width. The literal
 // (or untyped integer arithmetic tree over literals) stays plain until an
 // explicit cast establishes the qualification.
@@ -878,11 +824,6 @@ machine account_domain_entry_cast(
                 typed,
                 resolved.active_module
             ) && !|type_declarations|::policy_integer_parameter(resolved, typed, src_ty);
-            let builtin_policy: bool8 = resolved_sym == |rside|::SYMBOL_NONE && domain_sym == |rside|::SYMBOL_NONE && is_builtin_numeric_policy_cast(
-                source,
-                @tables.type_references,
-                cast.semantic_domain
-            );
             transition {
                 base_produced == |tside|::TYPE_NONE -> {
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_CAST, span_start, span_end, 0u32, src_ty);
@@ -895,24 +836,6 @@ machine account_domain_entry_cast(
                         false -> src_ty
                     };
                     |policy_casts|::account(tables, cast, operand, slot, span_start, span_end, typed)
-                },
-                builtin_policy -> {
-                    let carrier_kind: u8 = |tside|::type_kind(@typed.pool, base_produced);
-                    transition carrier_kind == |tside|::TY_KIND_INT || carrier_kind == |tside|::TY_KIND_UNTYPED_INT || carrier_kind == |tside|::TY_KIND_POLICY_INTEGER {
-                        false -> {
-                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CARRIER, span_start, span_end, 0u32, base_produced);
-                            |tside|::TYPE_NONE
-                        },
-                        true -> {
-                            match is_placeholder && target <= typed.type_ref_types.length {
-                                true -> {
-                                    typed.type_ref_types[target -1] = base_produced;
-                                },
-                                false -> {}
-                            };
-                            base_produced
-                        }
-                    }
                 },
                 domain_sym == |rside|::SYMBOL_NONE || |type_declarations|::lookup_symbol_kind(resolved, domain_sym) != |rside|::KIND_DOMAIN -> {
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT, span_start, span_end, 0u32, src_ty);

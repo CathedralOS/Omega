@@ -521,9 +521,13 @@ impl TerminalExecution<'_> {
                     error.in_argument_preparation("capture reference result backings")
                 })?;
         }
+        let descriptor_parameters = prepared_arguments
+            .descriptor_parameters
+            .as_deref()
+            .unwrap_or(&callee.structural_parameters);
         let aggregate_payload = self
             .stage_owned_value_arguments(
-                &prepared_arguments.descriptor_parameters,
+                descriptor_parameters,
                 &mut structural_values,
                 &mut identity_cursor,
             )

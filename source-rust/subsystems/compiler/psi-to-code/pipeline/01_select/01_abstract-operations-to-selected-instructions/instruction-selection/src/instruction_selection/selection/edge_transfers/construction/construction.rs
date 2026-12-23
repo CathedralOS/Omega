@@ -46,11 +46,12 @@ pub(crate) fn prepare(
     function_index: usize,
     function: &mut SelectedFunction,
     constraints: &SelectedConstraintKeys,
-    catalog: &PreparedRegisterConstraintCatalog,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     mut edge_work: Vec<super::EdgeWork>,
     allow_vector128_copy: bool,
+    x86_deployment_features: target::X86FeatureSet,
 ) -> Result<(), SelectedInstructionError> {
+    let catalog = environment.constraints();
     // Preserve full-width loop arguments when selection admitted ZMM operations
     // and at least one successor carries a structural binding.
     let has_structural_bindings = function.blocks.iter().any(|block| {
@@ -334,6 +335,7 @@ pub(crate) fn prepare(
                     constraints,
                     catalog,
                     allow_vector128_copy,
+                    x86_deployment_features,
                     allow_vector512_copy,
                 };
                 if direct_descriptor_plan.is_none() {
@@ -362,6 +364,7 @@ pub(crate) fn prepare(
                     constraints,
                     catalog,
                     allow_vector128_copy,
+                    x86_deployment_features,
                     allow_vector512_copy,
                 };
                 if let Some(plan) = &direct_descriptor_plan {
@@ -1770,10 +1773,10 @@ mod tests {
                 0,
                 &mut function,
                 &constraints,
-                catalog,
                 &environment,
                 Vec::new(),
                 true,
+                target::X86FeatureSet::EMPTY,
             )
             .expect("edge transfer preparation succeeds");
 

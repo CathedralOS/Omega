@@ -798,12 +798,12 @@ public machine test_scalar_addressing_and_vector_rewrites()
     require_true(!|bs|::sym_byte_eq(b1, b3));
 
     // slot-analysis: candidate slot check & edge register escape check.
-    require_true(|sa|::is_candidate_local_slot(|sa|::SLOT_STRUCTURAL, 32u64));
-    require_true(|sa|::is_candidate_local_slot(|sa|::SLOT_WIDE_SCALAR, 16u64));
-    require_true(!|sa|::is_candidate_local_slot(|sa|::SLOT_WIDE_SCALAR, 8u64));
-    require_true(!|sa|::is_candidate_local_slot(|sa|::SLOT_OTHER, 32u64));
-    require_true(|sa|::edge_register_escapes(2u32, false));
-    require_true(!|sa|::edge_register_escapes(2u32, true));
+    require_true(|sa|::is_candidate_local_slot(|sa|::SlotKind::Structural, 32u64, false));
+    require_true(|sa|::is_candidate_local_slot(|sa|::SlotKind::WideScalar, 16u64, false));
+    require_true(!|sa|::is_candidate_local_slot(|sa|::SlotKind::WideScalar, 8u64, false));
+    require_true(!|sa|::is_candidate_local_slot(|sa|::SlotKind::Other, 32u64, false));
+    require_true(|sa|::edge_register_escapes(|sa|::EdgeRegister::Structural, false));
+    require_true(!|sa|::edge_register_escapes(|sa|::EdgeRegister::Structural, true));
 
     // addressing/address-cse
     let key: |addr_cse|::PureKey = |addr_cse|::PureKey { base: 1u64, kind: 1u8, byte_offset: 16u32, .. };

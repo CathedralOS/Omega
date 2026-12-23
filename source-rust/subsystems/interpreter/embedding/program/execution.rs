@@ -713,7 +713,7 @@ impl<'artifact> TerminalProgram<'artifact> {
             .as_ref()
             .filter(|p| p.park.is_some())
         {
-            let site = &pending.site;
+            let site = pending.site()?;
             let unknown = || psi_provider_selections::PrivateWaitFailure {
                 machine: site.machine,
                 operation: site.operation,

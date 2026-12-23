@@ -389,11 +389,11 @@ fn four_arbitrary_u32_local_stores_pack_via_gpr64_pair_without_stack_load() {
     );
 }
 
-#[test]
-fn local_slot_load64_after_vec_store_forwards_to_packed_extract_without_flush() {
-    let env =
-        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
-            .unwrap();
+fn local_slot_vector_halves(
+    target: NativeTarget,
+    features: target::X86FeatureSet,
+) -> Vec<SelectedInstructionKind> {
+    let env = register_environment::baseline_target_register_environment(target).unwrap();
     let keys = env.selected_keys();
     let fa_key = keys.frame_address.unwrap();
     let add_f32_key = keys.packed_add_f32x4.unwrap();
@@ -544,31 +544,81 @@ fn local_slot_load64_after_vec_store_forwards_to_packed_extract_without_flush() 
         SelectedInstructionId(6),
         ret_key,
     )];
-    promote_and_simplify(&mut funcs, &env).unwrap();
+    let contracts =
+        native_contracts(target, funcs[0].machine).with_x86_deployment_features(features);
+    promote_and_simplify_with_contracts(&mut funcs, &env, Some(&contracts)).unwrap();
 
-    let kinds: Vec<_> = funcs[0].blocks[0]
+    funcs[0].blocks[0]
         .instructions
         .iter()
         .map(|i| i.kind)
-        .collect();
+        .collect()
+}
+
+#[test]
+fn local_slot_load64_after_vec_store_keeps_scalar_loads_without_avx() {
+    let kinds = local_slot_vector_halves(NativeTarget::linux_x64(), target::X86FeatureSet::EMPTY);
     assert!(
-        kinds
-            .iter()
-            .any(|k| matches!(k, SelectedInstructionKind::PackedToGpr64)),
-        "low-half Load64 from vector local slot must forward to PackedToGpr64: {kinds:?}"
+        !kinds.iter().any(|kind| matches!(
+            kind,
+            SelectedInstructionKind::PackedToGpr64 | SelectedInstructionKind::PackedHighToGpr64
+        )),
+        "{kinds:?}"
     );
-    assert!(
-        kinds
-            .iter()
-            .any(|k| matches!(k, SelectedInstructionKind::PackedHighToGpr64)),
-        "high-half Load64 from vector local slot must forward to PackedHighToGpr64: {kinds:?}"
-    );
-    assert!(
-        !kinds
-            .iter()
-            .any(|k| matches!(k, SelectedInstructionKind::Load64 { .. })),
-        "local slot Load64s must be eliminated once forwarded to vector extracts: {kinds:?}"
-    );
+    let slot = FrameStorageSlotId::Local(LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 0,
+    });
+    let store = kinds
+        .iter()
+        .position(|kind| {
+            *kind
+                == SelectedInstructionKind::PackedStore128Frame {
+                    slot,
+                    byte_offset: 0,
+                }
+        })
+        .expect("the pending vector store must reach the frame before either scalar load");
+    for byte_offset in [0, 8] {
+        assert!(
+            kinds[store + 1..]
+                .contains(&SelectedInstructionKind::Load64Frame { slot, byte_offset }),
+            "{kinds:?}"
+        );
+    }
+}
+
+#[test]
+fn local_slot_load64_after_vec_store_forwards_to_packed_extract_without_flush() {
+    for (target, features) in [
+        (NativeTarget::macos_arm64(), target::X86FeatureSet::EMPTY),
+        (
+            NativeTarget::linux_x64(),
+            target::X86FeatureSet::from_feature(target::X86TargetFeature::Avx),
+        ),
+    ] {
+        let kinds = local_slot_vector_halves(target, features);
+        assert!(
+            kinds
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::PackedToGpr64)),
+            "low-half Load64 from vector local slot must forward to PackedToGpr64: {kinds:?}"
+        );
+        assert!(
+            kinds
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::PackedHighToGpr64)),
+            "high-half Load64 from vector local slot must forward to PackedHighToGpr64: {kinds:?}"
+        );
+        assert!(
+            !kinds.iter().any(|k| matches!(
+                k,
+                SelectedInstructionKind::Load64 { .. }
+                    | SelectedInstructionKind::Load64Frame { .. }
+            )),
+            "local slot Load64s must be eliminated once forwarded to vector extracts: {kinds:?}"
+        );
+    }
 }
 
 #[test]

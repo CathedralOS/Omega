@@ -410,7 +410,7 @@ impl PlannedProduct {
                 build,
                 authors,
             );
-            if let Some(key) = capture_key
+            if let Some(key) = capture_key.as_ref()
                 && let Some(reused) = handoff_declarations::lookup_retained_declarations(key)
             {
                 reused

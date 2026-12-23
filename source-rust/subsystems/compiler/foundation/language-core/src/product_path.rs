@@ -23,8 +23,56 @@ impl<'source> SourceLocator<'source> {
         (!alias.is_empty() && !alias.contains([':', '|'])).then_some(alias)
     }
 
+    #[inline]
+    pub fn has_colon_or_pipe(bytes: &[u8]) -> bool {
+        const COLON_MASK: u64 = 0x3a3a_3a3a_3a3a_3a3a;
+        const PIPE_MASK: u64 = 0x7c7c_7c7c_7c7c_7c7c;
+        const LO_ONES: u64 = 0x0101_0101_0101_0101;
+        const HI_BITS: u64 = 0x8080_8080_8080_8080;
+
+        let mut rest = bytes;
+        while rest.len() >= 8 {
+            let word = u64::from_ne_bytes([
+                rest[0], rest[1], rest[2], rest[3], rest[4], rest[5], rest[6], rest[7],
+            ]);
+            let colons = word ^ COLON_MASK;
+            let pipes = word ^ PIPE_MASK;
+            let hit = ((colons.wrapping_sub(LO_ONES) & !colons)
+                | (pipes.wrapping_sub(LO_ONES) & !pipes))
+                & HI_BITS;
+            if hit != 0 {
+                return true;
+            }
+            rest = &rest[8..];
+        }
+        for &byte in rest {
+            if byte == b':' || byte == b'|' {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[inline]
     pub fn parse(text: &'source str) -> Option<Self> {
-        let valid = |component: &str| !component.is_empty() && !component.contains([':', '|']);
+        let bytes = text.as_bytes();
+        if bytes.is_empty() {
+            return None;
+        }
+        if !Self::has_colon_or_pipe(bytes) {
+            return Some(Self {
+                alias: None,
+                declaration: text,
+            });
+        }
+        Self::parse_qualified(text)
+    }
+
+    #[inline(never)]
+    fn parse_qualified(text: &'source str) -> Option<Self> {
+        let valid = |component: &str| {
+            !component.is_empty() && !Self::has_colon_or_pipe(component.as_bytes())
+        };
         let (alias, declaration) = if let Some(qualified) = text.strip_prefix('|') {
             let (alias, declaration) = qualified.split_once("|::")?;
             if !valid(alias) {

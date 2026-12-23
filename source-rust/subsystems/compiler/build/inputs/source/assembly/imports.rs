@@ -161,30 +161,37 @@ pub(super) fn load_source_frontiers(
             source_storage.build_library_files.as_deref(),
             timings,
         )?;
-        let prepared_metadata: Vec<_> = loaded
-            .into_iter()
-            .map(|contents| {
-                let (package_root, package_identity, origin) =
-                    source_storage.resolve_admit_metadata(&contents.path, contents.scope, None);
-                (contents, package_root, package_identity, origin)
-            })
-            .collect();
-        if prepared_metadata.len() >= 16 && worker_budget::current_workers() > 1 {
+        let prepared_metadata: Vec<_> = if loaded.len() >= 4 && worker_budget::current_workers() > 1
+        {
             use worker_budget::prelude::*;
             let admission = &catalogue.admission;
-            prepared_metadata.par_iter().for_each(
-                |(contents, package_root, package_identity, origin)| {
+            let storage_ref = &*source_storage;
+            loaded
+                .into_par_iter()
+                .map(|contents| {
+                    let (package_root, package_identity, origin) =
+                        storage_ref.resolve_admit_metadata(&contents.path, contents.scope, None);
                     admission.prepare_file_fact(
                         &contents.path,
                         &contents.source,
-                        package_root,
-                        *package_identity,
-                        *origin,
+                        &package_root,
+                        package_identity,
+                        origin,
                         SourceResolutionStratum::Base,
                     );
-                },
-            );
-        }
+                    (contents, package_root, package_identity, origin)
+                })
+                .collect()
+        } else {
+            loaded
+                .into_iter()
+                .map(|contents| {
+                    let (package_root, package_identity, origin) =
+                        source_storage.resolve_admit_metadata(&contents.path, contents.scope, None);
+                    (contents, package_root, package_identity, origin)
+                })
+                .collect()
+        };
         let admitted = prepared_metadata
             .into_iter()
             .map(|(contents, package_root, package_identity, origin)| {
@@ -520,7 +527,6 @@ fn collect_parsed_units(
     timings: &mut CompileTimings,
     catalogue: &mut source_compiler::CompilationSources,
 ) -> Result<Vec<Option<std::sync::Arc<source_compiler::RetainedSourceParse>>>, Vec<Diagnostic>> {
-    crate::core_artifact_store::ensure_registered();
     // Most installed frontiers repeat across siblings. Avoid locking the
     // shared parser table for every batch once this mount knows every unit.
     if (storage.core_files.is_some() || storage.build_library_files.is_some())
@@ -570,8 +576,6 @@ fn collect_parsed_units(
             && entry.path == file.path
         {
             *slot = Some(std::sync::Arc::clone(&entry.syntax));
-        } else if let Some(unit) = catalogue.lookup_cached_parse(file) {
-            *slot = Some(unit);
         } else {
             missing_positions.push(index);
             missing_files.push(file.clone());

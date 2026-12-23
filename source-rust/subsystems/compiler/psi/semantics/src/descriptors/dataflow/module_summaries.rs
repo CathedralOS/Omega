@@ -99,6 +99,18 @@ pub(crate) struct ReusableSummaries {
     tables: SummaryTables,
 }
 
+impl ReusableSummaries {
+    /// Extracts a previously completed borrowed-storage summary for `machine`
+    /// when the module has no dynamic-call machines.
+    pub(crate) fn extract_published(&self, machine: MachineId) -> Option<PublishedSummary> {
+        if !self.dynamic.is_empty() {
+            return None;
+        }
+        let rank = machine_rank(&self.machines, machine)?;
+        self.tables.published.get(rank)?.get().cloned()
+    }
+}
+
 pub struct ModuleSummaries<'m> {
     types: &'m [StructuralTypeDeclaration],
     nominal_calls: &'m [NominalCallType],
@@ -112,6 +124,7 @@ pub struct ModuleSummaries<'m> {
     tables: SummaryTables,
 }
 
+#[derive(Clone)]
 pub(crate) struct PublishedSummary {
     /// As first computed, before any storage frame was attached. An analysis
     /// that adopts it and later attaches a frame copies it first.
@@ -427,6 +440,15 @@ impl<'m> ModuleSummaries<'m> {
         {
             let _ = slot.set(entry);
         }
+    }
+
+    /// Seeds a pre-verified closed-prelude summary into a family-backed table
+    /// without recomputing its dataflow fixed point.
+    pub(crate) fn seed_published(&self, machine: MachineId, entry: PublishedSummary) {
+        if self.family.is_none() || !self.dynamic.is_empty() {
+            return;
+        }
+        self.publish(machine, entry);
     }
 
     pub(crate) fn precise_write_frame(
