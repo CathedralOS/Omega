@@ -6,12 +6,24 @@ use declaration-scope/declaration_scope.omg as ds;
 use foundation.omg as fe;
 
 public data ScopeTestBufs {
-    scope_a: |ds|::PackageDeclarationScope;
-    scope_b: |ds|::PackageDeclarationScope;
-    scope_c: |ds|::PackageDeclarationScope;
-    scope_d: |ds|::PackageDeclarationScope;
-    scope_e: |ds|::PackageDeclarationScope;
-    name_table: |ds|::PackageNameTable;
+    scope_a_hdr: |ds|::PackageDeclarationScopeHeader;
+    scope_a_pkgs: [|prov|::PackageKeyIdentity; 64];
+    scope_a_words: [u64; 64];
+    scope_b_hdr: |ds|::PackageDeclarationScopeHeader;
+    scope_b_pkgs: [|prov|::PackageKeyIdentity; 64];
+    scope_b_words: [u64; 64];
+    scope_c_hdr: |ds|::PackageDeclarationScopeHeader;
+    scope_c_pkgs: [|prov|::PackageKeyIdentity; 8];
+    scope_c_words: [u64; 8];
+    scope_d_hdr: |ds|::PackageDeclarationScopeHeader;
+    scope_d_pkgs: [|prov|::PackageKeyIdentity; 8];
+    scope_d_words: [u64; 8];
+    scope_e_hdr: |ds|::PackageDeclarationScopeHeader;
+    scope_e_pkgs: [|prov|::PackageKeyIdentity; 8];
+    scope_e_words: [u64; 8];
+    name_hdr: |ds|::PackageNameTableHeader;
+    name_entries: [|ds|::PackageNameEntry; 16];
+    name_bytes: [u8; 256];
     label_buf: [u8; 128];
 }
 
@@ -113,21 +125,35 @@ public machine test_scope_grants_only_direct_dependencies(
     let reqs: [|prov|::PackageKeyIdentity; 5] = [a, a, b, a, outsider];
     let owners: [|prov|::PackageKeyIdentity; 5] = [b, b, c, outsider, b];
 
-    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_a, @pkgs[..], @reqs[..], @owners[..]));
-    require_true(|ds|::scope_allows_declaration_selection(@bufs.scope_a, a, a));
-    require_true(|ds|::scope_allows_declaration_selection(@bufs.scope_a, a, b));
-    require_true(!|ds|::scope_allows_declaration_selection(@bufs.scope_a, a, c));
-    require_true(!|ds|::scope_allows_declaration_selection(@bufs.scope_a, a, outsider));
-    require_true(!|ds|::scope_allows_declaration_selection(@bufs.scope_a, outsider, b));
-    require_true(|ds|::scope_owner_count(@bufs.scope_a, a) == 2u64);
+    require_true(|ds|::scope_from_direct_dependencies_slices(
+        @mutable bufs.scope_a_hdr,
+        @mutable bufs.scope_a_pkgs[..],
+        @mutable bufs.scope_a_words[..],
+        @pkgs[..],
+        @reqs[..],
+        @owners[..]
+    ));
+    require_true(|ds|::scope_allows_declaration_selection_slices(@bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..], a, a));
+    require_true(|ds|::scope_allows_declaration_selection_slices(@bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..], a, b));
+    require_true(!|ds|::scope_allows_declaration_selection_slices(@bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..], a, c));
+    require_true(!|ds|::scope_allows_declaration_selection_slices(@bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..], a, outsider));
+    require_true(!|ds|::scope_allows_declaration_selection_slices(@bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..], outsider, b));
+    require_true(|ds|::scope_owner_count_slices(@bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..], a) == 2u64);
 
     // Reverse-ordered + duplicate packages (> 64 raw inputs) compact cleanly via heapsort+dedup.
     mutable raw_pkgs: [|prov|::PackageKeyIdentity; 68];
     fill_repeated_pkgs(@mutable raw_pkgs[..], c, b, a, 0u64);
-    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_b, @raw_pkgs[..], @reqs[..], @owners[..]));
-    require_true(bufs.scope_b.count == 3u64);
-    require_true(|ds|::scope_allows_declaration_selection(@bufs.scope_b, a, b));
-    require_true(!|ds|::scope_allows_declaration_selection(@bufs.scope_b, a, c));
+    require_true(|ds|::scope_from_direct_dependencies_slices(
+        @mutable bufs.scope_b_hdr,
+        @mutable bufs.scope_b_pkgs[..],
+        @mutable bufs.scope_b_words[..],
+        @raw_pkgs[..],
+        @reqs[..],
+        @owners[..]
+    ));
+    require_true(bufs.scope_b_hdr.count == 3u64);
+    require_true(|ds|::scope_allows_declaration_selection_slices(@bufs.scope_b_hdr, @bufs.scope_b_pkgs[..], @bufs.scope_b_words[..], a, b));
+    require_true(!|ds|::scope_allows_declaration_selection_slices(@bufs.scope_b_hdr, @bufs.scope_b_pkgs[..], @bufs.scope_b_words[..], a, c));
 
     machine fill_repeated_pkgs(
         out: @mutable [|prov|::PackageKeyIdentity],
@@ -172,27 +198,162 @@ public machine test_retained_source_survives_new_grant_not_lost_one(
     let only_kit_pkg: [|prov|::PackageKeyIdentity; 1] = [kit];
 
     // scope_a = none, scope_b = with_kit, scope_c = with_both, scope_d = only_other, scope_e = unrelated
-    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_a, @all3[..], @empty_e[..], @empty_e[..]));
-    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_b, @all3[..], @req1[..], @own_kit[..]));
-    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_c, @all3[..], @req2[..], @own2[..]));
-    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_d, @all3[..], @req1[..], @own_other[..]));
-    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_e, @only_kit_pkg[..], @empty_e[..], @empty_e[..]));
+    require_true(|ds|::scope_from_direct_dependencies_slices(
+        @mutable bufs.scope_a_hdr,
+        @mutable bufs.scope_a_pkgs[..],
+        @mutable bufs.scope_a_words[..],
+        @all3[..],
+        @empty_e[..],
+        @empty_e[..]
+    ));
+    require_true(|ds|::scope_from_direct_dependencies_slices(
+        @mutable bufs.scope_b_hdr,
+        @mutable bufs.scope_b_pkgs[..],
+        @mutable bufs.scope_b_words[..],
+        @all3[..],
+        @req1[..],
+        @own_kit[..]
+    ));
+    require_true(|ds|::scope_from_direct_dependencies_slices(
+        @mutable bufs.scope_c_hdr,
+        @mutable bufs.scope_c_pkgs[..],
+        @mutable bufs.scope_c_words[..],
+        @all3[..],
+        @req2[..],
+        @own2[..]
+    ));
+    require_true(|ds|::scope_from_direct_dependencies_slices(
+        @mutable bufs.scope_d_hdr,
+        @mutable bufs.scope_d_pkgs[..],
+        @mutable bufs.scope_d_words[..],
+        @all3[..],
+        @req1[..],
+        @own_other[..]
+    ));
+    require_true(|ds|::scope_from_direct_dependencies_slices(
+        @mutable bufs.scope_e_hdr,
+        @mutable bufs.scope_e_pkgs[..],
+        @mutable bufs.scope_e_words[..],
+        @only_kit_pkg[..],
+        @empty_e[..],
+        @empty_e[..]
+    ));
 
     let reqs: [|prov|::PackageKeyIdentity; 1] = [root];
-    require_true(|ds|::scope_require_current(false, @bufs.scope_a, false, @bufs.scope_a, @reqs[..]) == |ds|::REUSE_OK);
-    require_true(|ds|::scope_require_current(false, @bufs.scope_a, true, @bufs.scope_b, @reqs[..]) == |ds|::REUSE_OK);
-    require_true(|ds|::scope_require_current(true, @bufs.scope_a, true, @bufs.scope_b, @reqs[..]) == |ds|::REUSE_OK);
-    require_true(|ds|::scope_require_current(true, @bufs.scope_b, true, @bufs.scope_c, @reqs[..]) == |ds|::REUSE_OK);
-    require_true(|ds|::scope_require_current(true, @bufs.scope_b, true, @bufs.scope_b, @reqs[..]) == |ds|::REUSE_OK);
+    require_true(|ds|::scope_require_current_slices(
+        false,
+        @bufs.scope_a_hdr,
+        @bufs.scope_a_pkgs[..],
+        @bufs.scope_a_words[..],
+        false,
+        @bufs.scope_a_hdr,
+        @bufs.scope_a_pkgs[..],
+        @bufs.scope_a_words[..],
+        @reqs[..]
+    ) == |ds|::REUSE_OK);
+    require_true(|ds|::scope_require_current_slices(
+        false,
+        @bufs.scope_a_hdr,
+        @bufs.scope_a_pkgs[..],
+        @bufs.scope_a_words[..],
+        true,
+        @bufs.scope_b_hdr,
+        @bufs.scope_b_pkgs[..],
+        @bufs.scope_b_words[..],
+        @reqs[..]
+    ) == |ds|::REUSE_OK);
+    require_true(|ds|::scope_require_current_slices(
+        true,
+        @bufs.scope_a_hdr,
+        @bufs.scope_a_pkgs[..],
+        @bufs.scope_a_words[..],
+        true,
+        @bufs.scope_b_hdr,
+        @bufs.scope_b_pkgs[..],
+        @bufs.scope_b_words[..],
+        @reqs[..]
+    ) == |ds|::REUSE_OK);
+    require_true(|ds|::scope_require_current_slices(
+        true,
+        @bufs.scope_b_hdr,
+        @bufs.scope_b_pkgs[..],
+        @bufs.scope_b_words[..],
+        true,
+        @bufs.scope_c_hdr,
+        @bufs.scope_c_pkgs[..],
+        @bufs.scope_c_words[..],
+        @reqs[..]
+    ) == |ds|::REUSE_OK);
+    require_true(|ds|::scope_require_current_slices(
+        true,
+        @bufs.scope_b_hdr,
+        @bufs.scope_b_pkgs[..],
+        @bufs.scope_b_words[..],
+        true,
+        @bufs.scope_b_hdr,
+        @bufs.scope_b_pkgs[..],
+        @bufs.scope_b_words[..],
+        @reqs[..]
+    ) == |ds|::REUSE_OK);
 
     // Losing kit or authority rejects.
-    require_true(|ds|::scope_require_current(true, @bufs.scope_b, true, @bufs.scope_d, @reqs[..]) == |ds|::REUSE_ERR_LOST_GRANT);
-    require_true(|ds|::scope_require_current(true, @bufs.scope_b, true, @bufs.scope_a, @reqs[..]) == |ds|::REUSE_ERR_LOST_GRANT);
-    require_true(|ds|::scope_require_current(true, @bufs.scope_b, false, @bufs.scope_a, @reqs[..]) == |ds|::REUSE_ERR_LOST_AUTHORITY);
+    require_true(|ds|::scope_require_current_slices(
+        true,
+        @bufs.scope_b_hdr,
+        @bufs.scope_b_pkgs[..],
+        @bufs.scope_b_words[..],
+        true,
+        @bufs.scope_d_hdr,
+        @bufs.scope_d_pkgs[..],
+        @bufs.scope_d_words[..],
+        @reqs[..]
+    ) == |ds|::REUSE_ERR_LOST_GRANT);
+    require_true(|ds|::scope_require_current_slices(
+        true,
+        @bufs.scope_b_hdr,
+        @bufs.scope_b_pkgs[..],
+        @bufs.scope_b_words[..],
+        true,
+        @bufs.scope_a_hdr,
+        @bufs.scope_a_pkgs[..],
+        @bufs.scope_a_words[..],
+        @reqs[..]
+    ) == |ds|::REUSE_ERR_LOST_GRANT);
+    require_true(|ds|::scope_require_current_slices(
+        true,
+        @bufs.scope_b_hdr,
+        @bufs.scope_b_pkgs[..],
+        @bufs.scope_b_words[..],
+        false,
+        @bufs.scope_a_hdr,
+        @bufs.scope_a_pkgs[..],
+        @bufs.scope_a_words[..],
+        @reqs[..]
+    ) == |ds|::REUSE_ERR_LOST_AUTHORITY);
 
     // Uncovered requester rejects.
-    require_true(|ds|::scope_require_current(false, @bufs.scope_a, true, @bufs.scope_e, @reqs[..]) == |ds|::REUSE_ERR_UNCOVERED_CURRENT);
-    require_true(|ds|::scope_require_current(true, @bufs.scope_b, true, @bufs.scope_e, @reqs[..]) == |ds|::REUSE_ERR_UNCOVERED_CURRENT);
+    require_true(|ds|::scope_require_current_slices(
+        false,
+        @bufs.scope_a_hdr,
+        @bufs.scope_a_pkgs[..],
+        @bufs.scope_a_words[..],
+        true,
+        @bufs.scope_e_hdr,
+        @bufs.scope_e_pkgs[..],
+        @bufs.scope_e_words[..],
+        @reqs[..]
+    ) == |ds|::REUSE_ERR_UNCOVERED_CURRENT);
+    require_true(|ds|::scope_require_current_slices(
+        true,
+        @bufs.scope_b_hdr,
+        @bufs.scope_b_pkgs[..],
+        @bufs.scope_b_words[..],
+        true,
+        @bufs.scope_e_hdr,
+        @bufs.scope_e_pkgs[..],
+        @bufs.scope_e_words[..],
+        @reqs[..]
+    ) == |ds|::REUSE_ERR_UNCOVERED_CURRENT);
 }
 
 public machine test_closed_contract_custody_and_labels(
@@ -205,7 +366,14 @@ public machine test_closed_contract_custody_and_labels(
     let pkgs: [|prov|::PackageKeyIdentity; 2] = [p1, p2];
     let reqs: [|prov|::PackageKeyIdentity; 1] = [p1];
     let owners: [|prov|::PackageKeyIdentity; 1] = [p2];
-    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_a, @pkgs[..], @reqs[..], @owners[..]));
+    require_true(|ds|::scope_from_direct_dependencies_slices(
+        @mutable bufs.scope_a_hdr,
+        @mutable bufs.scope_a_pkgs[..],
+        @mutable bufs.scope_a_words[..],
+        @pkgs[..],
+        @reqs[..],
+        @owners[..]
+    ));
 
     let pkg1: |ds|::DeclarationCustody = |ds|::custody_package(p1);
     let pkg2: |ds|::DeclarationCustody = |ds|::custody_package(p2);
@@ -215,27 +383,34 @@ public machine test_closed_contract_custody_and_labels(
     let unowned: |ds|::DeclarationCustody = |ds|::custody_kind(|ds|::CUSTODY_UNOWNED_USER);
 
     // Rejected custody crossings.
-    require_true(|ds|::require_declaration_selection(pkg1, contract, true, @bufs.scope_a) == |ds|::SEL_ERR_CONTRACT_PACKAGE_CROSSING);
-    require_true(|ds|::require_declaration_selection(contract, pkg1, true, @bufs.scope_a) == |ds|::SEL_ERR_CONTRACT_PACKAGE_CROSSING);
-    require_true(|ds|::require_declaration_selection(missing, contract, true, @bufs.scope_a) == |ds|::SEL_ERR_MISSING_PROVENANCE);
-    require_true(|ds|::require_declaration_selection(core, unowned, true, @bufs.scope_a) == |ds|::SEL_ERR_UNOWNED_USER);
-    require_true(|ds|::require_declaration_selection(unowned, core, true, @bufs.scope_a) == |ds|::SEL_ERR_UNOWNED_USER);
+    require_true(|ds|::require_declaration_selection_slices(pkg1, contract, true, @bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..]) == |ds|::SEL_ERR_CONTRACT_PACKAGE_CROSSING);
+    require_true(|ds|::require_declaration_selection_slices(contract, pkg1, true, @bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..]) == |ds|::SEL_ERR_CONTRACT_PACKAGE_CROSSING);
+    require_true(|ds|::require_declaration_selection_slices(missing, contract, true, @bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..]) == |ds|::SEL_ERR_MISSING_PROVENANCE);
+    require_true(|ds|::require_declaration_selection_slices(core, unowned, true, @bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..]) == |ds|::SEL_ERR_UNOWNED_USER);
+    require_true(|ds|::require_declaration_selection_slices(unowned, core, true, @bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..]) == |ds|::SEL_ERR_UNOWNED_USER);
 
     // Allowed crossings.
-    require_true(|ds|::require_declaration_selection(contract, contract, true, @bufs.scope_a) == |ds|::SEL_OK);
-    require_true(|ds|::require_declaration_selection(contract, core, true, @bufs.scope_a) == |ds|::SEL_OK);
-    require_true(|ds|::require_declaration_selection(core, contract, true, @bufs.scope_a) == |ds|::SEL_OK);
-    require_true(|ds|::require_declaration_selection(pkg1, pkg1, false, @bufs.scope_a) == |ds|::SEL_OK);
-    require_true(|ds|::require_declaration_selection(pkg1, pkg2, false, @bufs.scope_a) == |ds|::SEL_ERR_NO_AUTHORITY);
-    require_true(|ds|::require_declaration_selection(pkg1, pkg2, true, @bufs.scope_a) == |ds|::SEL_OK);
-    require_true(|ds|::require_declaration_selection(pkg2, pkg1, true, @bufs.scope_a) == |ds|::SEL_ERR_NO_DIRECT_DEPENDENCY);
-    require_true(|ds|::require_declaration_selection(missing, core, false, @bufs.scope_a) == |ds|::SEL_ERR_MISSING_PROVENANCE);
+    require_true(|ds|::require_declaration_selection_slices(contract, contract, true, @bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..]) == |ds|::SEL_OK);
+    require_true(|ds|::require_declaration_selection_slices(contract, core, true, @bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..]) == |ds|::SEL_OK);
+    require_true(|ds|::require_declaration_selection_slices(core, contract, true, @bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..]) == |ds|::SEL_OK);
+    require_true(|ds|::require_declaration_selection_slices(pkg1, pkg1, false, @bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..]) == |ds|::SEL_OK);
+    require_true(|ds|::require_declaration_selection_slices(pkg1, pkg2, false, @bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..]) == |ds|::SEL_ERR_NO_AUTHORITY);
+    require_true(|ds|::require_declaration_selection_slices(pkg1, pkg2, true, @bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..]) == |ds|::SEL_OK);
+    require_true(|ds|::require_declaration_selection_slices(pkg2, pkg1, true, @bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..]) == |ds|::SEL_ERR_NO_DIRECT_DEPENDENCY);
+    require_true(|ds|::require_declaration_selection_slices(missing, core, false, @bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..]) == |ds|::SEL_ERR_MISSING_PROVENANCE);
 
     // Unknown custody tags fail closed instead of returning AUTH_REQ_NONE / SEL_OK.
     let unknown_custody: |ds|::DeclarationCustody = |ds|::custody_kind(99u8);
-    require_true(|ds|::require_declaration_selection(unknown_custody, core, true, @bufs.scope_a) == |ds|::SEL_ERR_MISSING_PROVENANCE);
-    require_true(|ds|::require_declaration_selection(pkg1, unknown_custody, true, @bufs.scope_a) == |ds|::SEL_ERR_MISSING_PROVENANCE);
-    require_true(|ds|::require_declaration_selection(unknown_custody, unknown_custody, true, @bufs.scope_a) == |ds|::SEL_ERR_MISSING_PROVENANCE);
+    require_true(|ds|::require_declaration_selection_slices(unknown_custody, core, true, @bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..]) == |ds|::SEL_ERR_MISSING_PROVENANCE);
+    require_true(|ds|::require_declaration_selection_slices(pkg1, unknown_custody, true, @bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..]) == |ds|::SEL_ERR_MISSING_PROVENANCE);
+    require_true(|ds|::require_declaration_selection_slices(
+        unknown_custody,
+        unknown_custody,
+        true,
+        @bufs.scope_a_hdr,
+        @bufs.scope_a_pkgs[..],
+        @bufs.scope_a_words[..]
+    ) == |ds|::SEL_ERR_MISSING_PROVENANCE);
 
     // Package label formatting.
     let pa: |prov|::PackageKeyIdentity = fill_pkg(171u8); // 0xab
@@ -269,41 +444,71 @@ public machine test_package_name_table_sorting_dedup_and_formatting(
     let missing: |prov|::PackageKeyIdentity = fill_pkg(4u8);
 
     // Inactive table formats as `package <hex64>`.
-    |ds|::name_table_clear(@mutable bufs.name_table);
-    let r_inactive: |ds|::PackageLabelResult = |ds|::format_package_label_from_table(@bufs.name_table, p1, @mutable bufs.label_buf[..]);
+    |ds|::name_table_header_clear(@mutable bufs.name_hdr);
+    let r_inactive: |ds|::PackageLabelResult = |ds|::format_package_label_from_table_slices(
+        @bufs.name_hdr,
+        @bufs.name_entries[..],
+        @bufs.name_bytes[..],
+        p1,
+        @mutable bufs.label_buf[..]
+    );
     let exp_inactive: [u8; 10] = "package 01";
     require_true(r_inactive.ok && r_inactive.written == 72u64);
     require_true(bytes_eq(@bufs.label_buf[..10u64], @exp_inactive[..]));
 
     // Active table sorts unsorted entries and keeps last write for duplicates.
-    |ds|::name_table_activate(@mutable bufs.name_table);
+    |ds|::name_table_header_activate(@mutable bufs.name_hdr);
     let n_gamma: [u8; 5] = "gamma";
     let n_stale: [u8; 5] = "stale";
     let n_beta: [u8; 4] = "beta";
     let n_alpha: [u8; 5] = "alpha";
-    require_true(|ds|::name_table_insert(@mutable bufs.name_table, p3, @n_gamma[..]));
-    require_true(|ds|::name_table_insert(@mutable bufs.name_table, p1, @n_stale[..]));
-    require_true(|ds|::name_table_insert(@mutable bufs.name_table, p2, @n_beta[..]));
-    require_true(|ds|::name_table_insert(@mutable bufs.name_table, p1, @n_alpha[..]));
-    require_true(bufs.name_table.count == 3u64);
+    require_true(|ds|::name_table_insert_slice(@mutable bufs.name_hdr, @mutable bufs.name_entries[..], @mutable bufs.name_bytes[..], p3, @n_gamma[..]));
+    require_true(|ds|::name_table_insert_slice(@mutable bufs.name_hdr, @mutable bufs.name_entries[..], @mutable bufs.name_bytes[..], p1, @n_stale[..]));
+    require_true(|ds|::name_table_insert_slice(@mutable bufs.name_hdr, @mutable bufs.name_entries[..], @mutable bufs.name_bytes[..], p2, @n_beta[..]));
+    require_true(|ds|::name_table_insert_slice(@mutable bufs.name_hdr, @mutable bufs.name_entries[..], @mutable bufs.name_bytes[..], p1, @n_alpha[..]));
+    require_true(bufs.name_hdr.count == 3u64);
 
-    let r1: |ds|::PackageLabelResult = |ds|::format_package_label_from_table(@bufs.name_table, p1, @mutable bufs.label_buf[..]);
+    let r1: |ds|::PackageLabelResult = |ds|::format_package_label_from_table_slices(
+        @bufs.name_hdr,
+        @bufs.name_entries[..],
+        @bufs.name_bytes[..],
+        p1,
+        @mutable bufs.label_buf[..]
+    );
     let exp_p1: [u8; 11] = "`alpha` (01";
     require_true(r1.ok && r1.written == 74u64);
     require_true(bytes_eq(@bufs.label_buf[..11u64], @exp_p1[..]));
 
-    let r2: |ds|::PackageLabelResult = |ds|::format_package_label_from_table(@bufs.name_table, p2, @mutable bufs.label_buf[..]);
+    let r2: |ds|::PackageLabelResult = |ds|::format_package_label_from_table_slices(
+        @bufs.name_hdr,
+        @bufs.name_entries[..],
+        @bufs.name_bytes[..],
+        p2,
+        @mutable bufs.label_buf[..]
+    );
     let exp_p2: [u8; 10] = "`beta` (02";
     require_true(r2.ok && r2.written == 73u64);
     require_true(bytes_eq(@bufs.label_buf[..10u64], @exp_p2[..]));
 
-    let r3: |ds|::PackageLabelResult = |ds|::format_package_label_from_table(@bufs.name_table, p3, @mutable bufs.label_buf[..]);
+    let r3: |ds|::PackageLabelResult = |ds|::format_package_label_from_table_slices(
+        @bufs.name_hdr,
+        @bufs.name_entries[..],
+        @bufs.name_bytes[..],
+        p3,
+        @mutable bufs.label_buf[..]
+    );
     let exp_p3: [u8; 11] = "`gamma` (03";
     require_true(r3.ok && r3.written == 74u64);
     require_true(bytes_eq(@bufs.label_buf[..11u64], @exp_p3[..]));
 
     // Unindexed entry in active table formats as bare `<hex64>`.
-    let r_miss: |ds|::PackageLabelResult = |ds|::format_package_label_from_table(@bufs.name_table, missing, @mutable bufs.label_buf[..]);
+    let r_miss: |ds|::PackageLabelResult = |ds|::format_package_label_from_table_slices(
+        @bufs.name_hdr,
+        @bufs.name_entries[..],
+        @bufs.name_bytes[..],
+        missing,
+        @mutable bufs.label_buf[..]
+    );
     let exp_miss: [u8; 4] = "0404";
     require_true(r_miss.ok && r_miss.written == 64u64);
     require_true(bytes_eq(@bufs.label_buf[..4u64], @exp_miss[..]));
@@ -315,55 +520,97 @@ public machine test_package_name_table_sorting_dedup_and_formatting(
     let p6: |prov|::PackageKeyIdentity = fill_pkg(6u8);
     let p8: |prov|::PackageKeyIdentity = fill_pkg(8u8);
     let empty_pkgs: [|prov|::PackageKeyIdentity; 0] = [];
-    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_a, @empty_pkgs[..], @empty_pkgs[..], @empty_pkgs[..]));
-    require_true(|ds|::scope_find_package(@bufs.scope_a, p1) == |ds|::SCOPE_MAX_PACKAGES);
+    require_true(|ds|::scope_from_direct_dependencies_slices(
+        @mutable bufs.scope_a_hdr,
+        @mutable bufs.scope_a_pkgs[..],
+        @mutable bufs.scope_a_words[..],
+        @empty_pkgs[..],
+        @empty_pkgs[..],
+        @empty_pkgs[..]
+    ));
+    require_true(bufs.scope_a_hdr.count == 0u64);
+    require_true(|ds|::scope_find_package_slice(@bufs.scope_a_pkgs[..], 0u64, p1) == 0u64);
 
     let one_pkg: [|prov|::PackageKeyIdentity; 1] = [p2];
-    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_a, @one_pkg[..], @empty_pkgs[..], @empty_pkgs[..]));
-    require_true(|ds|::scope_find_package(@bufs.scope_a, p2) == 0u64);
-    require_true(|ds|::scope_find_package(@bufs.scope_a, p1) == |ds|::SCOPE_MAX_PACKAGES);
-    require_true(|ds|::scope_find_package(@bufs.scope_a, p3) == |ds|::SCOPE_MAX_PACKAGES);
+    require_true(|ds|::scope_from_direct_dependencies_slices(
+        @mutable bufs.scope_a_hdr,
+        @mutable bufs.scope_a_pkgs[..],
+        @mutable bufs.scope_a_words[..],
+        @one_pkg[..],
+        @empty_pkgs[..],
+        @empty_pkgs[..]
+    ));
+    require_true(bufs.scope_a_hdr.count == 1u64);
+    require_true(|ds|::scope_find_package_slice(@bufs.scope_a_pkgs[..], 1u64, p2) == 0u64);
+    require_true(|ds|::scope_find_package_slice(@bufs.scope_a_pkgs[..], 1u64, p1) == 1u64);
+    require_true(|ds|::scope_find_package_slice(@bufs.scope_a_pkgs[..], 1u64, p3) == 1u64);
 
     let two_pkgs: [|prov|::PackageKeyIdentity; 2] = [p1, p3];
-    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_a, @two_pkgs[..], @empty_pkgs[..], @empty_pkgs[..]));
-    require_true(|ds|::scope_find_package(@bufs.scope_a, p0) == |ds|::SCOPE_MAX_PACKAGES);
-    require_true(|ds|::scope_find_package(@bufs.scope_a, p1) == 0u64);
-    require_true(|ds|::scope_find_package(@bufs.scope_a, p2) == |ds|::SCOPE_MAX_PACKAGES);
-    require_true(|ds|::scope_find_package(@bufs.scope_a, p3) == 1u64);
-    require_true(|ds|::scope_find_package(@bufs.scope_a, missing) == |ds|::SCOPE_MAX_PACKAGES);
+    require_true(|ds|::scope_from_direct_dependencies_slices(
+        @mutable bufs.scope_a_hdr,
+        @mutable bufs.scope_a_pkgs[..],
+        @mutable bufs.scope_a_words[..],
+        @two_pkgs[..],
+        @empty_pkgs[..],
+        @empty_pkgs[..]
+    ));
+    require_true(bufs.scope_a_hdr.count == 2u64);
+    require_true(|ds|::scope_find_package_slice(@bufs.scope_a_pkgs[..], 2u64, p0) == 2u64);
+    require_true(|ds|::scope_find_package_slice(@bufs.scope_a_pkgs[..], 2u64, p1) == 0u64);
+    require_true(|ds|::scope_find_package_slice(@bufs.scope_a_pkgs[..], 2u64, p2) == 2u64);
+    require_true(|ds|::scope_find_package_slice(@bufs.scope_a_pkgs[..], 2u64, p3) == 1u64);
+    require_true(|ds|::scope_find_package_slice(@bufs.scope_a_pkgs[..], 2u64, missing) == 2u64);
 
     let four_pkgs: [|prov|::PackageKeyIdentity; 4] = [p1, p3, p5, p7];
-    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_a, @four_pkgs[..], @empty_pkgs[..], @empty_pkgs[..]));
-    require_true(|ds|::scope_find_package(@bufs.scope_a, p1) == 0u64);
-    require_true(|ds|::scope_find_package(@bufs.scope_a, p3) == 1u64);
-    require_true(|ds|::scope_find_package(@bufs.scope_a, p5) == 2u64);
-    require_true(|ds|::scope_find_package(@bufs.scope_a, p7) == 3u64);
-    require_true(|ds|::scope_find_package(@bufs.scope_a, p6) == |ds|::SCOPE_MAX_PACKAGES);
-    require_true(|ds|::scope_find_package(@bufs.scope_a, p8) == |ds|::SCOPE_MAX_PACKAGES);
+    require_true(|ds|::scope_from_direct_dependencies_slices(
+        @mutable bufs.scope_a_hdr,
+        @mutable bufs.scope_a_pkgs[..],
+        @mutable bufs.scope_a_words[..],
+        @four_pkgs[..],
+        @empty_pkgs[..],
+        @empty_pkgs[..]
+    ));
+    require_true(bufs.scope_a_hdr.count == 4u64);
+    require_true(|ds|::scope_find_package_slice(@bufs.scope_a_pkgs[..], 4u64, p1) == 0u64);
+    require_true(|ds|::scope_find_package_slice(@bufs.scope_a_pkgs[..], 4u64, p3) == 1u64);
+    require_true(|ds|::scope_find_package_slice(@bufs.scope_a_pkgs[..], 4u64, p5) == 2u64);
+    require_true(|ds|::scope_find_package_slice(@bufs.scope_a_pkgs[..], 4u64, p7) == 3u64);
+    require_true(|ds|::scope_find_package_slice(@bufs.scope_a_pkgs[..], 4u64, p6) == 4u64);
+    require_true(|ds|::scope_find_package_slice(@bufs.scope_a_pkgs[..], 4u64, p8) == 4u64);
 
-    |ds|::name_table_activate(@mutable bufs.name_table);
-    require_true(|ds|::name_table_find(@bufs.name_table, p1) == |ds|::NAME_TABLE_MAX_ENTRIES);
-    require_true(|ds|::name_table_insert(@mutable bufs.name_table, p3, @n_gamma[..]));
-    require_true(|ds|::name_table_find(@bufs.name_table, p3) == 0u64);
-    require_true(|ds|::name_table_find(@bufs.name_table, p1) == |ds|::NAME_TABLE_MAX_ENTRIES);
-    require_true(|ds|::name_table_find(@bufs.name_table, p5) == |ds|::NAME_TABLE_MAX_ENTRIES);
-    require_true(|ds|::name_table_insert(@mutable bufs.name_table, p1, @n_alpha[..]));
-    require_true(|ds|::name_table_find(@bufs.name_table, p1) == 0u64);
-    require_true(|ds|::name_table_find(@bufs.name_table, p2) == |ds|::NAME_TABLE_MAX_ENTRIES);
-    require_true(|ds|::name_table_find(@bufs.name_table, p3) == 1u64);
+    |ds|::name_table_header_activate(@mutable bufs.name_hdr);
+    require_true(bufs.name_hdr.count == 0u64);
+    require_true(|ds|::name_table_find_slice(@bufs.name_entries[..], 0u64, p1) == 0u64);
+    require_true(|ds|::name_table_insert_slice(@mutable bufs.name_hdr, @mutable bufs.name_entries[..], @mutable bufs.name_bytes[..], p3, @n_gamma[..]));
+    require_true(bufs.name_hdr.count == 1u64);
+    require_true(|ds|::name_table_find_slice(@bufs.name_entries[..], 1u64, p3) == 0u64);
+    require_true(|ds|::name_table_find_slice(@bufs.name_entries[..], 1u64, p1) == 1u64);
+    require_true(|ds|::name_table_find_slice(@bufs.name_entries[..], 1u64, p5) == 1u64);
+    require_true(|ds|::name_table_insert_slice(@mutable bufs.name_hdr, @mutable bufs.name_entries[..], @mutable bufs.name_bytes[..], p1, @n_alpha[..]));
+    require_true(bufs.name_hdr.count == 2u64);
+    require_true(|ds|::name_table_find_slice(@bufs.name_entries[..], 2u64, p1) == 0u64);
+    require_true(|ds|::name_table_find_slice(@bufs.name_entries[..], 2u64, p2) == 2u64);
+    require_true(|ds|::name_table_find_slice(@bufs.name_entries[..], 2u64, p3) == 1u64);
     // Tail duplicate update and sorted append fast paths.
-    require_true(|ds|::name_table_insert(@mutable bufs.name_table, p3, @n_beta[..]));
-    require_true(bufs.name_table.count == 3u64 - 1u64);
-    require_true(|ds|::name_table_insert(@mutable bufs.name_table, p5, @n_gamma[..]));
-    require_true(bufs.name_table.count == 3u64 && |ds|::name_table_find(@bufs.name_table, p5) == 2u64);
+    require_true(|ds|::name_table_insert_slice(@mutable bufs.name_hdr, @mutable bufs.name_entries[..], @mutable bufs.name_bytes[..], p3, @n_beta[..]));
+    require_true(bufs.name_hdr.count == 2u64);
+    require_true(|ds|::name_table_insert_slice(@mutable bufs.name_hdr, @mutable bufs.name_entries[..], @mutable bufs.name_bytes[..], p5, @n_gamma[..]));
+    require_true(bufs.name_hdr.count == 3u64 && |ds|::name_table_find_slice(@bufs.name_entries[..], 3u64, p5) == 2u64);
 
     // Unsorted packages with duplicates exercise lower-bound binary insert and dedup.
     let unsorted_dup_pkgs: [|prov|::PackageKeyIdentity; 5] = [p5, p1, p5, p3, p1];
-    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_a, @unsorted_dup_pkgs[..], @empty_pkgs[..], @empty_pkgs[..]));
-    require_true(bufs.scope_a.count == 3u64);
-    require_true(|ds|::scope_find_package(@bufs.scope_a, p1) == 0u64);
-    require_true(|ds|::scope_find_package(@bufs.scope_a, p3) == 1u64);
-    require_true(|ds|::scope_find_package(@bufs.scope_a, p5) == 2u64);
+    require_true(|ds|::scope_from_direct_dependencies_slices(
+        @mutable bufs.scope_a_hdr,
+        @mutable bufs.scope_a_pkgs[..],
+        @mutable bufs.scope_a_words[..],
+        @unsorted_dup_pkgs[..],
+        @empty_pkgs[..],
+        @empty_pkgs[..]
+    ));
+    require_true(bufs.scope_a_hdr.count == 3u64);
+    require_true(|ds|::scope_find_package_slice(@bufs.scope_a_pkgs[..], 3u64, p1) == 0u64);
+    require_true(|ds|::scope_find_package_slice(@bufs.scope_a_pkgs[..], 3u64, p3) == 1u64);
+    require_true(|ds|::scope_find_package_slice(@bufs.scope_a_pkgs[..], 3u64, p5) == 2u64);
 }
 
 machine fill_descending_package_keys(
@@ -641,15 +888,29 @@ public machine test_scope_owner_count_swar_64_packages(
     mutable reqs: [|prov|::PackageKeyIdentity; 64];
     fill_64_pkgs(@mutable pkgs[..], @mutable reqs[..], 0u64);
 
-    // Requester pkg 0 depends on all 64 packages -> allow_mask[0] == 0xffffffffffffffff -> count 64.
-    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_a, @pkgs[..], @reqs[..], @pkgs[..]));
-    require_true(|ds|::scope_owner_count(@bufs.scope_a, pkgs[0u64]) == 64u64);
+    // Requester pkg 0 depends on all 64 packages -> allow_words[0] == 0xffffffffffffffff -> count 64.
+    require_true(|ds|::scope_from_direct_dependencies_slices(
+        @mutable bufs.scope_a_hdr,
+        @mutable bufs.scope_a_pkgs[..],
+        @mutable bufs.scope_a_words[..],
+        @pkgs[..],
+        @reqs[..],
+        @pkgs[..]
+    ));
+    require_true(|ds|::scope_owner_count_slices(@bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..], pkgs[0u64]) == 64u64);
     // Pkg 63 only has self-dependency -> count 1.
-    require_true(|ds|::scope_owner_count(@bufs.scope_a, pkgs[63u64]) == 1u64);
+    require_true(|ds|::scope_owner_count_slices(@bufs.scope_a_hdr, @bufs.scope_a_pkgs[..], @bufs.scope_a_words[..], pkgs[63u64]) == 1u64);
 
     // Requester pkg 0 depends on the first 33 packages -> count 33.
-    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_b, @pkgs[..], @reqs[0u64..33u64], @pkgs[0u64..33u64]));
-    require_true(|ds|::scope_owner_count(@bufs.scope_b, pkgs[0u64]) == 33u64);
+    require_true(|ds|::scope_from_direct_dependencies_slices(
+        @mutable bufs.scope_b_hdr,
+        @mutable bufs.scope_b_pkgs[..],
+        @mutable bufs.scope_b_words[..],
+        @pkgs[..],
+        @reqs[0u64..33u64],
+        @pkgs[0u64..33u64]
+    ));
+    require_true(|ds|::scope_owner_count_slices(@bufs.scope_b_hdr, @bufs.scope_b_pkgs[..], @bufs.scope_b_words[..], pkgs[0u64]) == 33u64);
 
     machine fill_64_pkgs(
         out_pkgs: @mutable [|prov|::PackageKeyIdentity],

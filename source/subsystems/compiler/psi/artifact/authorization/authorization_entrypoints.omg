@@ -1,4 +1,5 @@
 use {compiler_foundation}/declaration-scope/declaration_scope.omg as ds;
+use {compiler_foundation}/source-provenance/source_provenance.omg as prov;
 use authorization.omg as auth;
 use selection_questions.omg as sq;
 
@@ -140,9 +141,13 @@ public machine authorization_admit_selection_questions_with_consent_slice(
     join_count: u64,
     packet_pool: @[u8],
     has_build_scope: bool8,
-    build_scope: @|ds|::PackageDeclarationScope,
+    build_scope_header: @|ds|::PackageDeclarationScopeHeader,
+    build_scope_packages: @[|prov|::PackageKeyIdentity],
+    build_scope_allow_words: @[u64],
     has_product_scope: bool8,
-    product_scope: @|ds|::PackageDeclarationScope,
+    product_scope_header: @|ds|::PackageDeclarationScopeHeader,
+    product_scope_packages: @[|prov|::PackageKeyIdentity],
+    product_scope_allow_words: @[u64],
     has_consent: bool8,
     allowed_questions: @[u64],
     allowed_question_count: u64,
@@ -181,9 +186,13 @@ public machine authorization_admit_selection_questions_with_consent_slice(
         join_count,
         packet_pool,
         has_build_scope,
-        build_scope,
+        build_scope_header,
+        build_scope_packages,
+        build_scope_allow_words,
         has_product_scope,
-        product_scope,
+        product_scope_header,
+        product_scope_packages,
+        product_scope_allow_words,
         has_consent,
         allowed_questions,
         allowed_question_count,

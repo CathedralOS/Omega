@@ -17,8 +17,12 @@ public data AuthTestBufs {
     packet: |sq|::SelectionPacket;
     custody: |sq|::ProductSchemaCustody;
     scratch: |sq|::ValidateScratch;
-    build_scope: |ds|::PackageDeclarationScope;
-    product_scope: |ds|::PackageDeclarationScope;
+    build_scope_hdr: |ds|::PackageDeclarationScopeHeader;
+    build_scope_pkgs: [|prov|::PackageKeyIdentity; 8];
+    build_scope_words: [u64; 8];
+    product_scope_hdr: |ds|::PackageDeclarationScopeHeader;
+    product_scope_pkgs: [|prov|::PackageKeyIdentity; 8];
+    product_scope_words: [u64; 8];
     consent: |sq|::InvocationConsentTable;
 }
 
@@ -234,14 +238,21 @@ public machine test_selection_questions_validation_and_admission(
 
     |sq|::module_view_init(@mutable bufs.module_view, true);
     |sq|::packet_init(@mutable bufs.packet);
-    |ds|::scope_clear(@mutable bufs.build_scope);
-    |ds|::scope_clear(@mutable bufs.product_scope);
+    bufs.build_scope_hdr = |ds|::PackageDeclarationScopeHeader { count: 0u64, words_per_row: 0u64 };
+    bufs.product_scope_hdr = |ds|::PackageDeclarationScopeHeader { count: 0u64, words_per_row: 0u64 };
 
     // Wire direct dependency app -> dep in product_scope.
     let owners: [|prov|::PackageKeyIdentity; 2] = [pkg_app, pkg_dep];
     let deps_from: [|prov|::PackageKeyIdentity; 1] = [pkg_app];
     let deps_to: [|prov|::PackageKeyIdentity; 1] = [pkg_dep];
-    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.product_scope, @owners[..], @deps_from[..], @deps_to[..]));
+    require_true(|ds|::scope_from_direct_dependencies_slices(
+        @mutable bufs.product_scope_hdr,
+        @mutable bufs.product_scope_pkgs[..],
+        @mutable bufs.product_scope_words[..],
+        @owners[..],
+        @deps_from[..],
+        @deps_to[..]
+    ));
 
     let d1_s: [u8; 9] = "app::main";
     let d2_s: [u8; 11] = "dep::helper";
@@ -345,9 +356,13 @@ public machine test_selection_questions_validation_and_admission(
         @bufs.module_view,
         @bufs.packet,
         false,
-        @bufs.build_scope,
+        @bufs.build_scope_hdr,
+        @bufs.build_scope_pkgs[..],
+        @bufs.build_scope_words[..],
         true,
-        @bufs.product_scope,
+        @bufs.product_scope_hdr,
+        @bufs.product_scope_pkgs[..],
+        @bufs.product_scope_words[..],
         false,
         @bufs.consent,
         @mutable bufs.scratch
@@ -358,9 +373,13 @@ public machine test_selection_questions_validation_and_admission(
         @bufs.module_view,
         @bufs.packet,
         false,
-        @bufs.build_scope,
+        @bufs.build_scope_hdr,
+        @bufs.build_scope_pkgs[..],
+        @bufs.build_scope_words[..],
         false,
-        @bufs.product_scope,
+        @bufs.product_scope_hdr,
+        @bufs.product_scope_pkgs[..],
+        @bufs.product_scope_words[..],
         false,
         @bufs.consent,
         @mutable bufs.scratch
@@ -741,8 +760,8 @@ public machine test_unbounded_selection_questions_slices(
 )
     satisfies AuthorizationTests::run
     crashes? Trap {
-    |ds|::scope_clear(@mutable bufs.build_scope);
-    |ds|::scope_clear(@mutable bufs.product_scope);
+    bufs.build_scope_hdr = |ds|::PackageDeclarationScopeHeader { count: 0u64, words_per_row: 0u64 };
+    bufs.product_scope_hdr = |ds|::PackageDeclarationScopeHeader { count: 0u64, words_per_row: 0u64 };
     let art_a: |auth|::TerminalArtifactIdentity = make_id32(7u8);
     let pkg_a: |prov|::PackageKeyIdentity = |prov|::PackageKeyIdentity { digest: make_id32(11u8) };
     let cust_a: |ds|::DeclarationCustody = |ds|::custody_package(pkg_a);
@@ -869,9 +888,13 @@ public machine test_unbounded_selection_questions_slices(
         210u64,
         @p_pool[..],
         false,
-        @bufs.build_scope,
+        @bufs.build_scope_hdr,
+        @bufs.build_scope_pkgs[..],
+        @bufs.build_scope_words[..],
         false,
-        @bufs.product_scope,
+        @bufs.product_scope_hdr,
+        @bufs.product_scope_pkgs[..],
+        @bufs.product_scope_words[..],
         true,
         @allowed_q[..],
         70u64,
@@ -949,9 +972,13 @@ public machine test_unbounded_selection_questions_slices(
         210u64,
         @p_pool[..],
         false,
-        @bufs.build_scope,
+        @bufs.build_scope_hdr,
+        @bufs.build_scope_pkgs[..],
+        @bufs.build_scope_words[..],
         false,
-        @bufs.product_scope,
+        @bufs.product_scope_hdr,
+        @bufs.product_scope_pkgs[..],
+        @bufs.product_scope_words[..],
         true,
         @allowed_q[..],
         69u64,
