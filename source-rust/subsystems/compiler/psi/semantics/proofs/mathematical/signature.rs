@@ -427,11 +427,19 @@ pub(crate) fn check_signature_extension_delta_with_scratch(
     let mut context = Context::empty().with_signature(checked);
     context.set_checked_environment(checked_sig);
     context.signature_mut().reserve(extra_declarations.len());
+    let mut verified_sort_ty: Option<TermHandle> = None;
     for (offset, declaration) in extra_declarations.iter().enumerate() {
         let position = base_position + offset;
         context.set_level_arity(declaration.level_arity);
         let formed = (|| {
             if declaration.level_arity == 0 {
+                // Appending declarations preserves the well-sortedness of an
+                // already-checked type handle, so consecutive assumptions
+                // sharing the same type (such as `Open(MathValue)` `Integer`
+                // declarations) skip `clear_scoped()` and sort inference.
+                if declaration.body.is_none() && verified_sort_ty == Some(declaration.ty) {
+                    return Ok::<_, CoreError>(());
+                }
                 scratch.inferred.clear_scoped();
                 let ty_sort = crate::typing::infer_sort_handle_with_stack(
                     arena,
@@ -441,6 +449,7 @@ pub(crate) fn check_signature_extension_delta_with_scratch(
                     budget,
                     &mut scratch.inferred,
                 )?;
+                verified_sort_ty = Some(declaration.ty);
                 if let Some(body) = declaration.body {
                     crate::typing::check_formed_with_stack(
                         arena,
@@ -515,6 +524,7 @@ fn check_from(
             .signature_mut()
             .reserve(declarations.len() - position);
     }
+    let mut verified_sort_ty: Option<TermHandle> = None;
     while position < declarations.len() {
         let declaration = &declarations[position];
         match declaration.kind {
@@ -522,6 +532,9 @@ fn check_from(
                 context.set_level_arity(declaration.level_arity);
                 let formed = (|| {
                     if declaration.level_arity == 0 {
+                        if declaration.body.is_none() && verified_sort_ty == Some(declaration.ty) {
+                            return Ok::<_, CoreError>(());
+                        }
                         inferred.clear_scoped();
                         let ty_sort = crate::typing::infer_sort_handle_with_stack(
                             arena,
@@ -531,6 +544,7 @@ fn check_from(
                             budget,
                             inferred,
                         )?;
+                        verified_sort_ty = Some(declaration.ty);
                         if let Some(body) = declaration.body {
                             crate::typing::check_formed_with_stack(
                                 arena,
@@ -580,6 +594,7 @@ fn check_from(
                     num_constructors,
                     budget,
                 )?;
+                verified_sort_ty = None;
                 position += consumed;
             }
             DeclarationKind::Constructor { .. } | DeclarationKind::Recursor { .. } => {
