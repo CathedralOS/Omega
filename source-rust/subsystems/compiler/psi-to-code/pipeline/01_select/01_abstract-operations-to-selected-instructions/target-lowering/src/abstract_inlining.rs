@@ -127,7 +127,7 @@ pub(crate) fn inline_acyclic_calls(
     unit: &mut PsiOptimizationUnit,
     lowering_facts: &AdmittedLoweringFacts,
     selections: &OptimizationSelections,
-) -> Result<bool, optimization_unit::OptimizationUnitBuildError> {
+) -> Result<Vec<MachineId>, optimization_unit::OptimizationUnitBuildError> {
     let mode = if selections.contains(Optimization::SelectedAcyclicCallInlining) {
         InlineMode::FullAcyclic
     } else if selections.contains(Optimization::SelectedPackedVectorPromotion) {
@@ -136,7 +136,7 @@ pub(crate) fn inline_acyclic_calls(
         InlineMode::Off
     };
     if mode == InlineMode::Off || plan.functions.len() < 2 {
-        return Ok(false);
+        return Ok(Vec::new());
     }
 
     let machine_count = plan.functions.len();
@@ -234,6 +234,8 @@ pub(crate) fn inline_acyclic_calls(
         }
         let mut changed = false;
         let mut guard_rounds = 0usize;
+        let mut cursor_block = 0usize;
+        let mut cursor_op = 0usize;
         let caller_has_probe = function_has_cpu_feature_probe(caller);
         loop {
             guard_rounds += 1;
@@ -254,6 +256,8 @@ pub(crate) fn inline_acyclic_calls(
                 structural_types,
                 mode,
                 caller_ops,
+                cursor_block,
+                cursor_op,
             );
             let Some((block_idx, op_idx, callee_idx, caller_roots)) = next_site else {
                 break;
@@ -270,6 +274,8 @@ pub(crate) fn inline_acyclic_calls(
                 structural_types,
             ) {
                 changed = true;
+                cursor_block = block_idx;
+                cursor_op = op_idx;
                 caller_ops = function_op_count(caller);
             } else {
                 break;
@@ -382,11 +388,15 @@ pub(crate) fn inline_acyclic_calls(
         .collect();
 
     if modified_machines.is_empty() {
-        return Ok(false);
+        return Ok(Vec::new());
     }
 
+    if modified_machines.len() > 1 && !modified_machines.is_sorted() {
+        modified_machines.sort_unstable();
+    }
+    modified_machines.dedup();
     optimization_unit::refresh_functions_after_abstract_inlining(unit, plan, &modified_machines)?;
-    Ok(true)
+    Ok(modified_machines)
 }
 
 fn direct_callee_machine(operation: &AbstractOperation) -> Option<MachineId> {
@@ -972,6 +982,8 @@ fn find_next_inline_site(
     structural_types: &[StructuralTypeDeclaration],
     mode: InlineMode,
     caller_ops: usize,
+    start_block: usize,
+    start_op: usize,
 ) -> Option<(
     usize,
     usize,
@@ -979,8 +991,13 @@ fn find_next_inline_site(
     DenseIdMap<PlaceId, StructuralWindowRoot>,
 )> {
     let mut caller_roots: Option<DenseIdMap<PlaceId, StructuralWindowRoot>> = None;
-    for (block_idx, block) in caller.blocks.iter().enumerate() {
-        for (op_idx, operation) in block.operations.iter().enumerate() {
+    for (block_idx, block) in caller.blocks.iter().enumerate().skip(start_block) {
+        let first_op = if block_idx == start_block {
+            start_op
+        } else {
+            0
+        };
+        for (op_idx, operation) in block.operations.iter().enumerate().skip(first_op) {
             #[allow(
                 clippy::wildcard_enum_match_arm,
                 reason = "only Call and StructuralCall operations are inlining candidates"

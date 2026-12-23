@@ -157,24 +157,81 @@ pub fn compute_function_place_facts(
     structural_types: &[StructuralTypeDeclaration],
 ) -> Vec<PlaceFact> {
     let mut facts: Vec<PlaceFact> = Vec::new();
+    const INLINE_PLACE_LIMIT: usize = 16;
+    const EMPTY_PLACE_SLOT: u32 = u32::MAX;
+    let mut place_slots: Vec<u32> = Vec::new();
 
-    let mut register =
-        |place: PlaceId, structural_type: StructuralTypeId, escapes_address: bool| {
-            if let Some(existing) = facts.iter_mut().find(|entry| entry.place == place) {
-                existing.escapes_address |= escapes_address;
-                return;
+    let hash_place = |place: PlaceId| -> u64 {
+        let mut mixed = place.get().wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        mixed ^= mixed >> 30;
+        mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed ^ (mixed >> 27)
+    };
+    let rebuild_slots = |facts: &[PlaceFact], slots: &mut Vec<u32>, target_len: usize| {
+        slots.clear();
+        slots.resize(target_len, EMPTY_PLACE_SLOT);
+        let mask = target_len - 1;
+        for (row, entry) in facts.iter().enumerate() {
+            let mut cursor = (hash_place(entry.place) as usize) & mask;
+            while slots[cursor] != EMPTY_PLACE_SLOT {
+                cursor = (cursor + 1) & mask;
             }
-            let (byte_size, alignment, reg_class) =
-                classify_structural_type(structural_types, structural_type);
-            facts.push(PlaceFact {
-                place,
-                structural_type,
-                byte_size,
-                alignment,
-                reg_class,
-                escapes_address,
-            });
+            slots[cursor] = u32::try_from(row).expect("place fact count fits in u32");
+        }
+    };
+
+    let mut register = |place: PlaceId,
+                        structural_type: StructuralTypeId,
+                        escapes_address: bool| {
+        let existing_index = if !place_slots.is_empty() {
+            let mask = place_slots.len() - 1;
+            let mut cursor = (hash_place(place) as usize) & mask;
+            loop {
+                let slot = place_slots[cursor];
+                if slot == EMPTY_PLACE_SLOT {
+                    break None;
+                }
+                let row = slot as usize;
+                if facts[row].place == place {
+                    break Some(row);
+                }
+                cursor = (cursor + 1) & mask;
+            }
+        } else {
+            facts.iter().position(|entry| entry.place == place)
         };
+        if let Some(row) = existing_index {
+            facts[row].escapes_address |= escapes_address;
+            return;
+        }
+        let (byte_size, alignment, reg_class) =
+            classify_structural_type(structural_types, structural_type);
+        let next_row = facts.len();
+        facts.push(PlaceFact {
+            place,
+            structural_type,
+            byte_size,
+            alignment,
+            reg_class,
+            escapes_address,
+        });
+        if place_slots.is_empty() {
+            if facts.len() > INLINE_PLACE_LIMIT {
+                let target_len = (facts.len() * 2).next_power_of_two().max(64);
+                rebuild_slots(&facts, &mut place_slots, target_len);
+            }
+        } else if facts.len() * 2 >= place_slots.len() {
+            let target_len = place_slots.len() * 2;
+            rebuild_slots(&facts, &mut place_slots, target_len);
+        } else {
+            let mask = place_slots.len() - 1;
+            let mut cursor = (hash_place(place) as usize) & mask;
+            while place_slots[cursor] != EMPTY_PLACE_SLOT {
+                cursor = (cursor + 1) & mask;
+            }
+            place_slots[cursor] = u32::try_from(next_row).expect("place fact count fits in u32");
+        }
+    };
 
     for parameter in &function.structural_parameters {
         let escapes = parameter.access != StructuralAccess::Owned;

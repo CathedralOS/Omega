@@ -350,7 +350,10 @@ pub(super) fn catalog(
     input: &crate::VerifiedPsiOptimizationInput,
     unit: &optimization_unit::PsiOptimizationUnit,
     calls: &crate::native_calls::NativeCalls,
-) -> StoredEffectCatalog {
+) -> (
+    StoredEffectCatalog,
+    Option<optimization_unit_semantics::descriptor_results::ReusableReferenceGraph>,
+) {
     let plan = &input.plan;
     let types = &Types {
         catalog: &plan.structural_types,
@@ -473,7 +476,7 @@ pub(super) fn catalog(
         && observations_needed.is_empty()
         && borrow_at_machines.is_empty()
     {
-        return std::sync::Arc::new(effects);
+        return (std::sync::Arc::new(effects), None);
     }
     let mut boundary_occurrences: FlatIdMap<BoundaryMachineId, u8> = FlatIdMap::new();
     for boundary in boundaries {
@@ -535,7 +538,7 @@ pub(super) fn catalog(
     } else {
         None
     };
-    use optimization_unit_semantics::descriptor_results::optimized_reference_catalog_graph_with_boundary_preservation;
+    use optimization_unit_semantics::descriptor_results::optimized_reference_catalog_graph_with_boundary_preservation_tracked;
     let preserves_boundary =
         |function: &optimization_unit::PsiOptimizationFunction,
          node: &optimization_unit::OptimizationNode| {
@@ -569,8 +572,13 @@ pub(super) fn catalog(
                     .zip(&declaration.structural_parameters)
                     .all(|(actual, formal)| actual.access == formal.access)
         };
-    let Some(graph) = (match scoped_functions.as_deref() {
-        Some(subset) => optimized_reference_catalog_graph_with_boundary_preservation(
+    let known_native_address_effects = if borrow_at_machines.is_empty() {
+        Some(false)
+    } else {
+        Some(true)
+    };
+    let Some(reusable_graph) = (match scoped_functions.as_deref() {
+        Some(subset) => optimized_reference_catalog_graph_with_boundary_preservation_tracked(
             subset.iter().copied(),
             boundaries,
             types.catalog,
@@ -590,8 +598,9 @@ pub(super) fn catalog(
                 Some(Cow::Borrowed(&node.operation))
             },
             preserves_boundary,
+            known_native_address_effects,
         ),
-        None => optimized_reference_catalog_graph_with_boundary_preservation(
+        None => optimized_reference_catalog_graph_with_boundary_preservation_tracked(
             unit.functions.iter(),
             boundaries,
             types.catalog,
@@ -611,13 +620,15 @@ pub(super) fn catalog(
                 Some(Cow::Borrowed(&node.operation))
             },
             preserves_boundary,
+            known_native_address_effects,
         ),
     }) else {
         if trace_check_sites {
             eprintln!("CHECKSITE stored-reference-catalog phase=graph result=unresolved");
         }
-        return std::sync::Arc::new(effects);
+        return (std::sync::Arc::new(effects), None);
     };
+    let graph = reusable_graph.machines.as_ref();
     if !has_access_views && scoped_functions.is_some() {
         for function in unit.functions.iter() {
             effects.access_results.insert(function.machine, None);
@@ -648,7 +659,7 @@ pub(super) fn catalog(
             .par_iter()
             .with_max_len(1)
             .map_init(
-                || DescriptorAnalysis::with_reference_slots(types.catalog, &graph),
+                || DescriptorAnalysis::with_reference_slots(types.catalog, graph),
                 |analysis, &(_, machine_id)| (machine_id, analysis.source_observations(machine_id)),
             )
             .collect();
@@ -657,15 +668,14 @@ pub(super) fn catalog(
             effects.observations.insert(machine_id, observation);
         }
         if scoped_functions.is_none() {
-            for machine in &graph {
+            for machine in graph {
                 effects.access_results.insert(machine.id, None);
             }
         }
-        optimization_unit_semantics::descriptor_results::release_reference_graph(graph);
-        return std::sync::Arc::new(effects);
+        return (std::sync::Arc::new(effects), Some(reusable_graph));
     }
-    let mut analysis = DescriptorAnalysis::with_reference_slots(types.catalog, &graph);
-    for machine in &graph {
+    let mut analysis = DescriptorAnalysis::with_reference_slots(types.catalog, graph);
+    for machine in graph {
         if borrow_at_machines.contains(&machine.id)
             && let Some(unit_function) = unit_functions.get(&machine.id)
         {
@@ -860,8 +870,7 @@ pub(super) fn catalog(
         effects.machines.insert(function.machine, summary);
     }
     drop(analysis);
-    optimization_unit_semantics::descriptor_results::release_reference_graph(graph);
-    std::sync::Arc::new(effects)
+    (std::sync::Arc::new(effects), Some(reusable_graph))
 }
 
 // Compare immutable snapshots by their storage and origins.

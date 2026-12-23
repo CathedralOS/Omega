@@ -13,14 +13,41 @@ use terminal_semantics::{
     descriptor_results::{DescriptorAnalysis, DescriptorCallOrigin},
 };
 
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Clone)]
+struct SharedReusableGraph(
+    std::sync::Arc<optimization_unit_semantics::descriptor_results::ReusableReferenceGraph>,
+);
+
+impl std::fmt::Debug for SharedReusableGraph {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("SharedReusableGraph")
+            .field(&self.0.machines.len())
+            .finish()
+    }
+}
+
+#[derive(Debug, Default, Clone)]
 pub(super) struct NativeCalls {
     reference_slots: crate::reference_slots::StoredEffectCatalog,
+    reusable_reference_graph: Option<SharedReusableGraph>,
     private_entries: terminal_semantics::callable_values::CallableInvocationRoots,
     bindings: Vec<CheckedBinding>,
     bodies: Vec<CallableBoundaryImplementation>,
     results: Vec<CallResult>,
 }
+
+impl PartialEq for NativeCalls {
+    fn eq(&self, other: &Self) -> bool {
+        self.reference_slots == other.reference_slots
+            && self.private_entries == other.private_entries
+            && self.bindings == other.bindings
+            && self.bodies == other.bodies
+            && self.results == other.results
+    }
+}
+
+impl Eq for NativeCalls {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CheckedBinding {
@@ -361,7 +388,7 @@ impl VerifiedPsiOptimizationInput {
             optimization_unit_semantics::descriptor_results::release_reference_graph(graph);
             Ok(resolved)
         };
-        let (view_origins, reference_slots) =
+        let (view_origins, (reference_slots, reusable_reference_graph)) =
             if !pending.is_empty() && worker_budget::current_workers() > 1 {
                 worker_budget::join(compute_views, || {
                     crate::reference_slots::catalog(self, &seed, &calls)
@@ -385,6 +412,8 @@ impl VerifiedPsiOptimizationInput {
             return Err("duplicate structural call occurrence".into());
         }
         calls.reference_slots = reference_slots;
+        calls.reusable_reference_graph =
+            reusable_reference_graph.map(|graph| SharedReusableGraph(std::sync::Arc::new(graph)));
         self.native_calls = calls;
         self.native_seed = Some(Box::new(seed));
         Ok(())
@@ -556,6 +585,15 @@ pub(super) fn reachable_descriptor_functions<'a>(
 impl AdmittedLoweringFacts {
     pub fn reference_slots(&self) -> &crate::reference_slots::StoredEffectCatalog {
         &self.native_calls.reference_slots
+    }
+
+    pub fn take_reusable_reference_graph(
+        &mut self,
+    ) -> Option<optimization_unit_semantics::descriptor_results::ReusableReferenceGraph> {
+        self.native_calls
+            .reusable_reference_graph
+            .take()
+            .and_then(|shared| std::sync::Arc::into_inner(shared.0))
     }
     pub fn checked_body(
         &self,

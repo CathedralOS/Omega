@@ -173,6 +173,85 @@ pub fn optimized_reference_catalog_graph<'function, 'boundary>(
     )
 }
 
+/// Tracks whether each adapted `DescriptorMachine` had a custom `operation_projection`
+/// replacement or custom `preserves_boundary` hit so unmodified entries can be moved
+/// straight into downstream reference-slot passes without re-adapting the full unit.
+pub struct ReusableReferenceGraph {
+    pub machines: Box<[DescriptorMachine]>,
+    pub boundary_adjusted: Box<[bool]>,
+    pub has_native_address_effects: bool,
+}
+
+impl ReusableReferenceGraph {
+    pub fn into_machines(self) -> Vec<DescriptorMachine> {
+        self.machines.into_vec()
+    }
+}
+
+pub fn optimized_reference_catalog_graph_with_boundary_preservation_tracked<
+    'function,
+    'boundary,
+>(
+    functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
+    boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
+    types: &[StructuralTypeDeclaration],
+    callables: &terminal_psi::TerminalCallableCatalog,
+    operation: impl for<'node> Fn(
+        &PsiOptimizationFunction,
+        &'node OptimizationNode,
+    ) -> Option<Cow<'node, O>>
+    + Sync,
+    preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
+    known_native_address_effects: Option<bool>,
+) -> Option<ReusableReferenceGraph> {
+    let (machines, boundary_adjusted, has_native_address_effects) =
+        catalog_graph_with_address_effects_and_tracking(
+            functions,
+            boundaries,
+            types,
+            callables,
+            operation,
+            kernel::DescriptorSlotKind::References,
+            preserves_boundary,
+            known_native_address_effects,
+            None,
+            &[],
+        )?;
+    Some(ReusableReferenceGraph {
+        machines: machines.into_boxed_slice(),
+        boundary_adjusted: boundary_adjusted.into_boxed_slice(),
+        has_native_address_effects,
+    })
+}
+
+pub fn optimized_reference_catalog_graph_reusing<'function, 'boundary>(
+    functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
+    boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
+    types: &[StructuralTypeDeclaration],
+    callables: &terminal_psi::TerminalCallableCatalog,
+    operation: impl for<'node> Fn(
+        &PsiOptimizationFunction,
+        &'node OptimizationNode,
+    ) -> Option<Cow<'node, O>>
+    + Sync,
+    reusable: Option<ReusableReferenceGraph>,
+    invalidated_machines: &[MachineId],
+) -> Option<Vec<DescriptorMachine>> {
+    let (machines, _, _) = catalog_graph_with_address_effects_and_tracking(
+        functions,
+        boundaries,
+        types,
+        callables,
+        operation,
+        kernel::DescriptorSlotKind::References,
+        |_, _| false,
+        None,
+        reusable,
+        invalidated_machines,
+    )?;
+    Some(machines)
+}
+
 pub fn optimized_reference_catalog_graph_with_boundary_preservation<'function, 'boundary>(
     functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
     boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
@@ -235,6 +314,38 @@ fn catalog_graph_with_address_effects<'function, 'boundary>(
     preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
     known_native_address_effects: Option<bool>,
 ) -> Option<Vec<DescriptorMachine>> {
+    let (machines, _, _) = catalog_graph_with_address_effects_and_tracking(
+        functions,
+        boundaries,
+        types,
+        callables,
+        operation,
+        slot_kind,
+        preserves_boundary,
+        known_native_address_effects,
+        None,
+        &[],
+    )?;
+    Some(machines)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn catalog_graph_with_address_effects_and_tracking<'function, 'boundary>(
+    functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
+    boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
+    types: &[StructuralTypeDeclaration],
+    callables: &terminal_psi::TerminalCallableCatalog,
+    operation: impl for<'node> Fn(
+        &PsiOptimizationFunction,
+        &'node OptimizationNode,
+    ) -> Option<Cow<'node, O>>
+    + Sync,
+    slot_kind: kernel::DescriptorSlotKind,
+    preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
+    known_native_address_effects: Option<bool>,
+    reusable: Option<ReusableReferenceGraph>,
+    invalidated_machines: &[MachineId],
+) -> Option<(Vec<DescriptorMachine>, Vec<bool>, bool)> {
     let functions = functions.into_iter().collect::<Vec<_>>();
     let boundaries = boundaries.into_iter().collect::<Vec<_>>();
     let boundaries_strictly_sorted = boundaries.windows(2).all(|pair| pair[0].id < pair[1].id);
@@ -284,13 +395,83 @@ fn catalog_graph_with_address_effects<'function, 'boundary>(
                 .any(|node| matches!(node.operation, O::BorrowAt { .. }))
         }),
     };
+    let mut reused_slots: Vec<Option<DescriptorMachine>> =
+        (0..functions.len()).map(|_| None).collect();
+    let mut reused_flags: Vec<bool> = vec![false; functions.len()];
+    let mut pending_indices: Vec<usize> = Vec::new();
+    match reusable {
+        Some(reusable)
+            if reusable.has_native_address_effects == track_native_address_effects
+                && reusable.machines.len() == reusable.boundary_adjusted.len()
+                && invalidated_machines
+                    .windows(2)
+                    .all(|pair| pair[0] < pair[1]) =>
+        {
+            let mut reusable_machines: Vec<Option<DescriptorMachine>> =
+                reusable.machines.into_vec().into_iter().map(Some).collect();
+            let reusable_ids: Vec<MachineId> = reusable_machines
+                .iter()
+                .map(|item| item.as_ref().expect("just wrapped in Some").id)
+                .collect();
+            let reusable_sorted = reusable_ids.windows(2).all(|pair| pair[0] < pair[1]);
+            let reusable_index: Vec<(MachineId, usize)> = if reusable_sorted {
+                Vec::new()
+            } else {
+                let mut entries: Vec<(MachineId, usize)> = reusable_ids
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .map(|(pos, id)| (id, pos))
+                    .collect();
+                entries.sort_unstable_by_key(|&(id, _)| id);
+                entries
+            };
+            let lookup_reusable = |id: MachineId| -> Option<usize> {
+                if reusable_sorted {
+                    reusable_ids.binary_search(&id).ok()
+                } else {
+                    reusable_index
+                        .binary_search_by_key(&id, |&(machine, _)| machine)
+                        .ok()
+                        .map(|pos| reusable_index[pos].1)
+                }
+            };
+            for (index, function) in functions.iter().enumerate() {
+                if invalidated_machines
+                    .binary_search(&function.machine)
+                    .is_err()
+                    && let Some(pos) = lookup_reusable(function.machine)
+                    && !reusable.boundary_adjusted[pos]
+                    && let Some(machine) = reusable_machines[pos].take()
+                {
+                    reused_slots[index] = Some(machine);
+                } else {
+                    pending_indices.push(index);
+                }
+            }
+            let leftovers: Vec<DescriptorMachine> =
+                reusable_machines.into_iter().flatten().collect();
+            release_reference_graph(leftovers);
+        }
+        Some(reusable) => {
+            release_reference_graph(reusable.machines.into_vec());
+            pending_indices.extend(0..functions.len());
+        }
+        None => {
+            pending_indices.extend(0..functions.len());
+        }
+    }
+    if pending_indices.is_empty() {
+        let machines = reused_slots.into_iter().collect::<Option<Vec<_>>>()?;
+        return Some((machines, reused_flags, track_native_address_effects));
+    }
     let type_index = StructuralTypeIndex::new(types);
-    let initial = if parallel {
+    if parallel && pending_indices.len() >= 2 {
         use worker_budget::prelude::*;
-        let mut order: Vec<(usize, usize)> = functions
+        let mut order: Vec<(usize, usize)> = pending_indices
             .iter()
-            .enumerate()
-            .map(|(index, function)| {
+            .map(|&index| {
+                let function = functions[index];
                 let nodes: usize = function.blocks.iter().map(|block| block.nodes.len()).sum();
                 let weight = function
                     .blocks
@@ -306,7 +487,7 @@ fn catalog_graph_with_address_effects<'function, 'boundary>(
         let adapted = order
             .par_iter()
             .map(|&(_, index)| {
-                let machine = adapt(
+                let (machine, adjusted) = adapt(
                     types,
                     &type_index,
                     &boundaries,
@@ -321,38 +502,36 @@ fn catalog_graph_with_address_effects<'function, 'boundary>(
                     &preserves_boundary,
                     track_native_address_effects,
                 )?;
-                Some((index, machine))
+                Some((index, machine, adjusted))
             })
             .collect::<Option<Vec<_>>>()?;
-        let mut ordered: Vec<Option<DescriptorMachine>> =
-            (0..functions.len()).map(|_| None).collect();
-        for (index, machine) in adapted {
-            ordered[index] = Some(machine);
+        for (index, machine, adjusted) in adapted {
+            reused_slots[index] = Some(machine);
+            reused_flags[index] = adjusted;
         }
-        ordered.into_iter().collect::<Option<Vec<_>>>()?
     } else {
-        functions
-            .iter()
-            .map(|function| {
-                adapt(
-                    types,
-                    &type_index,
-                    &boundaries,
-                    boundaries_strictly_sorted,
-                    &sorted_boundaries,
-                    callables,
-                    &functions,
-                    &sorted_functions,
-                    function,
-                    &operation,
-                    slot_kind,
-                    &preserves_boundary,
-                    track_native_address_effects,
-                )
-            })
-            .collect::<Option<Vec<_>>>()?
-    };
-    Some(initial)
+        for index in pending_indices {
+            let (machine, adjusted) = adapt(
+                types,
+                &type_index,
+                &boundaries,
+                boundaries_strictly_sorted,
+                &sorted_boundaries,
+                callables,
+                &functions,
+                &sorted_functions,
+                functions[index],
+                &operation,
+                slot_kind,
+                &preserves_boundary,
+                track_native_address_effects,
+            )?;
+            reused_slots[index] = Some(machine);
+            reused_flags[index] = adjusted;
+        }
+    }
+    let machines = reused_slots.into_iter().collect::<Option<Vec<_>>>()?;
+    Some((machines, reused_flags, track_native_address_effects))
 }
 
 // :DenseIdFastPath
@@ -388,6 +567,7 @@ struct UnitFlowAdapter<'a, F, P> {
     operation_projection: &'a F, // Projects each `OptimizationNode` to the `AbstractOperation` view being analyzed.
     slot_kind: kernel::DescriptorSlotKind,
     preserves_boundary: &'a P, // Caller hook for boundary calls known to preserve descriptor storage.
+    boundary_adjusted: bool, // True if `operation_projection` returned `Cow::Owned` or `preserves_boundary` returned `true`.
     track_native_address_effects: bool, // Enabled only when at least one function in the cohort contains `BorrowAt`.
     scalar_expressions: ScalarExpressions<'a>,
     graph: DescriptorMachine,
@@ -509,7 +689,7 @@ fn adapt<'a>(
     slot_kind: kernel::DescriptorSlotKind,
     preserves_boundary: &impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool,
     track_native_address_effects: bool,
-) -> Option<DescriptorMachine> {
+) -> Option<(DescriptorMachine, bool)> {
     let scalar_expressions = ScalarExpressions::new(function);
     let mut graph = DescriptorMachine {
         id: function.machine,
@@ -764,6 +944,7 @@ fn adapt<'a>(
         operation_projection,
         slot_kind,
         preserves_boundary,
+        boundary_adjusted: false,
         track_native_address_effects,
         scalar_expressions,
         graph,
@@ -776,7 +957,8 @@ fn adapt<'a>(
     adapter
         .scalar_expressions
         .retain_case_conditions(types, &mut adapter.graph);
-    adapter.graph.finish_index_literals()
+    let graph = adapter.graph.finish_index_literals()?;
+    Some((graph, adapter.boundary_adjusted))
 }
 
 #[cfg(test)]

@@ -180,6 +180,7 @@ pub(crate) fn admit_abstract_body(
     (
         optimization_unit::OptimizedAbstractProgram,
         verified_optimization_input::AdmittedLoweringFacts,
+        Vec<semantic_vocabulary::MachineId>,
     ),
     AbstractInputError,
 > {
@@ -205,7 +206,7 @@ pub(crate) fn admit_abstract_body(
             lowering_facts.module(),
         )?;
     }
-    crate::abstract_inlining::inline_acyclic_calls(
+    let modified_machines = crate::abstract_inlining::inline_acyclic_calls(
         &mut plan,
         &mut unit,
         &lowering_facts,
@@ -226,7 +227,7 @@ pub(crate) fn admit_abstract_body(
         budget_per_pass,
     )
     .map_err(AbstractInputError::Publication)?;
-    Ok((program, lowering_facts))
+    Ok((program, lowering_facts, modified_machines))
 }
 
 /// Preserve site identities for independent validators. This is provenance,

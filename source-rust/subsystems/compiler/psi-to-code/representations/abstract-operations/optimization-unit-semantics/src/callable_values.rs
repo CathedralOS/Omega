@@ -24,11 +24,21 @@ use terminal_semantics::callable_values::{
 pub fn optimized_callable_values(
     unit: &PsiOptimizationUnit,
 ) -> CallableValueResult<CallableValueProgram<'_>> {
+    optimized_callable_values_reusing(unit, None, &[])
+}
+
+pub fn optimized_callable_values_reusing<'unit>(
+    unit: &'unit PsiOptimizationUnit,
+    reusable: Option<crate::descriptor_results::ReusableReferenceGraph>,
+    invalidated_machines: &[semantic_vocabulary::MachineId],
+) -> CallableValueResult<CallableValueProgram<'unit>> {
     project(
         &unit.callables,
         unit.structural_types.as_slice(),
         &unit.boundary_machines,
         &unit.functions,
+        reusable,
+        invalidated_machines,
     )
 }
 
@@ -37,13 +47,17 @@ fn project<'a, 'f>(
     structural_types: &'a [terminal_psi::StructuralTypeDeclaration],
     boundaries: &[terminal_psi::BoundaryMachineDeclaration],
     functions: &'f [PsiOptimizationFunction],
+    reusable: Option<crate::descriptor_results::ReusableReferenceGraph>,
+    invalidated_machines: &[semantic_vocabulary::MachineId],
 ) -> CallableValueResult<CallableValueProgram<'a>> {
-    let mut graph = crate::descriptor_results::optimized_reference_catalog_graph(
+    let mut graph = crate::descriptor_results::optimized_reference_catalog_graph_reusing(
         functions,
         boundaries,
         structural_types,
         catalog,
         |_, node| Some(Cow::Borrowed(&node.operation)),
+        reusable,
+        invalidated_machines,
     )
     .ok_or("callable provenance cannot reconstruct current Abstract storage flow")?;
     let type_index =

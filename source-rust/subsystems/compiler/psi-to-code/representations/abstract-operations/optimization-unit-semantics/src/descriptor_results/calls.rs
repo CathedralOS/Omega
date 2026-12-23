@@ -434,11 +434,12 @@ where
                     )
                 )
             });
-        let preserved = preserved
-            || is_lease_get
-            || is_core_resident_borrow
-            || (self.slot_kind.tracks_references()
-                && (self.preserves_boundary)(self.function, node));
+        let custom_preserved =
+            self.slot_kind.tracks_references() && (self.preserves_boundary)(self.function, node);
+        if custom_preserved {
+            self.boundary_adjusted = true;
+        }
+        let preserved = preserved || is_lease_get || is_core_resident_borrow || custom_preserved;
         if !preserved {
             step.may_escape = true;
             self.record_escaped_invocation(step, structural_arguments, position)?;

@@ -128,9 +128,10 @@ pub(crate) mod optimized {
 
     pub(crate) fn lower_native_body(
         optimized: OptimizedAbstractProgram,
-        lowering_facts: AdmittedLoweringFacts,
+        mut lowering_facts: AdmittedLoweringFacts,
         request: OptimizedTargetLoweringRequest<'_>,
         retain_original: bool,
+        invalidated_machines: &[semantic_vocabulary::MachineId],
     ) -> Result<crate::TargetLoweringOutput, LoweringError> {
         let OptimizedTargetLoweringRequest {
             target,
@@ -150,6 +151,7 @@ pub(crate) mod optimized {
             work_schedule: unit.work_schedule,
             accepted_obligation_facts: &unit.accepted_obligation_facts,
         };
+        let reusable_reference_graph = lowering_facts.take_reusable_reference_graph();
         let parallel = worker_budget::current_workers() > 1 && unit.functions.len() >= 2;
         let lower = || {
             let mut program =
@@ -208,9 +210,11 @@ pub(crate) mod optimized {
             Ok::<_, LoweringError>((program, types, rosters))
         };
         let reach = || {
-            PreparedCallableInvocations::new(
+            PreparedCallableInvocations::new_reusing(
                 unit,
                 &NativeCallableBindings::from_admission(&lowering_facts),
+                reusable_reference_graph,
+                invalidated_machines,
             )
         };
         let emit = || crate::emission_facts::project(&optimized, &lowering_facts);
