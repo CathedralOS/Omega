@@ -6,6 +6,7 @@
 use static_executable.omg as se;
 use dynamic/tables.omg as dt;
 use dynamic/layout.omg as dl;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 public const DYN_EMIT_OK: u8 = 0u8;
 public const DYN_EMIT_ERR_INVALID_PLAN: u8 = 1u8;
@@ -80,14 +81,7 @@ machine copy_at(
         terminates by src.length - i {
         match src.length >= 8u64 && i <= src.length - 8u64 && dst.length >= 8u64 && dst_pos <= dst.length - 8u64 {
             true -> {
-                dst[dst_pos] = src[i];
-                dst[dst_pos + 1u64] = src[i + 1u64];
-                dst[dst_pos + 2u64] = src[i + 2u64];
-                dst[dst_pos + 3u64] = src[i + 3u64];
-                dst[dst_pos + 4u64] = src[i + 4u64];
-                dst[dst_pos + 5u64] = src[i + 5u64];
-                dst[dst_pos + 6u64] = src[i + 6u64];
-                dst[dst_pos + 7u64] = src[i + 7u64];
+                |byte_obs|::store_u64_le(dst, dst_pos, |byte_obs|::load_u64_le(src, i));
                 loop (src, dst, dst_pos + 8u64, i + 8u64)
             },
             false ->

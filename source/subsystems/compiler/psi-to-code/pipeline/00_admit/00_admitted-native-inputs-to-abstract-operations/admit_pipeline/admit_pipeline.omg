@@ -382,144 +382,226 @@ machine lower_operation_entry(
     requires operation_index < |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
     let source_op: @|abstract_ir|::AdmittedOpInput = @input.operations[operation_index];
     let op_kind: u8 = source_op.operation_kind;
-    transition op_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD || op_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD {
-        true -> {
-            match source_op.local_storage_bytes != 0 || source_op.conversion_source_type != |abstract_ir|::SCALAR_TYPE_UNIT {
-                true -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP, operation_index),
-                false ->
-                    match !|abstract_ir|::empty_shift_site(source_op.shift_site) || source_op.trapping.primitive != 0 || source_op.trapping.operand_type != |abstract_ir|::SCALAR_TYPE_UNIT
-                            || source_op.obligation != 0 || source_op.overflow_policy != 0 {
-                        true -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT, operation_index),
-                        false -> {
-                            let referent_ok: bool8 = |storage_lower|::access_admits_referent(source_op.storage_required_access, source_op.storage_actual_access);
-                            let place_desc: |storage_lower|::StoragePlaceDescriptor = |storage_lower|::StoragePlaceDescriptor {
-                                place_kind: source_op.storage_place_kind,
-                                access: source_op.storage_actual_access,
-                                multiplicity: source_op.storage_multiplicity,
-                                is_entry_block: true,
-                                has_unique_declaration: source_op.storage_has_unique_decl,
-                                has_entry_claim: false,
-                                has_content_entry_claim: false,
-                                is_composite_shape: true
-                            };
-                            let window_root_kind: u8 = |storage_lower|::admit_borrowed_window_root(place_desc, source_op.storage_required_access);
-                            match {
-                                !referent_ok || window_root_kind == |storage_lower|::WINDOW_ROOT_REJECTED ->
-                                    record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_STORAGE_ACCESS, operation_index),
-                                source_op.alias_check_active && |abstract_lower|::paths_prefix_overlap(source_op.storage_path_len, source_op.storage_path_0, source_op.storage_path_1, source_op.alias_other_path_len, source_op.alias_other_path_0, source_op.alias_other_path_1) ->
-                                    record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_STORAGE_ALIAS, operation_index),
-                                source_op.arguments.count != 0 || source_op.result_field_count != 0 ->
-                                    record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, operation_index),
-                                _ -> {
-                                    write_operation(source_op, op_kind, false, 0u64, false, window_root_kind, @mutable out_program.operations[operation_index]);
-                                    |abstract_ir|::ADMIT_OK
+    let plain_meta_ok: bool8 = source_op.local_storage_bytes == 0u64 && source_op.conversion_source_type == |abstract_ir|::SCALAR_TYPE_UNIT && source_op.shift_site.count_type == |abstract_ir|::SCALAR_TYPE_UNIT
+        && !source_op.shift_site.right && source_op.trapping.primitive == 0u8 && source_op.trapping.operand_type == |abstract_ir|::SCALAR_TYPE_UNIT
+        && source_op.arguments.count == 0u64 && source_op.result_field_count == 0u64;
+    let fast_status: u32 = match plain_meta_ok {
+        false -> 99u32,
+        true ->
+            match {
+                op_kind == |abstract_ir|::ADMIT_OP_CONST_INT ->
+                    match source_op.obligation == 0u64 && source_op.overflow_policy == 0u8 && valid_constant(source_op) {
+                        true -> {
+                            write_operation(source_op, op_kind, false, 0u64, false, 0u8, @mutable out_program.operations[operation_index]);
+                            |abstract_ir|::ADMIT_OK
+                        },
+                        false -> 99u32
+                    },
+                op_kind >= |abstract_ir|::ADMIT_OP_ADD && op_kind <= |abstract_ir|::ADMIT_OP_REM ->
+                    match source_op.psi_operation != 0u64 && |abstract_ir|::is_integer(source_op.result_scalar_type) && |integer|::arithmetic_policy_valid(
+                            source_op.overflow_policy,
+                            to_arithmetic_operator(op_kind),
+                            source_op.obligation != 0u64
+                        ) {
+                        true -> {
+                            write_operation(
+                                source_op,
+                                |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
+                                true,
+                                0u64,
+                                false,
+                                0u8,
+                                @mutable out_program.operations[operation_index]
+                            );
+                            |abstract_ir|::ADMIT_OK
+                        },
+                        false -> 99u32
+                    },
+                op_kind >= |abstract_ir|::ADMIT_OP_BIT_AND && op_kind <= |abstract_ir|::ADMIT_OP_BIT_XOR ->
+                    match source_op.obligation == 0u64 && source_op.overflow_policy == 0u8 {
+                        true -> {
+                            write_operation(source_op, op_kind, false, 0u64, false, 0u8, @mutable out_program.operations[operation_index]);
+                            |abstract_ir|::ADMIT_OK
+                        },
+                        false -> 99u32
+                    },
+                op_kind == |abstract_ir|::ADMIT_OP_COMPARE ->
+                    match source_op.obligation == 0u64 && source_op.overflow_policy == 0u8 && |abstract_ir|::valid_comparison(
+                            source_op.comparison,
+                            source_op.result_scalar_type,
+                            source_op.has_immediate
+                        ) {
+                        true -> {
+                            write_operation(source_op, op_kind, false, 0u64, false, 0u8, @mutable out_program.operations[operation_index]);
+                            |abstract_ir|::ADMIT_OK
+                        },
+                        false -> 99u32
+                    },
+                _ -> 99u32
+            }
+    };
+    transition fast_status == |abstract_ir|::ADMIT_OK {
+        true -> |abstract_ir|::ADMIT_OK,
+        false ->
+            match op_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD || op_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD {
+                true -> {
+                    match source_op.local_storage_bytes != 0 || source_op.conversion_source_type != |abstract_ir|::SCALAR_TYPE_UNIT {
+                        true -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP, operation_index),
+                        false ->
+                            match !|abstract_ir|::empty_shift_site(source_op.shift_site) || source_op.trapping.primitive != 0 || source_op.trapping.operand_type != |abstract_ir|::SCALAR_TYPE_UNIT
+                                    || source_op.obligation != 0 || source_op.overflow_policy != 0 {
+                                true -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT, operation_index),
+                                false -> {
+                                    let referent_ok: bool8 = |storage_lower|::access_admits_referent(
+                                        source_op.storage_required_access,
+                                        source_op.storage_actual_access
+                                    );
+                                    let place_desc: |storage_lower|::StoragePlaceDescriptor = |storage_lower|::StoragePlaceDescriptor {
+                                        place_kind: source_op.storage_place_kind,
+                                        access: source_op.storage_actual_access,
+                                        multiplicity: source_op.storage_multiplicity,
+                                        is_entry_block: true,
+                                        has_unique_declaration: source_op.storage_has_unique_decl,
+                                        has_entry_claim: false,
+                                        has_content_entry_claim: false,
+                                        is_composite_shape: true
+                                    };
+                                    let window_root_kind: u8 = |storage_lower|::admit_borrowed_window_root(place_desc, source_op.storage_required_access);
+                                    match {
+                                        !referent_ok || window_root_kind == |storage_lower|::WINDOW_ROOT_REJECTED ->
+                                            record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_STORAGE_ACCESS, operation_index),
+                                        source_op.alias_check_active && |abstract_lower|::paths_prefix_overlap(source_op.storage_path_len, source_op.storage_path_0, source_op.storage_path_1, source_op.alias_other_path_len, source_op.alias_other_path_0, source_op.alias_other_path_1) ->
+                                            record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_STORAGE_ALIAS, operation_index),
+                                        source_op.arguments.count != 0 || source_op.result_field_count != 0 ->
+                                            record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, operation_index),
+                                        _ -> {
+                                            write_operation(
+                                                source_op,
+                                                op_kind,
+                                                false,
+                                                0u64,
+                                                false,
+                                                window_root_kind,
+                                                @mutable out_program.operations[operation_index]
+                                            );
+                                            |abstract_ir|::ADMIT_OK
+                                        }
+                                    }
                                 }
                             }
-                        }
                     }
-            }
-        },
-        false -> {
-            let is_arithmetic: bool8 = op_kind >= |abstract_ir|::ADMIT_OP_ADD && op_kind <= |abstract_ir|::ADMIT_OP_REM;
-            let is_bitwise: bool8 = op_kind == |abstract_ir|::ADMIT_OP_BIT_AND || op_kind == |abstract_ir|::ADMIT_OP_BIT_OR || op_kind == |abstract_ir|::ADMIT_OP_BIT_XOR;
-            let is_shift: bool8 = op_kind == |abstract_ir|::ADMIT_OP_SHIFT;
-            let is_not: bool8 = op_kind == |abstract_ir|::ADMIT_OP_NOT && !source_op.has_immediate && source_op.right_value_id == 0 && (source_op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL
-                || |abstract_ir|::is_integer(source_op.result_scalar_type));
-            let is_compare: bool8 = op_kind == |abstract_ir|::ADMIT_OP_COMPARE;
-            let compare_ok: bool8 = !is_compare || |abstract_ir|::valid_comparison(source_op.comparison, source_op.result_scalar_type, source_op.has_immediate);
-            let is_call: bool8 = op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL;
-            let frame: bool8 = op_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS;
-            let literal: bool8 = op_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS;
-            let address: bool8 = frame || literal;
-            let local_ok: bool8 = frame == (source_op.local_storage_bytes != 0) && (!literal || (input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA
-                && |literals|::valid(@input.literals, source_op.literal))) && (!address || (source_op.result_value_id != 0 && source_op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64
-                && source_op.register_class == |abstract_ir|::REG_CLASS_GPR64 && !source_op.has_immediate && source_op.left_value_id == 0 && source_op.right_value_id == 0));
-            let conversion: bool8 = |abstract_ir|::integer_conversion(op_kind);
-            let is_extend: bool8 = op_kind == |abstract_ir|::ADMIT_OP_ZEXT || op_kind == |abstract_ir|::ADMIT_OP_SEXT;
-            let is_minmax: bool8 = op_kind == |abstract_ir|::ADMIT_OP_MIN || op_kind == |abstract_ir|::ADMIT_OP_MAX;
-            let is_bit_op: bool8 = |abstract_ir|::is_scalar_bit_op(op_kind);
-            let extend_ok: bool8 = !is_extend || (|abstract_ir|::is_integer(source_op.result_scalar_type) && source_op.immediate_magnitude > 0
-                && source_op.immediate_magnitude < 64);
-            let minmax_ok: bool8 = !is_minmax || |abstract_ir|::is_integer(source_op.result_scalar_type);
-            let bit_op_ok: bool8 = !is_bit_op || (source_op.register_class == |abstract_ir|::REG_CLASS_GPR64 && !source_op.has_immediate && source_op.right_value_id == 0
-                && source_op.left_value_id != 0 && source_op.result_value_id != 0 && |abstract_ir|::valid_scalar_bit_op(op_kind, source_op.result_scalar_type));
-            let conversion_ok: bool8 = match conversion {
-                false -> source_op.conversion_source_type == |abstract_ir|::SCALAR_TYPE_UNIT,
-                true ->
-                    source_op.register_class == |abstract_ir|::REG_CLASS_GPR64 && !source_op.has_immediate && source_op.right_value_id == 0 && source_op.overflow_policy == 0
-                        && |abstract_ir|::valid_integer_conversion(
-                        op_kind,
-                        source_op.psi_operation,
-                        source_op.conversion_source_type,
+                },
+                false -> {
+                    let is_arithmetic: bool8 = op_kind >= |abstract_ir|::ADMIT_OP_ADD && op_kind <= |abstract_ir|::ADMIT_OP_REM;
+                    let is_bitwise: bool8 = op_kind == |abstract_ir|::ADMIT_OP_BIT_AND || op_kind == |abstract_ir|::ADMIT_OP_BIT_OR || op_kind == |abstract_ir|::ADMIT_OP_BIT_XOR;
+                    let is_shift: bool8 = op_kind == |abstract_ir|::ADMIT_OP_SHIFT;
+                    let is_not: bool8 = op_kind == |abstract_ir|::ADMIT_OP_NOT && !source_op.has_immediate && source_op.right_value_id == 0 && (source_op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL
+                        || |abstract_ir|::is_integer(source_op.result_scalar_type));
+                    let is_compare: bool8 = op_kind == |abstract_ir|::ADMIT_OP_COMPARE;
+                    let compare_ok: bool8 = !is_compare || |abstract_ir|::valid_comparison(
+                        source_op.comparison,
                         source_op.result_scalar_type,
-                        source_op.obligation
-                    )
-            };
-            let is_known_op: bool8 = compare_ok && conversion_ok && (conversion || |abstract_ir|::scalar_constant(op_kind) || op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE
-                || is_extend || is_minmax || is_bit_op || is_arithmetic || op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER || is_bitwise || is_not
-                || is_shift || is_compare || is_call || address) && local_ok && extend_ok && minmax_ok && bit_op_ok;
-            match is_known_op {
-                false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP, operation_index),
-                true -> {
-                    let result_is_int: bool8 = |abstract_ir|::is_integer(source_op.result_scalar_type);
-                    let arith_ok: bool8 = !is_arithmetic || (source_op.psi_operation != 0 && result_is_int && |integer|::arithmetic_policy_valid(
-                        source_op.overflow_policy,
-                        to_arithmetic_operator(op_kind),
-                        source_op.obligation != 0
+                        source_op.has_immediate
+                    );
+                    let is_call: bool8 = op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL;
+                    let frame: bool8 = op_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS;
+                    let literal: bool8 = op_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS;
+                    let address: bool8 = frame || literal;
+                    let local_ok: bool8 = frame == (source_op.local_storage_bytes != 0) && (!literal || (input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA
+                        && |literals|::valid(@input.literals, source_op.literal))) && (!address || (source_op.result_value_id != 0 && source_op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64
+                        && source_op.register_class == |abstract_ir|::REG_CLASS_GPR64 && !source_op.has_immediate && source_op.left_value_id == 0
+                        && source_op.right_value_id == 0));
+                    let conversion: bool8 = |abstract_ir|::integer_conversion(op_kind);
+                    let is_extend: bool8 = op_kind == |abstract_ir|::ADMIT_OP_ZEXT || op_kind == |abstract_ir|::ADMIT_OP_SEXT;
+                    let is_minmax: bool8 = op_kind == |abstract_ir|::ADMIT_OP_MIN || op_kind == |abstract_ir|::ADMIT_OP_MAX;
+                    let is_bit_op: bool8 = |abstract_ir|::is_scalar_bit_op(op_kind);
+                    let extend_ok: bool8 = !is_extend || (|abstract_ir|::is_integer(source_op.result_scalar_type) && source_op.immediate_magnitude > 0
+                        && source_op.immediate_magnitude < 64);
+                    let minmax_ok: bool8 = !is_minmax || |abstract_ir|::is_integer(source_op.result_scalar_type);
+                    let bit_op_ok: bool8 = !is_bit_op || (source_op.register_class == |abstract_ir|::REG_CLASS_GPR64 && !source_op.has_immediate
+                        && source_op.right_value_id == 0 && source_op.left_value_id != 0 && source_op.result_value_id != 0 && |abstract_ir|::valid_scalar_bit_op(
+                        op_kind,
+                        source_op.result_scalar_type
                     ));
-                    match arith_ok {
-                        false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INTEGER_ARITHMETIC, operation_index),
+                    let conversion_ok: bool8 = match conversion {
+                        false -> source_op.conversion_source_type == |abstract_ir|::SCALAR_TYPE_UNIT,
+                        true ->
+                            source_op.register_class == |abstract_ir|::REG_CLASS_GPR64 && !source_op.has_immediate && source_op.right_value_id == 0
+                                && source_op.overflow_policy == 0 && |abstract_ir|::valid_integer_conversion(
+                                op_kind,
+                                source_op.psi_operation,
+                                source_op.conversion_source_type,
+                                source_op.result_scalar_type,
+                                source_op.obligation
+                            )
+                    };
+                    let is_known_op: bool8 = compare_ok && conversion_ok && (conversion || |abstract_ir|::scalar_constant(op_kind) || op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE
+                        || is_extend || is_minmax || is_bit_op || is_arithmetic || op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER || is_bitwise
+                        || is_not || is_shift || is_compare || is_call || address) && local_ok && extend_ok && minmax_ok && bit_op_ok;
+                    match is_known_op {
+                        false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP, operation_index),
                         true -> {
-                            let shift_ok: bool8 = match {
-                                !is_shift && !|abstract_ir|::empty_shift_site(source_op.shift_site) -> false,
-                                op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER -> valid_trapping_site(source_op),
-                                source_op.trapping.primitive != 0 || source_op.trapping.operand_type != |abstract_ir|::SCALAR_TYPE_UNIT -> false,
-                                is_shift ->
-                                    source_op.psi_operation != 0 && |scalar_lower|::admit_integer_shift(
-                                        result_is_int,
-                                        |abstract_ir|::is_integer(source_op.shift_site.count_type),
-                                        |integer|::IntegerShiftPolicy {
-                                            kind: source_op.overflow_policy,
-                                            obligation: source_op.obligation
-                                        }
-                                    ),
-                                !is_arithmetic && !conversion && (source_op.obligation != 0 || source_op.overflow_policy != 0) -> false,
-                                _ -> true
-                            };
-                            match shift_ok {
-                                false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT, operation_index),
+                            let result_is_int: bool8 = |abstract_ir|::is_integer(source_op.result_scalar_type);
+                            let arith_ok: bool8 = !is_arithmetic || (source_op.psi_operation != 0 && result_is_int && |integer|::arithmetic_policy_valid(
+                                source_op.overflow_policy,
+                                to_arithmetic_operator(op_kind),
+                                source_op.obligation != 0
+                            ));
+                            match arith_ok {
+                                false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INTEGER_ARITHMETIC, operation_index),
                                 true -> {
-                                    match !|abstract_ir|::scalar_constant(op_kind) || valid_constant(source_op) {
-                                        false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_SCALAR_MATERIALIZE, operation_index),
+                                    let shift_ok: bool8 = match {
+                                        !is_shift && !|abstract_ir|::empty_shift_site(source_op.shift_site) -> false,
+                                        op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER -> valid_trapping_site(source_op),
+                                        source_op.trapping.primitive != 0 || source_op.trapping.operand_type != |abstract_ir|::SCALAR_TYPE_UNIT -> false,
+                                        is_shift ->
+                                            source_op.psi_operation != 0 && |scalar_lower|::admit_integer_shift(
+                                                result_is_int,
+                                                |abstract_ir|::is_integer(source_op.shift_site.count_type),
+                                                |integer|::IntegerShiftPolicy {
+                                                    kind: source_op.overflow_policy,
+                                                    obligation: source_op.obligation
+                                                }
+                                            ),
+                                        !is_arithmetic && !conversion && (source_op.obligation != 0 || source_op.overflow_policy != 0) -> false,
+                                        _ -> true
+                                    };
+                                    match shift_ok {
+                                        false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT, operation_index),
                                         true -> {
-                                            let call_ok: bool8 = match is_call {
-                                                true ->
-                                                    (op_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL || source_op.call_target_id > 0u64) && (source_op.result_field_count == 0
-                                                        || (op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && source_op.result_field_count <= |abstract_ir|::MAX_ABSTRACT_CALL_ARGS
-                                                        && source_op.result_value_id > 0 && source_op.result_value_id < |abstract_ir|::MAX_ABSTRACT_VREGS
-                                                        && source_op.result_field_count <= |abstract_ir|::MAX_ABSTRACT_VREGS - source_op.result_value_id))
-                                                        && admit_arguments(@input.arguments, source_op.arguments, @mutable out_program.arguments),
-                                                false -> source_op.arguments.count == 0 && source_op.result_field_count == 0
-                                            };
-                                            match call_ok {
-                                                false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, operation_index),
+                                            match !|abstract_ir|::scalar_constant(op_kind) || valid_constant(source_op) {
+                                                false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_SCALAR_MATERIALIZE, operation_index),
                                                 true -> {
-                                                    write_operation(
-                                                        source_op,
-                                                        match is_arithmetic {
-                                                            true -> |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
-                                                            false -> op_kind
-                                                        },
-                                                        is_arithmetic,
-                                                        match conversion {
-                                                            true -> source_op.obligation,
-                                                            false -> 0u64
-                                                        },
-                                                        is_shift,
-                                                        0u8,
-                                                        @mutable out_program.operations[operation_index]
-                                                    );
-                                                    |abstract_ir|::ADMIT_OK
+                                                    let call_ok: bool8 = match is_call {
+                                                        true ->
+                                                            (op_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL || source_op.call_target_id > 0u64)
+                                                                && (source_op.result_field_count == 0 || (op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE
+                                                                && source_op.result_field_count <= |abstract_ir|::MAX_ABSTRACT_CALL_ARGS && source_op.result_value_id > 0
+                                                                && source_op.result_value_id < |abstract_ir|::MAX_ABSTRACT_VREGS && source_op.result_field_count <= |abstract_ir|::MAX_ABSTRACT_VREGS - source_op.result_value_id))
+                                                                && admit_arguments(@input.arguments, source_op.arguments, @mutable out_program.arguments),
+                                                        false -> source_op.arguments.count == 0 && source_op.result_field_count == 0
+                                                    };
+                                                    match call_ok {
+                                                        false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, operation_index),
+                                                        true -> {
+                                                            write_operation(
+                                                                source_op,
+                                                                match is_arithmetic {
+                                                                    true -> |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
+                                                                    false -> op_kind
+                                                                },
+                                                                is_arithmetic,
+                                                                match conversion {
+                                                                    true -> source_op.obligation,
+                                                                    false -> 0u64
+                                                                },
+                                                                is_shift,
+                                                                0u8,
+                                                                @mutable out_program.operations[operation_index]
+                                                            );
+                                                            |abstract_ir|::ADMIT_OK
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -530,7 +612,6 @@ machine lower_operation_entry(
                     }
                 }
             }
-        }
     }
 }
 
@@ -588,7 +669,7 @@ machine lower_block_operations_loop(
             let status: u32 = lower_operation_entry(input, operation_cursor, out_program);
             transition {
                 status != |abstract_ir|::ADMIT_OK -> status,
-                !retain_operation_fact(input, machine_id, operation_cursor, @mutable out_program.facts) ->
+                input.operations[operation_cursor].obligation != 0u64 && !retain_operation_fact(input, machine_id, operation_cursor, @mutable out_program.facts) ->
                     record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_OBLIGATION, operation_cursor),
                 _ -> lower_block_operations_loop(machine_id, input, operation_cursor + 1u64, operation_end, out_program)
             }

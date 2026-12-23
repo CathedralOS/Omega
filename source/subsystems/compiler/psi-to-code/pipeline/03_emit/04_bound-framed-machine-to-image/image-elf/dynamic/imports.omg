@@ -4,6 +4,7 @@
 use {wire}/codec_bytes.omg as cb;
 use {backend_target}/target_profile.omg as tp;
 use dynamic/tables.omg as dt;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 public const ELF_IMPORT_OK: u8 = 0u8;
 public const ELF_IMPORT_ERR_DUPLICATE_SYMBOL: u8 = 1u8;
@@ -115,12 +116,19 @@ public machine format_origin_component_path(
         ensures result.next_pos <= dst.length
         reaches none
         terminates by src.length - idx {
-        transition idx < src.length && pos < dst.length {
-            false -> |cb|::WriteResult { ok: idx >= src.length, next_pos: pos },
+        transition src.length >= 8u64 && idx <= src.length - 8u64 && dst.length >= 8u64 && pos <= dst.length - 8u64 {
             true -> {
-                dst[pos] = src[idx];
-                copy_bytes(src, idx + 1u64, dst, pos + 1u64)
-            }
+                |byte_obs|::store_u64_le(dst, pos, |byte_obs|::load_u64_le(src, idx));
+                copy_bytes(src, idx + 8u64, dst, pos + 8u64)
+            },
+            false ->
+                match idx < src.length && pos < dst.length {
+                    false -> |cb|::WriteResult { ok: idx >= src.length, next_pos: pos },
+                    true -> {
+                        dst[pos] = src[idx];
+                        copy_bytes(src, idx + 1u64, dst, pos + 1u64)
+                    }
+                }
         }
     }
 }

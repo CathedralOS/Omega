@@ -43,13 +43,13 @@ data BlockSelectionState {
     machine_id: u64;
     // Zero means unused, one-based slot means used only there, and
     // MAX_ABSTRACT_BLOCKS + 1 means used in more than one block.
-    use_owner: [u64; MAX_TRACKED_VREGS];
+    use_owner: [u32; MAX_TRACKED_VREGS];
     defined: [bool8; MAX_TRACKED_VREGS];
     // One-based source slot of the block being selected. A use count belongs
     // to this block only when count_block carries the same slot. Defining or
     // using a register refreshes its row, so fusion never reads a stale count.
-    current_block: u64;
-    count_block: [u64; MAX_TRACKED_VREGS];
+    current_block: u32;
+    count_block: [u32; MAX_TRACKED_VREGS];
     use_counts: [u64; MAX_TRACKED_VREGS];
     highest_vreg: u64;
 }
@@ -185,9 +185,9 @@ machine init_block_state(
         terminates by limit - vreg_index {
         transition vreg_index < limit {
             true -> {
-                target_state.use_owner[vreg_index] = 0;
+                target_state.use_owner[vreg_index] = 0u32;
                 target_state.defined[vreg_index] = param_count > 0u64 && vreg_index <= param_count;
-                target_state.count_block[vreg_index] = 0u64;
+                target_state.count_block[vreg_index] = 0u32;
                 target_state.use_counts[vreg_index] = 0u64;
                 clear_loop(target_state, param_count, vreg_index + 1u64, limit)
             },
@@ -203,16 +203,16 @@ machine refresh_use_count(
     vreg_id: u64
 )
     requires vreg_id < MAX_TRACKED_VREGS {
-    let block: u64 = state.current_block;
-    match state.count_block[vreg_id] == block {
+    let cur_blk: u32 = state.current_block;
+    match state.count_block[vreg_id] == cur_blk {
         true -> {},
         false -> {
-            let owner: u64 = state.use_owner[vreg_id];
-            state.use_counts[vreg_id] = match owner != 0 && owner != block {
+            let owner: u32 = state.use_owner[vreg_id];
+            state.use_counts[vreg_id] = match owner != 0u32 && owner != cur_blk {
                 true -> 2,
                 false -> 0
             };
-            state.count_block[vreg_id] = block;
+            state.count_block[vreg_id] = cur_blk;
         }
     }
 }
@@ -2271,10 +2271,14 @@ machine collect_use_owners(
     ) {
         match value < MAX_TRACKED_VREGS {
             true -> {
-                let previous: u64 = state.use_owner[value];
-                state.use_owner[value] = match previous == 0 || previous == owner {
+                let previous: u64 = state.use_owner[value] as u64;
+                let next_owner: u64 = match previous == 0 || previous == owner {
                     true -> owner,
                     false -> |abstract_ir|::MAX_ABSTRACT_BLOCKS + 1
+                };
+                state.use_owner[value] = match next_owner <= 4294967295u64 {
+                    true -> next_owner as u32,
+                    false -> 4294967295u32
                 };
                 match value + 1u64 > state.highest_vreg {
                     true -> {
@@ -2309,7 +2313,7 @@ machine select_function_blocks_loop(
                     && abstract_program.operation_count <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
                 true -> {
-                    state.current_block = block_cursor + 1;
+                    state.current_block = (block_cursor + 1u64) as u32;
                     let inst_start: u64 = out_selected.instruction_count;
                     let capture: bool8 = state.result_pointer != 0 && state.result_pointer < MAX_TRACKED_VREGS && block_entry.row.block_id == state.entry_block;
                     let ops_status: u32 = match capture && !|word|::append(
@@ -2502,7 +2506,7 @@ machine select_functions_loop(
                         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_FUNCTION_TABLE, function_cursor),
                         true -> {
                             init_block_state(state, count);
-                            state.current_block = 0;
+                            state.current_block = 0u32;
                             state.machine_id = fn_entry.row.machine_id;
                             collect_use_owners(abstract_program, state, blocks_start, blocks_start + blocks_len);
                             state.entry_block = fn_entry.row.entry_block_id;

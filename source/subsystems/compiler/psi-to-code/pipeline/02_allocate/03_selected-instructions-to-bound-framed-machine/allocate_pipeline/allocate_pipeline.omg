@@ -2250,13 +2250,38 @@ public machine allocate_with_state(
         row.word_extension.signed = inst.word_extension.signed;
         row.word_extension.bits = inst.word_extension.bits;
         row.register_class = inst.register_class;
-        row.destination_preg = home_register(state, destination);
-        row.destination_spill_slot = home_slot(state, destination);
-        row.high_result.present = high != 0;
-        row.high_result.preg = home_register(state, high);
-        row.high_result.spill_slot = home_slot(state, high);
-        row.source_right_preg = home_register(state, right);
-        row.source_right_spill_slot = home_slot(state, right);
+        match destination == 0u64 {
+            true -> {
+                row.destination_preg = |bound_ir|::PHYS_REG_NONE;
+                row.destination_spill_slot = |bound_ir|::SPILL_SLOT_NONE;
+            },
+            false -> {
+                row.destination_preg = home_register(state, destination);
+                row.destination_spill_slot = home_slot(state, destination);
+            }
+        };
+        match high == 0u64 {
+            true -> {
+                row.high_result.present = false;
+                row.high_result.preg = |bound_ir|::PHYS_REG_NONE;
+                row.high_result.spill_slot = |bound_ir|::SPILL_SLOT_NONE;
+            },
+            false -> {
+                row.high_result.present = true;
+                row.high_result.preg = home_register(state, high);
+                row.high_result.spill_slot = home_slot(state, high);
+            }
+        };
+        match right == 0u64 {
+            true -> {
+                row.source_right_preg = |bound_ir|::PHYS_REG_NONE;
+                row.source_right_spill_slot = |bound_ir|::SPILL_SLOT_NONE;
+            },
+            false -> {
+                row.source_right_preg = home_register(state, right);
+                row.source_right_spill_slot = home_slot(state, right);
+            }
+        };
         match capture {
             true -> {
                 row.opcode = |selected_ir|::SEL_OP_COPY_I64;
@@ -2352,7 +2377,7 @@ public machine allocate_with_state(
                                             || inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT || (inst.high_result_vreg as u64) != 0 || (inst.destination_vreg as u64) == 0);
                                         mutable displacement: u32 = inst.memory_offset;
                                         transition !has_home(state, destination) || !has_home(state, high) || invalid_pair || invalid_storage
-                                                || !bind_local(inst, state, @mutable displacement) {
+                                                || (inst.opcode == |selected_ir|::SEL_OP_FRAME_ADDRESS && !bind_local(inst, state, @mutable displacement)) {
                                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                                             false -> {
                                                 let bound_trap: u16 = match inst.trapping_index != 0u16 {

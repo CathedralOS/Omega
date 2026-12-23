@@ -5,6 +5,7 @@
 use {wire}/codec_bytes.omg as cb;
 use headers.omg as hdr;
 use sections.omg as sec;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 public const EXPORT_DIRECTORY_HEADER_SIZE: u64 = 40u64;
 
@@ -491,12 +492,19 @@ machine zero_buf_range(
 )
     requires end <= buf.length && i <= end
     terminates by end - i {
-    transition i < end {
-        false -> {},
+    transition end >= 8u64 && i <= end - 8u64 {
         true -> {
-            buf[i] = 0u8;
-            zero_buf_range(buf, end, i + 1u64)
-        }
+            |byte_obs|::store_u64_le(buf, i, 0u64);
+            zero_buf_range(buf, end, i + 8u64)
+        },
+        false ->
+            match i < end {
+                false -> {},
+                true -> {
+                    buf[i] = 0u8;
+                    zero_buf_range(buf, end, i + 1u64)
+                }
+            }
     }
 }
 
@@ -1016,25 +1024,7 @@ public machine emit_foreign_export_directory(
 
 // "omega-component.dll" (NUL appended by copy_nul_terminated to match Rust b"omega-component.dll\0").
 public const COMPONENT_DIRECTORY_NAME: [u8; 19] = [
-    111u8,
-    109u8,
-    101u8,
-    103u8,
-    97u8,
-    45u8,
-    99u8,
-    111u8,
-    109u8,
-    112u8,
-    111u8,
-    110u8,
-    101u8,
-    110u8,
-    116u8,
-    46u8,
-    100u8,
-    108u8,
-    108u8
+    111u8, 109u8, 101u8, 103u8, 97u8, 45u8, 99u8, 111u8, 109u8, 112u8, 111u8, 110u8, 101u8, 110u8, 116u8, 46u8, 100u8, 108u8, 108u8
 ];
 public const EXPORT_DIR_ERR_COMMITMENT: u8 = 11u8;
 public const EXPORT_DIR_ERR_SYMBOL: u8 = 12u8;
