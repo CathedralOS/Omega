@@ -1,5 +1,6 @@
 // Compare the operands of an exact subtraction without changing the
 // checker's facts. The range proof consumes the remaining possible orders.
+use proofs/bounds/collection_bounds.omg;
 use entry_guards.omg as guards;
 use proofs/bounds/branch_bounds.omg as bounds;
 use proofs/bounds/parameter_order.omg as order_proof;
@@ -45,6 +46,14 @@ machine order(
                     let lhs: u32 = |bounds|::unique_immutable_init(program, inst.arg_a);
                     let a: Subject = subject(program, facts, lhs, left.local);
                     let b: Subject = subject(program, facts, rhs, right.local);
+                    let returned: bool8 = edge.less && inst.type_id == |types|::TYPE_U64 && |collection_bounds|::result_order(
+                        program,
+                        facts,
+                        machine_idx,
+                        rhs,
+                        lhs,
+                        0
+                    ).ordered;
                     let bounded: bool8 = a.length && inst.type_id == |types|::TYPE_U64 && |order_proof|::at_most(
                         program,
                         machine_idx,
@@ -55,7 +64,7 @@ machine order(
                         @dominators.positive,
                         @dominators.negative
                     );
-                    transition bounded || (a.length && |projection|::guarded_field_length(
+                    transition returned || bounded || (a.length && |projection|::guarded_field_length(
                             program,
                             facts,
                             history,

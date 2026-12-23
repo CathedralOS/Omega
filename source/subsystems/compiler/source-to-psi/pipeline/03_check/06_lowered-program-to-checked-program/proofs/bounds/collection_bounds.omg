@@ -188,7 +188,8 @@ public machine window(
 }
 
 // Keep the two obligations independent. The stop can be bounded even if
-// the start is a constant or comes from a different source.
+// the start is a constant or comes from a different source. Subtraction
+// asks only for the order and supplies no collection.
 data ReturnedOrder [copy] {
     ordered: bool8;
     bounded: bool8;
@@ -238,14 +239,18 @@ machine result_order(
     ) -> ReturnedOrder
         requires remaining <= program.ensures_field_bounds.length
         terminates by remaining {
-        transition remaining == 0 || (proof.ordered && proof.bounded) {
+        transition remaining == 0 || (proof.ordered && (proof.bounded || collection == 0)) {
             true -> proof,
             false -> {
                 let row: |ir|::EnsuresFieldBound = program.ensures_field_bounds[remaining - 1];
                 let pair: bool8 = first != 0 && row.owner == owner && row.param_local == 0 && row.result_peer == last +| 1 && row.prefix_depth == 1
                     && row.prefix_offsets[0] == first -| 1 && !row.has_index && row.suffix_depth == 0 && !row.strict && row.upper && !row.lower
                     && row.value_param == 0 && !row.value_param_is_length;
-                let actual: u32 = |records|::result_bound_argument(program, call, owner, last, row);
+                let actual: u32 = match collection == 0 ||
+                proof.bounded {
+                    true -> 0, false -> |records|::result_bound_argument(program, call, owner, last, row)
+                }
+                ;
                 let within: bool8 = actual != 0 && collection != 0 && match row.value_param_is_length {
                     true -> |bounds|::stable_collection_local(program, facts, actual) == collection,
                     false -> ordered(parameter_order(program, machine_idx, |bounds|::stable_local(program, actual), false, collection, true))
