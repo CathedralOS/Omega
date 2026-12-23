@@ -2388,7 +2388,43 @@ public machine test_build_cannot_register_or_import_frontend_storage()
         "driver/psi_to_native.omg"
     ) && |source_packages_contracts|::permits(
         "source/subsystems/compiler/facade/test_support",
+        "source/subsystems/compiler/source-to-psi",
+        "source/subsystems/compiler/facade/test_support/registration.omg",
+        true,
+        "driver/source_batch/entry/test_entry.omg"
+    ) && |source_packages_contracts|::permits(
+        "source/subsystems/compiler/facade/test_support",
         "source/subsystems/compiler/source-to-psi/representations/checked-program",
+        "source/subsystems/compiler/facade/test_support/build.omg",
+        false,
+        ""
+    ) && |source_packages_contracts|::permits(
+        "source/subsystems/compiler/facade/test_support",
+        "source/subsystems/compiler/source-to-psi/representations/lowered-program",
+        "source/subsystems/compiler/facade/test_support/build.omg",
+        false,
+        ""
+    ) && !|source_packages_contracts|::permits(
+        "source/subsystems/compiler/facade/test_support",
+        "source/subsystems/compiler/source-to-psi/representations/lowered-program",
+        "source/subsystems/compiler/facade/test_support/registration.omg",
+        true,
+        "lowered_program_ir.omg"
+    ) && !|source_packages_contracts|::permits(
+        "source/subsystems/compiler/facade/test_support",
+        "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi",
+        "source/subsystems/compiler/facade/test_support/build.omg",
+        false,
+        ""
+    ) && !|source_packages_contracts|::permits(
+        "source/subsystems/compiler/facade/test_support",
+        symbols_provider,
+        "source/subsystems/compiler/facade/test_support/build.omg",
+        false,
+        ""
+    ) && !|source_packages_contracts|::permits(
+        "source/subsystems/compiler/facade/test_support",
+        types_provider,
         "source/subsystems/compiler/facade/test_support/build.omg",
         false,
         ""
