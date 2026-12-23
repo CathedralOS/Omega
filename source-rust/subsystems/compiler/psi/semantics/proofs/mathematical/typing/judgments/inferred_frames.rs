@@ -5,6 +5,59 @@
 use super::operations::StepOutcome;
 use super::*;
 
+pub(super) fn combine_formation_sorts(
+    arena: &mut TermArena,
+    formation: Formation,
+    domain_sort: TermHandle,
+    codomain_sort: TermHandle,
+) -> TermHandle {
+    let (domain_sort_val, codomain_sort_val) =
+        match (arena.node(domain_sort), arena.node(codomain_sort)) {
+            (Term::Sort(ds), Term::Sort(cs)) => (ds, cs),
+            _ => unreachable!("inferred_sort_handle yields a Sort term"),
+        };
+    if let (
+        Sort::Type(crate::term::Level::Constant(dl))
+        | Sort::Strict(crate::term::Level::Constant(dl)),
+        Sort::Type(crate::term::Level::Constant(cl))
+        | Sort::Strict(crate::term::Level::Constant(cl)),
+    ) = (domain_sort_val, codomain_sort_val)
+    {
+        let max_level = (*dl).max(*cl);
+        let is_strict = match formation {
+            Formation::Pi => codomain_sort_val.is_strict(),
+            Formation::Sigma => domain_sort_val.is_strict() && codomain_sort_val.is_strict(),
+        };
+        if max_level == *cl && is_strict == codomain_sort_val.is_strict() {
+            codomain_sort
+        } else if max_level == *dl && is_strict == domain_sort_val.is_strict() {
+            domain_sort
+        } else {
+            let level = crate::term::Level::Constant(max_level);
+            let sort = if is_strict {
+                Sort::Strict(level)
+            } else {
+                Sort::Type(level)
+            };
+            arena.insert(Term::Sort(sort))
+        }
+    } else {
+        let domain_strict = domain_sort_val.is_strict();
+        let codomain_strict = codomain_sort_val.is_strict();
+        let level = domain_sort_val.level().maximum(codomain_sort_val.level());
+        let is_strict = match formation {
+            Formation::Pi => codomain_strict,
+            Formation::Sigma => domain_strict && codomain_strict,
+        };
+        let sort = if is_strict {
+            Sort::Strict(level)
+        } else {
+            Sort::Type(level)
+        };
+        arena.insert(Term::Sort(sort))
+    }
+}
+
 pub(super) fn resume_inferred_frame<'a>(
     arena: &mut TermArena,
     context: &mut Context,
@@ -40,53 +93,7 @@ pub(super) fn resume_inferred_frame<'a>(
         } => {
             let codomain_sort = inferred_sort_handle(arena, context, codomain, inferred, budget)?;
             context.bindings.truncate(prefix);
-            let (domain_sort_val, codomain_sort_val) =
-                match (arena.node(domain_sort), arena.node(codomain_sort)) {
-                    (Term::Sort(ds), Term::Sort(cs)) => (ds, cs),
-                    _ => unreachable!("inferred_sort_handle yields a Sort term"),
-                };
-            if let (
-                Sort::Type(crate::term::Level::Constant(dl))
-                | Sort::Strict(crate::term::Level::Constant(dl)),
-                Sort::Type(crate::term::Level::Constant(cl))
-                | Sort::Strict(crate::term::Level::Constant(cl)),
-            ) = (domain_sort_val, codomain_sort_val)
-            {
-                let max_level = (*dl).max(*cl);
-                let is_strict = match formation {
-                    Formation::Pi => codomain_sort_val.is_strict(),
-                    Formation::Sigma => {
-                        domain_sort_val.is_strict() && codomain_sort_val.is_strict()
-                    }
-                };
-                if max_level == *cl && is_strict == codomain_sort_val.is_strict() {
-                    inferred = codomain_sort;
-                } else if max_level == *dl && is_strict == domain_sort_val.is_strict() {
-                    inferred = domain_sort;
-                } else {
-                    let level = crate::term::Level::Constant(max_level);
-                    let sort = if is_strict {
-                        Sort::Strict(level)
-                    } else {
-                        Sort::Type(level)
-                    };
-                    inferred = arena.insert(Term::Sort(sort));
-                }
-            } else {
-                let domain_strict = domain_sort_val.is_strict();
-                let codomain_strict = codomain_sort_val.is_strict();
-                let level = domain_sort_val.level().maximum(codomain_sort_val.level());
-                let is_strict = match formation {
-                    Formation::Pi => codomain_strict,
-                    Formation::Sigma => domain_strict && codomain_strict,
-                };
-                let sort = if is_strict {
-                    Sort::Strict(level)
-                } else {
-                    Sort::Type(level)
-                };
-                inferred = arena.insert(Term::Sort(sort));
-            }
+            inferred = combine_formation_sorts(arena, formation, domain_sort, codomain_sort);
         }
         Pending::Layer { layer, domain } => {
             let domain_sort = inferred_sort(arena, context, domain, inferred, budget)?;

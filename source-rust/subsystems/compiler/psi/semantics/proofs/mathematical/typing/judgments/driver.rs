@@ -86,6 +86,13 @@ pub(super) fn try_infer_trivial_leaf(
         Term::TwoZero | Term::TwoOne => Some(arena.insert_two()),
         Term::Two => Some(arena.insert_type_zero()),
         Term::Empty => Some(arena.insert_strict_zero()),
+        Term::Sort(
+            Sort::Type(crate::term::Level::Constant(level))
+            | Sort::Strict(crate::term::Level::Constant(level)),
+        ) if *level < u32::MAX => {
+            let next = level + 1;
+            Some(arena.insert(Term::Sort(Sort::Type(crate::term::Level::Constant(next)))))
+        }
         Term::Dummy
         | Term::Sort(_)
         | Term::Pi { .. }
@@ -143,7 +150,17 @@ pub(super) fn advance_apply_spine<'a>(
             };
             let head = weak_head_normalize(arena, context.signature(), flushed, budget)?;
             let Term::Pi { domain, codomain } = *arena.node(head) else {
-                let function = spines.prefixes[arg_pos];
+                let mut function = state.spine_root;
+                for _ in 0..(end - arg_pos) {
+                    if let Term::Apply {
+                        function: inner, ..
+                    } = *arena.node(function)
+                    {
+                        function = inner;
+                    } else {
+                        break;
+                    }
+                }
                 spines.truncate(start);
                 return Err(CoreError::NotAFunction {
                     function,

@@ -188,6 +188,19 @@ pub(super) fn step_operation<'a>(
         Operation::Infer(term) => JudgmentValue::Inferred(match *arena.node(term) {
             Term::Pi { domain, codomain } => {
                 if let Some(domain_sort) = try_known_sort(arena, context, inferred_types, domain) {
+                    if arena.required_bindings(codomain) == Some(0)
+                        && let Some(codomain_sort) =
+                            try_known_sort(arena, context, inferred_types, codomain)
+                    {
+                        return Ok(StepOutcome::Value(JudgmentValue::Inferred(
+                            super::inferred_frames::combine_formation_sorts(
+                                arena,
+                                Formation::Pi,
+                                domain_sort,
+                                codomain_sort,
+                            ),
+                        )));
+                    }
                     let prefix = context.bindings.len();
                     context.bindings.push(domain);
                     pending.push(Pending::FormationCodomain {
@@ -207,6 +220,19 @@ pub(super) fn step_operation<'a>(
             }
             Term::Sigma { domain, codomain } => {
                 if let Some(domain_sort) = try_known_sort(arena, context, inferred_types, domain) {
+                    if arena.required_bindings(codomain) == Some(0)
+                        && let Some(codomain_sort) =
+                            try_known_sort(arena, context, inferred_types, codomain)
+                    {
+                        return Ok(StepOutcome::Value(JudgmentValue::Inferred(
+                            super::inferred_frames::combine_formation_sorts(
+                                arena,
+                                Formation::Sigma,
+                                domain_sort,
+                                codomain_sort,
+                            ),
+                        )));
+                    }
                     let prefix = context.bindings.len();
                     context.bindings.push(domain);
                     pending.push(Pending::FormationCodomain {
@@ -253,15 +279,59 @@ pub(super) fn step_operation<'a>(
                 return Ok(StepOutcome::Next(Operation::Infer(first)));
             }
             Term::Apply { function, argument } => {
-                if matches!(arena.node(function), Term::Apply { .. }) {
+                if let Term::Apply {
+                    function: inner_fn,
+                    argument: inner_arg,
+                } = *arena.node(function)
+                {
+                    // Fast-path binary non-pair applications (e.g. `int_le`, `int_lt`,
+                    // `int_add`, `int_sub`, `int_mul`, `int_eq_bool`) without touching
+                    // `SpineBuffers` or probing `InferredTypes` for the head constant.
+                    if context.has_checked_environment()
+                        && !matches!(arena.node(inner_fn), Term::Apply { .. })
+                        && !matches!(arena.node(inner_arg), Term::Pair { .. })
+                        && !matches!(arena.node(argument), Term::Pair { .. })
+                        && let Some(head_ty) = try_infer_trivial_leaf(arena, context, inner_fn)
+                        && let Term::Pi {
+                            domain: first_domain,
+                            codomain: first_codomain,
+                        } = *arena.node(head_ty)
+                        && let Some(first_arg_ty) =
+                            try_infer_trivial_leaf(arena, context, inner_arg)
+                        && first_arg_ty == first_domain
+                        && let Term::Pi {
+                            domain: second_domain,
+                            codomain: second_codomain,
+                        } = *arena.node(first_codomain)
+                    {
+                        let expected_second = if arena.required_bindings(second_domain) == Some(0) {
+                            second_domain
+                        } else {
+                            substitute(arena, second_domain, inner_arg)
+                        };
+                        if let Some(second_arg_ty) =
+                            try_infer_trivial_leaf(arena, context, argument)
+                            && second_arg_ty == expected_second
+                        {
+                            return Ok(StepOutcome::Value(JudgmentValue::Inferred(instantiate(
+                                arena,
+                                second_codomain,
+                                &[inner_arg, argument],
+                            ))));
+                        }
+                    }
                     let start = spines.args.len();
                     spines.args.push(argument);
-                    spines.prefixes.push(function);
-                    let mut head = function;
+                    spines.args.push(inner_arg);
+                    let mut head = inner_fn;
                     let mut known_head_ty = None;
                     let base_scope = inferred_types.is_base_scope(context);
                     let mut non_base_scope: Option<InferenceScope> = None;
-                    loop {
+                    while let Term::Apply {
+                        function: next_fn,
+                        argument: next_arg,
+                    } = *arena.node(head)
+                    {
                         let head_scope = if base_scope {
                             inferred_types.base_scope()
                         } else if arena.required_bindings(head) == Some(0) {
@@ -273,29 +343,30 @@ pub(super) fn step_operation<'a>(
                             known_head_ty = Some(ty);
                             break;
                         }
-                        if let Term::Apply {
-                            function: next_fn,
-                            argument: next_arg,
-                        } = *arena.node(head)
-                        {
-                            spines.args.push(next_arg);
-                            spines.prefixes.push(next_fn);
-                            head = next_fn;
-                        } else {
-                            break;
-                        }
+                        spines.args.push(next_arg);
+                        head = next_fn;
                     }
                     spines.args[start..].reverse();
-                    spines.prefixes[start..].reverse();
                     let len = spines.args.len() - start;
                     let state = ApplySpineState {
+                        spine_root: term,
                         args_start: u32::try_from(start).expect("spine stack overflow"),
                         args_len: u32::try_from(len).expect("spine length overflow"),
                         next_arg: 0,
                         applied_base: u32::try_from(start).expect("spine stack overflow"),
                     };
-                    if let Some(head_ty) =
-                        known_head_ty.or_else(|| try_infer_trivial_leaf(arena, context, head))
+                    if let Some(head_ty) = known_head_ty
+                        .or_else(|| try_infer_trivial_leaf(arena, context, head))
+                        .or_else(|| {
+                            let head_scope = if base_scope {
+                                inferred_types.base_scope()
+                            } else if arena.required_bindings(head) == Some(0) {
+                                InferenceScope(0)
+                            } else {
+                                *non_base_scope.get_or_insert_with(|| inferred_types.scope(context))
+                            };
+                            inferred_types.get(head_scope, head)
+                        })
                     {
                         return advance_apply_spine(
                             arena,

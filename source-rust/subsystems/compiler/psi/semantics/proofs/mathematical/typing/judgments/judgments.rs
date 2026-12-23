@@ -105,9 +105,8 @@ fn drive<'a>(
 #[derive(Default)]
 pub(super) struct SpineBuffers {
     pub(super) args: Vec<TermHandle>, // Peeled `Apply` arguments in left-to-right application order.
-    pub(super) prefixes: Vec<TermHandle>, // Matching function prefix handle for each arg, used in `NotAFunction` errors.
     eliminations: Vec<IdentityElimination>, // Side storage keeping `Pending` enum size small.
-    motive_uses: Vec<MotiveUse>,          // Side storage for `MotiveType`/`MotiveDomain` frames.
+    motive_uses: Vec<MotiveUse>,      // Side storage for `MotiveType`/`MotiveDomain` frames.
     identity_motives: Vec<IdentityMotiveFrame>, // Side storage for `IdentityMotiveDomain` frames.
 }
 
@@ -115,7 +114,6 @@ impl SpineBuffers {
     #[inline]
     pub(super) fn clear(&mut self) {
         self.args.clear();
-        self.prefixes.clear();
         self.eliminations.clear();
         self.motive_uses.clear();
         self.identity_motives.clear();
@@ -124,7 +122,6 @@ impl SpineBuffers {
     #[inline]
     pub(super) fn truncate(&mut self, len: usize) {
         self.args.truncate(len);
-        self.prefixes.truncate(len);
     }
 
     #[inline]
@@ -152,9 +149,10 @@ impl SpineBuffers {
 
 #[derive(Clone, Copy)]
 pub(super) struct ApplySpineState {
-    pub(super) args_start: u32, // Starting slice index in `SpineBuffers::{args, prefixes}`.
-    pub(super) args_len: u32,   // Number of peeled arguments in this spine.
-    pub(super) next_arg: u32,   // Offset (`0..args_len`) of the next argument to check.
+    pub(super) spine_root: TermHandle, // Outermost `Apply` node, walked only on `NotAFunction` errors.
+    pub(super) args_start: u32,        // Starting slice index in `SpineBuffers::args`.
+    pub(super) args_len: u32,          // Number of peeled arguments in this spine.
+    pub(super) next_arg: u32,          // Offset (`0..args_len`) of the next argument to check.
     pub(super) applied_base: u32, // Absolute index in `args` of the first argument not yet substituted into `raw_type`.
 }
 
