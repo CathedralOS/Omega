@@ -214,6 +214,8 @@ fn type_flag(flags: &[bool], ty: StructuralTypeId) -> bool {
 fn machine_needs_claim_walk(
     machine: &TerminalMachine,
     type_flags: &[bool],
+    any_claim_type: bool,
+    has_stable_accessors: bool,
     ordinals: &MachineOrdinals,
     callee_has_claims: &[bool],
 ) -> bool {
@@ -262,15 +264,22 @@ fn machine_needs_claim_walk(
                 }
                 result_ops.push(operation.id);
             }
-            if matches!(
-                operation.kind,
-                OperationKind::BoundaryCall { .. }
-                    | OperationKind::ReleaseActivationClaim { .. }
-                    | OperationKind::DecomposeStructuralValue { .. }
-                    | OperationKind::TransformContent { .. }
-                    | OperationKind::CallMachine { .. }
-            ) {
-                return true;
+            match &operation.kind {
+                OperationKind::BoundaryCall {
+                    completion_receipts,
+                    ..
+                } => {
+                    if !completion_receipts.is_empty() || any_claim_type || has_stable_accessors {
+                        return true;
+                    }
+                }
+                OperationKind::ReleaseActivationClaim { .. }
+                | OperationKind::DecomposeStructuralValue { .. }
+                | OperationKind::TransformContent { .. }
+                | OperationKind::CallMachine { .. } => {
+                    return true;
+                }
+                _ => {}
             }
             if !operation.kind.claim_transfers().is_empty() {
                 return true;
@@ -422,6 +431,8 @@ pub(crate) fn publish(
     let machine_ordinals = MachineOrdinals::new(module);
     let needs_walk: Vec<bool> = match (&type_flags, &machine_ordinals) {
         (Some(flags), Some(ordinals)) => {
+            let any_claim_type = flags.iter().any(|&flag| flag);
+            let has_stable_accessors = !module.access.access_view_plans.is_empty();
             let callee_has_claims: Vec<bool> = module
                 .machines
                 .iter()
@@ -440,7 +451,14 @@ pub(crate) fn publish(
                     .machines
                     .par_iter()
                     .map(|machine| {
-                        machine_needs_claim_walk(machine, flags, ordinals, &callee_has_claims)
+                        machine_needs_claim_walk(
+                            machine,
+                            flags,
+                            any_claim_type,
+                            has_stable_accessors,
+                            ordinals,
+                            &callee_has_claims,
+                        )
                     })
                     .collect()
             } else {
@@ -448,7 +466,14 @@ pub(crate) fn publish(
                     .machines
                     .iter()
                     .map(|machine| {
-                        machine_needs_claim_walk(machine, flags, ordinals, &callee_has_claims)
+                        machine_needs_claim_walk(
+                            machine,
+                            flags,
+                            any_claim_type,
+                            has_stable_accessors,
+                            ordinals,
+                            &callee_has_claims,
+                        )
                     })
                     .collect()
             }
@@ -822,21 +847,72 @@ mod tests {
         let ordinals = MachineOrdinals::Dense(3);
         let callee_has_claims = vec![false, true, false];
 
+        let any_claim_type = flags.iter().any(|&flag| flag);
         assert!(!machine_needs_claim_walk(
             &plain,
             &flags,
+            any_claim_type,
+            false,
             &ordinals,
             &callee_has_claims
         ));
         assert!(machine_needs_claim_walk(
             &claiming,
             &flags,
+            any_claim_type,
+            false,
             &ordinals,
             &callee_has_claims
         ));
         assert!(machine_needs_claim_walk(
             &caller,
             &flags,
+            any_claim_type,
+            false,
+            &ordinals,
+            &callee_has_claims
+        ));
+    }
+
+    #[test]
+    fn boundary_call_skips_claim_walk_only_without_claim_types_or_stable_accessors() {
+        let boundary_op = Operation::unsuspended(
+            id::<OperationId>(1),
+            OperationResult::Unit,
+            OperationKind::BoundaryCall {
+                boundary: id(1),
+                arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                requirement_obligations: Vec::new(),
+                completion_receipts: Vec::new(),
+            },
+        );
+        let machine = unit_machine(1, vec![boundary_op]);
+        let flags = vec![false];
+        let ordinals = MachineOrdinals::Dense(1);
+        let callee_has_claims = vec![false];
+
+        assert!(!machine_needs_claim_walk(
+            &machine,
+            &flags,
+            false,
+            false,
+            &ordinals,
+            &callee_has_claims
+        ));
+        assert!(machine_needs_claim_walk(
+            &machine,
+            &flags,
+            true,
+            false,
+            &ordinals,
+            &callee_has_claims
+        ));
+        assert!(machine_needs_claim_walk(
+            &machine,
+            &flags,
+            false,
+            true,
             &ordinals,
             &callee_has_claims
         ));

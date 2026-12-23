@@ -154,6 +154,7 @@ pub(crate) struct FinishedPreludeEntry {
     pub(crate) tables: MachineTables,
     pub(crate) sources: MachineSources,
     pub(crate) data_requires_origins: Vec<(MachineId, OperationId, u32, u32)>,
+    pub(crate) semantics: Option<terminal_semantics::BorrowedStorageMachineSemantics>,
 }
 
 /// Per-activation Stage 05 finished-storage reuse state carried across
@@ -162,6 +163,7 @@ pub(crate) struct FinishedPreludeSession {
     pub(crate) finished_slots: Vec<bool>,
     pub(crate) spliced_data_requires_origins: Vec<(MachineId, OperationId, u32, u32)>,
     pub(crate) spliced_contract_updates: Vec<((TerminalIdentityIndex, [u8; 32]), [u8; 32])>,
+    pub(crate) seeded_semantics: Vec<(usize, terminal_semantics::BorrowedStorageMachineSemantics)>,
     pending_records: Vec<PendingFinishedRecord>,
 }
 
@@ -329,6 +331,7 @@ impl FinishedPreludeSession {
         let mut finished_slots = vec![false; machine_count];
         let mut spliced_data_requires_origins = Vec::new();
         let mut spliced_contract_updates = Vec::new();
+        let mut seeded_semantics = Vec::new();
 
         for slot in 1..machine_count {
             let Some(entry) = candidate_hits[slot].as_ref() else {
@@ -360,6 +363,9 @@ impl FinishedPreludeSession {
                 *live_sources = entry.sources.clone();
             }
             spliced_data_requires_origins.extend_from_slice(&entry.data_requires_origins);
+            if let Some(semantics) = &entry.semantics {
+                seeded_semantics.push((slot, semantics.clone()));
+            }
             finished_slots[slot] = true;
         }
 
@@ -371,13 +377,19 @@ impl FinishedPreludeSession {
             finished_slots,
             spliced_data_requires_origins,
             spliced_contract_updates,
+            seeded_semantics,
             pending_records: candidate_misses,
         })
+    }
+
+    pub(crate) fn has_pending_records(&self) -> bool {
+        !self.pending_records.is_empty()
     }
 
     pub(crate) fn finish_and_record(
         self,
         elaboration: &Elaboration,
+        mut retained_analyses: Option<&mut terminal_semantics::ReusableModuleAnalyses>,
         ledger: &FinishedPreludeStorageLedger,
     ) {
         if self.pending_records.is_empty() {
@@ -421,6 +433,9 @@ impl FinishedPreludeSession {
                 .copied()
                 .filter(|&(machine_id, _, _, _)| machine_id == pending.machine_id)
                 .collect();
+            let semantics = retained_analyses.as_deref_mut().and_then(|analyses| {
+                analyses.take_borrowed_storage_semantics(pending.slot, pending.machine_id)
+            });
             ledger.insert(
                 pending.key,
                 FinishedPreludeEntry {
@@ -428,6 +443,7 @@ impl FinishedPreludeSession {
                     tables: tables.clone(),
                     sources: sources.clone(),
                     data_requires_origins,
+                    semantics,
                 },
             );
         }
@@ -1812,11 +1828,7 @@ fn collect_referenced_ids(
     boundary_ids.dedup();
 
     for &boundary_id in &boundary_ids {
-        let declaration = module
-            .interfaces
-            .boundary_machines
-            .iter()
-            .find(|row| row.id == boundary_id)?;
+        let declaration = module.boundary_machine(boundary_id)?;
         if let Some(attachment) = declaration.attachment {
             type_queue.push(attachment);
         }
@@ -1834,11 +1846,7 @@ fn collect_referenced_ids(
             continue;
         }
         seen_types.push(type_id);
-        let declaration = module
-            .types
-            .structural_types
-            .iter()
-            .find(|row| row.id == type_id)?;
+        let declaration = module.structural_type(type_id)?;
         if let Some(carrier) = declaration.quotient_carrier {
             type_queue.push(carrier);
         }
@@ -2515,16 +2523,17 @@ mod tests {
         let helper_target = syntax
             .statements
             .insert_transition_target(TransitionTargetNode::Value(helper_lit));
+        let helper_transition = syntax.statements.insert_transition(TableTransition {
+            target: helper_target,
+            guard: TransitionGuardNode::Always,
+            exit: TransitionExit::Ordinary,
+            ends_dispatch: true,
+            source_span: span(prelude_sid, 26, 31),
+            ..Default::default()
+        });
         let helper_ret = syntax
             .statements
-            .insert(StatementNode::Transition(TableTransition {
-                target: helper_target,
-                guard: TransitionGuardNode::Always,
-                exit: TransitionExit::Ordinary,
-                ends_dispatch: true,
-                source_span: span(prelude_sid, 26, 31),
-                ..Default::default()
-            }));
+            .insert(StatementNode::Transition(helper_transition));
         let helper_stmts_slot = syntax.items.append_statement_handle(helper_ret);
         let helper_state = syntax.items.insert_state(&State {
             name: ident("entry", prelude_sid, 8),
@@ -2566,16 +2575,17 @@ mod tests {
         let build_target = syntax
             .statements
             .insert_transition_target(TransitionTargetNode::Value(call_expr));
+        let build_transition = syntax.statements.insert_transition(TableTransition {
+            target: build_target,
+            guard: TransitionGuardNode::Always,
+            exit: TransitionExit::Ordinary,
+            ends_dispatch: true,
+            source_span: span(user_sid, 25, 33),
+            ..Default::default()
+        });
         let build_ret = syntax
             .statements
-            .insert(StatementNode::Transition(TableTransition {
-                target: build_target,
-                guard: TransitionGuardNode::Always,
-                exit: TransitionExit::Ordinary,
-                ends_dispatch: true,
-                source_span: span(user_sid, 25, 33),
-                ..Default::default()
-            }));
+            .insert(StatementNode::Transition(build_transition));
         let build_stmts_slot = syntax.items.append_statement_handle(build_ret);
         let build_state = syntax.items.insert_state(&State {
             name: ident("entry", user_sid, 8),
@@ -2712,7 +2722,7 @@ mod tests {
                 .expect("probe must plan");
         assert_eq!(first_session.finished_slots, vec![false, false]);
         assert_eq!(first_session.pending_records.len(), 1);
-        first_session.finish_and_record(&elab_probe, &probe_ledger);
+        first_session.finish_and_record(&elab_probe, None, &probe_ledger);
 
         let (mut elab_hit, files_hit) = lower_two_machine_program(FileOrigin::Toolchain, 42, None);
         let hit_session =

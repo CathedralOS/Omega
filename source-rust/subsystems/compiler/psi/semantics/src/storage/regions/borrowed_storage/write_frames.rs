@@ -60,12 +60,20 @@ pub fn inferred_published_write_frames_in(
     analyses: &crate::module_analyses::ModuleAnalyses<'_>,
     _selected_operations: impl Iterator<Item = MachineId>,
 ) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
-    derive_write_frames(
-        analyses.module(),
-        Some(analyses),
-        &|machine| !machine.blocks.is_empty(),
-        &|_| Ok(()),
-    )
+    inferred_published_write_frames_for_in(analyses, _selected_operations, &|machine| {
+        !machine.blocks.is_empty()
+    })
+}
+
+/// Like [`inferred_published_write_frames_in`], computing published write frames
+/// only for machines selected by `include` (while still reading callee summaries
+/// for the full module graph).
+pub fn inferred_published_write_frames_for_in(
+    analyses: &crate::module_analyses::ModuleAnalyses<'_>,
+    _selected_operations: impl Iterator<Item = MachineId>,
+    include: &(dyn Fn(&terminal_psi::TerminalMachine) -> bool + Sync),
+) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
+    derive_write_frames(analyses.module(), Some(analyses), include, &|_| Ok(()))
 }
 
 fn derive_write_frames(

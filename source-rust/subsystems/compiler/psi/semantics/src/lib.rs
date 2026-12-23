@@ -59,8 +59,8 @@ pub use membership_facts::{
     service_memberships, test_memberships_in, validate_boundary_memberships,
 };
 pub use module_analyses::{
-    DescriptorRowFamily, DescriptorRowView, DescriptorRows, MachineSlots, ModuleAnalyses,
-    ReusableModuleAnalyses,
+    BorrowedStorageMachineSemantics, DescriptorRowFamily, DescriptorRowView, DescriptorRows,
+    MachineSlots, ModuleAnalyses, ReusableModuleAnalyses,
 };
 pub(crate) use proofs::membership_facts;
 pub use proofs::{inhabitation, theorems};

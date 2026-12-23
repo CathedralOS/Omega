@@ -38,7 +38,8 @@ pub(crate) fn publish_write_frames(
 ) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
     use terminal_semantics::borrowed_storage::{
         DirectWriteFrameRequest, direct_write_frame_dependencies, inferred_published_write_frames,
-        inferred_published_write_frames_in, portable_write_frame, portable_write_frame_dependency,
+        inferred_published_write_frames_for_in, inferred_published_write_frames_in,
+        portable_write_frame, portable_write_frame_dependency,
     };
     let selected = tables.machines.iter().flat_map(|(_, machine)| {
         machine
@@ -46,11 +47,25 @@ pub(crate) fn publish_write_frames(
             .iter()
             .map(|operation| operation.callee)
     });
+    let has_finished = finished_slots.len() == module.machines.len()
+        && finished_slots.iter().any(|&done| done)
+        && module
+            .machines
+            .iter()
+            .enumerate()
+            .all(|(slot, machine)| usize::try_from(machine.id.get() - 1).ok() == Some(slot));
     let (frames, retained_analyses) = match carried.and_then(|reusable| {
         terminal_semantics::ModuleAnalyses::from_reusable(module, reusable, dirty).ok()
     }) {
         Some(analyses) => {
-            let inferred = inferred_published_write_frames_in(&analyses, selected);
+            let inferred = if has_finished {
+                inferred_published_write_frames_for_in(&analyses, selected, &|machine| {
+                    let slot = (machine.id.get() - 1) as usize;
+                    !machine.blocks.is_empty() && !finished_slots[slot]
+                })
+            } else {
+                inferred_published_write_frames_in(&analyses, selected)
+            };
             (inferred, Some(analyses.into_reusable()))
         }
         None => (inferred_published_write_frames(module, selected), None),
