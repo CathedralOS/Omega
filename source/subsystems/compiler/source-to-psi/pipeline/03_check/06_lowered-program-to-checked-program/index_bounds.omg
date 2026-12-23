@@ -1,3 +1,4 @@
+use proofs/bounds/difference_bounds.omg as difference;
 use scalar_facts.omg;
 use proofs/bounds/parameter_order.omg as order_proof;
 use proofs/bounds/branch_bounds.omg;
@@ -822,7 +823,7 @@ machine guarded_index_below_length(
                 |lowered_types|::type_kind(@facts.pool, ty) != |lowered_types|::TY_KIND_REFERENCE || (access != |lowered_types|::REF_ACCESS_SHARED && access != |lowered_types|::REF_ACCESS_MUTABLE) ->
                     false,
                 |lowered_types|::type_kind(@facts.pool, slice) != |lowered_types|::TY_KIND_SLICE -> false,
-                below_limit(program, facts, workspace, verdict, block, sum, index_op, field_index, receiver, true) -> true,
+                below_limit(program, facts, workspace, verdict, machine_idx, block, sum, index_op, field_index, receiver, true) -> true,
                 width == 1 && |order_proof|::below(program, machine_idx, |lowered_types|::TYPE_U64, index_op, |order_proof|::Limit::Parameter { local: receiver, length: true }, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) ->
                     true,
                 width == 1 && |record_index|::bounded_sum(program, facts, machine_idx, sum, |record_index|::Use::Index { receiver: receiver }, @workspace.branches[..], @workspace.dominators[block]) ->
@@ -840,7 +841,7 @@ machine guarded_index_below_length(
                         facts,
                         workspace,
                         verdict,
-                        owner,
+                        machine_idx,
                         block,
                         sum,
                         index_op,
@@ -897,6 +898,7 @@ machine guarded_index_below_length(
         facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         verdict: @|cverdict|::CheckedProgramVerdict,
+        machine_idx: u32,
         block: u64,
         sum: |lpir|::LoweredInst,
         index_op: |branch_bounds|::Operand,
@@ -918,11 +920,12 @@ machine guarded_index_below_length(
                 order.less && !order.equal && !order.greater
             }
         };
-        let by_sum_diff: bool8 = sum.op == |lpir|::OP_ADD && |branch_bounds|::branch_difference_bound(
+        let by_sum_diff: bool8 = sum.op == |lpir|::OP_ADD && |difference|::branch_difference_bound(
             program,
             facts,
             verdict,
             |lowered_types|::TYPE_U64,
+            machine_idx,
             @workspace.branches[..],
             @workspace.dominators[block].positive,
             @workspace.dominators[block].negative,
@@ -968,7 +971,7 @@ machine guarded_index_below_length(
         facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         verdict: @|cverdict|::CheckedProgramVerdict,
-        owner: u64,
+        machine_idx: u32,
         block: u64,
         sum: |lpir|::LoweredInst,
         index_op: |branch_bounds|::Operand,
@@ -990,7 +993,7 @@ machine guarded_index_below_length(
                 };
                 let reversed: bool8 = pair.left_length && pair.left == receiver && pair.relation in |lpir|::ParameterRelation::Equal;
                 let peer: u32 = match {
-                    pair.owner != owner || pair.carrier != |lowered_types|::TYPE_U64 -> 0,
+                    machine_idx == 0 || pair.owner != ((machine_idx -| 1) as u64) || pair.carrier != |lowered_types|::TYPE_U64 -> 0,
                     reversed -> pair.right,
                     pair.right_length && pair.right == receiver -> pair.left,
                     _ -> 0
@@ -1004,6 +1007,7 @@ machine guarded_index_below_length(
                         facts,
                         workspace,
                         verdict,
+                        machine_idx,
                         block,
                         sum,
                         index_op,
@@ -1013,7 +1017,21 @@ machine guarded_index_below_length(
                     ) {
                     true -> true,
                     false ->
-                        guarded_via_limit(program, facts, workspace, verdict, owner, block, sum, index_op, field_index, receiver, indexed, next, remaining - 1)
+                        guarded_via_limit(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            machine_idx,
+                            block,
+                            sum,
+                            index_op,
+                            field_index,
+                            receiver,
+                            indexed,
+                            next,
+                            remaining - 1
+                        )
                 }
             }
         }

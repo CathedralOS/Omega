@@ -1,3 +1,4 @@
+use proofs/bounds/difference_bounds.omg as difference;
 use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as predicates;
 use {compiler_foundation}/language-core/machine/cpu_features.omg;
 use proofs/bounds/parameter_order.omg as order_proof;
@@ -695,8 +696,7 @@ machine check_instruction(
                                 inst.arg_a,
                                 inst.arg_b,
                                 true
-                            ) || step_fits
-                                || (inst.type_id == |lowered_types|::TYPE_U64 && (|collection_bounds|::window_sum(program, machine_idx, left, b)
+                            ) || step_fits || (inst.type_id == |lowered_types|::TYPE_U64 && (|collection_bounds|::window_sum(program, machine_idx, left, b)
                                 || |collection_bounds|::window_sum(program, machine_idx, right, a))) || |record_index|::bounded_sum(
                                 program,
                                 facts,
@@ -705,11 +705,12 @@ machine check_instruction(
                                 |record_index|::Use::Addition,
                                 @workspace.branches[..],
                                 @workspace.dominators[block_local_slot]
-                            ) || (block_local_slot < workspace.dominators.length && |branch_bounds|::branch_difference_bound(
+                            ) || (block_local_slot < workspace.dominators.length && |difference|::branch_difference_bound(
                                 program,
                                 facts,
                                 verdict,
                                 inst.type_id,
+                                machine_idx,
                                 @workspace.branches[..],
                                 @workspace.dominators[block_local_slot].positive,
                                 @workspace.dominators[block_local_slot].negative,

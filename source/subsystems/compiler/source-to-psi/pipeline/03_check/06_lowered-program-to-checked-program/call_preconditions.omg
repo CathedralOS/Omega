@@ -1,3 +1,4 @@
+use proofs/bounds/difference_bounds.omg as difference;
 use proofs/bounds/argument_order.omg;
 use proofs/bounds/record_limits.omg;
 use proofs/bounds/parameter_order.omg as order_proof;
@@ -1191,13 +1192,14 @@ machine comparison_holds_direct(
                 @workspace.dominators[block].positive,
                 @workspace.dominators[block].negative
             );
-            let direct_diff: |branch_bounds|::DifferenceBound = match !by_guard && right_local != |lpir|::LOCAL_NONE {
+            let direct_diff: |difference|::DifferenceBound = match !by_guard && right_local != |lpir|::LOCAL_NONE {
                 true ->
-                    |branch_bounds|::branch_difference_bound(
+                    |difference|::branch_difference_bound(
                         program,
                         facts,
                         verdict,
                         carrier,
+                        caller_machine_idx,
                         @workspace.branches[..],
                         @workspace.dominators[block].positive,
                         @workspace.dominators[block].negative,
@@ -1207,15 +1209,16 @@ machine comparison_holds_direct(
                         right_local,
                         eff_right_length
                     ),
-                false -> |branch_bounds|::DifferenceBound { .. }
+                false -> |difference|::DifferenceBound { .. }
             };
-            let any_diff: |branch_bounds|::DifferenceBound = match !by_guard && !direct_diff.proved && inh_right_local != |lpir|::LOCAL_NONE {
+            let any_diff: |difference|::DifferenceBound = match !by_guard && !direct_diff.proved && inh_right_local != |lpir|::LOCAL_NONE {
                 true ->
-                    |branch_bounds|::branch_difference_bound(
+                    |difference|::branch_difference_bound(
                         program,
                         facts,
                         verdict,
                         carrier,
+                        caller_machine_idx,
                         @workspace.branches[..],
                         @workspace.dominators[block].positive,
                         @workspace.dominators[block].negative,
@@ -1225,7 +1228,7 @@ machine comparison_holds_direct(
                         0u32,
                         false
                     ),
-                false -> |branch_bounds|::DifferenceBound { .. }
+                false -> |difference|::DifferenceBound { .. }
             };
             by_guard || direct_diff.proved || (any_diff.proved && any_diff.upper_local != 0u32 && inherited_comparison(
                 program,
