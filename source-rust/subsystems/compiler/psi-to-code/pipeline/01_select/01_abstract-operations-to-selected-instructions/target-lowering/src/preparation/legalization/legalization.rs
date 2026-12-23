@@ -133,19 +133,34 @@ fn function_abis(
 ) -> Result<std::sync::Arc<[legalized_operations::LegalizedFunctionAbi]>, LegalizationError> {
     use target_vocabulary::FixedActivationAction as Action;
     let mut workers = arena::IdSet::default();
-    for operation in target
-        .functions
-        .iter()
-        .flat_map(|function| function.graph.operations())
-    {
-        if let target_operations::TargetUnitOperation::NormalizedForeignCall { binding, .. } =
-            operation
-            && let Some(fixed) = binding.fixed_activation()
-            && let Action::Prepare { worker, .. }
-            | Action::Step { worker, .. }
-            | Action::StepSplit { worker, .. } = fixed.action
-        {
-            workers.insert(worker);
+    let collect_workers = |function: &target_operations::TargetFunction| {
+        let mut local = Vec::new();
+        for operation in function.graph.operations() {
+            if let target_operations::TargetUnitOperation::NormalizedForeignCall { binding, .. } =
+                operation
+                && let Some(fixed) = binding.fixed_activation()
+                && let Action::Prepare { worker, .. }
+                | Action::Step { worker, .. }
+                | Action::StepSplit { worker, .. } = fixed.action
+            {
+                local.push(worker);
+            }
+        }
+        local
+    };
+    if worker_budget::current_workers() > 1 && target.functions.len() >= 256 {
+        use worker_budget::prelude::*;
+        let found: Vec<Vec<_>> = target.functions.par_iter().map(collect_workers).collect();
+        for chunk in found {
+            for worker in chunk {
+                workers.insert(worker);
+            }
+        }
+    } else {
+        for function in &target.functions {
+            for worker in collect_workers(function) {
+                workers.insert(worker);
+            }
         }
     }
     let build_abi = |function: &target_operations::TargetFunction| -> Result<
@@ -305,6 +320,82 @@ pub(crate) fn prepare_function_rosters(
         });
     }
     Ok(rosters)
+}
+
+pub(crate) fn prepare_function_rosters_taking(
+    target: &mut TargetOperationPlan,
+    evidence: PreparationEvidence<'_>,
+    origins: crate::preparation::BoundaryOriginFacts<'_>,
+    installed_interrupts: &provider_admission::AdmittedInstalledInterruptCohort,
+    helpers: &provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers,
+    types: &crate::preparation::native_geometry::ModuleTypes,
+    eliminate_invariant_block_parameters: bool,
+) -> Result<source::SourceFunctionRosters, LegalizationError> {
+    crate::preparation::installed_interrupts::authorize_target(
+        target,
+        helpers,
+        installed_interrupts,
+    )?;
+    validate_boundary_origins(target, origins)?;
+    let rosters = source::derive_target_function_rosters_taking(
+        target,
+        evidence,
+        types,
+        eliminate_invariant_block_parameters,
+    )?;
+    if target.publication.functions().len() != target.functions.len()
+        || target
+            .publication
+            .functions()
+            .iter()
+            .zip(&target.functions)
+            .any(|(publication, function)| publication.machine != function.machine)
+    {
+        return Err(LegalizationError::InstructionMetadata {
+            machine: None,
+            operation: None,
+            reason: "publication function roster differs from the target functions",
+        });
+    }
+    Ok(rosters)
+}
+
+pub(crate) fn seal_execution_plan_taking(
+    target: &mut TargetOperationPlan,
+    evidence: PreparationEvidence<'_>,
+    rosters: source::SourceFunctionRosters,
+    callable_invocations: &crate::preparation::PreparedCallableInvocations,
+    types: &crate::preparation::native_geometry::ModuleTypes,
+    selection: optimization_core::OptimizationSelectionIdentity,
+    budget_per_pass: optimization_core::OptimizationWorkBudget,
+) -> Result<legalized_operations::PreparedExecutionPlan, LegalizationError> {
+    let execution = Some(
+        callable_invocations
+            .for_target(target, evidence, selection, budget_per_pass)
+            .map_err(|cause| LegalizationError::CallablePublication { cause })?,
+    );
+    let installation_operations = surviving_installations(target);
+    let function_abis = function_abis(target, types)?;
+    let plan = LegalizedOperationPlan {
+        execution,
+        psi: target.psi,
+        optimization_unit: evidence.optimization_unit,
+        work_schedule: evidence.work_schedule,
+        target: target.target,
+        profile: target.profile,
+        entry: target.entry,
+        scalar_functions: rosters.scalar_functions,
+        invariant_scalar_parameters: rosters.invariant_scalar_parameters.into(),
+        installation_operations,
+        function_abis,
+        borrowed_storage_layouts: target.borrowed_storage_layouts.clone(),
+        publication: target.publication.clone(),
+        proved_value_ranges: std::mem::take(&mut target.proved_value_ranges),
+        place_facts: std::mem::take(&mut target.place_facts),
+        inlined_origins: std::mem::take(&mut target.inlined_origins),
+    };
+    legalized_operations::PreparedExecutionPlan::seal(plan, legalization_validator_identity())
+        .map_err(|reason| LegalizationError::CallableValueProvenance { reason })
 }
 
 pub(crate) fn seal_execution_plan(

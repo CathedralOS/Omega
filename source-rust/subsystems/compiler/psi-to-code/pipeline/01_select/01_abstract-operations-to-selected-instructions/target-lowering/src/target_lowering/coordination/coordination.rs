@@ -245,9 +245,25 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
             use worker_budget::prelude::*;
             let shared_type_facts = structural_types.shared_facts();
             let lower = || {
-                plan.functions
+                let mut order: Vec<(usize, usize)> = plan
+                    .functions
+                    .iter()
+                    .enumerate()
+                    .map(|(index, function)| {
+                        let ops: usize = function
+                            .blocks
+                            .iter()
+                            .map(|block| block.operations.len())
+                            .sum();
+                        let weight = function.blocks.len().saturating_mul(16).saturating_add(ops);
+                        (weight, index)
+                    })
+                    .collect();
+                order.sort_unstable_by(|left, right| {
+                    right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
+                });
+                let results = order
                     .par_iter()
-                    .zip(unit.functions.par_iter())
                     .map_init(
                         || {
                             StructuralTypeLookup::with_shared_facts(
@@ -259,9 +275,24 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
                             )
                             .expect("structural types already validated")
                         },
-                        |types, pair| lower_one(types, pair),
+                        |types, &(_, index)| {
+                            let lowered =
+                                lower_one(types, (&plan.functions[index], &unit.functions[index]))?;
+                            Ok::<_, LoweringError>((index, lowered))
+                        },
                     )
-                    .collect::<Result<Vec<_>, _>>()
+                    .collect::<Result<Vec<_>, _>>()?;
+                let mut ordered: Vec<Option<TargetFunction>> =
+                    (0..plan.functions.len()).map(|_| None).collect();
+                for (index, lowered) in results {
+                    ordered[index] = Some(lowered);
+                }
+                Ok::<Vec<TargetFunction>, LoweringError>(
+                    ordered
+                        .into_iter()
+                        .map(|row| row.expect("every function lowered exactly once"))
+                        .collect(),
+                )
             };
             let (functions, publication) = worker_budget::join(lower, publish);
             (functions?, publication)
