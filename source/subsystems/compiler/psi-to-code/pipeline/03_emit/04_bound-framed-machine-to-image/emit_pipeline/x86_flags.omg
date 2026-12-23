@@ -112,7 +112,7 @@ public machine dead_after(
         transition {
             remaining == 0 || slot >= program.terminators.length -> false,
             _ -> {
-                let term: |bound|::BoundTerminatorEntry = program.terminators[slot];
+                let term: @|bound|::BoundTerminatorEntry = @program.terminators[slot];
                 transition {
                     term.terminator_kind == |machine_forms|::TERM_FUSED_CMP_BRANCH -> false,
                     term.terminator_kind != |machine_forms|::TERM_JUMP -> true,
@@ -121,7 +121,7 @@ public machine dead_after(
                         transition target < blocks.length {
                             false -> false,
                             true -> {
-                                let block: |bound|::BoundBlockEntry = blocks[target];
+                                let block: @|bound|::BoundBlockEntry = @blocks[target];
                                 let start: u64 = block.instructions_start;
                                 let len: u64 = block.instructions_len;
                                 transition {
@@ -186,7 +186,7 @@ public machine dead_after_cached(
                     cached == 2u8 -> true,
                     _ -> {
                         cache[local_slot] = 3u8;
-                        let term: |bound|::BoundTerminatorEntry = program.terminators[slot];
+                        let term: @|bound|::BoundTerminatorEntry = @program.terminators[slot];
                         transition {
                             term.terminator_kind == |machine_forms|::TERM_FUSED_CMP_BRANCH -> false,
                             term.terminator_kind != |machine_forms|::TERM_JUMP -> true,
@@ -195,7 +195,7 @@ public machine dead_after_cached(
                                 transition target < blocks.length {
                                     false -> false,
                                     true -> {
-                                        let block: |bound|::BoundBlockEntry = blocks[target];
+                                        let block: @|bound|::BoundBlockEntry = @blocks[target];
                                         let start: u64 = block.instructions_start;
                                         let len: u64 = block.instructions_len;
                                         transition {
@@ -240,7 +240,7 @@ public machine dead_after_cached(
                     false -> {},
                     true -> {
                         cache[local_slot] = code;
-                        let term: |bound|::BoundTerminatorEntry = program.terminators[slot];
+                        let term: @|bound|::BoundTerminatorEntry = @program.terminators[slot];
                         transition term.terminator_kind == |machine_forms|::TERM_JUMP {
                             false -> {},
                             true -> {

@@ -200,7 +200,7 @@ machine prepare_result_address(
     text: @mutable [u8],
     arch: u8,
     layout: |bound_ir|::ScalarCallLayout,
-    inst: |bound_ir|::BoundInstructionEntry,
+    inst: @|bound_ir|::BoundInstructionEntry,
     slots: u64,
     pos: u64,
     ws: @mutable |pipeline|::EmitScratch

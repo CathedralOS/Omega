@@ -194,7 +194,7 @@ machine encode_aarch64_test_rr_word(
 
 machine encode_aarch64_test_rr(
     text_store: @mutable [u8],
-    inst: |bound_ir|::BoundInstructionEntry,
+    inst: @|bound_ir|::BoundInstructionEntry,
     site: u64,
     cursor: |text|::EncodeCursor,
     workspace: @mutable |pipeline|::EmitScratch

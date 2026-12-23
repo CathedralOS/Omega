@@ -17,7 +17,7 @@ use {backend_isa_aarch64}/encoding/scalar_float_and_system_forms.omg as arm64_sc
 machine encode_integer_form(
     text_store: @mutable [u8],
     arch: u8,
-    inst: |bound_ir|::BoundInstructionEntry,
+    inst: @|bound_ir|::BoundInstructionEntry,
     site: u64,
     cursor: |text|::EncodeCursor,
     workspace: @mutable |pipeline|::EmitScratch
@@ -230,7 +230,7 @@ machine encode_integer_form(
 machine packed_transfer(
     text: @mutable [u8],
     arch: u8,
-    inst: |bound_ir|::BoundInstructionEntry,
+    inst: @|bound_ir|::BoundInstructionEntry,
     cursor: |text|::EncodeCursor,
     site: u64
 ) -> |text|::EncodeCursor {

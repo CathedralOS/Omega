@@ -307,45 +307,71 @@ machine admit_arguments(
     }
 }
 
-machine admitted_operation(
+// Fill the published row in place. The table is reused between programs, so
+// every field must be written. Building the row on the stack first mixes
+// byte stores with a word-wide copy, which stalls.
+machine write_operation(
     source_op: @|abstract_ir|::AdmittedOpInput,
     operation_kind: u8,
-    arithmetic: |integer|::IntegerArithmetic,
+    arithmetic: bool8,
     conversion_obligation: u64,
-    shift: |integer|::IntegerShiftPolicy,
-    window_root_kind: u8
-) -> |abstract_ir|::AbstractOperationEntry {
-    |abstract_ir|::AbstractOperationEntry {
-        operation_kind: operation_kind,
-        result_value_id: source_op.result_value_id,
-        result_scalar_type: source_op.result_scalar_type,
-        comparison: source_op.comparison,
-        register_class: source_op.register_class,
-        left_value_id: source_op.left_value_id,
-        right_value_id: source_op.right_value_id,
-        has_immediate: source_op.has_immediate,
-        immediate_negative: source_op.immediate_negative,
-        immediate_magnitude: source_op.immediate_magnitude,
-        psi_machine: source_op.psi_machine,
-        psi_operation: source_op.psi_operation,
-        arithmetic: arithmetic,
-        conversion: |abstract_ir|::IntegerConversion {
-            source_type: source_op.conversion_source_type,
-            obligation: conversion_obligation
+    shift: bool8,
+    window_root_kind: u8,
+    row: @mutable |abstract_ir|::AbstractOperationEntry
+) {
+    row.literal.start = source_op.literal.start;
+    row.literal.length = source_op.literal.length;
+    row.comparison.predicate = source_op.comparison.predicate;
+    row.comparison.left_type = source_op.comparison.left_type;
+    row.comparison.right_type = source_op.comparison.right_type;
+    row.operation_kind = operation_kind;
+    row.psi_machine = source_op.psi_machine;
+    row.psi_operation = source_op.psi_operation;
+    row.result_value_id = source_op.result_value_id;
+    row.result_scalar_type = source_op.result_scalar_type;
+    row.register_class = source_op.register_class;
+    row.left_value_id = source_op.left_value_id;
+    row.right_value_id = source_op.right_value_id;
+    row.has_immediate = source_op.has_immediate;
+    row.immediate_negative = source_op.immediate_negative;
+    row.immediate_magnitude = source_op.immediate_magnitude;
+    match arithmetic {
+        true -> {
+            row.arithmetic.policy = source_op.overflow_policy;
+            row.arithmetic.operator = to_arithmetic_operator(source_op.operation_kind);
+            row.arithmetic.obligation = source_op.obligation;
         },
-        shift_site: source_op.shift_site,
-        trapping: source_op.trapping,
-        shift: shift,
-        call_target_id: source_op.call_target_id,
-        result_field_count: source_op.result_field_count,
-        arguments: source_op.arguments,
-        literal: source_op.literal,
-        local_storage_bytes: source_op.local_storage_bytes,
-        storage_byte_offset: source_op.storage_byte_offset,
-        storage_access_bytes: source_op.storage_access_bytes,
-        storage_direct_offset_required: source_op.storage_direct_offset_required,
-        storage_window_root_kind: window_root_kind
-    }
+        false -> {
+            row.arithmetic.policy = 0u8;
+            row.arithmetic.operator = 0u8;
+            row.arithmetic.obligation = 0u64;
+        }
+    };
+    row.conversion.source_type = source_op.conversion_source_type;
+    row.conversion.obligation = conversion_obligation;
+    match shift {
+        true -> {
+            row.shift.kind = source_op.overflow_policy;
+            row.shift.obligation = source_op.obligation;
+        },
+        false -> {
+            row.shift.kind = |integer|::SHIFT_POLICY_WRAPPING;
+            row.shift.obligation = 0u64;
+        }
+    };
+    row.shift_site.count_type = source_op.shift_site.count_type;
+    row.shift_site.right = source_op.shift_site.right;
+    row.trapping.primitive = source_op.trapping.primitive;
+    row.trapping.operand_type = source_op.trapping.operand_type;
+    row.call_target_id = source_op.call_target_id;
+    row.result_field_count = source_op.result_field_count;
+    row.arguments.start = source_op.arguments.start;
+    row.arguments.count = source_op.arguments.count;
+    row.local_storage_bytes = source_op.local_storage_bytes;
+    row.storage_byte_offset = source_op.storage_byte_offset;
+    row.storage_access_bytes = source_op.storage_access_bytes;
+    row.storage_direct_offset_required = source_op.storage_direct_offset_required;
+    row.storage_window_root_kind = window_root_kind;
 }
 
 machine lower_operation_entry(
@@ -385,14 +411,7 @@ machine lower_operation_entry(
                                 source_op.arguments.count != 0 || source_op.result_field_count != 0 ->
                                     record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, operation_index),
                                 _ -> {
-                                    out_program.operations[operation_index] = admitted_operation(
-                                        source_op,
-                                        op_kind,
-                                        |integer|::OptIntegerArithmetic { .. }.value,
-                                        0u64,
-                                        |integer|::shift_policy_wrapping(),
-                                        window_root_kind
-                                    );
+                                    write_operation(source_op, op_kind, false, 0u64, false, window_root_kind, @mutable out_program.operations[operation_index]);
                                     |abstract_ir|::ADMIT_OK
                                 }
                             }
@@ -443,18 +462,11 @@ machine lower_operation_entry(
                 false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP, operation_index),
                 true -> {
                     let result_is_int: bool8 = |abstract_ir|::is_integer(source_op.result_scalar_type);
-                    let arithmetic: |integer|::OptIntegerArithmetic = match is_arithmetic {
-                        true -> |integer|::integer_arithmetic_new(source_op.overflow_policy, to_arithmetic_operator(op_kind), source_op.obligation),
-                        false -> |integer|::OptIntegerArithmetic { .. }
-                    };
-                    let shift: |integer|::IntegerShiftPolicy = match is_shift {
-                        true -> |integer|::IntegerShiftPolicy {
-                                kind: source_op.overflow_policy,
-                                obligation: source_op.obligation
-                            },
-                        false -> |integer|::shift_policy_wrapping()
-                    };
-                    let arith_ok: bool8 = !is_arithmetic || (source_op.psi_operation != 0 && result_is_int && arithmetic.some);
+                    let arith_ok: bool8 = !is_arithmetic || (source_op.psi_operation != 0 && result_is_int && |integer|::arithmetic_policy_valid(
+                        source_op.overflow_policy,
+                        to_arithmetic_operator(op_kind),
+                        source_op.obligation != 0
+                    ));
                     match arith_ok {
                         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INTEGER_ARITHMETIC, operation_index),
                         true -> {
@@ -466,7 +478,10 @@ machine lower_operation_entry(
                                     source_op.psi_operation != 0 && |scalar_lower|::admit_integer_shift(
                                         result_is_int,
                                         |abstract_ir|::is_integer(source_op.shift_site.count_type),
-                                        shift
+                                        |integer|::IntegerShiftPolicy {
+                                            kind: source_op.overflow_policy,
+                                            obligation: source_op.obligation
+                                        }
                                     ),
                                 !is_arithmetic && !conversion && (source_op.obligation != 0 || source_op.overflow_policy != 0) -> false,
                                 _ -> true
@@ -489,19 +504,20 @@ machine lower_operation_entry(
                                             match call_ok {
                                                 false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, operation_index),
                                                 true -> {
-                                                    out_program.operations[operation_index] = admitted_operation(
+                                                    write_operation(
                                                         source_op,
                                                         match is_arithmetic {
                                                             true -> |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
                                                             false -> op_kind
                                                         },
-                                                        arithmetic.value,
+                                                        is_arithmetic,
                                                         match conversion {
                                                             true -> source_op.obligation,
                                                             false -> 0u64
                                                         },
-                                                        shift,
-                                                        0u8
+                                                        is_shift,
+                                                        0u8,
+                                                        @mutable out_program.operations[operation_index]
                                                     );
                                                     |abstract_ir|::ADMIT_OK
                                                 }
@@ -663,15 +679,59 @@ machine admit_edge(
         end > input.bindings.rows.length || edge.start > end || edge.count > end - edge.start -> false,
         edge.start != bindings.count || edge.count >= |abstract_ir|::MAX_ABSTRACT_VREGS -> false,
         _ -> {
-            mutable assigned: [bool8; |abstract_ir|::MAX_ABSTRACT_VREGS];
-            append(@input.bindings.rows[edge.start..edge.start + edge.count], bindings, @mutable assigned[..], 0)
+            let rows: @[|abstract_ir|::ScalarBinding] = @input.bindings.rows[edge.start..edge.start + edge.count];
+            // Edges normally list parameters in order, which already rules out
+            // a repeat. Only the other edges pay for the assignment table.
+            (ascending(rows, 0, 0) || distinct(rows)) && append(rows, bindings, 0)
+        }
+    }
+
+    machine ascending(
+        rows: @[|abstract_ir|::ScalarBinding],
+        previous: u64,
+        index: u64
+    ) -> bool8
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition {
+            index == rows.length -> true,
+            rows[index].parameter <= previous -> false,
+            _ -> ascending(rows, rows[index].parameter, index + 1u64)
+        }
+    }
+
+    machine distinct(
+        rows: @[|abstract_ir|::ScalarBinding]
+    ) -> bool8 {
+        mutable assigned: [bool8; |abstract_ir|::MAX_ABSTRACT_VREGS];
+        mark(rows, @mutable assigned[..], 0u64)
+
+        machine mark(
+            rows: @[|abstract_ir|::ScalarBinding],
+            assigned: @mutable [bool8],
+            index: u64
+        ) -> bool8
+            requires index <= rows.length
+            terminates by rows.length - index {
+            transition index < rows.length {
+                false -> true,
+                true -> {
+                    let parameter: u64 = rows[index].parameter;
+                    transition {
+                        parameter >= assigned.length || assigned[parameter] -> false,
+                        _ -> {
+                            assigned[parameter] = true;
+                            mark(rows, assigned, index + 1u64)
+                        }
+                    }
+                }
+            }
         }
     }
 
     machine append(
         rows: @[|abstract_ir|::ScalarBinding],
         out: @mutable |abstract_ir|::ScalarBindings,
-        assigned: @mutable [bool8],
         i: u64
     ) -> bool8
         requires i <= rows.length
@@ -683,14 +743,13 @@ machine admit_edge(
                 let at: u64 = out.count;
                 let dst: u64 = row.parameter;
                 transition {
-                    at >= out.rows.length || dst == 0 || dst >= assigned.length || assigned[dst] -> false,
+                    at >= out.rows.length || dst == 0 || dst >= |abstract_ir|::MAX_ABSTRACT_VREGS -> false,
                     row.argument == 0 || row.argument >= |abstract_ir|::MAX_ABSTRACT_VREGS -> false,
                     row.scalar_type != |abstract_ir|::SCALAR_TYPE_BOOL && !|abstract_ir|::is_integer(row.scalar_type) -> false,
                     _ -> {
-                        assigned[dst] = true;
                         out.rows[at] = row;
                         out.count = at + 1;
-                        append(rows, out, assigned, i + 1)
+                        append(rows, out, i + 1)
                     }
                 }
             }
@@ -710,7 +769,7 @@ machine validate_and_lower_terminator(
     out_program: @mutable |abstract_ir|::AbstractOperationProgram
 ) -> u32
     requires fn_blocks_start <= block_index && block_index < fn_blocks_end && fn_blocks_end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS {
-    let block_input: |abstract_ir|::AdmittedBlockInput = input.blocks[block_index];
+    let block_input: @|abstract_ir|::AdmittedBlockInput = @input.blocks[block_index];
     let kind: u8 = block_input.terminator_kind;
     let taken: u64 = match kind == |abstract_ir|::ADMIT_TERM_JUMP || kind == |abstract_ir|::ADMIT_TERM_BRANCH {
         true -> dense_id(input, lookup, slots, block_input.true_target_block),
@@ -789,7 +848,7 @@ machine lower_function_blocks_loop(
     terminates by block_end - block_cursor {
     transition block_cursor < block_end {
         true -> {
-            let block_input: |abstract_ir|::AdmittedBlockInput = input.blocks[block_cursor];
+            let block_input: @|abstract_ir|::AdmittedBlockInput = @input.blocks[block_cursor];
             let ops_start: u64 = block_input.operations_start;
             let ops_len: u64 = block_input.operations_len;
             transition ops_start <= total_op_count && ops_len <= total_op_count - ops_start {

@@ -55,6 +55,7 @@ public data VregAllocationState {
     incoming: |frame_proto|::ScalarInputs;
     outgoing: |frame_proto|::ScalarInputs;
     problem: SelectedDomains;
+    slots: ScalarSlots;
     homes: [u64; MAX_DOMAINS];
     planned: bool8;
     spills: |bound_ir|::SpillRegisters;
@@ -432,7 +433,6 @@ machine record_definition(
                     state.vregs[index] = vreg;
                     state.problem.copy_peer[index] = index;
                     state.problem.domain_masks[index] = 18446744073709551615u64;
-                    state.graph.conflicts[index] = DomainSet { .. };
                     match parameter {
                         true -> {
                             state.graph.parameters.words[index >> 6u64] = state.graph.parameters.words[index >> 6u64] | (1u64 << (index & 63u64));
@@ -595,32 +595,80 @@ data ScalarSlots {
     blocked: [DomainSet; MAX_PHYS_POOL];
 }
 
+// Words past the last recorded domain hold no bits for this function. They
+// can hold an earlier function's bits, so no caller may read them.
+machine active_words(
+    domain_count: u64
+) -> u64
+    ensures result <= DOMAIN_WORDS {
+    match domain_count >= MAX_DOMAINS {
+        true -> DOMAIN_WORDS,
+        false -> (domain_count + 63u64) >> 6u64
+    }
+}
+
+machine clear_words(
+    set: @mutable DomainSet,
+    word: u64,
+    active: u64
+)
+    requires word <= active && active <= DOMAIN_WORDS
+    terminates by active - word {
+    transition word < active {
+        false -> {},
+        true -> {
+            set.words[word] = 0u64;
+            clear_words(set, word + 1u64, active)
+        }
+    }
+}
+
+machine clear_slots(
+    slots: @mutable ScalarSlots,
+    slot: u64,
+    limit: u64,
+    active: u64
+)
+    requires slot <= limit && limit <= MAX_PHYS_POOL && active <= DOMAIN_WORDS
+    terminates by limit - slot {
+    transition slot < limit {
+        false -> {},
+        true -> {
+            clear_words(@mutable slots.occupants[slot], 0u64, active);
+            clear_words(@mutable slots.blocked[slot], 0u64, active);
+            clear_slots(slots, slot + 1u64, limit, active)
+        }
+    }
+}
+
 machine compatible(
     occupants: @DomainSet,
     conflicts: @DomainSet,
-    word: u64
+    word: u64,
+    active: u64
 ) -> bool8
-    requires word <= DOMAIN_WORDS
-    terminates by DOMAIN_WORDS - word {
+    requires word <= active && active <= DOMAIN_WORDS
+    terminates by active - word {
     transition {
-        word == DOMAIN_WORDS -> true,
+        word == active -> true,
         (occupants.words[word] & conflicts.words[word]) != 0 -> false,
-        _ -> compatible(occupants, conflicts, word + 1)
+        _ -> compatible(occupants, conflicts, word + 1, active)
     }
 }
 
 machine block_conflicts(
     blocked: @mutable DomainSet,
     conflicts: @DomainSet,
-    word: u64
+    word: u64,
+    active: u64
 )
-    requires word <= DOMAIN_WORDS
-    terminates by DOMAIN_WORDS - word {
-    transition word < DOMAIN_WORDS {
+    requires word <= active && active <= DOMAIN_WORDS
+    terminates by active - word {
+    transition word < active {
         false -> {},
         true -> {
             blocked.words[word] = blocked.words[word] | conflicts.words[word];
-            block_conflicts(blocked, conflicts, word + 1)
+            block_conflicts(blocked, conflicts, word + 1, active)
         }
     }
 }
@@ -630,24 +678,25 @@ machine choose_slot(
     choices: u64,
     domain: u64,
     conflicts: @DomainSet,
+    active: u64,
     slot: u64
 ) -> u64
-    requires domain < MAX_DOMAINS && slot <= MAX_PHYS_POOL
+    requires domain < MAX_DOMAINS && slot <= MAX_PHYS_POOL && active <= DOMAIN_WORDS
     terminates by MAX_PHYS_POOL - slot {
     transition {
         slot == MAX_PHYS_POOL -> MAX_PHYS_POOL,
-        (choices & (1u64 << slot)) != 0 && (slots.blocked[slot].words[domain >> 6] & (1u64 << (domain & 63))) == 0 && compatible(@slots.occupants[slot], conflicts, 0) ->
+        (choices & (1u64 << slot)) != 0 && (slots.blocked[slot].words[domain >> 6] & (1u64 << (domain & 63))) == 0 && compatible(@slots.occupants[slot], conflicts, 0, active) ->
             slot,
-        _ -> choose_slot(slots, choices, domain, conflicts, slot + 1)
+        _ -> choose_slot(slots, choices, domain, conflicts, active, slot + 1)
     }
 }
 
 machine assign_direct(
     state: @mutable VregAllocationState,
-    slots: @mutable ScalarSlots,
+    active: u64,
     domain: u64
 ) -> bool8
-    requires domain <= MAX_DOMAINS
+    requires domain <= MAX_DOMAINS && active <= DOMAIN_WORDS
     terminates by MAX_DOMAINS - domain {
     transition domain < state.problem.domain_count && domain < MAX_DOMAINS {
         false -> true,
@@ -664,15 +713,15 @@ machine assign_direct(
                 true -> available & (1u64 <<% state.homes[peer]),
                 false -> available
             };
-            let slot: u64 = choose_slot(slots, choices, domain, @state.graph.conflicts[domain], 0);
+            let slot: u64 = choose_slot(@state.slots, choices, domain, @state.graph.conflicts[domain], active, 0);
             transition slot < MAX_PHYS_POOL {
                 false -> false,
                 true -> {
                     let word: u64 = domain >> 6;
-                    slots.occupants[slot].words[word] = slots.occupants[slot].words[word] | (1u64 << (domain & 63));
-                    block_conflicts(@mutable slots.blocked[slot], @state.graph.conflicts[domain], 0);
+                    state.slots.occupants[slot].words[word] = state.slots.occupants[slot].words[word] | (1u64 << (domain & 63));
+                    block_conflicts(@mutable state.slots.blocked[slot], @state.graph.conflicts[domain], 0, active);
                     state.homes[domain] = slot;
-                    assign_direct(state, slots, domain + 1u64)
+                    assign_direct(state, active, domain + 1u64)
                 }
             }
         }
@@ -787,14 +836,15 @@ machine crossing_clique(
 
 machine crossing_count(
     crossing: @DomainSet,
+    active: u64,
     word: u64,
     count: u64
 ) -> u64
-    requires word <= DOMAIN_WORDS
-    terminates by DOMAIN_WORDS - word {
-    transition word < DOMAIN_WORDS {
+    requires word <= active && active <= DOMAIN_WORDS
+    terminates by active - word {
+    transition word < active {
         false -> count,
-        true -> crossing_count(crossing, word + 1, count +% |exact|::popcount_u64(crossing.words[word]))
+        true -> crossing_count(crossing, active, word + 1, count +% |exact|::popcount_u64(crossing.words[word]))
     }
 }
 
@@ -806,9 +856,10 @@ machine plan_registers(
         true -> false,
         false -> {
             initialize_views(state, 0u64);
-            mutable slots: ScalarSlots;
+            let active: u64 = active_words(count);
+            clear_slots(@mutable state.slots, 0u64, state.pool_len, active);
             let copies: u64 = state.problem.copies_len;
-            let crossings: u64 = crossing_count(@state.graph.crossing, 0, 0);
+            let crossings: u64 = crossing_count(@state.graph.crossing, active, 0, 0);
             let capacity: u64 = match crossings == 0u64 {
                 true -> 0u64,
                 false -> |exact|::popcount_u64(state.saved_views)
@@ -821,7 +872,7 @@ machine plan_registers(
                 copies > 1024u64 || !build_domains(state, 0u64) -> false,
                 needed > 1u64 && !crossing_clique(@state.graph, 0u64, needed) -> place_with_exchanges(state),
                 crossings > capacity -> false,
-                assign_direct(state, @mutable slots, 0u64) && copies_coalesced(state, copies) -> true,
+                assign_direct(state, active, 0u64) && copies_coalesced(state, copies) -> true,
                 _ -> place_with_exchanges(state)
             }
         }
@@ -996,7 +1047,7 @@ machine add_terminator(
     source: u64
 ) -> bool8
     requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && source < count {
-    let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[start + source];
+    let term: @|selected_ir|::SelectedTerminatorEntry = @program.terminators[start + source];
     let kind: u8 = term.terminator_kind;
     transition graph.dense_base != 0u64 || scan_block(program, start, count, program.blocks[start + source].block_id, 0u64) == source {
         false -> false,
@@ -1229,8 +1280,8 @@ machine scan_blocks(
     transition block < count && block < |selected_ir|::MAX_SELECTED_BLOCKS {
         false -> block == count,
         true -> {
-            let row: |selected_ir|::SelectedBlockEntry = program.blocks[start + block];
-            let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[start + block];
+            let row: @|selected_ir|::SelectedBlockEntry = @program.blocks[start + block];
+            let term: @|selected_ir|::SelectedTerminatorEntry = @program.terminators[start + block];
             let condition: u64 = match term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH {
                 true -> 0u64,
                 false -> domain_bit(state, term.condition_vreg, word) | domain_bit(state, term.high_result_vreg, word)
@@ -1304,6 +1355,25 @@ machine solve_liveness(
         @mutable parameters[..],
         @mutable graph.entries[..]
     ) == |flow|::LIVE_OK
+}
+
+// Every recorded domain starts with an empty conflict row. Words past the
+// active ones stay stale, and no domain of this function maps to them.
+machine clear_conflicts(
+    graph: @mutable ControlFlow,
+    domain: u64,
+    count: u64,
+    active: u64
+)
+    requires domain <= MAX_DOMAINS && active <= DOMAIN_WORDS
+    terminates by MAX_DOMAINS - domain {
+    transition domain < count && domain < MAX_DOMAINS {
+        false -> {},
+        true -> {
+            clear_words(@mutable graph.conflicts[domain], 0u64, active);
+            clear_conflicts(graph, domain + 1u64, count, active)
+        }
+    }
 }
 
 machine solve_word(
@@ -1906,7 +1976,7 @@ public machine allocate_with_state(
             false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
             true -> {
                 let bslot: u64 = bstart + boffset;
-                let blk: |selected_ir|::SelectedBlockEntry = src.blocks[bslot];
+                let blk: @|selected_ir|::SelectedBlockEntry = @src.blocks[bslot];
                 let istart: u64 = blk.instructions_start;
                 let ilen: u64 = blk.instructions_len;
                 let appended: bool8 = add_terminator(src, @mutable state.graph, bstart, blen, boffset);
@@ -1917,7 +1987,7 @@ public machine allocate_with_state(
                     true -> {
                         state.graph.offsets[boffset + 1] = edge_end as u32;
                         collect_definitions(src, istart, 0u64, ilen, max_call_args, state);
-                        let term: |selected_ir|::SelectedTerminatorEntry = src.terminators[bslot];
+                        let term: @|selected_ir|::SelectedTerminatorEntry = @src.terminators[bslot];
 
                         match term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE {
                             true -> {
@@ -2181,7 +2251,7 @@ public machine allocate_with_state(
             false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
             true -> {
                 let bslot: u64 = bstart + boffset;
-                let blk: |selected_ir|::SelectedBlockEntry = src.blocks[bslot];
+                let blk: @|selected_ir|::SelectedBlockEntry = @src.blocks[bslot];
                 let istart: u64 = blk.instructions_start;
                 let ilen: u64 = blk.instructions_len;
                 transition istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart {
@@ -2191,7 +2261,7 @@ public machine allocate_with_state(
                         transition ires.status != |bound_ir|::ALLOC_OK {
                             true -> ires,
                             false -> {
-                                let term: |selected_ir|::SelectedTerminatorEntry = src.terminators[bslot];
+                                let term: @|selected_ir|::SelectedTerminatorEntry = @src.terminators[bslot];
                                 // A fused branch reads flags. Register zero stands for no operand.
                                 let condition: u64 = match term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH {
                                     true -> 0,
@@ -2251,7 +2321,7 @@ public machine allocate_with_state(
                     site: func_index
                 },
             _ -> {
-                let func: |selected_ir|::SelectedFunctionEntry = src.functions[func_index];
+                let func: @|selected_ir|::SelectedFunctionEntry = @src.functions[func_index];
                 transition func.blocks_len == 0u64 || func.blocks_start > src.block_count || func.blocks_len > src.block_count - func.blocks_start
                         || func.blocks_start > |selected_ir|::MAX_SELECTED_BLOCKS || func.blocks_len > |selected_ir|::MAX_SELECTED_BLOCKS - func.blocks_start {
                     true -> AllocStepResult {
@@ -2266,7 +2336,7 @@ public machine allocate_with_state(
                         state.graph.dense_base = dense_span_base(src, func.blocks_start, func.blocks_len);
                         let capacity: u64 = |bound_ir|::MAX_PARAMETERS;
                         let p_ok: bool8 = func.parameter_count <= capacity && parameter_inputs(
-                            @func,
+                            func,
                             selected_abi,
                             |bound_ir|::argument_bank(out_prog.scalar_calls, src.target_arch, func.indirect_result),
                             @mutable state.incoming
@@ -2279,6 +2349,8 @@ public machine allocate_with_state(
                                     true -> live_res,
                                     false -> {
                                         state.graph.entry = block_index(src, func.blocks_start, func.blocks_len, func.entry_block_id, state.graph.dense_base);
+                                        let domains: u64 = state.problem.domain_count;
+                                        clear_conflicts(@mutable state.graph, 0u64, domains, active_words(domains));
                                         let valid: bool8 = state.problem.domain_count <= MAX_DOMAINS && solve_words(
                                             src,
                                             state,
@@ -2345,7 +2417,7 @@ public machine allocate_with_state(
                                                             state.has_calls -> |frame_proto|::CUSTODY_SAVED_LINK_SLOT,
                                                             _ -> |frame_proto|::CUSTODY_LIVE_LINK_REGISTER
                                                         };
-                                                        let moves: u64 = publish_parameter_moves(@func, state, out_prog, func_index, 0, 0);
+                                                        let moves: u64 = publish_parameter_moves(func, state, out_prog, func_index, 0, 0);
                                                         out_prog.functions[func_index] = |bound_ir|::BoundFunctionEntry {
                                                             machine_id: func.machine_id,
                                                             indirect_result: func.indirect_result,

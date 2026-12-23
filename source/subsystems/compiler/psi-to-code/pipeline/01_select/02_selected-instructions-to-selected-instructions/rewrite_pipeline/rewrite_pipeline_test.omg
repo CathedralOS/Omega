@@ -8741,3 +8741,66 @@ public machine test_reused_workspace_forgets_the_previous_batch(
     require_ok(|stage02|::rewrite_with_workspace(@mutable bufs.selected_program, all_opt_selections(), @mutable workspace) == |selected_ir|::REWRITE_OK);
     require_ok(|selected_ir|::selected_program_has_opcode(@bufs.selected_program, |selected_ir|::SEL_OP_MAT_BOOL));
 }
+
+// A lone comparison never proves itself, not even around a loop. More
+// comparisons than the prefilter lists must still be solved.
+public machine test_compare_removal_with_one_and_with_many_compares(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    let exact: |selections|::OptimizationSelections = |selections|::OptimizationSelections {
+        mask: |catalog|::opt_bit(|catalog|::OPT_SELECTED_REDUNDANT_COMPARE_REMOVAL)
+    };
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    single_function(@mutable bufs.selected_program, 10, 2);
+    bufs.selected_program.instruction_count = 1;
+    bufs.selected_program.blocks[0] = |selected_ir|::SelectedBlockEntry { block_id: 10, instructions_len: 1, .. };
+    bufs.selected_program.blocks[1] = |selected_ir|::SelectedBlockEntry { block_id: 20, instructions_start: 1, .. };
+    fill_compares(@mutable bufs.selected_program, 0, 1);
+    bufs.selected_program.terminators[0] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
+        branch_condition_kind: 2,
+        taken_target_block: 10,
+        fallthrough_target_block: 20,
+        ..
+    };
+    bufs.selected_program.terminators[1] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, exact) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instruction_count == 1 && bufs.selected_program.published_flag_units == 1);
+
+    // Twenty different immediates stay. Repeating the last one does not.
+    single_function(@mutable bufs.selected_program, 10, 1);
+    bufs.selected_program.instruction_count = 20;
+    bufs.selected_program.blocks[0] = |selected_ir|::SelectedBlockEntry { block_id: 10, instructions_len: 20, .. };
+    bufs.selected_program.terminators[0] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
+    fill_compares(@mutable bufs.selected_program, 0, 20);
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, exact) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instruction_count == 20);
+    bufs.selected_program.instructions[19].immediate_value = 18;
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, exact) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instruction_count == 19 && bufs.selected_program.published_flag_units == 19);
+
+    machine fill_compares(
+        program: @mutable |selected_ir|::SelectedInstructionProgram,
+        index: u64,
+        count: u64
+    )
+        requires index <= count && count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                program.instructions[index] = |selected_ir|::SelectedInstructionEntry {
+                    opcode: |selected_ir|::SEL_OP_CMP_RI,
+                    register_class: |selected_ir|::SEL_REG_CLASS_FLAGS,
+                    source_left_vreg: 1,
+                    immediate_value: index,
+                    writes_flags: true,
+                    ..
+                };
+                fill_compares(program, index + 1, count)
+            }
+        }
+    }
+}

@@ -1394,3 +1394,79 @@ public machine test_reused_state_matches_fresh_state_after_success_and_refusal(
     require_ok(same_bound_instructions(@reused, @bufs.bound, 0));
     require_ok(reused.terminators[0].condition_preg == bufs.bound.terminators[0].condition_preg && reused.functions[0].callee_saved_mask == bufs.bound.functions[0].callee_saved_mask);
 }
+
+// Each sum reads the newest value and the one `window` back, so exactly that
+// many values stay live and neighbouring domains conflict.
+machine build_rolling_sums(
+    window: u64,
+    count: u64,
+    selected: @mutable |selected_ir|::SelectedInstructionProgram
+)
+    requires window > 0 && count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    build_two_param_add_and_call(|selected_ir|::SEL_ARCH_X86_64, selected);
+    selected.functions[0].parameter_count = 0;
+    selected.arguments.count = 0;
+    selected.instruction_count = count;
+    selected.vreg_count = count + 1;
+    selected.blocks[0].instructions_len = count;
+    selected.terminators[0].condition_vreg = count;
+    fill(window, count, 0, selected);
+
+    machine fill(
+        window: u64,
+        count: u64,
+        index: u64,
+        selected: @mutable |selected_ir|::SelectedInstructionProgram
+    )
+        requires index <= count && count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                selected.instructions[index] = match index < window {
+                    true ->
+                        |selected_ir|::SelectedInstructionEntry {
+                            opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                            destination_vreg: index + 1,
+                            immediate_value: index,
+                            ..
+                        },
+                    false ->
+                        |selected_ir|::SelectedInstructionEntry {
+                            opcode: |selected_ir|::SEL_OP_ADD_RR,
+                            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                            destination_vreg: index + 1,
+                            source_left_vreg: (index - window) + 1,
+                            source_right_vreg: index,
+                            ..
+                        }
+                };
+                fill(window, count, index + 1, selected)
+            }
+        }
+    }
+}
+
+// Conflict rows and slot tables keep words of earlier functions. Values past
+// the first 64 domains must not see the wider overlaps recorded before them.
+public machine test_reused_state_drops_conflicts_past_the_first_word(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    crashes? Trap {
+    mutable state: |allocator|::VregAllocationState;
+    mutable reused: |bound_ir|::BoundFramedMachineProgram;
+    build_rolling_sums(9, 200, @mutable bufs.selected);
+    require_ok(|allocator|::allocate_with_state(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable reused, @mutable state) == |bound_ir|::ALLOC_OK);
+    build_rolling_sums(3, 150, @mutable bufs.selected);
+    require_ok(|allocator|::allocate_with_state(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable reused, @mutable state) == |bound_ir|::ALLOC_OK);
+    require_ok(|allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound) == |bound_ir|::ALLOC_OK);
+    require_ok(same_bound_instructions(@reused, @bufs.bound, 0));
+    require_ok(reused.spilled_vreg_count == 0 && reused.functions[0].callee_saved_mask == bufs.bound.functions[0].callee_saved_mask);
+    // A longer function makes words active that the previous one skipped.
+    build_rolling_sums(4, 260, @mutable bufs.selected);
+    require_ok(|allocator|::allocate_with_state(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable reused, @mutable state) == |bound_ir|::ALLOC_OK);
+    require_ok(|allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound) == |bound_ir|::ALLOC_OK);
+    require_ok(same_bound_instructions(@reused, @bufs.bound, 0));
+}

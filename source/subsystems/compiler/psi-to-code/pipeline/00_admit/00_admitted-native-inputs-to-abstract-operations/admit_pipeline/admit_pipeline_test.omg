@@ -1061,3 +1061,60 @@ public machine test_block_lookup_epoch_isolation_and_unsorted_machine_ids(
     bufs.input_program.functions[2u64].machine_id = 20u64;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
 }
+
+// Edges usually list parameters in ascending order. Any other order is as
+// valid, but no parameter may be assigned twice by one edge.
+public machine test_edge_parameters_accept_any_order_and_refuse_repeats(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    crashes? Trap {
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.block_count = 2;
+    bufs.input_program.functions[0].blocks_len = 2;
+    bufs.input_program.blocks[1] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 2,
+        scalar_param_count: 3,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
+        terminator_value_id: 2,
+        ..
+    };
+    bufs.input_program.blocks[0].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
+    bufs.input_program.blocks[0].terminator_value_id = 0;
+    bufs.input_program.blocks[0].true_target_block = 2;
+    bufs.input_program.blocks[0].scalar_edges.taken.count = 3;
+    bufs.input_program.bindings.count = 3;
+    require_ok(admit_parameters(5, 6, 7, bufs) == |abstract_ir|::ADMIT_OK);
+    require_ok(admit_parameters(7, 5, 6, bufs) == |abstract_ir|::ADMIT_OK);
+    require_ok(bufs.abstract_program.bindings.count == 3 && bufs.abstract_program.bindings.rows[0].parameter == 7 && bufs.abstract_program.bindings.rows[1].parameter == 5
+        && bufs.abstract_program.bindings.rows[2].parameter == 6);
+    require_ok(admit_parameters(5, 5, 6, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    require_ok(admit_parameters(6, 5, 6, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    require_ok(admit_parameters(0, 5, 6, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    require_ok(admit_parameters(6, 0, 5, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    require_ok(admit_parameters(5, 6, |abstract_ir|::MAX_ABSTRACT_VREGS, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    require_ok(admit_parameters(6, 5, |abstract_ir|::MAX_ABSTRACT_VREGS, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+
+    machine binding(
+        parameter: u64
+    ) -> |abstract_ir|::ScalarBinding {
+        |abstract_ir|::ScalarBinding {
+            argument: 2,
+            parameter: parameter,
+            scalar_type: |abstract_ir|::SCALAR_TYPE_U64
+        }
+    }
+
+    machine admit_parameters(
+        first: u64,
+        second: u64,
+        third: u64,
+        bufs: @mutable AdmitTestBufs
+    ) -> u32 {
+        bufs.input_program.bindings.rows[0] = binding(first);
+        bufs.input_program.bindings.rows[1] = binding(second);
+        bufs.input_program.bindings.rows[2] = binding(third);
+        |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program)
+    }
+}

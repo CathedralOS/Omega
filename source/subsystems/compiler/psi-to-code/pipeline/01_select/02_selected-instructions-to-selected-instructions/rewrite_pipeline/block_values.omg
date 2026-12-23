@@ -38,6 +38,15 @@ public machine record_access(
     cursor: u64
 )
     requires cursor < INSTRUCTIONS {
+    record_access_row(index, @inst, cursor)
+}
+
+machine record_access_row(
+    index: @mutable Index,
+    inst: @|ir|::SelectedInstructionEntry,
+    cursor: u64
+)
+    requires cursor < INSTRUCTIONS {
     let store: bool8 = inst.opcode == |ir|::SEL_OP_STORE_MEM;
     let base: u64 = inst.source_left_vreg;
     match store {
@@ -88,10 +97,10 @@ public machine forward_load(
     reuse_loads: bool8
 ) -> bool8
     requires cursor < INSTRUCTIONS {
-    let load: |ir|::SelectedInstructionEntry = program.instructions[cursor];
+    let load: @|ir|::SelectedInstructionEntry = @program.instructions[cursor];
     let base: u64 = load.source_left_vreg;
     match load.register_class == |ir|::SEL_REG_CLASS_GPR64 && base < REGISTERS && index.accesses[base] <= cursor {
-        true -> search(index, program, cursor, reuse_loads, load, index.accesses[base]),
+        true -> search(index, program, cursor, reuse_loads, index.accesses[base]),
         false -> false
     }
 
@@ -100,7 +109,6 @@ public machine forward_load(
         selected: @mutable |ir|::SelectedInstructionProgram,
         target: u64,
         reuse: bool8,
-        request: |ir|::SelectedInstructionEntry,
         link: u64
     ) -> bool8
         requires link <= target && target < INSTRUCTIONS
@@ -109,7 +117,8 @@ public machine forward_load(
             true -> false,
             false -> {
                 let row: u64 = link - 1;
-                let source: |ir|::SelectedInstructionEntry = selected.instructions[row];
+                let request: @|ir|::SelectedInstructionEntry = @selected.instructions[target];
+                let source: @|ir|::SelectedInstructionEntry = @selected.instructions[row];
                 let store: bool8 = source.opcode == |ir|::SEL_OP_STORE_MEM;
                 let value: u64 = match store {
                     true -> source.source_right_vreg,
@@ -130,7 +139,7 @@ public machine forward_load(
                         selected.instructions[target].memory_direct_offset_required = false;
                         true
                     },
-                    next < link -> search(facts, selected, target, reuse, request, next),
+                    next < link -> search(facts, selected, target, reuse, next),
                     _ -> false
                 }
             }
@@ -154,7 +163,7 @@ data Inputs [copy] {
 }
 
 machine inputs(
-    inst: |ir|::SelectedInstructionEntry
+    inst: @|ir|::SelectedInstructionEntry
 ) -> Inputs {
     let a: u64 = inst.source_left_vreg;
     let b: u64 = inst.source_right_vreg;
@@ -166,7 +175,7 @@ machine inputs(
 }
 
 machine eligible(
-    inst: |ir|::SelectedInstructionEntry
+    inst: @|ir|::SelectedInstructionEntry
 ) -> bool8 {
     |operands|::reusable_expression(inst.opcode) && !inst.writes_flags && !inst.reads_flags && inst.result_storage_bytes == 0 && inst.local_storage_bytes == 0
         && inst.high_result_vreg == 0 && inst.destination_vreg < REGISTERS && (inst.register_class == |ir|::SEL_REG_CLASS_GPR64 || inst.register_class == |ir|::SEL_REG_CLASS_GPR32)
@@ -183,6 +192,15 @@ public machine record_expression(
     cursor: u64
 ) -> Insertion
     requires cursor < INSTRUCTIONS {
+    record_expression_row(index, @inst, cursor)
+}
+
+machine record_expression_row(
+    index: @mutable Index,
+    inst: @|ir|::SelectedInstructionEntry,
+    cursor: u64
+) -> Insertion
+    requires cursor < INSTRUCTIONS {
     let args: Inputs = inputs(inst);
     transition {
         !eligible(inst) || args.left >= REGISTERS || args.right >= REGISTERS -> Insertion::Skipped,
@@ -196,8 +214,8 @@ public machine record_expression(
 }
 
 machine same_expression(
-    source: |ir|::SelectedInstructionEntry,
-    request: |ir|::SelectedInstructionEntry,
+    source: @|ir|::SelectedInstructionEntry,
+    request: @|ir|::SelectedInstructionEntry,
     args: Inputs
 ) -> bool8 {
     source.opcode == request.opcode && source.register_class == request.register_class && inputs(source).right == args.right && source.immediate_value == request.immediate_value
@@ -211,19 +229,18 @@ public machine reuse_expression(
     cursor: u64
 ) -> bool8
     requires cursor < INSTRUCTIONS {
-    let request: |ir|::SelectedInstructionEntry = program.instructions[cursor];
+    let request: @|ir|::SelectedInstructionEntry = @program.instructions[cursor];
     let args: Inputs = inputs(request);
     transition {
         !eligible(request) || args.left >= REGISTERS || args.right >= REGISTERS -> false,
         index.expressions[args.left] > cursor -> false,
-        _ -> search(index, program, cursor, request, args, index.expressions[args.left])
+        _ -> search(index, program, cursor, args, index.expressions[args.left])
     }
 
     machine search(
         facts: @Index,
         selected: @mutable |ir|::SelectedInstructionProgram,
         target: u64,
-        wanted: |ir|::SelectedInstructionEntry,
         key: Inputs,
         link: u64
     ) -> bool8
@@ -235,21 +252,24 @@ public machine reuse_expression(
             true -> false,
             false -> {
                 let row: u64 = link - 1;
-                let source: |ir|::SelectedInstructionEntry = selected.instructions[row];
+                let wanted: @|ir|::SelectedInstructionEntry = @selected.instructions[target];
+                let source: @|ir|::SelectedInstructionEntry = @selected.instructions[row];
                 let dst: u64 = source.destination_vreg;
                 let next: u64 = facts.previous[row];
                 transition {
                     dst < REGISTERS && facts.defined[dst] == link && same_expression(source, wanted, key) -> {
+                        let result: u64 = wanted.destination_vreg;
+                        let class: u8 = wanted.register_class;
                         selected.instructions[target] = |ir|::SelectedInstructionEntry {
                             opcode: |ir|::SEL_OP_COPY_I64,
-                            destination_vreg: wanted.destination_vreg,
+                            destination_vreg: result,
                             source_left_vreg: dst,
-                            register_class: wanted.register_class,
+                            register_class: class,
                             ..
                         };
                         true
                     },
-                    next < link -> search(facts, selected, target, wanted, key, next),
+                    next < link -> search(facts, selected, target, key, next),
                     _ -> false
                 }
             }
