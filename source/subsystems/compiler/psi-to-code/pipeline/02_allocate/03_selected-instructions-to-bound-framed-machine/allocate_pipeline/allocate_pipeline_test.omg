@@ -827,14 +827,18 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
     build_two_param_add_and_call(|selected_ir|::SEL_ARCH_X86_64, @mutable bufs.selected);
     bufs.selected.instructions[0].opcode = |selected_ir|::SEL_OP_TRAPPING_INTEGER;
     bufs.selected.instructions[0].writes_flags = true;
-    bufs.selected.instructions[0].trapping = |selected_ir|::TrappingInteger {
-        psi_operation: 1,
-        form: |arithmetic|::TrappingForm {
-            operation: |arithmetic|::TRAP_OP_DIVIDE,
-            carrier: |arithmetic|::SAT_I64
-        },
-        operand_carrier: |arithmetic|::SAT_I64
-    };
+    bufs.selected.trapping_count = 0u64;
+    bufs.selected.instructions[0].trapping_index = |selected_ir|::record_trapping(
+        @mutable bufs.selected,
+        |selected_ir|::TrappingInteger {
+            psi_operation: 1,
+            form: |arithmetic|::TrappingForm {
+                operation: |arithmetic|::TRAP_OP_DIVIDE,
+                carrier: |arithmetic|::SAT_I64
+            },
+            operand_carrier: |arithmetic|::SAT_I64
+        }
+    );
     bufs.selected.instructions[1] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_ADD_RR,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
@@ -851,7 +855,7 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
     require_ok(bufs.bound.instructions[0].destination_preg != home && bufs.bound.instructions[0].trapping.form.operation == |arithmetic|::TRAP_OP_DIVIDE);
     // A saturating u64 product owns the same RAX:RDX pair as division.
     bufs.selected.instructions[0].opcode = |selected_ir|::SEL_OP_SATURATING_INTEGER;
-    bufs.selected.instructions[0].trapping = |selected_ir|::TrappingInteger { .. };
+    bufs.selected.instructions[0].trapping_index = 0u16;
     bufs.selected.instructions[0].saturating = |arithmetic|::SaturatingForm {
         operation: |arithmetic|::SAT_OP_MULTIPLY,
         carrier: |arithmetic|::SAT_U64
@@ -926,14 +930,18 @@ public machine test_trapping_shift_preserves_psi_site_and_distinct_operand_carri
         bufs.selected.terminators[0].condition_vreg = 3;
         bufs.selected.instructions[0].opcode = |selected_ir|::SEL_OP_TRAPPING_INTEGER;
         bufs.selected.instructions[0].writes_flags = true;
-        bufs.selected.instructions[0].trapping = |selected_ir|::TrappingInteger {
-            psi_operation: 17,
-            form: |arithmetic|::TrappingForm {
-                operation: |arithmetic|::TRAP_OP_SHIFT_LEFT,
-                carrier: |arithmetic|::SAT_I16
-            },
-            operand_carrier: |arithmetic|::SAT_U8
-        };
+        bufs.selected.trapping_count = 0u64;
+        bufs.selected.instructions[0].trapping_index = |selected_ir|::record_trapping(
+            @mutable bufs.selected,
+            |selected_ir|::TrappingInteger {
+                psi_operation: 17,
+                form: |arithmetic|::TrappingForm {
+                    operation: |arithmetic|::TRAP_OP_SHIFT_LEFT,
+                    carrier: |arithmetic|::SAT_I16
+                },
+                operand_carrier: |arithmetic|::SAT_U8
+            }
+        );
         let status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, abi, @mutable bufs.bound);
         require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
         let shift: |bound_ir|::BoundInstructionEntry = bufs.bound.instructions[0];

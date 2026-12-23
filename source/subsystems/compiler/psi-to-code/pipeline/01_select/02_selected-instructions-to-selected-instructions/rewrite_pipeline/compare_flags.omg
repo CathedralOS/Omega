@@ -64,7 +64,7 @@ machine row_is_scalar_compare(
 ) -> bool8 {
     |operands|::contains (SCALAR_COMPARES, inst.opcode) && inst.writes_flags && !row_reads(inst) && (inst.destination_vreg as u64) == 0 && (inst.high_result_vreg as u64) == 0
         && inst.memory_width_bytes == 0 && inst.call_target_id == 0 && inst.arguments.count == 0 && inst.result_storage_bytes == 0 && inst.local_storage_bytes == 0
-        && inst.trapping.psi_operation == 0
+        && inst.trapping_index == 0u16
 }
 
 data Input [copy] {

@@ -89,6 +89,7 @@ data ConstantTrackTable {
     is_dirty: [bool8; MAX_REWRITE_VREGS];
     has_any_copy_alias: bool8;
     has_any_imm_def: bool8;
+    has_any_alu_imm_def: bool8;
     has_any_rr_def: bool8;
     has_any_known: bool8;
     wrote_nop: bool8;
@@ -447,6 +448,15 @@ const IMM_DEF_ALWAYS_MASK: u64 = (1u64 << (|selected_ir|::SEL_OP_AND_RI as u64))
 const RR_DEF_WRAPPING_MASK: u64 = (1u64 << (|selected_ir|::SEL_OP_ADD_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_SUB_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_MUL_RR as u64));
 const RR_DEF_ALWAYS_MASK: u64 = (1u64 << (|selected_ir|::SEL_OP_MNEG as u64)) | (1u64 << (|selected_ir|::SEL_OP_XOR_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_AND_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_OR_RR as u64));
 const EXT_OR_AND_MASK: u64 = (1u64 << (|selected_ir|::SEL_OP_SEXT_I8 as u64)) | (1u64 << (|selected_ir|::SEL_OP_SEXT_I16 as u64)) | (1u64 << (|selected_ir|::SEL_OP_SEXT_I32 as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U8 as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U16 as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U32 as u64)) | (1u64 << (|selected_ir|::SEL_OP_AND_RI as u64));
+
+const ALU_IMM_TRIGGER_MASK: u64 = (1u64 << (|selected_ir|::SEL_OP_NEG as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHL_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHR_U_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHR_S_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_ROR_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U8 as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U16 as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U32 as u64)) | (1u64 << (|selected_ir|::SEL_OP_SEXT_I8 as u64)) | (1u64 << (|selected_ir|::SEL_OP_SEXT_I16 as u64)) | (1u64 << (|selected_ir|::SEL_OP_SEXT_I32 as u64));
+
+machine opcode_triggers_alu_rr_imm_def(
+    opcode: u8,
+    imm: u64
+) -> bool8 {
+    (opcode == |selected_ir|::SEL_OP_XOR_RI && imm == ALL_ONES_U64) || (opcode < 64u8 && ((ALU_IMM_TRIGGER_MASK >>(opcode as u64)) & 1u64) != 0u64)
+}
 
 machine opcode_is_imm_def_trackable(
     opcode: u8,
@@ -1681,6 +1691,7 @@ machine clear_constant_track(
     constants.has_live_mat_bool = false;
     constants.has_any_copy_alias = false;
     constants.has_any_imm_def = false;
+    constants.has_any_alu_imm_def = false;
     constants.has_any_rr_def = false;
     constants.has_any_known = false;
     constants.has_pending_commuted_cmp = false;
@@ -2574,7 +2585,7 @@ machine is_clean_alu_rr_fast(
     let right: u64 = (inst.source_right_vreg as u64);
     transition {
         !is_alu || inst.writes_flags || inst.auxiliary_kind != |selected_ir|::SEL_ARITH_WRAPPING || left == right || constants.has_live_mat_bool -> false,
-        constants.has_any_imm_def && ((left < MAX_REWRITE_VREGS && imm_def_live(constants, left)) || (right < MAX_REWRITE_VREGS && imm_def_live(constants, right))) ->
+        constants.has_any_alu_imm_def && ((left < MAX_REWRITE_VREGS && imm_def_live(constants, left)) || (right < MAX_REWRITE_VREGS && imm_def_live(constants, right))) ->
             false,
         constants.has_any_rr_def && ((left < MAX_REWRITE_VREGS && rr_def_live(constants, left)) || (right < MAX_REWRITE_VREGS && rr_def_live(constants, right))) ->
             false,
@@ -2831,6 +2842,12 @@ machine rewrite_block_instructions_loop(
                             match opcode_is_imm_def_trackable(f_op, f_inst.auxiliary_kind) && f_sl < MAX_REWRITE_VREGS && f_dst != f_sl {
                                 true -> {
                                     constants.has_any_imm_def = true;
+                                    match opcode_triggers_alu_rr_imm_def(f_op, f_inst.immediate_value) {
+                                        true -> {
+                                            constants.has_any_alu_imm_def = true;
+                                        },
+                                        false -> {}
+                                    };
                                     constants.has_imm_def[f_dst] = true;
                                     constants.imm_def_opcode[f_dst] = f_op;
                                     constants.imm_def_src[f_dst] = f_sl as u16;
@@ -3931,6 +3948,12 @@ machine rewrite_block_instructions_loop(
                                         true -> {
                                             mark_dirty_vreg(constants, (final_inst.destination_vreg as u64));
                                             constants.has_any_imm_def = true;
+                                            match opcode_triggers_alu_rr_imm_def(final_inst.opcode, final_inst.immediate_value) {
+                                                true -> {
+                                                    constants.has_any_alu_imm_def = true;
+                                                },
+                                                false -> {}
+                                            };
                                             constants.has_imm_def[(final_inst.destination_vreg as u64)] = true;
                                             constants.imm_def_opcode[(final_inst.destination_vreg as u64)] = final_inst.opcode;
                                             constants.imm_def_src[(final_inst.destination_vreg as u64)] = final_inst.source_left_vreg as u16;
@@ -4092,7 +4115,7 @@ machine discard_instruction(
     live: @[bool8]
 ) -> bool8 {
     let dst: u64 = (inst.destination_vreg as u64);
-    inst.opcode == |selected_ir|::SEL_OP_NOP || (|operands|::removable_row(inst) && dst < live.length && !live[dst])
+    inst.opcode == |selected_ir|::SEL_OP_NOP || (live.length > 0 && dst < live.length && |operands|::removable_row(inst) && !live[dst])
 }
 
 // Before tracing uses only explicit NOPs can go. Afterwards the same

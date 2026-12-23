@@ -98,6 +98,7 @@ machine seed_selected_for_rewrite(
         source_right_vreg: 1u16,
         ..
     };
+    program.trapping_count = 0u64;
     program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_AND_MASK,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
@@ -1386,10 +1387,10 @@ public machine test_reaching_compares_require_agreement_on_every_path(
     require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, equivalent) == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.instruction_count == 4 && bufs.selected_program.instructions[2].reads_flags);
     bufs.selected_program.instructions[2].reads_flags = false;
-    bufs.selected_program.instructions[2].trapping.psi_operation = 17;
+    bufs.selected_program.instructions[2].trapping_index = 1u16;
     require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, equivalent) == |selected_ir|::REWRITE_OK);
-    require_ok(bufs.selected_program.instruction_count == 4 && bufs.selected_program.instructions[2].trapping.psi_operation == 17);
-    bufs.selected_program.instructions[2].trapping.psi_operation = 0;
+    require_ok(bufs.selected_program.instruction_count == 4 && bufs.selected_program.instructions[2].trapping_index == 1u16);
+    bufs.selected_program.instructions[2].trapping_index = 0u16;
     require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, equivalent) == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.instruction_count == 3 && bufs.selected_program.published_flag_units == 1);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_CMP_RR && bufs.selected_program.instructions[2].reads_flags);
@@ -7149,11 +7150,14 @@ machine check_unused_trapping_result(
         source_left_vreg: 1u16,
         source_right_vreg: 2u16,
         writes_flags: true,
-        trapping: |selected_ir|::TrappingInteger {
-            psi_operation: 17u64,
-            form: |arithmetic|::TrappingForm { operation: operation, carrier: |arithmetic|::SAT_I16 },
-            operand_carrier: operand_carrier
-        },
+        trapping_index: |selected_ir|::record_trapping(
+            program,
+            |selected_ir|::TrappingInteger {
+                psi_operation: 17u64,
+                form: |arithmetic|::TrappingForm { operation: operation, carrier: |arithmetic|::SAT_I16 },
+                operand_carrier: operand_carrier
+            }
+        ),
         ..
     };
     program.terminators[0u64].condition_vreg = 0u64;
@@ -7164,10 +7168,11 @@ machine check_unused_trapping_result(
     let trap: |selected_ir|::SelectedInstructionEntry = program.instructions[2u64];
     require_ok(left.opcode == |selected_ir|::SEL_OP_MOV_IMM64 && (left.destination_vreg as u64) == 1u64 && left.immediate_value == 3u64);
     require_ok(right.opcode == |selected_ir|::SEL_OP_MOV_IMM64 && (right.destination_vreg as u64) == 2u64 && right.immediate_value == right_value);
-    require_ok(trap.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER && trap.writes_flags && trap.trapping.psi_operation == 17u64);
+    let trap_info: |selected_ir|::TrappingInteger = |selected_ir|::trapping_of(program, @trap);
+    require_ok(trap.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER && trap.writes_flags && trap_info.psi_operation == 17u64);
     require_ok((trap.source_left_vreg as u64) == (left.destination_vreg as u64) && (trap.source_right_vreg as u64) == (right.destination_vreg as u64)
         && (trap.destination_vreg as u64) == 3u64);
-    require_ok(trap.trapping.form.operation == operation && trap.trapping.form.carrier == |arithmetic|::SAT_I16 && trap.trapping.operand_carrier == operand_carrier);
+    require_ok(trap_info.form.operation == operation && trap_info.form.carrier == |arithmetic|::SAT_I16 && trap_info.operand_carrier == operand_carrier);
     require_ok(program.terminators[0u64].condition_vreg == 0u64);
 }
 
