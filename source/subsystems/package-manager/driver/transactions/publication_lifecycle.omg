@@ -183,50 +183,6 @@ public machine plan_publication_transaction_with_scratch(
     }
 }
 
-// Fixed-capacity (8 review rows / 16 matched keys) compatibility wrapper over
-// `plan_publication_transaction_with_scratch`.
-public machine plan_publication_transaction(
-    targets: @[u64],
-    source_target: u64,
-    has_refresh_selection: bool8,
-    requested_update_keys: @[u64],
-    has_accepted_graph: bool8,
-    accepted_package_keys: @[u64],
-    review_rows: @[|txn_state|::TargetReviewRow; 8],
-    review_row_count: u64,
-    is_resume: bool8,
-    review_byte_limit: u64,
-    old_source_input: |txn_state|::OldSourceRecoveryInput,
-    state_directory_exists: bool8,
-    has_pending_journal: bool8,
-    build_matches_before: bool8,
-    lock_matches_before: bool8,
-    proposal_present: bool8,
-    proposal_digest_matches: bool8
-) -> PublicationPlanSummary {
-    mutable matched_keys_scratch: [u64; 16];
-    plan_publication_transaction_with_scratch(
-        targets,
-        source_target,
-        has_refresh_selection,
-        requested_update_keys,
-        has_accepted_graph,
-        accepted_package_keys,
-        @review_rows[..],
-        review_row_count,
-        is_resume,
-        review_byte_limit,
-        old_source_input,
-        state_directory_exists,
-        has_pending_journal,
-        build_matches_before,
-        lock_matches_before,
-        proposal_present,
-        proposal_digest_matches,
-        @mutable matched_keys_scratch[..]
-    )
-}
-
 public machine encode_publication_commit_journal(
     command_kind: u8,
     proposal_digest_hex: @[u8],
