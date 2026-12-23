@@ -252,6 +252,43 @@ machine apply_post(
 
 // Every normal exit must establish the entire declared interval. A residual
 // fact is an obligation for which this checker has no proof.
+machine upper_param_arg_range(
+    program: @|lpir|::LoweredProgram,
+    callee: |lpir|::LoweredMachine,
+    param_local: u32,
+    is_length: bool8,
+    inst: |lpir|::LoweredInst,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> |cverdict|::Interval {
+    let up_local: u64 = param_local as u64;
+    let pstart: u64 = callee.param_start as u64;
+    let param_off: u64 = (up_local -| pstart) -| 1u64;
+    let arg_pos: u64 = (inst.arg_b as u64) +| param_off;
+    transition param_local == 0u32 || up_local <= pstart || param_off >= (callee.param_count as u64) || arg_pos >= (program.arg_count as u64)
+            || arg_pos >= program.args.length {
+        true -> |cverdict|::Interval { .. },
+        false -> {
+            let arg_val: u64 = program.args[arg_pos] as u64;
+            transition arg_val == 0u64 {
+                true -> |cverdict|::Interval { .. },
+                false -> {
+                    let arg_slot: u64 = arg_val -| 1u64;
+                    let iv: |cverdict|::Interval = match {
+                        is_length && arg_slot < workspace.collection_lengths.length -> workspace.collection_lengths[arg_slot],
+                        !is_length && arg_slot < verdict.ranges.length -> verdict.ranges[arg_slot],
+                        _ -> |cverdict|::Interval { .. }
+                    };
+                    match iv.known && iv.maximum >= 0i128 {
+                        true -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: iv.maximum },
+                        false -> |cverdict|::Interval { .. }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine call_result_upper_param_range(
     program: @|lpir|::LoweredProgram,
     callee: |lpir|::LoweredMachine,
@@ -260,38 +297,55 @@ machine call_result_upper_param_range(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> |cverdict|::Interval {
-    transition callee_slot >= program.result_upper_param.length || callee_slot >= program.result_upper_param_is_length.length || program.result_upper_param[callee_slot] == 0u32 {
-        true -> |cverdict|::Interval { .. },
-        false -> {
-            let param_local: u32 = program.result_upper_param[callee_slot];
-            let is_length: bool8 = program.result_upper_param_is_length[callee_slot];
-            let param_start: u32 = callee.param_start;
-            transition param_local <= param_start || (param_local - param_start - 1u32) >= callee.param_count {
-                true -> |cverdict|::Interval { .. },
-                false -> {
-                    let arg_pos: u64 = (inst.arg_b as u64) + ((param_local - param_start - 1u32) as u64);
-                    transition arg_pos >= (program.arg_count as u64) || arg_pos >= program.args.length {
-                        true -> |cverdict|::Interval { .. },
-                        false -> {
-                            let arg_val: u64 = program.args[arg_pos] as u64;
-                            transition arg_val == 0u64 {
-                                true -> |cverdict|::Interval { .. },
-                                false -> {
-                                    let arg_slot: u64 = arg_val -| 1u64;
-                                    let iv: |cverdict|::Interval = match {
-                                        is_length && arg_slot < workspace.collection_lengths.length -> workspace.collection_lengths[arg_slot],
-                                        !is_length && arg_slot < verdict.ranges.length -> verdict.ranges[arg_slot],
-                                        _ -> |cverdict|::Interval { .. }
-                                    };
-                                    match iv.known && iv.maximum >= 0i128 {
-                                        true -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: iv.maximum },
-                                        false -> |cverdict|::Interval { .. }
-                                    }
-                                }
-                            }
+    let primary: |cverdict|::Interval = match callee_slot < program.result_upper_param.length && callee_slot < program.result_upper_param_is_length.length
+            && program.result_upper_param[callee_slot] != 0u32 {
+        true ->
+            upper_param_arg_range(
+                program,
+                callee,
+                program.result_upper_param[callee_slot],
+                program.result_upper_param_is_length[callee_slot],
+                inst,
+                workspace,
+                verdict
+            ),
+        false -> |cverdict|::Interval { .. }
+    };
+    let limit: u64 = match program.result_upper_bound_count <= |lpir|::MAX_RESULT_UPPER_BOUNDS {
+        true -> program.result_upper_bound_count,
+        false -> |lpir|::MAX_RESULT_UPPER_BOUNDS
+    };
+    scan_ranges(program, callee, callee_slot, inst, workspace, verdict, 0u64, limit, primary)
+
+    machine scan_ranges(
+        program: @|lpir|::LoweredProgram,
+        callee: |lpir|::LoweredMachine,
+        callee_slot: u64,
+        inst: |lpir|::LoweredInst,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        index: u64,
+        limit: u64,
+        acc: |cverdict|::Interval
+    ) -> |cverdict|::Interval
+        requires index <= limit && limit <= |lpir|::MAX_RESULT_UPPER_BOUNDS
+        terminates by limit - index {
+        transition index >= limit {
+            true -> acc,
+            false -> {
+                let row: |lpir|::ResultUpperBound = program.result_upper_bounds[index];
+                let next_acc: |cverdict|::Interval = match row.owner == callee_slot {
+                    false -> acc,
+                    true -> {
+                        let iv: |cverdict|::Interval = upper_param_arg_range(program, callee, row.param_local, row.is_length, inst, workspace, verdict);
+                        match {
+                            acc.known && iv.known -> |scalar_facts|::intersect_intervals(acc, iv),
+                            iv.known -> iv,
+                            _ -> acc
                         }
                     }
-                }
+                };
+                scan_ranges(program, callee, callee_slot, inst, workspace, verdict, index + 1u64, limit, next_acc)
             }
         }
     }
@@ -715,7 +769,8 @@ machine proves_result(
                         verdict
                     )
             };
-            range_ok && upper_param_ok && proves_result_lower_bound(program, facts, states, owner - 1u64, value_id, verdict)
+            let upper_list_ok: bool8 = proves_all_result_upper_bounds(program, facts, workspace, machine_id, block_id, block_local_slot, value_id, verdict);
+            range_ok && upper_param_ok && upper_list_ok && proves_result_lower_bound(program, facts, states, owner - 1u64, value_id, verdict)
         }
     }
 }
@@ -763,6 +818,70 @@ machine proves_upper_param_bound(
                 is_length,
                 verdict
             )
+        }
+    }
+}
+
+machine proves_all_result_upper_bounds(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    machine_id: u32,
+    block_id: u32,
+    block_local_slot: u64,
+    value_id: u32,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool8 {
+    let owner: u64 = (machine_id as u64) -| 1u64;
+    let limit: u64 = match program.result_upper_bound_count <= |lpir|::MAX_RESULT_UPPER_BOUNDS {
+        true -> program.result_upper_bound_count,
+        false -> |lpir|::MAX_RESULT_UPPER_BOUNDS
+    };
+    transition machine_id == 0u32 || limit == 0u64 {
+        true -> true,
+        false -> check_rows(program, facts, workspace, machine_id, owner, block_id, block_local_slot, value_id, verdict, 0u64, limit)
+    }
+
+    machine check_rows(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        machine_id: u32,
+        owner: u64,
+        block_id: u32,
+        block_local_slot: u64,
+        value_id: u32,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= |lpir|::MAX_RESULT_UPPER_BOUNDS
+        terminates by limit - index {
+        transition index >= limit {
+            true -> true,
+            false -> {
+                let row: |lpir|::ResultUpperBound = program.result_upper_bounds[index];
+                let ok: bool8 = match row.owner == owner {
+                    false -> true,
+                    true ->
+                        proves_upper_param_bound(
+                            program,
+                            facts,
+                            workspace,
+                            machine_id,
+                            block_id,
+                            block_local_slot,
+                            value_id,
+                            row.param_local,
+                            row.is_length,
+                            verdict
+                        )
+                };
+                transition ok {
+                    false -> false,
+                    true -> check_rows(program, facts, workspace, machine_id, owner, block_id, block_local_slot, value_id, verdict, index + 1u64, limit)
+                }
+            }
         }
     }
 }

@@ -481,6 +481,14 @@ public data FieldBound [copy] {
 
 // Machine `requires` bound on a nested record-field projection of a parameter.
 // Checked at every call site (`check_preconditions`) and assumed inside the callee.
+public const MAX_RESULT_UPPER_BOUNDS: u64 = 4096u64;
+
+public data ResultUpperBound [copy] {
+    owner: u64;
+    param_local: u32;
+    is_length: bool8;
+}
+
 public const MAX_RESULT_LOWER_BOUNDS: u64 = 1024u64;
 
 public data ResultLowerBound [copy] {
@@ -871,6 +879,8 @@ public data LoweredProgram {
     result_ranges: [EntryRange; MAX_LOWERED_MACHINES];
     result_upper_param: [u32; MAX_LOWERED_MACHINES];
     result_upper_param_is_length: [bool8; MAX_LOWERED_MACHINES];
+    result_upper_bounds: [ResultUpperBound; MAX_RESULT_UPPER_BOUNDS];
+    result_upper_bound_count: u64;
     result_lower_bounds: [ResultLowerBound; MAX_RESULT_LOWER_BOUNDS];
     result_lower_bound_count: u64;
     deref_ensures: [DerefPostcondition; MAX_LOWERED_MACHINES];
@@ -1434,6 +1444,60 @@ machine clear_result_upper_param(
 ) {
     program.result_upper_param = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
     program.result_upper_param_is_length = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
+    program.result_upper_bound_count = 0u64;
+}
+
+public machine append_result_upper_bound(
+    program: @mutable LoweredProgram,
+    owner: u64,
+    param_local: u32,
+    is_length: bool8
+) -> bool8 {
+    transition owner >= MAX_LOWERED_MACHINES || param_local == 0u32 || program.result_upper_bound_count > MAX_RESULT_UPPER_BOUNDS {
+        true -> false,
+        false -> {
+            let existing: bool8 = has_upper_bound(program, owner, param_local, is_length, 0u64, program.result_upper_bound_count);
+            transition {
+                existing -> true,
+                program.result_upper_bound_count >= MAX_RESULT_UPPER_BOUNDS -> false,
+                _ -> {
+                    let slot: u64 = program.result_upper_bound_count;
+                    program.result_upper_bounds[slot] = ResultUpperBound { owner: owner, param_local: param_local, is_length: is_length };
+                    program.result_upper_bound_count = slot + 1u64;
+                    match program.result_upper_param[owner] == 0u32 {
+                        true -> {
+                            program.result_upper_param[owner] = param_local;
+                            program.result_upper_param_is_length[owner] = is_length;
+                        },
+                        false -> {}
+                    };
+                    true
+                }
+            }
+        }
+    }
+
+    machine has_upper_bound(
+        program: @LoweredProgram,
+        owner: u64,
+        param_local: u32,
+        is_length: bool8,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= MAX_RESULT_UPPER_BOUNDS
+        terminates by limit - index {
+        transition index >= limit {
+            true -> false,
+            false -> {
+                let row: ResultUpperBound = program.result_upper_bounds[index];
+                transition row.owner == owner && row.param_local == param_local && row.is_length == is_length {
+                    true -> true,
+                    false -> has_upper_bound(program, owner, param_local, is_length, index + 1u64, limit)
+                }
+            }
+        }
+    }
 }
 
 machine clear_deref_ensures(
@@ -1832,6 +1896,7 @@ machine init_lowered_program_with_extents(
     program.comparison_max_owner = 0u64;
     program.boundary_result_range_count = 0u64;
     program.result_field_identity_count = 0u64;
+    program.result_upper_bound_count = 0u64;
     program.result_lower_bound_count = 0u64;
     program.boundary_result_range_indexed_count = 0u64;
     program.field_bound_count = 0;

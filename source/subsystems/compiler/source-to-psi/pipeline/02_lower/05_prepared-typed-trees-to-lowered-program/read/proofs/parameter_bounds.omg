@@ -1317,13 +1317,7 @@ machine retain_result_upper_param(
         (!direct && !reversed) || owner >= program.result_upper_param.length || owner >= program.result_upper_param_is_length.length -> false,
         |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 -> false,
         !is_res || param_local == |ir|::LOCAL_NONE -> false,
-        program.result_upper_param[owner] != 0u32 && (program.result_upper_param[owner] != param_local || program.result_upper_param_is_length[owner] != is_length) ->
-            false,
-        _ -> {
-            program.result_upper_param[owner] = param_local;
-            program.result_upper_param_is_length[owner] = is_length;
-            true
-        }
+        _ -> |ir|::append_result_upper_bound(program, owner, param_local, is_length)
     }
 
     machine find_param_local(
