@@ -239,6 +239,245 @@ machine copy_tail_step(
     }
 }
 
+data ProjStepAdvance [copy] {
+    ok: bool8;
+    stop: bool8;
+    out_step: ProjStep;
+    next_source: u32;
+    next_destination: u32;
+    has_payload: bool8;
+    left_pf_start: u64;
+    left_pf_len: u64;
+    right_pf_start: u64;
+    right_pf_len: u64;
+}
+
+machine proj_step_fail(
+) -> ProjStepAdvance {
+    ProjStepAdvance {
+        ok: false,
+        stop: false,
+        out_step: ProjStep { kind: 0u8, id_or_index: 0u64 },
+        next_source: 0u32,
+        next_destination: 0u32,
+        has_payload: false,
+        left_pf_start: 0u64,
+        left_pf_len: 0u64,
+        right_pf_start: 0u64,
+        right_pf_len: 0u64
+    }
+}
+
+machine proj_step_stop(
+    out_step: ProjStep
+) -> ProjStepAdvance {
+    ProjStepAdvance {
+        ok: true,
+        stop: true,
+        out_step: out_step,
+        next_source: 0u32,
+        next_destination: 0u32,
+        has_payload: false,
+        left_pf_start: 0u64,
+        left_pf_len: 0u64,
+        right_pf_start: 0u64,
+        right_pf_len: 0u64
+    }
+}
+
+machine proj_step_next_types(
+    out_step: ProjStep,
+    next_source: u32,
+    next_destination: u32
+) -> ProjStepAdvance {
+    ProjStepAdvance {
+        ok: true,
+        stop: false,
+        out_step: out_step,
+        next_source: next_source,
+        next_destination: next_destination,
+        has_payload: false,
+        left_pf_start: 0u64,
+        left_pf_len: 0u64,
+        right_pf_start: 0u64,
+        right_pf_len: 0u64
+    }
+}
+
+machine translate_field_proj_step(
+    fields: @[FieldRow],
+    left: TypeRow,
+    right: TypeRow,
+    same_decl: bool8,
+    has_payload: bool8,
+    left_pf_start: u64,
+    left_pf_len: u64,
+    right_pf_start: u64,
+    right_pf_len: u64,
+    item: ProjStep,
+    is_last: bool8
+) -> ProjStepAdvance {
+    let lf_start: u64 = select_u64(has_payload, left_pf_start, left.items_start);
+    let lf_len: u64 = select_u64(has_payload, left_pf_len, left.items_len);
+    let rf_start: u64 = select_u64(has_payload, right_pf_start, right.items_start);
+    let rf_len: u64 = select_u64(has_payload, right_pf_len, right.items_len);
+    let shape_ok: bool8 = has_payload || (left.shape == SHAPE_RECORD && right.shape == SHAPE_RECORD);
+    transition !same_decl || !shape_ok || lf_start > fields.length || rf_start > fields.length {
+        true -> proj_step_fail(),
+        false -> {
+            transition lf_len > fields.length - lf_start || rf_len > fields.length - rf_start {
+                true -> proj_step_fail(),
+                false -> {
+                    let lf_pos: u64 = find_field_by_id_step(fields, lf_start, lf_start + lf_len, item.id_or_index);
+                    transition lf_pos >= fields.length {
+                        true -> proj_step_fail(),
+                        false -> {
+                            let lf: FieldRow = fields[lf_pos];
+                            let rf_pos: u64 = find_unique_field_step(fields, rf_start, rf_start + rf_len, lf.decl_identity, lf.relevance, 0u64, 0u64);
+                            transition lf.decl_identity == 0u32 || lf.erased || rf_pos >= fields.length {
+                                true -> proj_step_fail(),
+                                false -> {
+                                    let rf: FieldRow = fields[rf_pos];
+                                    let out_step: ProjStep = ProjStep { kind: PROJ_FIELD, id_or_index: rf.field_id as u64 };
+                                    match {
+                                        is_last -> proj_step_stop(out_step),
+                                        lf.next_type == NO_TYPE || rf.next_type == NO_TYPE -> proj_step_fail(),
+                                        _ -> proj_step_next_types(out_step, lf.next_type, rf.next_type)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine translate_case_proj_step(
+    cases: @[CaseRow],
+    source: u32,
+    destination: u32,
+    left: TypeRow,
+    right: TypeRow,
+    same_decl: bool8,
+    has_payload: bool8,
+    item: ProjStep
+) -> ProjStepAdvance {
+    let header_ok: bool8 = same_decl && !has_payload && left.shape == SHAPE_SUM && right.shape == SHAPE_SUM;
+    transition !header_ok || left.items_start > cases.length || right.items_start > cases.length {
+        true -> proj_step_fail(),
+        false -> {
+            transition left.items_len > cases.length - left.items_start || right.items_len > cases.length - right.items_start {
+                true -> proj_step_fail(),
+                false -> {
+                    let lc_pos: u64 = find_case_by_id_step(cases, left.items_start, left.items_start + left.items_len, item.id_or_index);
+                    transition lc_pos >= cases.length {
+                        true -> proj_step_fail(),
+                        false -> {
+                            let lc: CaseRow = cases[lc_pos];
+                            let rc_pos: u64 = find_unique_case_step(cases, right.items_start, right.items_start + right.items_len, lc.decl_identity, 0u64, 0u64);
+                            transition lc.decl_identity == 0u32 || rc_pos >= cases.length {
+                                true -> proj_step_fail(),
+                                false -> {
+                                    let rc: CaseRow = cases[rc_pos];
+                                    ProjStepAdvance {
+                                        ok: true,
+                                        stop: false,
+                                        out_step: ProjStep { kind: PROJ_CASE, id_or_index: rc.case_id as u64 },
+                                        next_source: source,
+                                        next_destination: destination,
+                                        has_payload: true,
+                                        left_pf_start: lc.fields_start,
+                                        left_pf_len: lc.fields_len,
+                                        right_pf_start: rc.fields_start,
+                                        right_pf_len: rc.fields_len
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine translate_fixed_index_proj_step(
+    left: TypeRow,
+    right: TypeRow,
+    has_payload: bool8,
+    item: ProjStep,
+    is_last: bool8
+) -> ProjStepAdvance {
+    let byte_borrowed: bool8 = left.shape == SHAPE_BYTE_BORROWED_VIEW && right.shape == SHAPE_BYTE_BORROWED_VIEW;
+    let byte_bounded: bool8 = left.shape == SHAPE_BYTE_BOUNDED_VIEW && right.shape == SHAPE_BYTE_BOUNDED_VIEW;
+    let bv_ok: bool8 = is_last && view_access_compatible(left.access, right.access) && (byte_borrowed || (item.id_or_index < left.length_or_cap
+        && item.id_or_index < right.length_or_cap));
+    let arr_ok: bool8 = left.shape == SHAPE_FIXED_ARRAY && right.shape == SHAPE_FIXED_ARRAY && item.id_or_index < left.length_or_cap && item.id_or_index < right.length_or_cap;
+    let ev_ok: bool8 = left.shape == SHAPE_ELEMENT_VIEW && right.shape == SHAPE_ELEMENT_VIEW && view_access_compatible(left.access, right.access);
+    match {
+        has_payload -> proj_step_fail(),
+        (byte_borrowed || byte_bounded) && bv_ok -> proj_step_stop(item),
+        byte_borrowed || byte_bounded -> proj_step_fail(),
+        arr_ok || ev_ok -> proj_step_next_types(item, left.child_type, right.child_type),
+        _ -> proj_step_fail()
+    }
+}
+
+machine translate_proj_step(
+    types: @[TypeRow],
+    fields: @[FieldRow],
+    cases: @[CaseRow],
+    source: u32,
+    destination: u32,
+    has_payload: bool8,
+    left_pf_start: u64,
+    left_pf_len: u64,
+    right_pf_start: u64,
+    right_pf_len: u64,
+    item: ProjStep,
+    is_last: bool8
+) -> ProjStepAdvance {
+    let l_idx: u64 = find_type_step(types, 0u64, source);
+    let r_idx: u64 = find_type_step(types, 0u64, destination);
+    transition l_idx >= types.length || r_idx >= types.length {
+        true -> proj_step_fail(),
+        false -> {
+            let left: TypeRow = types[l_idx];
+            let right: TypeRow = types[r_idx];
+            let same_decl: bool8 = left.decl_identity != 0u32 && left.decl_identity == right.decl_identity;
+            let runtime_elem_ok: bool8 = !has_payload && ((left.shape == SHAPE_FIXED_ARRAY && right.shape == SHAPE_FIXED_ARRAY) || (left.shape == SHAPE_ELEMENT_VIEW
+                && right.shape == SHAPE_ELEMENT_VIEW && view_access_compatible(left.access, right.access)));
+            let ref_ok: bool8 = !has_payload && left.shape == SHAPE_REFERENCE && right.shape == SHAPE_REFERENCE && access_compatible(left.access, right.access);
+            match {
+                item.kind == PROJ_TERMINAL && !has_payload && is_last -> proj_step_stop(item),
+                item.kind == PROJ_TERMINAL -> proj_step_fail(),
+                item.kind == PROJ_RUNTIME_ELEMENT && runtime_elem_ok -> proj_step_next_types(item, left.child_type, right.child_type),
+                item.kind == PROJ_RUNTIME_ELEMENT -> proj_step_fail(),
+                item.kind == PROJ_FIELD ->
+                    translate_field_proj_step(
+                        fields,
+                        left,
+                        right,
+                        same_decl,
+                        has_payload,
+                        left_pf_start,
+                        left_pf_len,
+                        right_pf_start,
+                        right_pf_len,
+                        item,
+                        is_last
+                    ),
+                item.kind == PROJ_CASE -> translate_case_proj_step(cases, source, destination, left, right, same_decl, has_payload, item),
+                item.kind == PROJ_FIXED_INDEX -> translate_fixed_index_proj_step(left, right, has_payload, item, is_last),
+                item.kind == PROJ_REFERENT && ref_ok -> proj_step_next_types(item, left.child_type, right.child_type),
+                _ -> proj_step_fail()
+            }
+        }
+    }
+}
+
 machine walk_step(
     types: @[TypeRow],
     fields: @[FieldRow],
@@ -265,372 +504,43 @@ machine walk_step(
             transition source == destination && !has_payload {
                 true -> copy_tail_step(path, pos, len, out),
                 false -> {
-                    let l_idx: u64 = find_type_step(types, 0u64, source);
-                    let r_idx: u64 = find_type_step(types, 0u64, destination);
-                    transition l_idx < types.length {
-                        false -> TranslateResult { ok: false, written: 0u64 },
-                        true -> {
-                            transition r_idx < types.length {
-                                false -> TranslateResult { ok: false, written: 0u64 },
-                                true -> {
-                                    let left: TypeRow = types[l_idx];
-                                    let right: TypeRow = types[r_idx];
-                                    let same_decl: bool8 = left.decl_identity != 0u32 && left.decl_identity == right.decl_identity;
-                                    let item: ProjStep = path[pos];
-                                    let is_last: bool8 = pos + 1u64 == len;
-                                    transition item.kind == PROJ_TERMINAL {
-                                        true -> {
-                                            transition !has_payload && is_last {
-                                                true -> {
-                                                    out[pos] = item;
-                                                    TranslateResult { ok: true, written: len }
-                                                },
-                                                false -> TranslateResult { ok: false, written: 0u64 }
-                                            }
-                                        },
-                                        false -> {
-                                            transition item.kind == PROJ_RUNTIME_ELEMENT {
-                                                true -> {
-                                                    transition has_payload {
-                                                        true -> TranslateResult { ok: false, written: 0u64 },
-                                                        false -> {
-                                                            let elem_ok: bool8 = (left.shape == SHAPE_FIXED_ARRAY && right.shape == SHAPE_FIXED_ARRAY)
-                                                                || (left.shape == SHAPE_ELEMENT_VIEW && right.shape == SHAPE_ELEMENT_VIEW && view_access_compatible(
-                                                                left.access,
-                                                                right.access
-                                                            ));
-                                                            transition elem_ok {
-                                                                false -> TranslateResult { ok: false, written: 0u64 },
-                                                                true -> {
-                                                                    out[pos] = item;
-                                                                    walk_step(
-                                                                        types,
-                                                                        fields,
-                                                                        cases,
-                                                                        left.child_type,
-                                                                        right.child_type,
-                                                                        false,
-                                                                        0u64,
-                                                                        0u64,
-                                                                        0u64,
-                                                                        0u64,
-                                                                        path,
-                                                                        pos + 1u64,
-                                                                        len,
-                                                                        out
-                                                                    )
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                false -> {
-                                                    transition item.kind == PROJ_FIELD {
-                                                        true -> {
-                                                            transition !same_decl {
-                                                                true -> TranslateResult { ok: false, written: 0u64 },
-                                                                false -> {
-                                                                    let lf_start: u64 = select_u64(has_payload, left_pf_start, left.items_start);
-                                                                    let lf_len: u64 = select_u64(has_payload, left_pf_len, left.items_len);
-                                                                    let rf_start: u64 = select_u64(has_payload, right_pf_start, right.items_start);
-                                                                    let rf_len: u64 = select_u64(has_payload, right_pf_len, right.items_len);
-                                                                    let shape_ok: bool8 = has_payload || (left.shape == SHAPE_RECORD && right.shape == SHAPE_RECORD);
-                                                                    transition !shape_ok {
-                                                                        true -> TranslateResult { ok: false, written: 0u64 },
-                                                                        false -> {
-                                                                            transition lf_start <= fields.length {
-                                                                                false -> TranslateResult { ok: false, written: 0u64 },
-                                                                                true -> {
-                                                                                    transition lf_len <= fields.length - lf_start {
-                                                                                        false -> TranslateResult { ok: false, written: 0u64 },
-                                                                                        true -> {
-                                                                                            transition rf_start <= fields.length {
-                                                                                                false -> TranslateResult { ok: false, written: 0u64 },
-                                                                                                true -> {
-                                                                                                    transition rf_len <= fields.length - rf_start {
-                                                                                                        false -> TranslateResult { ok: false, written: 0u64 },
-                                                                                                        true -> {
-                                                                                                            let lf_pos: u64 = find_field_by_id_step(
-                                                                                                                fields,
-                                                                                                                lf_start,
-                                                                                                                lf_start + lf_len,
-                                                                                                                item.id_or_index
-                                                                                                            );
-                                                                                                            transition lf_pos < fields.length {
-                                                                                                                false ->
-                                                                                                                    TranslateResult { ok: false, written: 0u64 },
-                                                                                                                true -> {
-                                                                                                                    let lf: FieldRow = fields[lf_pos];
-                                                                                                                    transition lf.decl_identity == 0u32
-                                                                                                                            || lf.erased {
-                                                                                                                        true ->
-                                                                                                                            TranslateResult {
-                                                                                                                                ok: false,
-                                                                                                                                written: 0u64
-                                                                                                                            },
-                                                                                                                        false -> {
-                                                                                                                            let rf_pos: u64 = find_unique_field_step(
-                                                                                                                                fields,
-                                                                                                                                rf_start,
-                                                                                                                                rf_start + rf_len,
-                                                                                                                                lf.decl_identity,
-                                                                                                                                lf.relevance,
-                                                                                                                                0u64,
-                                                                                                                                0u64
-                                                                                                                            );
-                                                                                                                            transition rf_pos < fields.length {
-                                                                                                                                false ->
-                                                                                                                                    TranslateResult {
-                                                                                                                                        ok: false,
-                                                                                                                                        written: 0u64
-                                                                                                                                    },
-                                                                                                                                true -> {
-                                                                                                                                    let rf: FieldRow = fields[rf_pos];
-                                                                                                                                    out[pos] = ProjStep {
-                                                                                                                                        kind: PROJ_FIELD,
-                                                                                                                                        id_or_index: rf.field_id as u64
-                                                                                                                                    };
-                                                                                                                                    transition is_last {
-                                                                                                                                        true ->
-                                                                                                                                            TranslateResult {
-                                                                                                                                                ok: true,
-                                                                                                                                                written: len
-                                                                                                                                            },
-                                                                                                                                        false -> {
-                                                                                                                                            transition lf.next_type == NO_TYPE
-                                                                                                                                                    || rf.next_type == NO_TYPE {
-                                                                                                                                                true ->
-                                                                                                                                                    TranslateResult {
-                                                                                                                                                        ok: false,
-                                                                                                                                                        written: 0u64
-                                                                                                                                                    },
-                                                                                                                                                false ->
-                                                                                                                                                    walk_step(
-                                                                                                                                                        types,
-                                                                                                                                                        fields,
-                                                                                                                                                        cases,
-                                                                                                                                                        lf.next_type,
-                                                                                                                                                        rf.next_type,
-                                                                                                                                                        false,
-                                                                                                                                                        0u64,
-                                                                                                                                                        0u64,
-                                                                                                                                                        0u64,
-                                                                                                                                                        0u64,
-                                                                                                                                                        path,
-                                                                                                                                                        pos + 1u64,
-                                                                                                                                                        len,
-                                                                                                                                                        out
-                                                                                                                                                    )
-                                                                                                                                            }
-                                                                                                                                        }
-                                                                                                                                    }
-                                                                                                                                }
-                                                                                                                            }
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            transition item.kind == PROJ_CASE {
-                                                                true -> {
-                                                                    transition !same_decl || has_payload || left.shape != SHAPE_SUM || right.shape != SHAPE_SUM {
-                                                                        true -> TranslateResult { ok: false, written: 0u64 },
-                                                                        false -> {
-                                                                            transition left.items_start <= cases.length {
-                                                                                false -> TranslateResult { ok: false, written: 0u64 },
-                                                                                true -> {
-                                                                                    transition left.items_len <= cases.length - left.items_start {
-                                                                                        false -> TranslateResult { ok: false, written: 0u64 },
-                                                                                        true -> {
-                                                                                            transition right.items_start <= cases.length {
-                                                                                                false -> TranslateResult { ok: false, written: 0u64 },
-                                                                                                true -> {
-                                                                                                    transition right.items_len <= cases.length - right.items_start {
-                                                                                                        false -> TranslateResult { ok: false, written: 0u64 },
-                                                                                                        true -> {
-                                                                                                            let lc_pos: u64 = find_case_by_id_step(
-                                                                                                                cases,
-                                                                                                                left.items_start,
-                                                                                                                left.items_start + left.items_len,
-                                                                                                                item.id_or_index
-                                                                                                            );
-                                                                                                            transition lc_pos < cases.length {
-                                                                                                                false ->
-                                                                                                                    TranslateResult { ok: false, written: 0u64 },
-                                                                                                                true -> {
-                                                                                                                    let lc: CaseRow = cases[lc_pos];
-                                                                                                                    transition lc.decl_identity == 0u32 {
-                                                                                                                        true ->
-                                                                                                                            TranslateResult {
-                                                                                                                                ok: false,
-                                                                                                                                written: 0u64
-                                                                                                                            },
-                                                                                                                        false -> {
-                                                                                                                            let rc_pos: u64 = find_unique_case_step(
-                                                                                                                                cases,
-                                                                                                                                right.items_start,
-                                                                                                                                right.items_start + right.items_len,
-                                                                                                                                lc.decl_identity,
-                                                                                                                                0u64,
-                                                                                                                                0u64
-                                                                                                                            );
-                                                                                                                            transition rc_pos < cases.length {
-                                                                                                                                false ->
-                                                                                                                                    TranslateResult {
-                                                                                                                                        ok: false,
-                                                                                                                                        written: 0u64
-                                                                                                                                    },
-                                                                                                                                true -> {
-                                                                                                                                    let rc: CaseRow = cases[rc_pos];
-                                                                                                                                    out[pos] = ProjStep {
-                                                                                                                                        kind: PROJ_CASE,
-                                                                                                                                        id_or_index: rc.case_id as u64
-                                                                                                                                    };
-                                                                                                                                    walk_step(
-                                                                                                                                        types,
-                                                                                                                                        fields,
-                                                                                                                                        cases,
-                                                                                                                                        source,
-                                                                                                                                        destination,
-                                                                                                                                        true,
-                                                                                                                                        lc.fields_start,
-                                                                                                                                        lc.fields_len,
-                                                                                                                                        rc.fields_start,
-                                                                                                                                        rc.fields_len,
-                                                                                                                                        path,
-                                                                                                                                        pos + 1u64,
-                                                                                                                                        len,
-                                                                                                                                        out
-                                                                                                                                    )
-                                                                                                                                }
-                                                                                                                            }
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                },
-                                                                false -> {
-                                                                    transition item.kind == PROJ_FIXED_INDEX {
-                                                                        true -> {
-                                                                            transition has_payload {
-                                                                                true -> TranslateResult { ok: false, written: 0u64 },
-                                                                                false -> {
-                                                                                    let byte_borrowed: bool8 = left.shape == SHAPE_BYTE_BORROWED_VIEW
-                                                                                        && right.shape == SHAPE_BYTE_BORROWED_VIEW;
-                                                                                    let byte_bounded: bool8 = left.shape == SHAPE_BYTE_BOUNDED_VIEW
-                                                                                        && right.shape == SHAPE_BYTE_BOUNDED_VIEW;
-                                                                                    transition byte_borrowed || byte_bounded {
-                                                                                        true -> {
-                                                                                            let bv_ok: bool8 = is_last && view_access_compatible(
-                                                                                                left.access,
-                                                                                                right.access
-                                                                                            ) && (byte_borrowed || (item.id_or_index < left.length_or_cap
-                                                                                                && item.id_or_index < right.length_or_cap));
-                                                                                            transition bv_ok {
-                                                                                                false -> TranslateResult { ok: false, written: 0u64 },
-                                                                                                true -> {
-                                                                                                    out[pos] = item;
-                                                                                                    TranslateResult { ok: true, written: len }
-                                                                                                }
-                                                                                            }
-                                                                                        },
-                                                                                        false -> {
-                                                                                            let arr_ok: bool8 = left.shape == SHAPE_FIXED_ARRAY
-                                                                                                && right.shape == SHAPE_FIXED_ARRAY && item.id_or_index < left.length_or_cap
-                                                                                                && item.id_or_index < right.length_or_cap;
-                                                                                            let ev_ok: bool8 = left.shape == SHAPE_ELEMENT_VIEW
-                                                                                                && right.shape == SHAPE_ELEMENT_VIEW && view_access_compatible(
-                                                                                                left.access,
-                                                                                                right.access
-                                                                                            );
-                                                                                            transition arr_ok || ev_ok {
-                                                                                                false -> TranslateResult { ok: false, written: 0u64 },
-                                                                                                true -> {
-                                                                                                    out[pos] = item;
-                                                                                                    walk_step(
-                                                                                                        types,
-                                                                                                        fields,
-                                                                                                        cases,
-                                                                                                        left.child_type,
-                                                                                                        right.child_type,
-                                                                                                        false,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        0u64,
-                                                                                                        path,
-                                                                                                        pos + 1u64,
-                                                                                                        len,
-                                                                                                        out
-                                                                                                    )
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        },
-                                                                        false -> {
-                                                                            transition item.kind == PROJ_REFERENT && !has_payload && left.shape == SHAPE_REFERENCE
-                                                                                    && right.shape == SHAPE_REFERENCE && access_compatible(
-                                                                                    left.access,
-                                                                                    right.access
-                                                                                ) {
-                                                                                false -> TranslateResult { ok: false, written: 0u64 },
-                                                                                true -> {
-                                                                                    out[pos] = item;
-                                                                                    walk_step(
-                                                                                        types,
-                                                                                        fields,
-                                                                                        cases,
-                                                                                        left.child_type,
-                                                                                        right.child_type,
-                                                                                        false,
-                                                                                        0u64,
-                                                                                        0u64,
-                                                                                        0u64,
-                                                                                        0u64,
-                                                                                        path,
-                                                                                        pos + 1u64,
-                                                                                        len,
-                                                                                        out
-                                                                                    )
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                    let adv: ProjStepAdvance = translate_proj_step(
+                        types,
+                        fields,
+                        cases,
+                        source,
+                        destination,
+                        has_payload,
+                        left_pf_start,
+                        left_pf_len,
+                        right_pf_start,
+                        right_pf_len,
+                        path[pos],
+                        pos + 1u64 == len
+                    );
+                    transition !adv.ok {
+                        true -> TranslateResult { ok: false, written: 0u64 },
+                        false -> {
+                            out[pos] = adv.out_step;
+                            transition adv.stop {
+                                true -> TranslateResult { ok: true, written: len },
+                                false ->
+                                    walk_step(
+                                        types,
+                                        fields,
+                                        cases,
+                                        adv.next_source,
+                                        adv.next_destination,
+                                        adv.has_payload,
+                                        adv.left_pf_start,
+                                        adv.left_pf_len,
+                                        adv.right_pf_start,
+                                        adv.right_pf_len,
+                                        path,
+                                        pos + 1u64,
+                                        len,
+                                        out
+                                    )
                             }
                         }
                     }
