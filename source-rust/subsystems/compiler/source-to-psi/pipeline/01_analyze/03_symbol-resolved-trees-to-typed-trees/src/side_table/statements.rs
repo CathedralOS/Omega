@@ -282,7 +282,7 @@ impl<'input> SideTableTyper<'input> {
         };
         let member = self.ast.expressions.member(*member_handle);
         let receiver_slot = self.dense_index.expression_slot(member.receiver)?;
-        let receiver_ty = self.typed.expression_type(receiver_slot)?;
+        let receiver_ty = self.read_expression_type(receiver_slot)?;
         let carrier = self.typed.type_pool.peel_references(receiver_ty);
         let owner = match self.typed.type_pool.row(carrier) {
             Some(row) if matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) => {
@@ -602,7 +602,7 @@ impl<'input> SideTableTyper<'input> {
             let base_ty = self
                 .dense_index
                 .expression_slot(base)
-                .and_then(|slot| self.typed.expression_type(slot));
+                .and_then(|slot| self.read_expression_type(slot));
             let is_borrowed_slice = base_ty.is_some_and(|ty| {
                 self.typed.type_pool.row(ty).is_some_and(|row| {
                     row.kind == TypeKind::Reference
@@ -874,7 +874,7 @@ impl<'input> SideTableTyper<'input> {
                         let is_open_param = |arg_ref: TypeReferenceHandle| {
                             self.dense_index
                                 .type_reference_slot(arg_ref)
-                                .and_then(|slot| self.typed.type_reference_type(slot))
+                                .and_then(|slot| self.read_type_reference_type(slot))
                                 .is_some_and(|ty| {
                                     self.typed.type_pool.kind(ty) == Some(TypeKind::GenericParam)
                                 })
@@ -986,7 +986,7 @@ impl<'input> SideTableTyper<'input> {
                 let expr_ty = self
                     .dense_index
                     .expression_slot(expr)
-                    .and_then(|slot| self.typed.expression_type(slot))
+                    .and_then(|slot| self.read_expression_type(slot))
                     .or(expected_type);
                 Some(DecodedCanonicalConstValue::Integer {
                     integer_type: int_ty(expr_ty),
@@ -1005,7 +1005,7 @@ impl<'input> SideTableTyper<'input> {
                     .then(|| {
                         self.dense_index
                             .type_reference_slot(const_def.type_reference)
-                            .and_then(|slot| self.typed.type_reference_type(slot))
+                            .and_then(|slot| self.read_type_reference_type(slot))
                     })
                     .flatten()
                     .or(expected_type);
@@ -1024,7 +1024,7 @@ impl<'input> SideTableTyper<'input> {
                         let ty = self
                             .dense_index
                             .type_reference_slot(field.type_reference)
-                            .and_then(|slot| self.typed.type_reference_type(slot));
+                            .and_then(|slot| self.read_type_reference_type(slot));
                         field_types.push((field.name.as_str(self.ast), ty));
                     }
                 }
@@ -1164,7 +1164,7 @@ impl<'input> SideTableTyper<'input> {
         let Some(callee_sym) = self
             .dense_index
             .expression_slot(value)
-            .and_then(|slot| self.typed.call_target_for_expression(slot))
+            .and_then(|slot| self.read_call_target(slot))
             .or_else(|| {
                 call.callee
                     .is_valid()
@@ -1471,7 +1471,7 @@ impl<'input> SideTableTyper<'input> {
                         );
                     }
                     if let Some(statement_slot) = self.dense_index.statement_slot(handle) {
-                        let _ = self.typed.bind_local_type(statement_slot, local_type);
+                        self.write_local_type(statement_slot, local_type);
                     }
                     // Destructuring expands to unannotated locals initialized
                     // from field reads. Carry the selected field declaration
@@ -1487,7 +1487,7 @@ impl<'input> SideTableTyper<'input> {
                     } else {
                         self.dense_index
                             .expression_slot(local.initial_value)
-                            .and_then(|slot| self.typed.binding_reference(slot))
+                            .and_then(|slot| self.read_binding_reference(slot))
                             .and_then(|slot| {
                                 self.dense_index.type_references.handle_at(slot as usize)
                             })
@@ -1587,8 +1587,7 @@ impl<'input> SideTableTyper<'input> {
                             local.pattern_fields,
                         );
                     }
-                    self.typed.metrics.local_bindings_indexed =
-                        self.typed.metrics.local_bindings_indexed.saturating_add(1);
+                    self.bump_local_bindings_indexed();
                 }
                 self.receiving.local = outer;
             }
@@ -1748,7 +1747,7 @@ impl<'input> SideTableTyper<'input> {
             }
             return;
         }
-        self.typed.metrics.borrow_checks = self.typed.metrics.borrow_checks.saturating_add(1);
+        self.bump_borrow_checks();
         if self.state_return_lifetime.is_some()
             && matches!(
                 self.ast.expressions.expression(expression),
@@ -2129,7 +2128,7 @@ impl<'input> SideTableTyper<'input> {
                     if let (Some(slot), Some(subj_ty)) =
                         (self.dense_index.expression_slot(value), subject_type)
                     {
-                        let _ = self.typed.bind_expression_type(slot, subj_ty);
+                        self.write_expression_type(slot, subj_ty);
                     }
                     return;
                 }

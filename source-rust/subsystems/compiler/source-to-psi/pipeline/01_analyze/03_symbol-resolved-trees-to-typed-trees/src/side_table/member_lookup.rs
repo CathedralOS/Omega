@@ -617,7 +617,7 @@ impl<'input> SideTableTyper<'input> {
                 let value_ty = self
                     .dense_index
                     .expression_slot(value)
-                    .and_then(|slot| self.typed.expression_type(slot))
+                    .and_then(|slot| self.read_expression_type(slot))
                     .unwrap_or(TypeId::UNIT);
                 return self.is_boundary_slot_expression(value, value_ty, depth + 1);
             }
@@ -851,9 +851,8 @@ impl<'input> SideTableTyper<'input> {
                 self.installed_machine(FacetMethod(method))
         {
             if let Some(expr_slot) = self.dense_index.expression_slot(handle) {
-                self.typed
-                    .record_call_target(expr_slot, machine_symbol.raw());
-                self.typed.record_build_method(expr_slot, method);
+                self.write_call_target(expr_slot, machine_symbol.raw());
+                self.write_build_method(expr_slot, method);
             }
             return self.check_signature_call(
                 handle,
@@ -922,8 +921,7 @@ impl<'input> SideTableTyper<'input> {
         for &argument in argument_handles {
             self.type_expression(argument, None)?;
         }
-        self.typed
-            .record_build_method(self.dense_index.expression_slot(handle)?, method);
+        self.write_build_method(self.dense_index.expression_slot(handle)?, method);
         Some(result)
     }
 

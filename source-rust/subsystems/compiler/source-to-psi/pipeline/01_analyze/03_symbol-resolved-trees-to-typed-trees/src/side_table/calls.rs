@@ -841,8 +841,7 @@ impl<'input> SideTableTyper<'input> {
                             )))
                     && let Some(slot) = self.dense_index.expression_slot(handle)
                 {
-                    self.typed
-                        .record_applied_call_argument(slot, ordinal as u32, argument_type);
+                    self.write_applied_call_argument(slot, ordinal as u32, argument_type);
                 }
                 if let Some(owner) = generic_owner
                     && let Some(owner_sym) = SymbolId::new(owner)
@@ -1703,7 +1702,7 @@ impl<'input> SideTableTyper<'input> {
                 SymbolId::new(row.data_first).and_then(|sym| self.root_declaration(sym))
             && let Some(carrier) = data.quotient.as_ref().map(|quotient| quotient.carrier)
             && let Some(slot) = self.dense_index.type_reference_slot(carrier)
-            && self.typed.type_reference_type(slot) == Some(result)
+            && self.read_type_reference_type(slot) == Some(result)
         {
             return class;
         }
@@ -2232,7 +2231,7 @@ impl<'input> SideTableTyper<'input> {
                 if let (Some(expr_slot), Some(method_sym)) =
                     (self.dense_index.expression_slot(handle), method_symbol)
                 {
-                    self.typed.record_call_target(expr_slot, method_sym.raw());
+                    self.write_call_target(expr_slot, method_sym.raw());
                 }
                 let mut bindings = Vec::new();
                 if let Some(carrier_row) = self.typed.type_pool.row(carrier)
@@ -2369,7 +2368,7 @@ impl<'input> SideTableTyper<'input> {
         if let (Some(expression_slot), Some(symbol)) =
             (self.dense_index.expression_slot(handle), target_symbol)
         {
-            self.typed.record_call_target(expression_slot, symbol.raw());
+            self.write_call_target(expression_slot, symbol.raw());
         }
 
         let target_spelling = call.target.as_str(self.ast);
@@ -2636,7 +2635,7 @@ impl<'input> SideTableTyper<'input> {
             if let Some(member_sym) = self.resolved.boundary_member(sig_handle) {
                 target_symbol = Some(member_sym);
                 if let Some(slot) = self.dense_index.expression_slot(handle) {
-                    self.typed.record_call_target(slot, member_sym.raw());
+                    self.write_call_target(slot, member_sym.raw());
                 }
             }
             if !receiver_type_args.is_empty() {
@@ -2839,11 +2838,10 @@ impl<'input> SideTableTyper<'input> {
                         } else if let Some(ty) = self.lower_static_machine_argument(argument, span)
                         {
                             if let Some(slot) = self.dense_index.expression_slot(handle) {
-                                self.typed
-                                    .record_applied_call_argument(slot, ordinal as u32, ty);
+                                self.write_applied_call_argument(slot, ordinal as u32, ty);
                             }
                             if let Some(slot) = self.dense_index.expression_slot(call.callee) {
-                                self.typed.bind_expression_type(slot, ty);
+                                self.write_expression_type(slot, ty);
                             }
                         }
                     }
@@ -2902,7 +2900,7 @@ impl<'input> SideTableTyper<'input> {
                     ) => argument_handles
                         .first()
                         .and_then(|&arg| self.dense_index.expression_slot(arg))
-                        .and_then(|slot| self.typed.expression_type(slot))
+                        .and_then(|slot| self.read_expression_type(slot))
                         .or(Some(TypeId::UNIT)),
                     Some(IntrinsicDeclaration::Embed) => Some(TypeId::UNTYPED_INT),
                     Some(IntrinsicDeclaration::Extent) => Some(TypeId::U64),
@@ -2982,7 +2980,7 @@ impl<'input> SideTableTyper<'input> {
             && method.trait_symbol != 0
             && let Some(slot) = self.dense_index.expression_slot(handle)
         {
-            self.typed.record_trait_method(slot, method);
+            self.write_trait_method(slot, method);
         }
 
         // Reflection primitives `|reflect|::callable(decl)`, `|reflect|::field(decl)`, and
@@ -3017,14 +3015,13 @@ impl<'input> SideTableTyper<'input> {
             // Close the supplier in its defining scope, before the method can shadow it.
             let trait_application =
                 self.substitute_and_expand_aliases(method.application, &trait_call_bindings, span);
-            self.typed
-                .record_trait_default_call(typed_trees::side_table::TraitDefaultCall {
-                    expression_slot,
-                    conformance_symbol,
-                    trait_application,
-                    signature_index: method.signature_index,
-                    member_index: method.member_index,
-                });
+            self.write_trait_default_call(typed_trees::side_table::TraitDefaultCall {
+                expression_slot,
+                conformance_symbol,
+                trait_application,
+                signature_index: method.signature_index,
+                member_index: method.member_index,
+            });
             trait_method_generic_owner = Some(method.method_owner);
         }
         let callback = target_symbol.and_then(|target| {
@@ -3193,7 +3190,7 @@ impl<'input> SideTableTyper<'input> {
                             })
                     };
                     if let Some(implementation) = self.resolved.conformance_member_owner(selected) {
-                        let supplied = self.typed.projected_method(selected.raw());
+                        let supplied = self.read_projected_method(selected.raw());
                         let application = self
                             .conformance_keys
                             .iter()
@@ -3761,7 +3758,7 @@ impl<'input> SideTableTyper<'input> {
             && self.is_boolean_carrier(peer)
         {
             if let Some(slot) = self.dense_index.expression_slot(operand) {
-                self.typed.bind_expression_type(slot, peer);
+                self.write_expression_type(slot, peer);
             }
             return Some(OverloadArgument::Truth);
         }

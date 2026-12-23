@@ -92,7 +92,7 @@ impl<'input> SideTableTyper<'input> {
             && candidates.next().is_none()
             && let Some(slot) = self.dense_index.expression_slot(handle)
         {
-            self.typed.bind_carrier_domain(slot, selected.raw());
+            self.write_carrier_domain(slot, selected.raw());
             return Some(selected);
         }
         Some(resolved)
@@ -336,7 +336,7 @@ impl<'input> SideTableTyper<'input> {
                 if self
                     .dense_index
                     .type_reference_slot(domain.target_type)
-                    .and_then(|slot| self.typed.type_reference_type(slot))
+                    .and_then(|slot| self.read_type_reference_type(slot))
                     == Some(carrier)
                 {
                     return true;
@@ -671,7 +671,7 @@ impl<'input> SideTableTyper<'input> {
             if let Some(actual) = self
                 .dense_index
                 .expression_slot(value)
-                .and_then(|slot| self.typed.expression_type(slot))
+                .and_then(|slot| self.read_expression_type(slot))
             {
                 self.apply_expected_type(value, expected, actual);
             }
@@ -797,7 +797,7 @@ impl<'input> SideTableTyper<'input> {
         let expression_slot = self.dense_index.expression_slot(expression);
         if self.is_never_type(actual) {
             if let Some(slot) = expression_slot {
-                self.typed.record_coercion(CoercionEntry {
+                self.write_coercion(CoercionEntry {
                     expression_slot: slot,
                     kind: CoercionKind::NeverToExpected,
                     source_type: actual,
@@ -818,7 +818,7 @@ impl<'input> SideTableTyper<'input> {
                     && Self::is_intrinsic_truth(self.ast.expressions.expression(expression)) =>
             {
                 if let Some(slot) = expression_slot {
-                    let _ = self.typed.bind_expression_type(slot, expected);
+                    self.write_expression_type(slot, expected);
                 }
                 return Some(expected);
             }
@@ -836,8 +836,8 @@ impl<'input> SideTableTyper<'input> {
             }
             (Some(TypeKind::Int), Some(TypeKind::UntypedInt)) => {
                 if let Some(slot) = expression_slot {
-                    let _ = self.typed.bind_expression_type(slot, expected);
-                    self.typed.record_coercion(CoercionEntry {
+                    self.write_expression_type(slot, expected);
+                    self.write_coercion(CoercionEntry {
                         expression_slot: slot,
                         kind: CoercionKind::UntypedIntMaterialize,
                         source_type: actual,
@@ -851,8 +851,8 @@ impl<'input> SideTableTyper<'input> {
                 if self.is_generic_width_integer(expected).is_some() =>
             {
                 if let Some(slot) = expression_slot {
-                    let _ = self.typed.bind_expression_type(slot, expected);
-                    self.typed.record_coercion(CoercionEntry {
+                    self.write_expression_type(slot, expected);
+                    self.write_coercion(CoercionEntry {
                         expression_slot: slot,
                         kind: CoercionKind::UntypedIntMaterialize,
                         source_type: actual,
@@ -866,8 +866,8 @@ impl<'input> SideTableTyper<'input> {
                 if self.is_exact_integer_float_literal(expression) =>
             {
                 if let Some(slot) = expression_slot {
-                    let _ = self.typed.bind_expression_type(slot, expected);
-                    self.typed.record_coercion(CoercionEntry {
+                    self.write_expression_type(slot, expected);
+                    self.write_coercion(CoercionEntry {
                         expression_slot: slot,
                         kind: CoercionKind::UntypedIntMaterialize,
                         source_type: actual,
@@ -879,14 +879,14 @@ impl<'input> SideTableTyper<'input> {
             }
             (Some(TypeKind::UntypedFloat), Some(TypeKind::UntypedInt)) => {
                 if let Some(slot) = expression_slot {
-                    let _ = self.typed.bind_expression_type(slot, expected);
+                    self.write_expression_type(slot, expected);
                 }
                 return Some(expected);
             }
             (Some(TypeKind::Float), Some(TypeKind::UntypedFloat | TypeKind::UntypedInt)) => {
                 if let Some(slot) = expression_slot {
-                    let _ = self.typed.bind_expression_type(slot, expected);
-                    self.typed.record_coercion(CoercionEntry {
+                    self.write_expression_type(slot, expected);
+                    self.write_coercion(CoercionEntry {
                         expression_slot: slot,
                         kind: CoercionKind::UntypedFloatMaterialize,
                         source_type: actual,
@@ -902,7 +902,7 @@ impl<'input> SideTableTyper<'input> {
         // Read-only byte-pool string literal `"..."` coerces to `@[u8]` / `@'a [u8]` or `[u8; N]`.
         if actual == TypeId::STR && self.byte_literal_destination(expected) {
             if let Some(slot) = expression_slot {
-                let _ = self.typed.bind_expression_type(slot, expected);
+                self.write_expression_type(slot, expected);
             }
             return Some(expected);
         }
@@ -920,7 +920,7 @@ impl<'input> SideTableTyper<'input> {
                 && actual_row.data_second == REFERENCE_ACCESS_MUTABLE
             {
                 if let Some(slot) = expression_slot {
-                    self.typed.record_coercion(CoercionEntry {
+                    self.write_coercion(CoercionEntry {
                         expression_slot: slot,
                         kind: CoercionKind::MutableToSharedReference,
                         source_type: actual,
@@ -1025,7 +1025,7 @@ impl<'input> SideTableTyper<'input> {
                     })
             {
                 if let Some(slot) = expression_slot {
-                    self.typed.record_coercion(CoercionEntry {
+                    self.write_coercion(CoercionEntry {
                         expression_slot: slot,
                         kind: CoercionKind::ArrayToSlice,
                         source_type: actual,
@@ -1517,7 +1517,7 @@ impl<'input> SideTableTyper<'input> {
             && let Some(slot) = self.dense_index.expression_slot(expression)
             && let Some(reference) = self.dense_index.type_reference_slot(declared)
         {
-            self.typed.record_binding_reference(slot, reference);
+            self.write_binding_reference(slot, reference);
         }
     }
 
@@ -2317,11 +2317,11 @@ impl<'input> SideTableTyper<'input> {
                     substitute_type(&mut self.typed.type_pool, raw_field_type, &bindings)
                 };
                 if let Some(expression_slot) = self.dense_index.expression_slot(handle) {
-                    self.typed.record_member_field(expression_slot, field_index);
+                    self.write_member_field(expression_slot, field_index);
                 }
                 self.record_binding(handle, field_type, field_reference);
                 if carrier_row.kind == TypeKind::GenericInstance {
-                    self.typed.record_field_application(FieldApplicationEntry {
+                    self.write_field_application(FieldApplicationEntry {
                         receiver_type: carrier,
                         field_symbol: field_index,
                         field_type,
@@ -2712,9 +2712,13 @@ impl<'input> SideTableTyper<'input> {
                         {
                             for value in Self::arm_result_path(self.ast, expression) {
                                 let slot = self.dense_index.expression_slot(value)?;
-                                self.typed
-                                    .bind_expression_type(slot, result)
-                                    .then_some(())?;
+                                if (slot as usize)
+                                    < self.dense_index.table_counts().expression_count
+                                {
+                                    self.write_expression_type(slot, result);
+                                } else {
+                                    return None;
+                                }
                             }
                         } else {
                             self.apply_at_destination(
@@ -2784,7 +2788,7 @@ impl<'input> SideTableTyper<'input> {
                 let subject = self.ast.expressions.match_subject(saved.capture).subject;
                 self.dense_index
                     .expression_slot(subject)
-                    .and_then(|slot| self.typed.expression_type(slot))
+                    .and_then(|slot| self.read_expression_type(slot))
             }
             ExpressionNode::Atomic(atomic) => {
                 let _ = self.type_expression(atomic.value, None);
@@ -2887,10 +2891,9 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn record_expression_type(&mut self, handle: ExpressionHandle, type_id: TypeId) {
         if let Some(slot) = self.dense_index.expression_slot(handle) {
-            let _ = self.typed.bind_expression_type(slot, type_id);
+            self.write_expression_type(slot, type_id);
         }
-        self.typed.metrics.typed_expressions =
-            self.typed.metrics.typed_expressions.saturating_add(1);
+        self.bump_typed_expressions();
     }
 
     fn append_named_opening_bindings(
