@@ -33,19 +33,28 @@ machine record(
 ) {
     // The fixed integer root roster is present on every page. Boolean
     // widths have no fixed slots, including those used by the roster.
-    let additional: bool8 = match spelling.length > 4 && |side|::spelling_equals(@spelling[..4], "bool") {
-        true -> |carrier|::positive_decimal_width(@spelling[4..]) != 0,
-        false -> {
-            let parsed: |carrier|::OptFixedInteger = |carrier|::fixed_int_from_decimal_spelling(spelling);
-            let width: u64 = parsed.carrier.width;
-            parsed.some && width != 8 && width != 16 && width != 32 && width != 64
-        }
-    };
-    transition additional {
+    transition spelling.length >= 2u64 {
+        false -> {},
         true -> {
-            _ = builtin(spelling, resolved);
-        },
-        false -> {}
+            let lead: u8 = spelling[0u64];
+            let second: u8 = spelling[1u64];
+            let additional: bool8 = match {
+                lead == 98u8 && spelling.length > 4u64 && |side|::spelling_equals(@spelling[..4], "bool") ->
+                    |carrier|::positive_decimal_width(@spelling[4..]) != 0,
+                (lead == 117u8 || lead == 105u8) && second >= 49u8 && second <= 57u8 -> {
+                    let parsed: |carrier|::OptFixedInteger = |carrier|::fixed_int_from_decimal_spelling(spelling);
+                    let width: u64 = parsed.carrier.width;
+                    parsed.some && width != 8 && width != 16 && width != 32 && width != 64
+                },
+                _ -> false
+            };
+            transition additional {
+                true -> {
+                    _ = builtin(spelling, resolved);
+                },
+                false -> {}
+            }
+        }
     }
 }
 
@@ -65,9 +74,20 @@ machine names(
             let end: u64 = id.source_span.span.end;
             let offset: u64 = id.owned_start;
             match {
-                id.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length -> record(@source[start..end], resolved),
-                id.kind == |ids|::IDENT_KIND_OWNED && offset <= arena.owned_bytes.length && id.owned_len <= arena.owned_bytes.length - offset ->
-                    record(@arena.owned_bytes[offset..(offset + id.owned_len)], resolved),
+                id.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length -> {
+                    let lead: u8 = source[start];
+                    match lead == 117u8 || lead == 105u8 || lead == 98u8 {
+                        true -> record(@source[start..end], resolved),
+                        false -> {}
+                    };
+                },
+                id.kind == |ids|::IDENT_KIND_OWNED && offset < arena.owned_bytes.length && id.owned_len <= arena.owned_bytes.length - offset -> {
+                    let lead: u8 = arena.owned_bytes[offset];
+                    match lead == 117u8 || lead == 105u8 || lead == 98u8 {
+                        true -> record(@arena.owned_bytes[offset..(offset + id.owned_len)], resolved),
+                        false -> {}
+                    };
+                },
                 _ -> {}
             };
             names(source, arena, path, index + 1, resolved)
@@ -121,8 +141,13 @@ public machine install(
         transition index < table.count && index < table.nodes.length && |side|::is_ok(resolved) {
             true -> {
                 match table.nodes[index] {
-                    |values|::ExpressionNode::Name { members, application,.. } ->
-                        selection(source, table, members, |values|::has_application(application) || application.member.arena_index != 0, resolved),
+                    |values|::ExpressionNode::Name { members, application,.. } -> {
+                        let include_last: bool8 = |values|::has_application(application) || application.member.arena_index != 0;
+                        match members.count > 1u32 || (members.count == 1u32 && include_last) {
+                            true -> selection(source, table, members, include_last, resolved),
+                            false -> {}
+                        };
+                    },
                     |values|::ExpressionNode::Integer { value, digits, spelling_end } -> {
                         let suffix: u64 = digits.end;
                         match value.has_landing && value.landing.landed_type.kind == |numbers|::LANDED_FIXED && suffix < spelling_end && spelling_end <= source.length {
