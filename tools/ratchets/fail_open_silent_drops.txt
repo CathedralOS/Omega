@@ -418,7 +418,6 @@
 3 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/auto_vectorize/model.omg
 2 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/dataflow/machine_effects.omg
 8 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/live-ranges/interference/virtual_interferences.omg
-37 source/subsystems/compiler/psi-to-code/representations/selected-instructions/compaction-analysis/analysis/compaction.omg
 6 source/subsystems/compiler/psi-to-code/representations/selected-instructions/compaction-analysis/analysis/interference.omg
 5 source/subsystems/compiler/psi-to-code/representations/selected-instructions/compaction-analysis/analysis/scratch.omg
 2 source/subsystems/compiler/psi-to-code/representations/selected-instructions/effects/catalog_validation.omg

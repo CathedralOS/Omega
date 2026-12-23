@@ -134,7 +134,7 @@ public machine idset_clear_slice(
                 words[word_index] = 0u64;
                 zero_words(words, word_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -151,7 +151,7 @@ public machine idset_insert_slice(
             words[word_index] = words[word_index] | (1u64 <<% bit_offset);
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -164,7 +164,7 @@ public machine idset_contains_slice(
     let bit_offset: u64 = bit_index % 64u64;
     match word_index < words.length {
         true -> (words[word_index] & (1u64 <<% bit_offset)) != 0u64,
-        _ -> false
+        false -> false
     }
 }
 
@@ -187,7 +187,7 @@ public machine renumber_clear_slice(
                 table[entry_index] = RENUMBER_ABSENT;
                 fill_absent(table, entry_count, entry_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -207,9 +207,9 @@ public machine renumber_assign_slice(
                     table[old_index] = new_id;
                     true
                 },
-                _ -> false
+                false -> false
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -222,7 +222,7 @@ public machine renumber_get_slice(
     let old_index: u64 = old_id as u64;
     match old_index < entry_count {
         true -> table[old_index],
-        _ -> RENUMBER_ABSENT
+        false -> RENUMBER_ABSENT
     }
 }
 
@@ -284,7 +284,7 @@ public machine prune_dead_metadata_into(
         true -> {
             idset_clear_slice(live_slots_words);
         },
-        _ -> {}
+        false -> {}
     };
 
     let renum_len: u64 = vreg_renum.length;
@@ -315,7 +315,7 @@ public machine prune_dead_metadata_into(
             let extra_result: ExtraCollectResult = collect_spill_vregs(@vregs[..], @live_vregs_words[..], extra_vregs, vreg_count, 0u64, 0u64);
             let extra_ok: bool8 = match extra_result.ok {
                 true -> apply_extra_vregs(@extra_vregs[..], live_vregs_words, extra_result.count, 0u64),
-                _ -> false
+                false -> false
             };
             match extra_ok {
                 true -> {
@@ -350,7 +350,7 @@ public machine prune_dead_metadata_into(
                         true -> {
                             let new_slot_count: u64 = match has_prunable_slots {
                                 true -> retain_slots(slots, @live_slots_words[..], slot_count, 0u64, 0u64),
-                                _ -> slot_count
+                                false -> slot_count
                             };
                             let new_vreg_count: u64 = retain_and_renumber_vregs(
                                 vregs,
@@ -368,7 +368,7 @@ public machine prune_dead_metadata_into(
                                     rewrite_operands(operand_vregs, @vreg_renum[..], renum_len, operand_count, 0u64);
                                     rewrite_succs(succs, @vreg_renum[..], renum_len, succ_count, 0u64);
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             PruneMetadataResult {
                                 slot_count: new_slot_count,
@@ -376,13 +376,13 @@ public machine prune_dead_metadata_into(
                                 ok: true
                             }
                         },
-                        _ -> PruneMetadataResult { slot_count: slot_count, vreg_count: vreg_count, ok: false }
+                        false -> PruneMetadataResult { slot_count: slot_count, vreg_count: vreg_count, ok: false }
                     }
                 },
-                _ -> PruneMetadataResult { slot_count: slot_count, vreg_count: vreg_count, ok: false }
+                false -> PruneMetadataResult { slot_count: slot_count, vreg_count: vreg_count, ok: false }
             }
         },
-        _ -> PruneMetadataResult { slot_count: slot_count, vreg_count: vreg_count, ok: false }
+        false -> PruneMetadataResult { slot_count: slot_count, vreg_count: vreg_count, ok: false }
     }
 
     machine slots_have_prunable(
@@ -416,14 +416,14 @@ public machine prune_dead_metadata_into(
         let inst: SelectedInst = insts[inst_index];
         let slot_ok: bool8 = match has_prunable_slots && inst.has_local_slot {
             true -> idset_insert_slice(live_slots_words, inst.local_slot),
-            _ -> true
+            false -> true
         };
         let operand_start: u64 = inst.op_start as u64;
         let operand_len: u64 = inst.op_len as u64;
         match slot_ok && operand_start <= operand_count && operand_len <= operand_count - operand_start && operand_start <= operand_vregs.length
                 && operand_len <= operand_vregs.length - operand_start {
             true -> mark_ops(operand_vregs, live_vregs_words, renum_len, operand_start, operand_len, 0u64),
-            _ -> false
+            false -> false
         }
     }
 
@@ -442,10 +442,10 @@ public machine prune_dead_metadata_into(
                 let operand_vreg: u32 = operand_vregs[operand_base + operand_offset];
                 match (operand_vreg as u64) < renum_len && idset_insert_slice(live_vregs_words, operand_vreg) {
                     true -> mark_ops(operand_vregs, live_vregs_words, renum_len, operand_base, operand_len, operand_offset + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -479,9 +479,9 @@ public machine prune_dead_metadata_into(
                             inst_len,
                             inst_offset + 1u64
                         ),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -506,26 +506,26 @@ public machine prune_dead_metadata_into(
                             live_vregs_words,
                             binding.arg_vreg
                         ) && idset_insert_slice(live_vregs_words, binding.param_vreg),
-                    _ -> true
+                    false -> true
                 };
                 let struct_vreg_ok: bool8 = match binding.has_struct_vreg {
                     true -> (binding.struct_vreg as u64) < renum_len && idset_insert_slice(live_vregs_words, binding.struct_vreg),
-                    _ -> true
+                    false -> true
                 };
                 let dst_slot_ok: bool8 = match has_prunable_slots && binding.has_struct_dst_slot {
                     true -> idset_insert_slice(live_slots_words, binding.struct_dst_slot),
-                    _ -> true
+                    false -> true
                 };
                 let src_slot_ok: bool8 = match has_prunable_slots && binding.has_struct_src_slot {
                     true -> idset_insert_slice(live_slots_words, binding.struct_src_slot),
-                    _ -> true
+                    false -> true
                 };
                 match arg_ok && struct_vreg_ok && dst_slot_ok && src_slot_ok {
                     true -> mark_block_succs(succs, has_prunable_slots, live_vregs_words, live_slots_words, renum_len, succ_base, succ_len, succ_offset + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -572,16 +572,16 @@ public machine prune_dead_metadata_into(
                             inst_len,
                             0u64
                         ),
-                    _ -> false
+                    false -> false
                 };
                 let term_ok: bool8 = match body_ok && term_inst_index < inst_count {
                     true -> mark_inst(insts, operand_vregs, has_prunable_slots, live_vregs_words, live_slots_words, renum_len, operand_count, term_inst_index),
-                    _ -> false
+                    false -> false
                 };
                 let succ_ok: bool8 = match term_ok && succ_start <= succ_count && succ_len <= succ_count - succ_start && succ_start <= succs.length
                         && succ_len <= succs.length - succ_start {
                     true -> mark_block_succs(succs, has_prunable_slots, live_vregs_words, live_slots_words, renum_len, succ_start, succ_len, 0u64),
-                    _ -> false
+                    false -> false
                 };
                 match succ_ok {
                     true ->
@@ -601,10 +601,10 @@ public machine prune_dead_metadata_into(
                             succ_count,
                             block_index + 1u64
                         ),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -621,14 +621,14 @@ public machine prune_dead_metadata_into(
             true -> {
                 let inserted_ok: bool8 = match mem_access_has_slot[mem_access_index] {
                     true -> idset_insert_slice(live_slots_words, mem_access_slots[mem_access_index]),
-                    _ -> true
+                    false -> true
                 };
                 match inserted_ok {
                     true -> mark_mem_slots(mem_access_has_slot, mem_access_slots, live_slots_words, mem_access_count, mem_access_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -646,10 +646,10 @@ public machine prune_dead_metadata_into(
                 let slot: LocalSlot = slots[slot_index];
                 match valid_slot_kind(slot.kind) && (!has_prunable_slots || ((slot.id as u64) / 64u64) < live_slots_word_len) {
                     true -> validate_slots(slots, has_prunable_slots, live_slots_word_len, slot_count, slot_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -667,18 +667,18 @@ public machine prune_dead_metadata_into(
                 let register: VirtualRegister = vregs[vreg_index];
                 let block_origin_ok: bool8 = match register.origin_kind == ORIGIN_BLOCK_PARAMETER {
                     true -> ((register.origin_inst_or_block as u64) / 64u64) < live_blocks_word_len,
-                    _ -> true
+                    false -> true
                 };
                 let spill_ok: bool8 = match register.origin_kind == ORIGIN_SPILL_ADDRESS {
                     true -> (register.spill_target_vreg as u64) < renum_len,
-                    _ -> true
+                    false -> true
                 };
                 match valid_origin_kind(register.origin_kind) && (register.id as u64) < renum_len && block_origin_ok && spill_ok {
                     true -> validate_vregs(vregs, live_blocks_word_len, renum_len, vreg_count, vreg_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -703,12 +703,12 @@ public machine prune_dead_metadata_into(
                                 extra_vregs[extra_count] = register.spill_target_vreg;
                                 collect_spill_vregs(vregs, live_vregs_words, extra_vregs, vreg_count, vreg_index + 1u64, extra_count + 1u64)
                             },
-                            _ -> ExtraCollectResult { count: extra_count, ok: false }
+                            false -> ExtraCollectResult { count: extra_count, ok: false }
                         },
-                    _ -> collect_spill_vregs(vregs, live_vregs_words, extra_vregs, vreg_count, vreg_index + 1u64, extra_count)
+                    false -> collect_spill_vregs(vregs, live_vregs_words, extra_vregs, vreg_count, vreg_index + 1u64, extra_count)
                 }
             },
-            _ -> ExtraCollectResult { count: extra_count, ok: true }
+            false -> ExtraCollectResult { count: extra_count, ok: true }
         }
     }
 
@@ -724,9 +724,9 @@ public machine prune_dead_metadata_into(
             true ->
                 match idset_insert_slice(live_vregs_words, extra_vregs[extra_index]) {
                     true -> apply_extra_vregs(extra_vregs, live_vregs_words, extra_count, extra_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -766,10 +766,10 @@ public machine prune_dead_metadata_into(
                                     kept_count + 1u64,
                                     all_dense && (register.id == new_id)
                                 ),
-                            _ -> VregPlanResult { ok: false, all_dense: false }
+                            false -> VregPlanResult { ok: false, all_dense: false }
                         }
                     },
-                    _ ->
+                    false ->
                         plan_vreg_renumbering(
                             vregs,
                             live_vregs_words,
@@ -783,7 +783,7 @@ public machine prune_dead_metadata_into(
                         )
                 }
             },
-            _ -> VregPlanResult { ok: true, all_dense: all_dense }
+            false -> VregPlanResult { ok: true, all_dense: all_dense }
         }
     }
 
@@ -803,14 +803,14 @@ public machine prune_dead_metadata_into(
                 let register: VirtualRegister = vregs[vreg_index];
                 let spill_mapped: bool8 = match vreg_is_kept_slice(register, live_vregs_words, live_blocks_words) && register.origin_kind == ORIGIN_SPILL_ADDRESS {
                     true -> renumber_get_slice(vreg_renum, renum_len, register.spill_target_vreg) != RENUMBER_ABSENT,
-                    _ -> true
+                    false -> true
                 };
                 match spill_mapped {
                     true -> check_spill_targets_mapped(vregs, live_vregs_words, live_blocks_words, vreg_renum, renum_len, vreg_count, vreg_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -827,9 +827,9 @@ public machine prune_dead_metadata_into(
             true ->
                 match renumber_get_slice(vreg_renum, renum_len, operand_vregs[operand_index]) != RENUMBER_ABSENT {
                     true -> check_operands_mapped(operand_vregs, vreg_renum, renum_len, operand_count, operand_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -852,18 +852,18 @@ public machine prune_dead_metadata_into(
                             renum_len,
                             binding.param_vreg
                         ) != RENUMBER_ABSENT,
-                    _ -> true
+                    false -> true
                 };
                 let struct_vreg_ok: bool8 = match binding.has_struct_vreg {
                     true -> renumber_get_slice(vreg_renum, renum_len, binding.struct_vreg) != RENUMBER_ABSENT,
-                    _ -> true
+                    false -> true
                 };
                 match arg_ok && struct_vreg_ok {
                     true -> check_succs_mapped(succs, vreg_renum, renum_len, succ_count, succ_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -885,10 +885,10 @@ public machine prune_dead_metadata_into(
                         slots[write_index] = slot;
                         retain_slots(slots, live_slots_words, slot_count, read_index + 1u64, write_index + 1u64)
                     },
-                    _ -> retain_slots(slots, live_slots_words, slot_count, read_index + 1u64, write_index)
+                    false -> retain_slots(slots, live_slots_words, slot_count, read_index + 1u64, write_index)
                 }
             },
-            _ -> write_index
+            false -> write_index
         }
     }
 
@@ -917,7 +917,7 @@ public machine prune_dead_metadata_into(
                     true -> {
                         let mapped_spill: u32 = match rewrite_spills && register.origin_kind == ORIGIN_SPILL_ADDRESS {
                             true -> renumber_get_slice(vreg_renum, renum_len, register.spill_target_vreg),
-                            _ -> register.spill_target_vreg
+                            false -> register.spill_target_vreg
                         };
                         vregs[write_index] = VirtualRegister {
                             id: write_index as u32,
@@ -937,7 +937,7 @@ public machine prune_dead_metadata_into(
                             write_index + 1u64
                         )
                     },
-                    _ ->
+                    false ->
                         retain_and_renumber_vregs(
                             vregs,
                             live_vregs_words,
@@ -951,7 +951,7 @@ public machine prune_dead_metadata_into(
                         )
                 }
             },
-            _ -> write_index
+            false -> write_index
         }
     }
 
@@ -969,7 +969,7 @@ public machine prune_dead_metadata_into(
                 operand_vregs[operand_index] = renumber_get_slice(vreg_renum, renum_len, operand_vregs[operand_index]);
                 rewrite_operands(operand_vregs, vreg_renum, renum_len, operand_count, operand_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -989,17 +989,17 @@ public machine prune_dead_metadata_into(
                         succs[succ_index].arg_vreg = renumber_get_slice(vreg_renum, renum_len, succs[succ_index].arg_vreg);
                         succs[succ_index].param_vreg = renumber_get_slice(vreg_renum, renum_len, succs[succ_index].param_vreg);
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 match succs[succ_index].has_struct_vreg {
                     true -> {
                         succs[succ_index].struct_vreg = renumber_get_slice(vreg_renum, renum_len, succs[succ_index].struct_vreg);
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 rewrite_succs(succs, vreg_renum, renum_len, succ_count, succ_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1040,7 +1040,7 @@ public machine renumber_function_into(
             let blocks_ok: bool8 = assign_blocks(@blocks[..], block_renum, block_renum_len, block_count, 0u64);
             let insts_ok: bool8 = match blocks_ok {
                 true -> validate_and_assign_insts(@blocks[..], @insts[..], inst_renum, inst_renum_len, block_count, inst_count, succ_count, 0u64, 0u64),
-                _ -> false
+                false -> false
             };
             let entry_ok: bool8 = block_count == 0u64 || renumber_get_slice(@block_renum[..], block_renum_len, entry_block) != RENUMBER_ABSENT;
             let refs_ok: bool8 = insts_ok && entry_ok && check_succ_targets_mapped(@succs[..], @block_renum[..], block_renum_len, succ_count, 0u64)
@@ -1056,10 +1056,10 @@ public machine renumber_function_into(
                 true ->
                     match blocks_and_insts_are_dense(@blocks[..], @insts[..], block_count, inst_count, 0u64, 0u64) {
                         true -> RenumberFunctionResult { entry_block: entry_block, ok: true },
-                        _ -> {
+                        false -> {
                             let new_entry: u32 = match block_count > 0u64 {
                                 true -> renumber_get_slice(@block_renum[..], block_renum_len, entry_block),
-                                _ -> entry_block
+                                false -> entry_block
                             };
                             renumber_blocks_and_insts(
                                 blocks,
@@ -1081,10 +1081,10 @@ public machine renumber_function_into(
                             RenumberFunctionResult { entry_block: new_entry, ok: true }
                         }
                     },
-                _ -> RenumberFunctionResult { entry_block: entry_block, ok: false }
+                false -> RenumberFunctionResult { entry_block: entry_block, ok: false }
             }
         },
-        _ -> RenumberFunctionResult { entry_block: entry_block, ok: false }
+        false -> RenumberFunctionResult { entry_block: entry_block, ok: false }
     }
 
     machine inst_range_is_dense(
@@ -1100,10 +1100,10 @@ public machine renumber_function_into(
             true -> {
                 transition expected_id >= 4294967295u64 || (insts[inst_base + inst_offset].id as u64) != expected_id {
                     true -> false,
-                    _ -> inst_range_is_dense(insts, inst_base, inst_len, inst_offset + 1u64, expected_id + 1u64)
+                    false -> inst_range_is_dense(insts, inst_base, inst_len, inst_offset + 1u64, expected_id + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -1122,13 +1122,13 @@ public machine renumber_function_into(
             true -> {
                 transition blocks[block_index].id != (block_index as u32) {
                     true -> false,
-                    _ -> {
+                    false -> {
                         let inst_start: u64 = blocks[block_index].inst_start as u64;
                         let inst_len: u64 = blocks[block_index].inst_len as u64;
                         let body_ok: bool8 = match inst_start <= inst_count && inst_len <= inst_count - inst_start && inst_start <= insts.length
                                 && inst_len <= insts.length - inst_start {
                             true -> inst_range_is_dense(insts, inst_start, inst_len, 0u64, next_inst_id),
-                            _ -> false
+                            false -> false
                         };
                         transition body_ok && inst_len <= 4294967295u64 - next_inst_id {
                             true -> {
@@ -1136,15 +1136,15 @@ public machine renumber_function_into(
                                 let term_inst_index: u64 = blocks[block_index].term_inst_idx as u64;
                                 transition term_inst_index < inst_count && after_body_id < 4294967295u64 && (insts[term_inst_index].id as u64) == after_body_id {
                                     true -> blocks_and_insts_are_dense(blocks, insts, block_count, inst_count, block_index + 1u64, after_body_id + 1u64),
-                                    _ -> false
+                                    false -> false
                                 }
                             },
-                            _ -> false
+                            false -> false
                         }
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -1162,9 +1162,9 @@ public machine renumber_function_into(
             true ->
                 match renumber_assign_slice(block_renum, block_renum_len, blocks[block_index].id, block_index as u32) {
                     true -> assign_blocks(blocks, block_renum, block_renum_len, block_count, block_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -1190,11 +1190,11 @@ public machine renumber_function_into(
                     true ->
                         match renumber_assign_slice(inst_renum, inst_renum_len, insts[inst_base + inst_offset].id, next_id as u32) {
                             true -> assign_inst_range_plan(insts, inst_renum, inst_renum_len, inst_base, inst_len, inst_offset + 1u64, next_id + 1u64),
-                            _ -> InstAssignResult { next_inst: next_id, ok: false }
+                            false -> InstAssignResult { next_inst: next_id, ok: false }
                         },
-                    _ -> InstAssignResult { next_inst: next_id, ok: false }
+                    false -> InstAssignResult { next_inst: next_id, ok: false }
                 },
-            _ -> InstAssignResult { next_inst: next_id, ok: true }
+            false -> InstAssignResult { next_inst: next_id, ok: true }
         }
     }
 
@@ -1239,15 +1239,15 @@ public machine renumber_function_into(
                                             block_index + 1u64,
                                             body_plan.next_inst + 1u64
                                         ),
-                                    _ -> false
+                                    false -> false
                                 },
-                            _ -> false
+                            false -> false
                         }
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -1264,9 +1264,9 @@ public machine renumber_function_into(
             true ->
                 match renumber_get_slice(block_renum, block_renum_len, succs[succ_index].target_block) != RENUMBER_ABSENT {
                     true -> check_succ_targets_mapped(succs, block_renum, block_renum_len, succ_count, succ_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -1294,10 +1294,10 @@ public machine renumber_function_into(
                 };
                 match origin_mapped {
                     true -> check_vreg_origins_mapped(vregs, block_renum, block_renum_len, inst_renum, inst_renum_len, vreg_count, vreg_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -1314,9 +1314,9 @@ public machine renumber_function_into(
             true ->
                 match renumber_get_slice(renum, renum_len, entries[entry_index]) != RENUMBER_ABSENT {
                     true -> check_u32_table_mapped(entries, renum, renum_len, entry_count, entry_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -1335,7 +1335,7 @@ public machine renumber_function_into(
                 insts[inst_base + inst_offset].id = renumber_get_slice(inst_renum, inst_renum_len, insts[inst_base + inst_offset].id);
                 remap_inst_range(insts, inst_renum, inst_renum_len, inst_base, inst_len, inst_offset + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1354,7 +1354,7 @@ public machine renumber_function_into(
                 succs[succ_base + succ_offset].target_block = renumber_get_slice(block_renum, block_renum_len, succs[succ_base + succ_offset].target_block);
                 remap_succ_blocks(succs, block_renum, block_renum_len, succ_base, succ_len, succ_offset + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1386,20 +1386,20 @@ public machine renumber_function_into(
                 let inst_len: u64 = blocks[block_index].inst_len as u64;
                 match inst_start <= inst_count && inst_len <= inst_count - inst_start && inst_start <= insts.length && inst_len <= insts.length - inst_start {
                     true -> remap_inst_range(insts, inst_renum, inst_renum_len, inst_start, inst_len, 0u64),
-                    _ -> {}
+                    false -> {}
                 };
                 let term_inst_index: u64 = blocks[block_index].term_inst_idx as u64;
                 match term_inst_index < inst_count {
                     true -> {
                         insts[term_inst_index].id = renumber_get_slice(inst_renum, inst_renum_len, insts[term_inst_index].id);
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 let succ_start: u64 = blocks[block_index].succ_start as u64;
                 let succ_len: u64 = blocks[block_index].succ_len as u64;
                 match succ_start <= succ_count && succ_len <= succ_count - succ_start && succ_start <= succs.length && succ_len <= succs.length - succ_start {
                     true -> remap_succ_blocks(succs, block_renum, block_renum_len, succ_start, succ_len, 0u64),
-                    _ -> {}
+                    false -> {}
                 };
                 renumber_blocks_and_insts(
                     blocks,
@@ -1415,7 +1415,7 @@ public machine renumber_function_into(
                     block_index + 1u64
                 )
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1437,7 +1437,7 @@ public machine renumber_function_into(
                     true -> {
                         vregs[vreg_index].origin_inst_or_block = renumber_get_slice(inst_renum, inst_renum_len, vregs[vreg_index].origin_inst_or_block);
                     },
-                    _ ->
+                    false ->
                         match origin_kind == ORIGIN_BLOCK_PARAMETER {
                             true -> {
                                 vregs[vreg_index].origin_inst_or_block = renumber_get_slice(
@@ -1446,12 +1446,12 @@ public machine renumber_function_into(
                                     vregs[vreg_index].origin_inst_or_block
                                 );
                             },
-                            _ -> {}
+                            false -> {}
                         }
                 };
                 rewrite_vreg_origins(vregs, block_renum, block_renum_len, inst_renum, inst_renum_len, vreg_count, vreg_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1469,7 +1469,7 @@ public machine renumber_function_into(
                 entries[entry_index] = renumber_get_slice(renum, renum_len, entries[entry_index]);
                 rewrite_u32_table(entries, renum, renum_len, entry_count, entry_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1495,12 +1495,12 @@ machine origin_pairs_is_sorted(
                 true ->
                     match origin_pair_lt(pairs[next_index], pairs[pair_index]) {
                         true -> false,
-                        _ -> origin_pairs_is_sorted(pairs, pair_count, next_index)
+                        false -> origin_pairs_is_sorted(pairs, pair_count, next_index)
                     },
-                _ -> true
+                false -> true
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1521,10 +1521,10 @@ machine sift_down_origin_pairs(
                     let right_child: u64 = heap_end - (rem_after_left - 1u64);
                     match origin_pair_lt(pairs[left_child], pairs[right_child]) {
                         true -> right_child,
-                        _ -> left_child
+                        false -> left_child
                     }
                 },
-                _ -> left_child
+                false -> left_child
             };
             transition best_child > root_index && heap_end - best_child < heap_end - root_index && origin_pair_lt(pairs[root_index], pairs[best_child]) {
                 true -> {
@@ -1533,10 +1533,10 @@ machine sift_down_origin_pairs(
                     pairs[best_child] = saved_root;
                     sift_down_origin_pairs(pairs, best_child, heap_end)
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1552,7 +1552,7 @@ machine build_origin_heap(
             sift_down_origin_pairs(pairs, remaining_roots - 1u64, pair_count);
             build_origin_heap(pairs, pair_count, remaining_roots - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1571,7 +1571,7 @@ machine drain_origin_heap(
             sift_down_origin_pairs(pairs, 0u64, last_index);
             drain_origin_heap(pairs, last_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1585,7 +1585,7 @@ machine sort_origin_pairs(
             build_origin_heap(pairs, pair_count, pair_count / 2u64);
             drain_origin_heap(pairs, pair_count);
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1617,7 +1617,7 @@ public machine build_origin_instruction_index_from(
             let extra_result: ExtraCollectResult = collect_ref_spills(vregs, @live_vregs_words[..], extra_vregs, vreg_count, 0u64, 0u64);
             let extra_ok: bool8 = match extra_result.ok {
                 true -> apply_ref_extra(@extra_vregs[..], live_vregs_words, extra_result.count, 0u64),
-                _ -> false
+                false -> false
             };
             match extra_ok {
                 true -> {
@@ -1627,13 +1627,13 @@ public machine build_origin_instruction_index_from(
                             sort_origin_pairs(out_pairs, emit_result.len);
                             emit_result
                         },
-                        _ -> OriginIndexResult { ok: false, len: 0u64 }
+                        false -> OriginIndexResult { ok: false, len: 0u64 }
                     }
                 },
-                _ -> OriginIndexResult { ok: false, len: 0u64 }
+                false -> OriginIndexResult { ok: false, len: 0u64 }
             }
         },
-        _ -> OriginIndexResult { ok: false, len: 0u64 }
+        false -> OriginIndexResult { ok: false, len: 0u64 }
     }
 
     machine mark_ref_ops(
@@ -1649,9 +1649,9 @@ public machine build_origin_instruction_index_from(
             true ->
                 match idset_insert_slice(live_vregs_words, operand_vregs[operand_base + operand_offset]) {
                     true -> mark_ref_ops(operand_vregs, live_vregs_words, operand_base, operand_len, operand_offset + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -1668,7 +1668,7 @@ public machine build_origin_instruction_index_from(
         let operand_len: u64 = inst.op_len as u64;
         match operand_start <= operand_count && operand_len <= operand_count - operand_start && operand_start <= operand_vregs.length && operand_len <= operand_vregs.length - operand_start {
             true -> mark_ref_ops(operand_vregs, live_vregs_words, operand_start, operand_len, 0u64),
-            _ -> false
+            false -> false
         }
     }
 
@@ -1687,9 +1687,9 @@ public machine build_origin_instruction_index_from(
             true ->
                 match mark_ref_inst(insts, operand_vregs, live_vregs_words, operand_count, inst_base + inst_offset) {
                     true -> mark_ref_insts(insts, operand_vregs, live_vregs_words, operand_count, inst_base, inst_len, inst_offset + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -1707,18 +1707,18 @@ public machine build_origin_instruction_index_from(
                 let binding: SuccBinding = succs[succ_base + succ_offset];
                 let arg_ok: bool8 = match binding.has_arg_param {
                     true -> idset_insert_slice(live_vregs_words, binding.arg_vreg) && idset_insert_slice(live_vregs_words, binding.param_vreg),
-                    _ -> true
+                    false -> true
                 };
                 let struct_vreg_ok: bool8 = match binding.has_struct_vreg {
                     true -> idset_insert_slice(live_vregs_words, binding.struct_vreg),
-                    _ -> true
+                    false -> true
                 };
                 match arg_ok && struct_vreg_ok {
                     true -> mark_ref_succs(succs, live_vregs_words, succ_base, succ_len, succ_offset + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -1747,16 +1747,16 @@ public machine build_origin_instruction_index_from(
                 let succ_len: u64 = block.succ_len as u64;
                 let body_ok: bool8 = match inst_start <= inst_count && inst_len <= inst_count - inst_start && inst_start <= insts.length && inst_len <= insts.length - inst_start {
                     true -> mark_ref_insts(insts, operand_vregs, live_vregs_words, operand_count, inst_start, inst_len, 0u64),
-                    _ -> false
+                    false -> false
                 };
                 let term_ok: bool8 = match body_ok && term_inst_index < inst_count {
                     true -> mark_ref_inst(insts, operand_vregs, live_vregs_words, operand_count, term_inst_index),
-                    _ -> false
+                    false -> false
                 };
                 let succ_ok: bool8 = match term_ok && succ_start <= succ_count && succ_len <= succ_count - succ_start && succ_start <= succs.length
                         && succ_len <= succs.length - succ_start {
                     true -> mark_ref_succs(succs, live_vregs_words, succ_start, succ_len, 0u64),
-                    _ -> false
+                    false -> false
                 };
                 match succ_ok {
                     true ->
@@ -1772,10 +1772,10 @@ public machine build_origin_instruction_index_from(
                             succ_count,
                             block_index + 1u64
                         ),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -1800,12 +1800,12 @@ public machine build_origin_instruction_index_from(
                                 extra_vregs[extra_count] = register.spill_target_vreg;
                                 collect_ref_spills(vregs, live_vregs_words, extra_vregs, vreg_count, vreg_index + 1u64, extra_count + 1u64)
                             },
-                            _ -> ExtraCollectResult { count: extra_count, ok: false }
+                            false -> ExtraCollectResult { count: extra_count, ok: false }
                         },
-                    _ -> collect_ref_spills(vregs, live_vregs_words, extra_vregs, vreg_count, vreg_index + 1u64, extra_count)
+                    false -> collect_ref_spills(vregs, live_vregs_words, extra_vregs, vreg_count, vreg_index + 1u64, extra_count)
                 }
             },
-            _ -> ExtraCollectResult { count: extra_count, ok: true }
+            false -> ExtraCollectResult { count: extra_count, ok: true }
         }
     }
 
@@ -1821,9 +1821,9 @@ public machine build_origin_instruction_index_from(
             true ->
                 match idset_insert_slice(live_vregs_words, extra_vregs[extra_index]) {
                     true -> apply_ref_extra(extra_vregs, live_vregs_words, extra_count, extra_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -1852,12 +1852,12 @@ public machine build_origin_instruction_index_from(
                                 };
                                 emit_pairs(vregs, live_vregs_words, vreg_count, vreg_index + 1u64, out_pairs, written_count + 1u64)
                             },
-                            _ -> OriginIndexResult { ok: false, len: 0u64 }
+                            false -> OriginIndexResult { ok: false, len: 0u64 }
                         },
-                    _ -> emit_pairs(vregs, live_vregs_words, vreg_count, vreg_index + 1u64, out_pairs, written_count)
+                    false -> emit_pairs(vregs, live_vregs_words, vreg_count, vreg_index + 1u64, out_pairs, written_count)
                 }
             },
-            _ -> OriginIndexResult { ok: true, len: written_count }
+            false -> OriginIndexResult { ok: true, len: written_count }
         }
     }
 }
@@ -1885,12 +1885,12 @@ machine origin_partition_point(
                     let mid_index: u64 = low_index + half;
                     match pairs[mid_index].instruction < instruction {
                         true -> origin_partition_point(pairs, mid_index + 1u64, span_minus_one - half, pair_count, instruction),
-                        _ -> origin_partition_point(pairs, low_index, half, pair_count, instruction)
+                        false -> origin_partition_point(pairs, low_index, half, pair_count, instruction)
                     }
                 }
             }
         },
-        _ -> low_index
+        false -> low_index
     }
 }
 
@@ -1903,7 +1903,7 @@ public machine origin_index_has_any(
     let start_index: u64 = origin_partition_point(pairs, 0u64, pair_count, pair_count, instruction);
     match start_index < pair_count {
         true -> pairs[start_index].instruction == instruction,
-        _ -> false
+        false -> false
     }
 }
 
@@ -1931,14 +1931,14 @@ public machine origin_index_has_other(
                 let pair: OriginInstructionPair = pairs[pair_index];
                 match pair.instruction != instruction {
                     true -> false,
-                    _ ->
+                    false ->
                         match pair.register != excluded {
                             true -> true,
-                            _ -> scan_other(pairs, pair_count, pair_index + 1u64, instruction, excluded)
+                            false -> scan_other(pairs, pair_count, pair_index + 1u64, instruction, excluded)
                         }
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -1956,12 +1956,12 @@ machine remaps_is_sorted(
                 true ->
                     match remaps[next_index].removed < remaps[remap_index].removed {
                         true -> false,
-                        _ -> remaps_is_sorted(remaps, next_index)
+                        false -> remaps_is_sorted(remaps, next_index)
                     },
-                _ -> true
+                false -> true
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1977,7 +1977,7 @@ machine copy_remaps(
             dest_remaps[remap_index] = source_remaps[remap_index];
             copy_remaps(source_remaps, dest_remaps, remap_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1998,10 +1998,10 @@ machine sift_down_remaps(
                     let right_child: u64 = heap_end - (rem_after_left - 1u64);
                     match remaps[left_child].removed < remaps[right_child].removed {
                         true -> right_child,
-                        _ -> left_child
+                        false -> left_child
                     }
                 },
-                _ -> left_child
+                false -> left_child
             };
             transition best_child > root_index && heap_end - best_child < heap_end - root_index && remaps[root_index].removed < remaps[best_child].removed {
                 true -> {
@@ -2010,10 +2010,10 @@ machine sift_down_remaps(
                     remaps[best_child] = saved_root;
                     sift_down_remaps(remaps, best_child, heap_end)
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -2029,7 +2029,7 @@ machine build_remap_heap(
             sift_down_remaps(remaps, remaining_roots - 1u64, remap_count);
             build_remap_heap(remaps, remap_count, remaining_roots - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -2048,7 +2048,7 @@ machine drain_remap_heap(
             sift_down_remaps(remaps, 0u64, last_index);
             drain_remap_heap(remaps, last_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -2064,9 +2064,9 @@ machine find_remap_linear(
         true ->
             match remaps[remap_index].removed == target_instruction {
                 true -> remap_index,
-                _ -> find_remap_linear(remaps, target_instruction, remap_index + 1u64)
+                false -> find_remap_linear(remaps, target_instruction, remap_index + 1u64)
             },
-        _ -> remaps.length
+        false -> remaps.length
     }
 }
 
@@ -2091,16 +2091,16 @@ machine find_remap_binary(
                     let mid_removed: u32 = remaps[mid_index].removed;
                     match mid_removed == target_instruction {
                         true -> mid_index,
-                        _ ->
+                        false ->
                             match mid_removed < target_instruction {
                                 true -> find_remap_binary(remaps, mid_index + 1u64, span_minus_one - half, remap_count, target_instruction),
-                                _ -> find_remap_binary(remaps, low_index, half, remap_count, target_instruction)
+                                false -> find_remap_binary(remaps, low_index, half, remap_count, target_instruction)
                             }
                     }
                 }
             }
         },
-        _ -> remap_count
+        false -> remap_count
     }
 }
 
@@ -2116,19 +2116,19 @@ public machine rebind_origin_instructions(
     requires vreg_len <= vregs.length {
     match remaps.length == 0u64 {
         true -> true,
-        _ ->
+        false ->
             match remaps.length <= 8u64 {
                 true -> {
                     rebind_linear_loop(vregs, vreg_len, remaps, 0u64);
                     true
                 },
-                _ ->
+                false ->
                     match remaps_is_sorted(remaps, 0u64) {
                         true -> {
                             rebind_binary_loop(vregs, vreg_len, remaps, remaps.length, 0u64);
                             true
                         },
-                        _ ->
+                        false ->
                             match remaps.length <= sorted_scratch.length {
                                 true -> {
                                     let remap_count: u64 = remaps.length;
@@ -2138,7 +2138,7 @@ public machine rebind_origin_instructions(
                                     rebind_binary_loop(vregs, vreg_len, @sorted_scratch[..], remap_count, 0u64);
                                     true
                                 },
-                                _ -> false
+                                false -> false
                             }
                     }
             }
@@ -2162,14 +2162,14 @@ public machine rebind_origin_instructions(
                             true -> {
                                 vregs[vreg_index].origin_inst_or_block = remaps[found_index].kept;
                             },
-                            _ -> {}
+                            false -> {}
                         };
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 rebind_linear_loop(vregs, vreg_count, remaps, vreg_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -2192,14 +2192,14 @@ public machine rebind_origin_instructions(
                             true -> {
                                 vregs[vreg_index].origin_inst_or_block = remaps[found_index].kept;
                             },
-                            _ -> {}
+                            false -> {}
                         };
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 rebind_binary_loop(vregs, vreg_count, remaps, remap_count, vreg_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -2246,6 +2246,12 @@ public machine prune_dead_metadata_with_register_flags_into(
         && flags_len <= register_flags.length
     ensures result.slot_count <= slot_count && result.vreg_count <= vreg_count && result.new_flags_len <= register_flags.length {
     match vreg_count <= old_vreg_ids_scratch.length {
+        false -> PruneMetadataWithFlagsResult {
+                slot_count: slot_count,
+                vreg_count: vreg_count,
+                new_flags_len: 0u64,
+                ok: false
+            },
         true -> {
             snapshot_ids(@vregs[..], old_vreg_ids_scratch, vreg_count, 0u64);
             let prune_result: PruneMetadataResult = prune_dead_metadata_into(
@@ -2271,12 +2277,25 @@ public machine prune_dead_metadata_with_register_flags_into(
                 vreg_renum
             );
             match prune_result.ok {
+                false -> PruneMetadataWithFlagsResult {
+                        slot_count: slot_count,
+                        vreg_count: vreg_count,
+                        new_flags_len: 0u64,
+                        ok: false
+                    },
                 true -> {
                     let kept_vreg_count: u64 = prune_result.vreg_count;
+                    // `vreg_renum` now maps `old_id -> new_id` for every surviving vreg;
+                    // compact surviving `old_id`s in-place inside `old_vreg_ids_scratch[0..kept_vreg_count]`.
                     match kept_vreg_count <= register_flags.length {
+                        false ->
+                            PruneMetadataWithFlagsResult {
+                                slot_count: prune_result.slot_count,
+                                vreg_count: kept_vreg_count,
+                                new_flags_len: 0u64,
+                                ok: false
+                            },
                         true -> {
-                            // `vreg_renum` now maps `old_id -> new_id` for every surviving vreg;
-                            // compact surviving `old_id`s in-place inside `old_vreg_ids_scratch[0..kept_vreg_count]`.
                             let collected_count: u64 = collect_kept_old_ids_in_place(
                                 old_vreg_ids_scratch,
                                 @vreg_renum[..],
@@ -2285,46 +2304,31 @@ public machine prune_dead_metadata_with_register_flags_into(
                                 0u64,
                                 0u64
                             );
-                            match collected_count == kept_vreg_count {
-                                true -> {
-                                    let can_compact_in_place: bool8 = check_monotone(@old_vreg_ids_scratch[..], kept_vreg_count, 0u64);
-                                    match can_compact_in_place {
-                                        true -> {
-                                            compact_flags_in_place(@old_vreg_ids_scratch[..], register_flags, flags_len, kept_vreg_count, 0u64);
-                                            PruneMetadataWithFlagsResult {
-                                                slot_count: prune_result.slot_count,
-                                                vreg_count: kept_vreg_count,
-                                                new_flags_len: kept_vreg_count,
-                                                ok: true
-                                            }
-                                        },
-                                        _ ->
-                                            match kept_vreg_count <= flags_scratch.length {
-                                                true -> {
-                                                    compact_flags_to_scratch(
-                                                        @old_vreg_ids_scratch[..],
-                                                        @register_flags[..],
-                                                        flags_len,
-                                                        flags_scratch,
-                                                        kept_vreg_count,
-                                                        0u64
-                                                    );
-                                                    copy_bools(@flags_scratch[..], register_flags, kept_vreg_count, 0u64);
-                                                    PruneMetadataWithFlagsResult {
-                                                        slot_count: prune_result.slot_count,
-                                                        vreg_count: kept_vreg_count,
-                                                        new_flags_len: kept_vreg_count,
-                                                        ok: true
-                                                    }
-                                                },
-                                                _ ->
-                                                    PruneMetadataWithFlagsResult {
-                                                        slot_count: prune_result.slot_count,
-                                                        vreg_count: kept_vreg_count,
-                                                        new_flags_len: 0u64,
-                                                        ok: false
-                                                    }
-                                            }
+                            match {
+                                collected_count != kept_vreg_count ->
+                                    PruneMetadataWithFlagsResult {
+                                        slot_count: prune_result.slot_count,
+                                        vreg_count: kept_vreg_count,
+                                        new_flags_len: 0u64,
+                                        ok: false
+                                    },
+                                check_monotone(@old_vreg_ids_scratch[..], kept_vreg_count, 0u64) -> {
+                                    compact_flags_in_place(@old_vreg_ids_scratch[..], register_flags, flags_len, kept_vreg_count, 0u64);
+                                    PruneMetadataWithFlagsResult {
+                                        slot_count: prune_result.slot_count,
+                                        vreg_count: kept_vreg_count,
+                                        new_flags_len: kept_vreg_count,
+                                        ok: true
+                                    }
+                                },
+                                kept_vreg_count <= flags_scratch.length -> {
+                                    compact_flags_to_scratch(@old_vreg_ids_scratch[..], @register_flags[..], flags_len, flags_scratch, kept_vreg_count, 0u64);
+                                    copy_bools(@flags_scratch[..], register_flags, kept_vreg_count, 0u64);
+                                    PruneMetadataWithFlagsResult {
+                                        slot_count: prune_result.slot_count,
+                                        vreg_count: kept_vreg_count,
+                                        new_flags_len: kept_vreg_count,
+                                        ok: true
                                     }
                                 },
                                 _ ->
@@ -2335,29 +2339,11 @@ public machine prune_dead_metadata_with_register_flags_into(
                                         ok: false
                                     }
                             }
-                        },
-                        _ -> PruneMetadataWithFlagsResult {
-                                slot_count: prune_result.slot_count,
-                                vreg_count: kept_vreg_count,
-                                new_flags_len: 0u64,
-                                ok: false
-                            }
+                        }
                     }
-                },
-                _ -> PruneMetadataWithFlagsResult {
-                        slot_count: slot_count,
-                        vreg_count: vreg_count,
-                        new_flags_len: 0u64,
-                        ok: false
-                    }
+                }
             }
-        },
-        _ -> PruneMetadataWithFlagsResult {
-                slot_count: slot_count,
-                vreg_count: vreg_count,
-                new_flags_len: 0u64,
-                ok: false
-            }
+        }
     }
 
     machine snapshot_ids(
@@ -2373,7 +2359,7 @@ public machine prune_dead_metadata_with_register_flags_into(
                 snapshot[vreg_index] = vregs[vreg_index].id;
                 snapshot_ids(vregs, snapshot, vreg_count, vreg_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -2396,10 +2382,10 @@ public machine prune_dead_metadata_with_register_flags_into(
                         ids[write_index] = old_id;
                         collect_kept_old_ids_in_place(ids, renum, renum_len, id_count, read_index + 1u64, write_index + 1u64)
                     },
-                    _ -> collect_kept_old_ids_in_place(ids, renum, renum_len, id_count, read_index + 1u64, write_index)
+                    false -> collect_kept_old_ids_in_place(ids, renum, renum_len, id_count, read_index + 1u64, write_index)
                 }
             },
-            _ -> write_index
+            false -> write_index
         }
     }
 
@@ -2414,9 +2400,9 @@ public machine prune_dead_metadata_with_register_flags_into(
             true ->
                 match (old_ids[entry_index] as u64) >= entry_index {
                     true -> check_monotone(old_ids, id_count, entry_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -2434,12 +2420,12 @@ public machine prune_dead_metadata_with_register_flags_into(
                 let old_index: u64 = old_ids[entry_index] as u64;
                 let flag_value: bool8 = match old_index < original_len {
                     true -> flags[old_index],
-                    _ -> false
+                    false -> false
                 };
                 flags[entry_index] = flag_value;
                 compact_flags_in_place(old_ids, flags, original_len, kept_count, entry_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -2458,12 +2444,12 @@ public machine prune_dead_metadata_with_register_flags_into(
                 let old_index: u64 = old_ids[entry_index] as u64;
                 let flag_value: bool8 = match old_index < original_len {
                     true -> flags[old_index],
-                    _ -> false
+                    false -> false
                 };
                 scratch[entry_index] = flag_value;
                 compact_flags_to_scratch(old_ids, flags, original_len, scratch, kept_count, entry_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -2480,7 +2466,7 @@ public machine prune_dead_metadata_with_register_flags_into(
                 dest_flags[flag_index] = source_flags[flag_index];
                 copy_bools(source_flags, dest_flags, flag_count, flag_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

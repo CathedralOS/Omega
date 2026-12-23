@@ -358,7 +358,6 @@
 2 source/subsystems/compiler/psi-to-code/representations/register-homes/register_homes.omg
 9 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/dataflow/machine_effects.omg
 5 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/live-ranges/interference/virtual_interferences.omg
-41 source/subsystems/compiler/psi-to-code/representations/selected-instructions/compaction-analysis/analysis/compaction.omg
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/compaction-analysis/analysis/interference.omg
 2 source/subsystems/compiler/psi-to-code/representations/selected-instructions/compaction-analysis/analysis/plans.omg
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/compaction-analysis/analysis/scratch.omg
