@@ -51,6 +51,21 @@ changes when the surface configuration is acknowledged. Closing clears it.
 The dimensions of the last pixel buffer remain in `window.width` and
 `window.height`. Resizing that buffer does not resize the native client.
 
+For sharper rendering on Wayland, read `preferred_buffer_scale(@window)`
+at open and on `REDRAW`. Multiply each client dimension by that integer
+when allocating the pixel buffer and call
+`set_buffer_scale(@mutable window, scale)` before presenting it. Choose
+a smaller scale if either dimension would exceed 8192 pixels. Both pixel
+dimensions must be divisible by the chosen scale. The request persists
+across frames and takes effect with the next submitted buffer. Pointer
+coordinates and client dimensions stay in surface units.
+
+The default buffer scale is one. Version 6 surfaces report the compositor's
+preference directly. Versions 3 through 5 use the first bound output's
+scale while the surface intersects it. Older surfaces and other hosts
+support only scale one.
+
+
 `window.display_size` is independent of the client area and pixel buffer. On
 Windows and macOS it reports the primary display at open. On X11 it reports
 the default screen, which can span monitors. Wayland has no primary output:

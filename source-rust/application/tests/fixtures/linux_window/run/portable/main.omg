@@ -16,6 +16,7 @@ public machine main()
     terminates? {
     check_keyboard();
     check_configure();
+    check_buffer_scale();
     mutable window: |api|::Window;
     let woke: bool8 = blocks? |api|::WindowHost::wait(@window);
     transition |api|::WindowHost::open(@mutable window, 128, 96) {
@@ -64,7 +65,16 @@ machine resize(
     let resized: bool8 = client_width > 0 && client_height > 0 && window.client_width == client_width && window.client_height == client_height
         && !|api|::WindowHost::present(window, original) && |api|::WindowHost::present(window, @smaller[..]) && |api|::WindowHost::present(window, @smaller[..]);
     let restored: bool8 = |api|::WindowHost::resize_surface(window, 128, 96) && !|api|::WindowHost::present(window, @smaller[..]);
-    unchanged && changed && resized && restored && |api|::WindowHost::present(window, original)
+    let scaled: bool8 = match window.backend == 1 && window.scale.surface_version >= 3 {
+        true ->
+            |api|::set_buffer_scale(window, 3) && !|api|::WindowHost::present(window, original) && |api|::set_buffer_scale(window, 2) && |api|::WindowHost::present(
+                window,
+                original
+            ) && window.scale.applied == 2 && window.client_width == client_width && window.client_height == client_height,
+        false -> !|api|::set_buffer_scale(window, 2)
+    };
+    unchanged && changed && resized && restored && scaled && |api|::set_buffer_scale(window, 1) && |api|::WindowHost::present(window, original)
+        && (window.backend != 1 || window.scale.applied == 1)
 }
 
 // Exercise the same toplevel proposal and surface acknowledgement paths
@@ -90,6 +100,50 @@ machine check_configure()
     |wayland|::accept_size(@mutable window, @mutable event);
     transition deferred && initial && previous && changed && event.kind == |api|::REDRAW && window.client_width == 800 && window.client_height == 600
             && window.width == 128 && window.height == 96 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine check_buffer_scale()
+    crashes? Trap {
+    mutable window: |api|::Window;
+    mutable event: |api|::Event;
+    window.backend = 1;
+    window.output_id = 14;
+    window.scale.output_version = 2;
+    window.scale.surface_version = 1;
+    let legacy: bool8 = |api|::preferred_buffer_scale(@window) == 1 && !|api|::set_buffer_scale(@mutable window, 2);
+    window.scale.surface_version = 3;
+    window.configured = true;
+    |wayland|::scale_event(@mutable window, @mutable event, 14, 0xC0003, 2);
+    let outside: bool8 = event.kind == 0 && |api|::preferred_buffer_scale(@window) == 1;
+    |wayland|::scale_event(@mutable window, @mutable event, 7, 0xC0000, 14);
+    let entered: bool8 = event.kind == |api|::REDRAW && |api|::preferred_buffer_scale(@window) == 2;
+    event.kind = 0;
+    |wayland|::scale_event(@mutable window, @mutable event, 14, 0xC0003, 2);
+    |wayland|::scale_event(@mutable window, @mutable event, 14, 0xC0003, 0);
+    |wayland|::scale_event(@mutable window, @mutable event, 7, 0xC0001, 17);
+    let retained: bool8 = event.kind == 0 && |api|::preferred_buffer_scale(@window) == 2;
+    |wayland|::scale_event(@mutable window, @mutable event, 7, 0xC0001, 14);
+    let left: bool8 = event.kind == |api|::REDRAW && |api|::preferred_buffer_scale(@window) == 1;
+    event.kind = 0;
+    window.scale.surface_version = 6;
+    window.configured = false;
+    |wayland|::scale_event(@mutable window, @mutable event, 7, 0xC0002, 3);
+    let early: bool8 = event.kind == 0 && |api|::preferred_buffer_scale(@window) == 3;
+    window.configured = true;
+    |wayland|::scale_event(@mutable window, @mutable event, 7, 0xC0000, 14);
+    |wayland|::scale_event(@mutable window, @mutable event, 7, 0xC0002, 0xFFFFFFFF);
+    let surface: bool8 = event.kind == 0 && |api|::preferred_buffer_scale(@window) == 3;
+    |wayland|::scale_event(@mutable window, @mutable event, 7, 0xC0002, 1);
+    let reset: bool8 = event.kind == |api|::REDRAW && |api|::preferred_buffer_scale(@window) == 1;
+    transition legacy && outside && entered && retained && left && early && surface && reset && |api|::set_buffer_scale(@mutable window, 2) && !|api|::set_buffer_scale(
+            @mutable window,
+            0
+        ) && !|api|::set_buffer_scale(@mutable window, 8193) && window.scale.requested == 2 {
         true -> {},
         false -> {
             crash Trap;

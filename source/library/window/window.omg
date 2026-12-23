@@ -31,8 +31,19 @@ public data WaylandSelection {
     mime: u32;
 }
 
+public data WaylandScale [copy] {
+    surface_version: u32;
+    output_version: u32;
+    entered: bool8;
+    output: u32;
+    preferred: u32;
+    requested: u32;
+    applied: u32;
+}
+
 public data Window {
     selection: WaylandSelection;
+    scale: WaylandScale;
     // Optional Linux startup hints in client coordinates. Zero leaves an axis unrestricted.
     minimum_width: u32;
     minimum_height: u32;
@@ -118,6 +129,39 @@ public data WindowBounds [copy] {
     top: i32;
     width: u32;
     height: u32;
+}
+
+// Surface coordinates stay unchanged. The caller chooses whether to
+// draw a higher-resolution buffer after a scale change.
+public machine preferred_buffer_scale(
+    window: @Window
+) -> u32 {
+    transition {
+        window.backend != 1 || window.scale.surface_version < 3 -> 1,
+        window.scale.surface_version >= 6 ->
+            match window.scale.preferred > 0 {
+                true -> window.scale.preferred,
+                false -> 1
+            },
+        window.scale.entered && window.scale.output > 0 -> window.scale.output,
+        _ -> 1
+    }
+}
+
+// The pending scale is committed together with the next successful
+// presentation. An older compositor can only accept unscaled buffers.
+public machine set_buffer_scale(
+    window: @mutable Window,
+    scale: u32
+) -> bool8 {
+    transition {
+        window.backend != 1 -> window.backend != 0 && scale == 1,
+        scale == 0 || scale > 8192 || (scale > 1 && window.scale.surface_version < 3) -> false,
+        _ -> {
+            window.scale.requested = scale;
+            true
+        }
+    }
 }
 
 public machine valid_dimensions(
