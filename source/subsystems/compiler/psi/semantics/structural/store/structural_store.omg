@@ -614,6 +614,445 @@ machine validate_stores_step_with_scratch(
     }
 }
 
+const SS_PROBE_LINEAR: u64 = 12u64;
+const SS_PROBE_SMALL_CAP: u64 = 256u64;
+const SS_PROBE_SMALL_MASK: u64 = 511u64;
+const SS_PROBE_WIDE_CAP: u64 = 2048u64;
+const SS_PROBE_WIDE_MASK: u64 = 4095u64;
+const SS_DUP_SENTINEL: u16 = 65535u16;
+
+machine hash_ss_u32_slot(
+    value: u32,
+    mask: u64
+) -> u64
+    reaches none
+    ensures result <= mask {
+    let widened: u64 = value as u64;
+    let low_limb: u64 = widened & 65535u64;
+    let high_limb: u64 = (widened >> 16u64) & 65535u64;
+    let folded: u64 = (low_limb + (high_limb * 37u64)) & 65535u64;
+    let mixed: u64 = folded * 40503u64;
+    (mixed ^ (mixed >> 16u64)) & mask
+}
+
+machine ss_decl_probe_insert(
+    decls: @[PlaceDeclRow],
+    idx: u64,
+    decls_len: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires idx < decls_len && decls_len <= decls.length && decls_len <= SS_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let pid: u32 = decls[idx].place_id;
+    let start: u64 = hash_ss_u32_slot(pid, mask);
+    step(decls, idx, pid, slots, mask, start, 0u64);
+
+    machine step(
+        decls: @[PlaceDeclRow],
+        idx: u64,
+        pid: u32,
+        slots: @mutable [u16],
+        mask: u64,
+        slot: u64,
+        probes: u64
+    )
+        requires idx < decls.length
+            && idx < SS_PROBE_WIDE_CAP
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+            && slot < slots.length
+            && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> {
+                        slots[slot] = (idx as u16) + 1u16;
+                    },
+                    true ->
+                        match enc == SS_DUP_SENTINEL {
+                            true -> step(decls, idx, pid, slots, mask, (slot + 1u64) & mask, probes + 1u64),
+                            false -> {
+                                let stored: u64 = (enc - 1u16) as u64;
+                                match stored < idx && decls[stored].place_id == pid {
+                                    true -> {
+                                        slots[slot] = SS_DUP_SENTINEL;
+                                    },
+                                    false -> step(decls, idx, pid, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                                }
+                            }
+                        }
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+machine ss_decl_probe_build(
+    decls: @[PlaceDeclRow],
+    idx: u64,
+    decls_len: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires idx <= decls_len && decls_len <= decls.length && decls_len <= SS_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+    terminates by decls_len - idx {
+    transition idx < decls_len {
+        true -> {
+            ss_decl_probe_insert(decls, idx, decls_len, slots, mask);
+            ss_decl_probe_build(decls, idx + 1u64, decls_len, slots, mask)
+        },
+        false -> {}
+    }
+}
+
+machine ss_decl_probe_lookup(
+    decls: @[PlaceDeclRow],
+    decls_len: u64,
+    slots: @[u16],
+    mask: u64,
+    target_pid: u32
+) -> TypeLookup
+    requires decls_len <= decls.length && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let start: u64 = hash_ss_u32_slot(target_pid, mask);
+    step(decls, decls_len, slots, mask, target_pid, start, 0u64)
+
+    machine step(
+        decls: @[PlaceDeclRow],
+        decls_len: u64,
+        slots: @[u16],
+        mask: u64,
+        target_pid: u32,
+        slot: u64,
+        probes: u64
+    ) -> TypeLookup
+        requires decls_len <= decls.length && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> TypeLookup { unique: false, index: 0u64 },
+                    true ->
+                        match enc == SS_DUP_SENTINEL {
+                            true -> {
+                                let fallback: TypeLookup = find_unique_place_step(decls, 0u64, decls_len, target_pid, 0u64, 0u64);
+                                match fallback.unique {
+                                    true -> fallback,
+                                    false -> TypeLookup { unique: false, index: 0u64 }
+                                }
+                            },
+                            false -> {
+                                let stored: u64 = (enc - 1u16) as u64;
+                                match stored < decls_len && decls[stored].place_id == target_pid {
+                                    true -> TypeLookup { unique: true, index: stored },
+                                    false -> step(decls, decls_len, slots, mask, target_pid, (slot + 1u64) & mask, probes + 1u64)
+                                }
+                            }
+                        }
+                }
+            },
+            false -> find_unique_place_step(decls, 0u64, decls_len, target_pid, 0u64, 0u64)
+        }
+    }
+}
+
+machine ss_claim_probe_insert(
+    claims: @[u32],
+    idx: u64,
+    claims_len: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires idx < claims_len && claims_len <= claims.length && claims_len <= SS_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let val: u32 = claims[idx];
+    let start: u64 = hash_ss_u32_slot(val, mask);
+    step(claims, idx, val, slots, mask, start, 0u64);
+
+    machine step(
+        claims: @[u32],
+        idx: u64,
+        val: u32,
+        slots: @mutable [u16],
+        mask: u64,
+        slot: u64,
+        probes: u64
+    )
+        requires idx < claims.length
+            && idx < SS_PROBE_WIDE_CAP
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+            && slot < slots.length
+            && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> {
+                        slots[slot] = (idx as u16) + 1u16;
+                    },
+                    true -> {
+                        let stored: u64 = (enc - 1u16) as u64;
+                        match stored < idx && claims[stored] == val {
+                            true -> {},
+                            false -> step(claims, idx, val, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+machine ss_claim_probe_build(
+    claims: @[u32],
+    idx: u64,
+    claims_len: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires idx <= claims_len && claims_len <= claims.length && claims_len <= SS_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+    terminates by claims_len - idx {
+    transition idx < claims_len {
+        true -> {
+            ss_claim_probe_insert(claims, idx, claims_len, slots, mask);
+            ss_claim_probe_build(claims, idx + 1u64, claims_len, slots, mask)
+        },
+        false -> {}
+    }
+}
+
+machine ss_claim_probe_contains(
+    claims: @[u32],
+    claims_len: u64,
+    slots: @[u16],
+    mask: u64,
+    target: u32
+) -> bool8
+    requires claims_len <= claims.length && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let start: u64 = hash_ss_u32_slot(target, mask);
+    step(claims, claims_len, slots, mask, target, start, 0u64)
+
+    machine step(
+        claims: @[u32],
+        claims_len: u64,
+        slots: @[u16],
+        mask: u64,
+        target: u32,
+        slot: u64,
+        probes: u64
+    ) -> bool8
+        requires claims_len <= claims.length && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> false,
+                    true -> {
+                        let stored: u64 = (enc - 1u16) as u64;
+                        match stored < claims_len && claims[stored] == target {
+                            true -> true,
+                            false -> step(claims, claims_len, slots, mask, target, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> slice_contains_u32_step(claims, 0u64, claims_len, target)
+        }
+    }
+}
+
+machine validate_stores_with_slots(
+    types: @[StructuralTypeRow],
+    types_len: u64,
+    fields: @[StructuralFieldRow],
+    decls: @[PlaceDeclRow],
+    decls_len: u64,
+    decl_slots: @mutable [u16],
+    decl_mask: u64,
+    entry_claimed_places: @[u32],
+    entry_claims_len: u64,
+    claim_slots: @mutable [u16],
+    claim_mask: u64,
+    stores: @[StoreOpRow],
+    stores_len: u64,
+    frames: @mutable [WalkFrame],
+    visit_marks: @mutable [u8]
+) -> u8
+    requires types_len <= types.length && decls_len <= decls.length && decls_len <= SS_PROBE_WIDE_CAP
+    requires decl_slots.length > 0u64 && decl_mask == decl_slots.length - 1u64
+    requires entry_claims_len <= entry_claimed_places.length && entry_claims_len <= SS_PROBE_WIDE_CAP
+    requires claim_slots.length > 0u64 && claim_mask == claim_slots.length - 1u64
+    requires stores_len <= stores.length {
+    ss_decl_probe_build(decls, 0u64, decls_len, decl_slots, decl_mask);
+    ss_claim_probe_build(entry_claimed_places, 0u64, entry_claims_len, claim_slots, claim_mask);
+    loop_step(
+        types,
+        types_len,
+        fields,
+        decls,
+        decls_len,
+        @decl_slots[..],
+        decl_mask,
+        entry_claimed_places,
+        entry_claims_len,
+        @claim_slots[..],
+        claim_mask,
+        stores,
+        0u64,
+        stores_len,
+        frames,
+        visit_marks
+    )
+
+    machine loop_step(
+        types: @[StructuralTypeRow],
+        types_len: u64,
+        fields: @[StructuralFieldRow],
+        decls: @[PlaceDeclRow],
+        decls_len: u64,
+        decl_slots: @[u16],
+        decl_mask: u64,
+        entry_claimed_places: @[u32],
+        entry_claims_len: u64,
+        claim_slots: @[u16],
+        claim_mask: u64,
+        stores: @[StoreOpRow],
+        store_cursor: u64,
+        stores_len: u64,
+        frames: @mutable [WalkFrame],
+        visit_marks: @mutable [u8]
+    ) -> u8
+        requires types_len <= types.length && decls_len <= decls.length
+        requires decl_slots.length > 0u64 && decl_mask == decl_slots.length - 1u64
+        requires entry_claims_len <= entry_claimed_places.length
+        requires claim_slots.length > 0u64 && claim_mask == claim_slots.length - 1u64
+        requires store_cursor <= stores_len && stores_len <= stores.length
+        terminates by stores_len - store_cursor {
+        transition store_cursor == stores_len {
+            true -> STORE_OK,
+            false -> {
+                let store_row: StoreOpRow = stores[store_cursor];
+                transition store_row.disposition == DISP_VACANT {
+                    true ->
+                        loop_step(
+                            types,
+                            types_len,
+                            fields,
+                            decls,
+                            decls_len,
+                            decl_slots,
+                            decl_mask,
+                            entry_claimed_places,
+                            entry_claims_len,
+                            claim_slots,
+                            claim_mask,
+                            stores,
+                            store_cursor + 1u64,
+                            stores_len,
+                            frames,
+                            visit_marks
+                        ),
+                    false ->
+                        match store_row.disposition != DISP_REPLACE_DISCARDABLE {
+                            true -> STORE_ERR_CANNOT_DISCARD,
+                            false -> {
+                                let place_lookup: TypeLookup = ss_decl_probe_lookup(decls, decls_len, decl_slots, decl_mask, store_row.value_place_id);
+                                transition place_lookup.unique && place_lookup.index < decls_len {
+                                    false -> STORE_ERR_SOURCE_DECLARATION,
+                                    true -> {
+                                        let place_decl: PlaceDeclRow = decls[place_lookup.index];
+                                        let has_entry_claim: bool8 = ss_claim_probe_contains(
+                                            entry_claimed_places,
+                                            entry_claims_len,
+                                            claim_slots,
+                                            claim_mask,
+                                            store_row.value_place_id
+                                        );
+                                        let ok: bool8 = discardable_store_value_with_scratch(
+                                            types,
+                                            types_len,
+                                            fields,
+                                            place_decl.type_id,
+                                            place_decl.multiplicity,
+                                            place_decl.has_result_claims || has_entry_claim,
+                                            frames,
+                                            visit_marks
+                                        );
+                                        transition !ok {
+                                            true -> STORE_ERR_CANNOT_DISCARD,
+                                            false ->
+                                                loop_step(
+                                                    types,
+                                                    types_len,
+                                                    fields,
+                                                    decls,
+                                                    decls_len,
+                                                    decl_slots,
+                                                    decl_mask,
+                                                    entry_claimed_places,
+                                                    entry_claims_len,
+                                                    claim_slots,
+                                                    claim_mask,
+                                                    stores,
+                                                    store_cursor + 1u64,
+                                                    stores_len,
+                                                    frames,
+                                                    visit_marks
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine validate_stores_wide(
+    types: @[StructuralTypeRow],
+    types_len: u64,
+    fields: @[StructuralFieldRow],
+    decls: @[PlaceDeclRow],
+    decls_len: u64,
+    entry_claimed_places: @[u32],
+    entry_claims_len: u64,
+    stores: @[StoreOpRow],
+    stores_len: u64,
+    frames: @mutable [WalkFrame],
+    visit_marks: @mutable [u8]
+) -> u8
+    requires types_len <= types.length && decls_len <= decls.length && decls_len <= SS_PROBE_WIDE_CAP
+    requires entry_claims_len <= entry_claimed_places.length && entry_claims_len <= SS_PROBE_WIDE_CAP
+    requires stores_len <= stores.length {
+    mutable decl_slots: [u16; 4096];
+    mutable claim_slots: [u16; 4096];
+    validate_stores_with_slots(
+        types,
+        types_len,
+        fields,
+        decls,
+        decls_len,
+        @mutable decl_slots[..],
+        SS_PROBE_WIDE_MASK,
+        entry_claimed_places,
+        entry_claims_len,
+        @mutable claim_slots[..],
+        SS_PROBE_WIDE_MASK,
+        stores,
+        stores_len,
+        frames,
+        visit_marks
+    )
+}
+
 // Mirrors `validate_structural_store_values` reusing caller-owned scratch slices across store ops.
 public machine validate_structural_store_values_with_scratch(
     types: @[StructuralTypeRow],
@@ -632,20 +1071,63 @@ public machine validate_structural_store_values_with_scratch(
     requires decls_len <= decls.length
     requires entry_claims_len <= entry_claimed_places.length
     requires stores_len <= stores.length {
-    validate_stores_step_with_scratch(
-        types,
-        types_len,
-        fields,
-        decls,
-        decls_len,
-        entry_claimed_places,
-        entry_claims_len,
-        stores,
-        0u64,
-        stores_len,
-        frames,
-        visit_marks
-    )
+    match stores_len > SS_PROBE_LINEAR && (decls_len > SS_PROBE_LINEAR || entry_claims_len > SS_PROBE_LINEAR) && decls_len <= SS_PROBE_SMALL_CAP
+            && entry_claims_len <= SS_PROBE_SMALL_CAP {
+        true -> {
+            mutable decl_slots: [u16; 512];
+            mutable claim_slots: [u16; 512];
+            validate_stores_with_slots(
+                types,
+                types_len,
+                fields,
+                decls,
+                decls_len,
+                @mutable decl_slots[..],
+                SS_PROBE_SMALL_MASK,
+                entry_claimed_places,
+                entry_claims_len,
+                @mutable claim_slots[..],
+                SS_PROBE_SMALL_MASK,
+                stores,
+                stores_len,
+                frames,
+                visit_marks
+            )
+        },
+        false ->
+            match stores_len > SS_PROBE_LINEAR && (decls_len > SS_PROBE_LINEAR || entry_claims_len > SS_PROBE_LINEAR) && decls_len <= SS_PROBE_WIDE_CAP
+                    && entry_claims_len <= SS_PROBE_WIDE_CAP {
+                true ->
+                    validate_stores_wide(
+                        types,
+                        types_len,
+                        fields,
+                        decls,
+                        decls_len,
+                        entry_claimed_places,
+                        entry_claims_len,
+                        stores,
+                        stores_len,
+                        frames,
+                        visit_marks
+                    ),
+                false ->
+                    validate_stores_step_with_scratch(
+                        types,
+                        types_len,
+                        fields,
+                        decls,
+                        decls_len,
+                        entry_claimed_places,
+                        entry_claims_len,
+                        stores,
+                        0u64,
+                        stores_len,
+                        frames,
+                        visit_marks
+                    )
+            }
+    }
 }
 
 // Mirrors `validate_structural_store_values`.

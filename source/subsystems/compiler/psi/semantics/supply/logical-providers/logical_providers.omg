@@ -383,6 +383,361 @@ machine schema_demanded_step(
     }
 }
 
+const LP_PROBE_LINEAR: u64 = 12u64;
+const LP_PROBE_SMALL_CAP: u64 = 256u64;
+const LP_PROBE_SMALL_MASK: u64 = 511u64;
+const LP_PROBE_WIDE_CAP: u64 = 2048u64;
+const LP_PROBE_WIDE_MASK: u64 = 4095u64;
+
+machine hash_lp_u32_slot(
+    value: u32,
+    mask: u64
+) -> u64
+    reaches none
+    ensures result <= mask {
+    let widened: u64 = value as u64;
+    let low_limb: u64 = widened & 65535u64;
+    let high_limb: u64 = (widened >> 16u64) & 65535u64;
+    let folded: u64 = (low_limb + (high_limb * 37u64)) & 65535u64;
+    let mixed: u64 = folded * 40503u64;
+    (mixed ^ (mixed >> 16u64)) & mask
+}
+
+machine lp_u32_probe_insert(
+    items: @[u32],
+    idx: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires idx < items.length && idx < LP_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let val: u32 = items[idx];
+    let start: u64 = hash_lp_u32_slot(val, mask);
+    step(items, idx, val, slots, mask, start, 0u64);
+
+    machine step(
+        items: @[u32],
+        idx: u64,
+        val: u32,
+        slots: @mutable [u16],
+        mask: u64,
+        slot: u64,
+        probes: u64
+    )
+        requires idx < items.length
+            && idx < LP_PROBE_WIDE_CAP
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+            && slot < slots.length
+            && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> {
+                        slots[slot] = (idx as u16) + 1u16;
+                    },
+                    true -> {
+                        let stored: u64 = (enc - 1u16) as u64;
+                        match stored < idx && items[stored] == val {
+                            true -> {},
+                            false -> step(items, idx, val, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+machine lp_u32_probe_build(
+    items: @[u32],
+    idx: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires idx <= items.length && items.length <= LP_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+    terminates by items.length - idx {
+    transition idx < items.length {
+        true -> {
+            lp_u32_probe_insert(items, idx, slots, mask);
+            lp_u32_probe_build(items, idx + 1u64, slots, mask)
+        },
+        false -> {}
+    }
+}
+
+machine lp_u32_probe_contains(
+    items: @[u32],
+    slots: @[u16],
+    mask: u64,
+    target: u32
+) -> bool8
+    requires slots.length > 0u64 && mask == slots.length - 1u64 {
+    let start: u64 = hash_lp_u32_slot(target, mask);
+    step(items, slots, mask, target, start, 0u64)
+
+    machine step(
+        items: @[u32],
+        slots: @[u16],
+        mask: u64,
+        target: u32,
+        slot: u64,
+        probes: u64
+    ) -> bool8
+        requires slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> false,
+                    true -> {
+                        let stored: u64 = (enc - 1u16) as u64;
+                        match stored < items.length && items[stored] == target {
+                            true -> true,
+                            false -> step(items, slots, mask, target, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> slice_contains_u32_step(items, 0u64, target)
+        }
+    }
+}
+
+machine lp_row_boundary_insert(
+    rows: @[CandidateRow],
+    begin: u64,
+    end: u64,
+    idx: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires begin <= idx && idx < end && end <= rows.length && end - begin <= LP_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let bid: u32 = rows[idx].boundary_id;
+    let start: u64 = hash_lp_u32_slot(bid, mask);
+    step(rows, begin, end, idx, bid, slots, mask, start, 0u64);
+
+    machine step(
+        rows: @[CandidateRow],
+        begin: u64,
+        end: u64,
+        idx: u64,
+        bid: u32,
+        slots: @mutable [u16],
+        mask: u64,
+        slot: u64,
+        probes: u64
+    )
+        requires begin <= idx
+            && idx < end
+            && end <= rows.length
+            && end - begin <= LP_PROBE_WIDE_CAP
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+            && slot < slots.length
+            && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> {
+                        let rel: u64 = idx - begin;
+                        match rel < LP_PROBE_WIDE_CAP {
+                            true -> {
+                                slots[slot] = (rel as u16) + 1u16;
+                            },
+                            false -> {}
+                        }
+                    },
+                    true -> {
+                        let stored_rel: u64 = (enc - 1u16) as u64;
+                        let max_rel: u64 = idx - begin;
+                        match stored_rel < max_rel {
+                            true -> {
+                                let stored_idx: u64 = idx - (max_rel - stored_rel);
+                                match stored_idx < rows.length && rows[stored_idx].boundary_id == bid {
+                                    true -> {},
+                                    false -> step(rows, begin, end, idx, bid, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                                }
+                            },
+                            false -> step(rows, begin, end, idx, bid, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+machine lp_row_boundary_build(
+    schema_methods: @[u32],
+    method_slots: @[u16],
+    method_mask: u64,
+    rows: @[CandidateRow],
+    begin: u64,
+    end: u64,
+    idx: u64,
+    row_slots: @mutable [u16],
+    row_mask: u64
+)
+    requires method_slots.length > 0u64 && method_mask == method_slots.length - 1u64
+    requires begin <= idx && idx <= end && end <= rows.length && end - begin <= LP_PROBE_WIDE_CAP
+    requires row_slots.length > 0u64 && row_mask == row_slots.length - 1u64
+    terminates by end - idx {
+    transition idx < end {
+        true -> {
+            let r: CandidateRow = rows[idx];
+            match lp_u32_probe_contains(schema_methods, method_slots, method_mask, r.requirement) {
+                true -> {
+                    lp_row_boundary_insert(rows, begin, end, idx, row_slots, row_mask);
+                },
+                false -> {}
+            };
+            lp_row_boundary_build(schema_methods, method_slots, method_mask, rows, begin, end, idx + 1u64, row_slots, row_mask)
+        },
+        false -> {}
+    }
+}
+
+machine lp_row_boundary_contains(
+    rows: @[CandidateRow],
+    begin: u64,
+    end: u64,
+    row_slots: @[u16],
+    row_mask: u64,
+    target_bid: u32,
+    schema_methods: @[u32]
+) -> bool8
+    requires begin <= end && end <= rows.length && row_slots.length > 0u64 && row_mask == row_slots.length - 1u64 {
+    let start: u64 = hash_lp_u32_slot(target_bid, row_mask);
+    step(rows, begin, end, row_slots, row_mask, target_bid, schema_methods, start, 0u64)
+
+    machine step(
+        rows: @[CandidateRow],
+        begin: u64,
+        end: u64,
+        row_slots: @[u16],
+        row_mask: u64,
+        target_bid: u32,
+        schema_methods: @[u32],
+        slot: u64,
+        probes: u64
+    ) -> bool8
+        requires begin <= end
+            && end <= rows.length
+            && row_slots.length > 0u64
+            && row_mask == row_slots.length - 1u64
+            && slot < row_slots.length
+            && probes <= row_slots.length
+        terminates by row_slots.length - probes {
+        transition probes < row_slots.length {
+            true -> {
+                let enc: u16 = row_slots[slot];
+                match enc > 0u16 {
+                    false -> false,
+                    true -> {
+                        let stored_rel: u64 = (enc - 1u16) as u64;
+                        let span: u64 = end - begin;
+                        match stored_rel < span {
+                            true -> {
+                                let stored_idx: u64 = end - (span - stored_rel);
+                                match stored_idx < rows.length && rows[stored_idx].boundary_id == target_bid {
+                                    true -> true,
+                                    false -> step(rows, begin, end, row_slots, row_mask, target_bid, schema_methods, (slot + 1u64) & row_mask, probes + 1u64)
+                                }
+                            },
+                            false -> step(rows, begin, end, row_slots, row_mask, target_bid, schema_methods, (slot + 1u64) & row_mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> chosen_demands_boundary_step(rows, begin, end, target_bid, schema_methods)
+        }
+    }
+}
+
+machine schema_demanded_with_slots(
+    schema_methods: @[u32],
+    method_slots: @mutable [u16],
+    method_mask: u64,
+    rows: @[CandidateRow],
+    begin: u64,
+    end: u64,
+    row_slots: @mutable [u16],
+    row_mask: u64,
+    reached: @[ReachedBoundary]
+) -> bool8
+    requires schema_methods.length <= LP_PROBE_WIDE_CAP && method_slots.length > 0u64 && method_mask == method_slots.length - 1u64
+    requires begin <= end && end <= rows.length && end - begin <= LP_PROBE_WIDE_CAP && row_slots.length > 0u64 && row_mask == row_slots.length - 1u64 {
+    lp_u32_probe_build(schema_methods, 0u64, method_slots, method_mask);
+    lp_row_boundary_build(schema_methods, @method_slots[..], method_mask, rows, begin, end, begin, row_slots, row_mask);
+    scan_reached(schema_methods, @method_slots[..], method_mask, rows, begin, end, @row_slots[..], row_mask, reached, 0u64)
+
+    machine scan_reached(
+        schema_methods: @[u32],
+        method_slots: @[u16],
+        method_mask: u64,
+        rows: @[CandidateRow],
+        begin: u64,
+        end: u64,
+        row_slots: @[u16],
+        row_mask: u64,
+        reached: @[ReachedBoundary],
+        idx: u64
+    ) -> bool8
+        requires method_slots.length > 0u64 && method_mask == method_slots.length - 1u64
+        requires begin <= end && end <= rows.length && row_slots.length > 0u64 && row_mask == row_slots.length - 1u64
+        requires idx <= reached.length
+        terminates by reached.length - idx {
+        transition idx < reached.length {
+            true -> {
+                let b: ReachedBoundary = reached[idx];
+                match lp_u32_probe_contains(schema_methods, method_slots, method_mask, b.requirement_id) || lp_row_boundary_contains(
+                        rows,
+                        begin,
+                        end,
+                        row_slots,
+                        row_mask,
+                        b.boundary_id,
+                        schema_methods
+                    ) {
+                    true -> true,
+                    false -> scan_reached(schema_methods, method_slots, method_mask, rows, begin, end, row_slots, row_mask, reached, idx + 1u64)
+                }
+            },
+            false -> false
+        }
+    }
+}
+
+machine schema_demanded_wide(
+    schema_methods: @[u32],
+    rows: @[CandidateRow],
+    begin: u64,
+    end: u64,
+    reached: @[ReachedBoundary]
+) -> bool8
+    requires schema_methods.length <= LP_PROBE_WIDE_CAP && begin <= end && end <= rows.length && end - begin <= LP_PROBE_WIDE_CAP {
+    mutable method_slots: [u16; 4096];
+    mutable row_slots: [u16; 4096];
+    schema_demanded_with_slots(
+        schema_methods,
+        @mutable method_slots[..],
+        LP_PROBE_WIDE_MASK,
+        rows,
+        begin,
+        end,
+        @mutable row_slots[..],
+        LP_PROBE_WIDE_MASK,
+        reached
+    )
+}
+
 // Mirrors `schema_is_demanded` with empty `reached` fast-path.
 public machine schema_is_demanded(
     schema_methods: @[u32],
@@ -393,12 +748,31 @@ public machine schema_is_demanded(
     transition reached.length == 0u64 {
         true -> false,
         false -> {
-            transition chosen.end <= rows.length {
+            transition chosen.end <= rows.length && chosen.begin <= chosen.end {
                 false -> false,
                 true -> {
-                    transition chosen.begin <= chosen.end {
-                        false -> false,
-                        true -> schema_demanded_step(schema_methods, rows, chosen, reached, 0u64)
+                    let chosen_len: u64 = chosen.end - chosen.begin;
+                    match schema_methods.length > LP_PROBE_LINEAR && schema_methods.length <= LP_PROBE_SMALL_CAP && chosen_len <= LP_PROBE_SMALL_CAP {
+                        true -> {
+                            mutable method_slots: [u16; 512];
+                            mutable row_slots: [u16; 512];
+                            schema_demanded_with_slots(
+                                schema_methods,
+                                @mutable method_slots[..],
+                                LP_PROBE_SMALL_MASK,
+                                rows,
+                                chosen.begin,
+                                chosen.end,
+                                @mutable row_slots[..],
+                                LP_PROBE_SMALL_MASK,
+                                reached
+                            )
+                        },
+                        false ->
+                            match schema_methods.length > LP_PROBE_LINEAR && schema_methods.length <= LP_PROBE_WIDE_CAP && chosen_len <= LP_PROBE_WIDE_CAP {
+                                true -> schema_demanded_wide(schema_methods, rows, chosen.begin, chosen.end, reached),
+                                false -> schema_demanded_step(schema_methods, rows, chosen, reached, 0u64)
+                            }
                     }
                 }
             }

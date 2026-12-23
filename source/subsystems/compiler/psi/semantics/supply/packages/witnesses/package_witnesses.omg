@@ -688,6 +688,376 @@ machine bind_opened_witnesses_loop(
     }
 }
 
+const PW_PROBE_LINEAR: u64 = 12u64;
+const PW_PROBE_SMALL_CAP: u64 = 256u64;
+const PW_PROBE_SMALL_MASK: u64 = 511u64;
+const PW_PROBE_WIDE_CAP: u64 = 2048u64;
+const PW_PROBE_WIDE_MASK: u64 = 4095u64;
+
+machine hash_pw_u64_slot(
+    value: u64,
+    mask: u64
+) -> u64
+    reaches none
+    ensures result <= mask {
+    let l0: u64 = value & 65535u64;
+    let l1: u64 = (value >> 16u64) & 65535u64;
+    let l2: u64 = (value >> 32u64) & 65535u64;
+    let l3: u64 = (value >> 48u64) & 65535u64;
+    let folded: u64 = (l0 + (l1 * 37u64) + (l2 * 131u64) + (l3 * 257u64)) & 65535u64;
+    let mixed: u64 = folded * 40503u64;
+    (mixed ^ (mixed >> 16u64)) & mask
+}
+
+machine pw_u64_probe_insert(
+    items: @[u64],
+    idx: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires idx < items.length && idx < PW_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let val: u64 = items[idx];
+    let start: u64 = hash_pw_u64_slot(val, mask);
+    step(items, idx, val, slots, mask, start, 0u64);
+
+    machine step(
+        items: @[u64],
+        idx: u64,
+        val: u64,
+        slots: @mutable [u16],
+        mask: u64,
+        slot: u64,
+        probes: u64
+    )
+        requires idx < items.length
+            && idx < PW_PROBE_WIDE_CAP
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+            && slot < slots.length
+            && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> {
+                        slots[slot] = (idx as u16) + 1u16;
+                    },
+                    true -> {
+                        let stored: u64 = (enc - 1u16) as u64;
+                        match stored < idx && items[stored] == val {
+                            true -> {},
+                            false -> step(items, idx, val, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+machine pw_u64_probe_build(
+    items: @[u64],
+    idx: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires idx <= items.length && items.length <= PW_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+    terminates by items.length - idx {
+    transition idx < items.length {
+        true -> {
+            pw_u64_probe_insert(items, idx, slots, mask);
+            pw_u64_probe_build(items, idx + 1u64, slots, mask)
+        },
+        false -> {}
+    }
+}
+
+machine pw_u64_probe_contains(
+    items: @[u64],
+    slots: @[u16],
+    mask: u64,
+    target: u64
+) -> bool8
+    requires slots.length > 0u64 && mask == slots.length - 1u64 {
+    let start: u64 = hash_pw_u64_slot(target, mask);
+    step(items, slots, mask, target, start, 0u64)
+
+    machine step(
+        items: @[u64],
+        slots: @[u16],
+        mask: u64,
+        target: u64,
+        slot: u64,
+        probes: u64
+    ) -> bool8
+        requires slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> false,
+                    true -> {
+                        let stored: u64 = (enc - 1u16) as u64;
+                        match stored < items.length && items[stored] == target {
+                            true -> true,
+                            false -> step(items, slots, mask, target, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> slice_contains_u64(items, target, 0u64)
+        }
+    }
+}
+
+machine pw_binding_lookup(
+    bindings: @[WitnessBinding],
+    count: u64,
+    slots: @[u16],
+    mask: u64,
+    formal: u64
+) -> u64
+    requires count <= bindings.length && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let start: u64 = hash_pw_u64_slot(formal, mask);
+    step(bindings, count, slots, mask, formal, start, 0u64)
+
+    machine step(
+        bindings: @[WitnessBinding],
+        count: u64,
+        slots: @[u16],
+        mask: u64,
+        formal: u64,
+        slot: u64,
+        probes: u64
+    ) -> u64
+        requires count <= bindings.length && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> count,
+                    true -> {
+                        let stored: u64 = (enc - 1u16) as u64;
+                        match stored < count && bindings[stored].formal == formal {
+                            true -> stored,
+                            false -> step(bindings, count, slots, mask, formal, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> find_binding_index(bindings, count, formal, 0u64)
+        }
+    }
+}
+
+machine pw_binding_insert(
+    entry_index: u64,
+    formal: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires entry_index < PW_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let start: u64 = hash_pw_u64_slot(formal, mask);
+    step(entry_index, slots, mask, start, 0u64);
+
+    machine step(
+        entry_index: u64,
+        slots: @mutable [u16],
+        mask: u64,
+        slot: u64,
+        probes: u64
+    )
+        requires entry_index < PW_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> {
+                        slots[slot] = (entry_index as u16) + 1u16;
+                    },
+                    true -> step(entry_index, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+machine bind_opened_witnesses_with_slots(
+    opened_witnesses: @[u64],
+    opened_slots: @mutable [u16],
+    opened_mask: u64,
+    known_types: @[u64],
+    known_slots: @mutable [u16],
+    known_mask: u64,
+    required_params: @[u64],
+    supplied_params: @[u64],
+    bindings_out: @mutable [WitnessBinding],
+    binding_slots: @mutable [u16],
+    binding_mask: u64
+) -> CallableBindResult
+    requires opened_witnesses.length <= PW_PROBE_WIDE_CAP && known_types.length <= PW_PROBE_WIDE_CAP && bindings_out.length <= PW_PROBE_WIDE_CAP
+    requires opened_slots.length > 0u64 && opened_mask == opened_slots.length - 1u64
+    requires known_slots.length > 0u64 && known_mask == known_slots.length - 1u64
+    requires binding_slots.length > 0u64 && binding_mask == binding_slots.length - 1u64 {
+    pw_u64_probe_build(opened_witnesses, 0u64, opened_slots, opened_mask);
+    pw_u64_probe_build(known_types, 0u64, known_slots, known_mask);
+    bind_loop(
+        opened_witnesses,
+        @opened_slots[..],
+        opened_mask,
+        known_types,
+        @known_slots[..],
+        known_mask,
+        required_params,
+        supplied_params,
+        0u64,
+        bindings_out,
+        binding_slots,
+        binding_mask,
+        0u64
+    )
+
+    machine bind_loop(
+        opened_witnesses: @[u64],
+        opened_slots: @[u16],
+        opened_mask: u64,
+        known_types: @[u64],
+        known_slots: @[u16],
+        known_mask: u64,
+        required_params: @[u64],
+        supplied_params: @[u64],
+        idx: u64,
+        bindings_out: @mutable [WitnessBinding],
+        binding_slots: @mutable [u16],
+        binding_mask: u64,
+        binding_count: u64
+    ) -> CallableBindResult
+        requires bindings_out.length <= PW_PROBE_WIDE_CAP && binding_count <= bindings_out.length
+        requires opened_slots.length > 0u64 && opened_mask == opened_slots.length - 1u64
+        requires known_slots.length > 0u64 && known_mask == known_slots.length - 1u64
+        requires binding_slots.length > 0u64 && binding_mask == binding_slots.length - 1u64
+        requires idx <= required_params.length
+        terminates by required_params.length - idx {
+        match idx == required_params.length {
+            true -> CallableBindResult { admitted: true, binding_count: binding_count },
+            false ->
+                match idx < supplied_params.length {
+                    false -> CallableBindResult { admitted: false, binding_count: binding_count },
+                    true -> {
+                        let from: u64 = required_params[idx];
+                        let to: u64 = supplied_params[idx];
+                        match pw_u64_probe_contains(opened_witnesses, opened_slots, opened_mask, from) {
+                            false ->
+                                match from == to {
+                                    false -> CallableBindResult { admitted: false, binding_count: binding_count },
+                                    true ->
+                                        bind_loop(
+                                            opened_witnesses,
+                                            opened_slots,
+                                            opened_mask,
+                                            known_types,
+                                            known_slots,
+                                            known_mask,
+                                            required_params,
+                                            supplied_params,
+                                            idx + 1u64,
+                                            bindings_out,
+                                            binding_slots,
+                                            binding_mask,
+                                            binding_count
+                                        )
+                                },
+                            true ->
+                                match pw_u64_probe_contains(known_types, known_slots, known_mask, to) {
+                                    false -> CallableBindResult { admitted: false, binding_count: binding_count },
+                                    true -> {
+                                        let found: u64 = pw_binding_lookup(@bindings_out[..], binding_count, @binding_slots[..], binding_mask, from);
+                                        match found < binding_count && found < bindings_out.length {
+                                            true ->
+                                                match bindings_out[found].actual == to {
+                                                    false -> CallableBindResult { admitted: false, binding_count: binding_count },
+                                                    true ->
+                                                        bind_loop(
+                                                            opened_witnesses,
+                                                            opened_slots,
+                                                            opened_mask,
+                                                            known_types,
+                                                            known_slots,
+                                                            known_mask,
+                                                            required_params,
+                                                            supplied_params,
+                                                            idx + 1u64,
+                                                            bindings_out,
+                                                            binding_slots,
+                                                            binding_mask,
+                                                            binding_count
+                                                        )
+                                                },
+                                            false ->
+                                                match binding_count < bindings_out.length {
+                                                    false -> CallableBindResult { admitted: false, binding_count: binding_count },
+                                                    true -> {
+                                                        bindings_out[binding_count] = WitnessBinding { formal: from, actual: to };
+                                                        pw_binding_insert(binding_count, from, binding_slots, binding_mask);
+                                                        bind_loop(
+                                                            opened_witnesses,
+                                                            opened_slots,
+                                                            opened_mask,
+                                                            known_types,
+                                                            known_slots,
+                                                            known_mask,
+                                                            required_params,
+                                                            supplied_params,
+                                                            idx + 1u64,
+                                                            bindings_out,
+                                                            binding_slots,
+                                                            binding_mask,
+                                                            binding_count + 1u64
+                                                        )
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+machine bind_opened_witnesses_wide(
+    opened_witnesses: @[u64],
+    known_types: @[u64],
+    required_params: @[u64],
+    supplied_params: @[u64],
+    bindings_out: @mutable [WitnessBinding]
+) -> CallableBindResult
+    requires opened_witnesses.length <= PW_PROBE_WIDE_CAP && known_types.length <= PW_PROBE_WIDE_CAP && bindings_out.length <= PW_PROBE_WIDE_CAP {
+    mutable opened_slots: [u16; 4096];
+    mutable known_slots: [u16; 4096];
+    mutable binding_slots: [u16; 4096];
+    bind_opened_witnesses_with_slots(
+        opened_witnesses,
+        @mutable opened_slots[..],
+        PW_PROBE_WIDE_MASK,
+        known_types,
+        @mutable known_slots[..],
+        PW_PROBE_WIDE_MASK,
+        required_params,
+        supplied_params,
+        bindings_out,
+        @mutable binding_slots[..],
+        PW_PROBE_WIDE_MASK
+    )
+}
+
 public machine bind_opened_witnesses(
     opened_witnesses: @[u64],
     known_types: @[u64],
@@ -697,7 +1067,34 @@ public machine bind_opened_witnesses(
 ) -> CallableBindResult {
     match required_params.length != supplied_params.length {
         true -> CallableBindResult { admitted: false, binding_count: 0u64 },
-        false -> bind_opened_witnesses_loop(opened_witnesses, known_types, required_params, supplied_params, 0u64, bindings_out, 0u64)
+        false ->
+            match required_params.length > PW_PROBE_LINEAR && opened_witnesses.length <= PW_PROBE_SMALL_CAP && known_types.length <= PW_PROBE_SMALL_CAP
+                    && bindings_out.length <= PW_PROBE_SMALL_CAP {
+                true -> {
+                    mutable opened_slots: [u16; 512];
+                    mutable known_slots: [u16; 512];
+                    mutable binding_slots: [u16; 512];
+                    bind_opened_witnesses_with_slots(
+                        opened_witnesses,
+                        @mutable opened_slots[..],
+                        PW_PROBE_SMALL_MASK,
+                        known_types,
+                        @mutable known_slots[..],
+                        PW_PROBE_SMALL_MASK,
+                        required_params,
+                        supplied_params,
+                        bindings_out,
+                        @mutable binding_slots[..],
+                        PW_PROBE_SMALL_MASK
+                    )
+                },
+                false ->
+                    match required_params.length > PW_PROBE_LINEAR && opened_witnesses.length <= PW_PROBE_WIDE_CAP && known_types.length <= PW_PROBE_WIDE_CAP
+                            && bindings_out.length <= PW_PROBE_WIDE_CAP {
+                        true -> bind_opened_witnesses_wide(opened_witnesses, known_types, required_params, supplied_params, bindings_out),
+                        false -> bind_opened_witnesses_loop(opened_witnesses, known_types, required_params, supplied_params, 0u64, bindings_out, 0u64)
+                    }
+            }
     }
 }
 

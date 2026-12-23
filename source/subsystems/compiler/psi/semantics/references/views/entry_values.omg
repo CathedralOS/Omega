@@ -361,6 +361,220 @@ machine absorb_loop_step(
     }
 }
 
+const EV_PROBE_LINEAR: u64 = 12u64;
+const EV_PROBE_SMALL_CAP: u64 = 256u64;
+const EV_PROBE_SMALL_MASK: u64 = 511u64;
+const EV_PROBE_WIDE_CAP: u64 = 2048u64;
+const EV_PROBE_WIDE_MASK: u64 = 4095u64;
+
+machine hash_ev_u32_slot(
+    value: u32,
+    mask: u64
+) -> u64
+    reaches none
+    ensures result <= mask {
+    let widened: u64 = value as u64;
+    let low_limb: u64 = widened & 65535u64;
+    let high_limb: u64 = (widened >> 16u64) & 65535u64;
+    let folded: u64 = (low_limb + (high_limb * 37u64)) & 65535u64;
+    let mixed: u64 = folded * 40503u64;
+    (mixed ^ (mixed >> 16u64)) & mask
+}
+
+machine ev_u32_probe_contains(
+    items: @[u32],
+    count: u64,
+    slots: @[u16],
+    mask: u64,
+    target: u32
+) -> bool8
+    requires count <= items.length && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let start: u64 = hash_ev_u32_slot(target, mask);
+    step(items, count, slots, mask, target, start, 0u64)
+
+    machine step(
+        items: @[u32],
+        count: u64,
+        slots: @[u16],
+        mask: u64,
+        target: u32,
+        slot: u64,
+        probes: u64
+    ) -> bool8
+        requires count <= items.length && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> false,
+                    true -> {
+                        let stored: u64 = (enc - 1u16) as u64;
+                        match stored < count && items[stored] == target {
+                            true -> true,
+                            false -> step(items, count, slots, mask, target, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> slice_contains_u32_step(items, 0u64, count, target)
+        }
+    }
+}
+
+machine ev_u32_probe_insert(
+    items: @[u32],
+    idx: u64,
+    val: u32,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires idx < items.length && idx < EV_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let start: u64 = hash_ev_u32_slot(val, mask);
+    step(items, idx, val, slots, mask, start, 0u64);
+
+    machine step(
+        items: @[u32],
+        idx: u64,
+        val: u32,
+        slots: @mutable [u16],
+        mask: u64,
+        slot: u64,
+        probes: u64
+    )
+        requires idx < items.length
+            && idx < EV_PROBE_WIDE_CAP
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+            && slot < slots.length
+            && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> {
+                        slots[slot] = (idx as u16) + 1u16;
+                    },
+                    true -> {
+                        let stored: u64 = (enc - 1u16) as u64;
+                        match stored < idx && items[stored] == val {
+                            true -> {},
+                            false -> step(items, idx, val, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+machine ev_u32_probe_seed(
+    items: @[u32],
+    count: u64,
+    idx: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires count <= items.length && count <= EV_PROBE_WIDE_CAP && idx <= count && slots.length > 0u64 && mask == slots.length - 1u64
+    terminates by count - idx {
+    transition idx < count {
+        true -> {
+            ev_u32_probe_insert(items, idx, items[idx], slots, mask);
+            ev_u32_probe_seed(items, count, idx + 1u64, slots, mask)
+        },
+        false -> {}
+    }
+}
+
+machine absorb_loop_with_slots(
+    target: @mutable [u32],
+    target_len: u64,
+    source: @[u32],
+    source_len: u64,
+    slots: @mutable [u16],
+    mask: u64
+) -> u64
+    requires target_len <= target.length
+        && target.length <= EV_PROBE_WIDE_CAP
+        && source_len <= source.length
+        && slots.length > 0u64
+        && mask == slots.length - 1u64
+    ensures result <= target.length {
+    ev_u32_probe_seed(@target [..], target_len, 0u64, slots, mask);
+    step(target, target_len, source, 0u64, source_len, slots, mask)
+
+    machine step(
+        target: @mutable [u32],
+        target_len: u64,
+        source: @[u32],
+        idx: u64,
+        source_len: u64,
+        slots: @mutable [u16],
+        mask: u64
+    ) -> u64
+        requires target_len <= target.length
+            && target.length <= EV_PROBE_WIDE_CAP
+            && idx <= source_len
+            && source_len <= source.length
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+        ensures result <= target.length
+        terminates by source_len - idx {
+        transition idx < source_len {
+            true -> {
+                let dom: u32 = source[idx];
+                match ev_u32_probe_contains(@target [..], target_len, @slots[..], mask, dom) {
+                    true -> step(target, target_len, source, idx + 1u64, source_len, slots, mask),
+                    false ->
+                        match target_len < target.length {
+                            false -> target_len,
+                            true -> {
+                                target [target_len] = dom;
+                                ev_u32_probe_insert(@target [..], target_len, dom, slots, mask);
+                                step(target, target_len + 1u64, source, idx + 1u64, source_len, slots, mask)
+                            }
+                        }
+                }
+            },
+            false -> target_len
+        }
+    }
+}
+
+machine absorb_loop_wide(
+    target: @mutable [u32],
+    target_len: u64,
+    source: @[u32],
+    source_len: u64
+) -> u64
+    requires target_len <= target.length && target.length <= EV_PROBE_WIDE_CAP && source_len <= source.length
+    ensures result <= target.length {
+    mutable slots: [u16; 4096];
+    absorb_loop_with_slots(target, target_len, source, source_len, @mutable slots[..], EV_PROBE_WIDE_MASK)
+}
+
+machine absorb_loop_fast(
+    target: @mutable [u32],
+    target_len: u64,
+    source: @[u32],
+    source_len: u64
+) -> u64
+    requires target_len <= target.length && source_len <= source.length {
+    match source_len > EV_PROBE_LINEAR && target.length > EV_PROBE_LINEAR && target.length <= EV_PROBE_SMALL_CAP {
+        true -> {
+            mutable slots: [u16; 512];
+            absorb_loop_with_slots(target, target_len, source, source_len, @mutable slots[..], EV_PROBE_SMALL_MASK)
+        },
+        false ->
+            match source_len > EV_PROBE_LINEAR && target.length > EV_PROBE_SMALL_CAP && target.length <= EV_PROBE_WIDE_CAP {
+                true -> absorb_loop_wide(target, target_len, source, source_len),
+                false -> absorb_loop_step(target, target_len, source, 0u64, source_len)
+            }
+    }
+}
+
 // Mirrors `TerminalStructuralValue::absorb_qualifications`.
 public machine absorb_qualifications(
     target: @mutable [u32],
@@ -383,7 +597,7 @@ public machine absorb_qualifications(
             }
         },
         false -> {
-            let new_len: u64 = absorb_loop_step(target, target_len, source, 0u64, source_len);
+            let new_len: u64 = absorb_loop_fast(target, target_len, source, source_len);
             transition new_len > 1u64 && new_len <= target.length {
                 true -> {
                     sort_quals_heapsort(target, new_len);
