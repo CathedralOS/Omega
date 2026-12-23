@@ -718,7 +718,20 @@ pub(super) fn emit_int256(
         builder.constraints.packed_load_256,
         builder.constraints.packed_store_256,
     ) else {
-        let destination = ensure_destination(builder)?;
+        let ssa_128 = result_vector_ssa.is_some_and(|spec| {
+            spec.total_bytes == result_shape.byte_size && spec.chunk_bytes == 16
+        }) && !matches!(
+            row.kind,
+            LegalizedScalarInstructionKind::PackedFloatUnary {
+                operation: Float::ConvertF32x8ToF16x8,
+                ..
+            }
+        );
+        let destination = if ssa_128 {
+            None
+        } else {
+            Some(ensure_destination(builder)?)
+        };
         return emit_integer_chunks_128(
             builder,
             row,
@@ -1639,7 +1652,7 @@ fn emit_integer_chunks_128(
         u32,
         u32,
     ); 3],
-    destination: VirtualRegisterId,
+    destination: Option<VirtualRegisterId>,
     vector_bytes: u32,
 ) -> Result<(), SelectedInstructionError> {
     let vec_ty = vec_u128_scalar_type();
@@ -1679,6 +1692,12 @@ fn emit_integer_chunks_128(
                          v: VirtualRegisterId,
                          off: u32|
      -> Result<(), SelectedInstructionError> {
+        let Some(destination) = destination else {
+            builder
+                .transport
+                .push_packed_vector(result.place, off, 16, v);
+            return Ok(());
+        };
         memory(
             builder,
             row,
@@ -1789,6 +1808,7 @@ fn emit_integer_chunks_128(
                     if widen {
                         emit_store128(builder, out, 16 * half)?;
                     } else {
+                        let destination = destination.ok_or_else(invalid)?;
                         let store64 = builder.constraints.packed_store_64.ok_or_else(invalid)?;
                         memory(
                             builder,
@@ -2420,6 +2440,7 @@ fn emit_integer_chunks_128(
                         4,
                         SelectedMemoryAccessRole::WritePlace,
                     )?;
+                    let destination = destination.ok_or_else(invalid)?;
                     builder.emit(
                         SelectedInstructionKind::Store {
                             byte_offset: off,
@@ -2724,7 +2745,9 @@ fn emit_integer_chunks_128(
         _ => unreachable!(),
     }
 
-    builder.transport.pointers.push((result.place, destination));
+    if let Some(destination) = destination {
+        builder.transport.pointers.push((result.place, destination));
+    }
     Ok(())
 }
 

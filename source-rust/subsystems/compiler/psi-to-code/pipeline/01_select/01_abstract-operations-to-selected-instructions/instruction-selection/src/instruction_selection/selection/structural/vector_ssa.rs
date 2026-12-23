@@ -691,6 +691,18 @@ impl VectorSsaPlan {
                             continue;
                         }
                         if shape.byte_size == 16
+                            && constraints.packed_load_256.is_none()
+                            && matches!(
+                                row.kind,
+                                LegalizedScalarInstructionKind::PackedFloatUnary {
+                                    operation: semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x8ToF16x8,
+                                    ..
+                                }
+                            )
+                        {
+                            continue;
+                        }
+                        if shape.byte_size == 16
                             && !is_int256_op(&row.kind)
                             && !is_f32x8_op(&row.kind)
                         {

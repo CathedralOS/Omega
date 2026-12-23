@@ -448,7 +448,20 @@ pub(super) fn emit_f32x8(
         builder.constraints.packed_load_256,
         builder.constraints.packed_store_256,
     ) else {
-        let destination = ensure_destination(builder)?;
+        let ssa_128 = result_vector_ssa.is_some_and(|spec| {
+            spec.total_bytes == result_shape.byte_size && spec.chunk_bytes == 16
+        }) && !matches!(
+            row.kind,
+            LegalizedScalarInstructionKind::PackedFloatUnary {
+                operation: Un::SplatF32x8 | Un::HsumF32x8,
+                ..
+            }
+        );
+        let destination = if ssa_128 {
+            None
+        } else {
+            Some(ensure_destination(builder)?)
+        };
         return emit_f32_chunks_128(builder, row, result, &input_ptrs, destination, vector_bytes);
     };
     let ssa_256 = result_vector_ssa
@@ -946,7 +959,7 @@ fn emit_f32_chunks_128(
         u32,
         u32,
     ); 3],
-    destination: VirtualRegisterId,
+    destination: Option<VirtualRegisterId>,
     vector_bytes: u32,
 ) -> Result<(), SelectedInstructionError> {
     use semantic_vocabulary::{
@@ -995,6 +1008,12 @@ fn emit_f32_chunks_128(
                       half: VirtualRegisterId,
                       destination_offset: u32|
      -> Result<(), SelectedInstructionError> {
+        let Some(destination) = destination else {
+            builder
+                .transport
+                .push_packed_vector(result.place, destination_offset, 16, half);
+            return Ok(());
+        };
         memory(
             builder,
             row,
@@ -1049,6 +1068,7 @@ fn emit_f32_chunks_128(
                     4,
                     SelectedMemoryAccessRole::WritePlace,
                 )?;
+                let destination = destination.ok_or_else(invalid)?;
                 builder.emit_store(off, 4, destination, val, provenance(row))?;
             }
         }
@@ -1119,6 +1139,7 @@ fn emit_f32_chunks_128(
                 4,
                 SelectedMemoryAccessRole::WritePlace,
             )?;
+            let destination = destination.ok_or_else(invalid)?;
             builder.emit_store(0, 4, destination, total, provenance(row))?;
         }
         LegalizedScalarInstructionKind::PackedFloatUnary {
@@ -1324,7 +1345,9 @@ fn emit_f32_chunks_128(
         }
         _ => unreachable!(),
     }
-    builder.transport.pointers.push((result.place, destination));
+    if let Some(destination) = destination {
+        builder.transport.pointers.push((result.place, destination));
+    }
     Ok(())
 }
 
