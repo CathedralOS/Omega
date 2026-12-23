@@ -951,17 +951,24 @@ impl Denotation {
                 let mut scratch_no_redex = std::mem::take(&mut self.transport_no_redex);
                 let mut scratch_replacements = std::mem::take(&mut self.transport_replacements);
                 scratch_seen.reset_for_arena(&self.arena);
-                scratch_no_redex.reset_for_arena(&self.arena);
                 scratch_replacements.clear();
+                let mut no_redex_version = self.transport_no_redex_version;
+                let current_version = self.transport_no_redex_version();
+                if no_redex_version != current_version {
+                    scratch_no_redex.clear();
+                    no_redex_version = current_version;
+                }
                 let normalized = self.normalize_transport_term_with_scratch(
                     cur,
                     &mut rem,
                     &mut scratch_seen,
                     &mut scratch_no_redex,
+                    &mut no_redex_version,
                     &mut scratch_replacements,
                 );
                 self.transport_seen = scratch_seen;
                 self.transport_no_redex = scratch_no_redex;
+                self.transport_no_redex_version = no_redex_version;
                 self.transport_replacements = scratch_replacements;
                 if let Some((norm, reps)) = normalized?
                     && !reps.is_empty()

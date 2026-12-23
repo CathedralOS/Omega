@@ -11,19 +11,24 @@ impl Denotation {
         rem: &mut u64,
         visited: &mut DenseIndexSet,
         no_redex: &mut DenseIndexSet,
+        no_redex_version: &mut u64,
         memo: &mut ReplacementTable,
     ) -> Result<Option<(TermHandle, Vec<Replacement>)>, BoundedDenotationError> {
         let mut reps = Vec::new();
-        let mut last_mask = self.transport_theory_mask();
         loop {
-            let current_mask = self.transport_theory_mask();
-            if current_mask != last_mask {
+            let current_version = self.transport_no_redex_version();
+            if current_version != *no_redex_version {
                 no_redex.clear();
-                last_mask = current_mask;
+                *no_redex_version = current_version;
             }
             visited.clear();
-            let Some(eq) = self
-                .find_transport_rewrite_with_normal_set(stmt, rem, visited, no_redex, last_mask)?
+            let Some(eq) = self.find_transport_rewrite_with_normal_set(
+                stmt,
+                rem,
+                visited,
+                no_redex,
+                *no_redex_version,
+            )?
             else {
                 break;
             };
@@ -49,7 +54,7 @@ impl Denotation {
         rem: &mut u64,
         visited: &mut DenseIndexSet,
         no_redex: &mut DenseIndexSet,
-        start_mask: u8,
+        start_version: u64,
     ) -> Result<Option<Equation>, BoundedDenotationError> {
         let term_index = term.arena_index();
         if no_redex.contains(term_index) || !visited.insert(term_index) {
@@ -66,8 +71,9 @@ impl Denotation {
             return Ok(None);
         };
         *rem = r;
-        let result = self.find_transport_rewrite_inner(term, rem, visited, no_redex, start_mask)?;
-        if result.is_none() && *rem > 0 && self.transport_theory_mask() == start_mask {
+        let result =
+            self.find_transport_rewrite_inner(term, rem, visited, no_redex, start_version)?;
+        if result.is_none() && *rem > 0 && self.transport_no_redex_version() == start_version {
             no_redex.insert(term_index);
         }
         Ok(result)
@@ -79,7 +85,7 @@ impl Denotation {
         rem: &mut u64,
         visited: &mut DenseIndexSet,
         no_redex: &mut DenseIndexSet,
-        start_epoch: u8,
+        start_version: u64,
     ) -> Result<Option<Equation>, BoundedDenotationError> {
         // A substituted float literal is a definition whose body is a
         // pair. The kernel reduces its first projection definitionally, so
@@ -138,7 +144,7 @@ impl Denotation {
                     rem,
                     visited,
                     no_redex,
-                    start_epoch,
+                    start_version,
                 )? {
                     return Ok(Some(eq));
                 }
@@ -309,19 +315,16 @@ impl Denotation {
             }));
         }
         // Binary arithmetic operations (`+`, `-`, `*`): closed numeral folding and zero/one identities.
-        if let Some(binary_operation) =
-            self.tables
-                .binary_ops
-                .iter()
-                .enumerate()
-                .find_map(|(operation_index, slot)| {
-                    (*slot == Some(declaration)).then_some(match operation_index {
-                        0 => BinaryOp::Add,
-                        1 => BinaryOp::Sub,
-                        _ => BinaryOp::Mul,
-                    })
-                })
-        {
+        let binary_operation = if self.tables.binary_ops[0] == Some(declaration) {
+            Some(BinaryOp::Add)
+        } else if self.tables.binary_ops[1] == Some(declaration) {
+            Some(BinaryOp::Sub)
+        } else if self.tables.binary_ops[2] == Some(declaration) {
+            Some(BinaryOp::Mul)
+        } else {
+            None
+        };
+        if let Some(binary_operation) = binary_operation {
             let (left_is_zero, left_is_one, right_is_some, right_is_zero, both_values) = {
                 let lv = self.closed_math_value_ref(left);
                 let rv = self.closed_math_value_ref(right);

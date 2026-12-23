@@ -1605,24 +1605,29 @@ impl Denotation {
         let mut scratch_no_redex = std::mem::take(&mut self.transport_no_redex);
         let mut scratch_replacements = std::mem::take(&mut self.transport_replacements);
         scratch_seen.reset_for_arena(&self.arena);
-        scratch_no_redex.reset_for_arena(&self.arena);
         scratch_replacements.clear();
-        let mut no_redex_mask = self.transport_theory_mask();
+        let mut no_redex_version = self.transport_no_redex_version;
+        let current_version = self.transport_no_redex_version();
+        if no_redex_version != current_version {
+            scratch_no_redex.clear();
+            no_redex_version = current_version;
+        }
         let simplify_res = self.simplify_closed_equations_with_scratch(
             &mut eqs,
             &mut rem,
             &mut scratch_seen,
             &mut scratch_no_redex,
             &mut scratch_replacements,
-            &mut no_redex_mask,
+            &mut no_redex_version,
         );
         if let Err(err) = simplify_res {
             self.transport_seen = scratch_seen;
             self.transport_no_redex = scratch_no_redex;
+            self.transport_no_redex_version = no_redex_version;
             self.transport_replacements = scratch_replacements;
             return Err(err);
         }
-        let outcome = (|| -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let normalized_step = (|| -> Result<Option<(TermHandle, TermHandle, Vec<Replacement>, Vec<Replacement>)>, BoundedDenotationError> {
             let (mut np, mut fwd) = if truth_prem {
                 (pt, Vec::new())
             } else {
@@ -1655,17 +1660,13 @@ impl Denotation {
                 self.arena.structurally_equal(np, ng)
             };
             if !already_matched {
-                let current_mask = self.transport_theory_mask();
-                if current_mask != no_redex_mask {
-                    scratch_no_redex.clear();
-                    no_redex_mask = current_mask;
-                }
                 if !truth_prem {
                     let Some((norm_p, norm_fwd)) = self.normalize_transport_term_with_scratch(
                         np,
                         &mut rem,
                         &mut scratch_seen,
                         &mut scratch_no_redex,
+                        &mut no_redex_version,
                         &mut scratch_replacements,
                     )?
                     else {
@@ -1674,16 +1675,12 @@ impl Denotation {
                     np = norm_p;
                     fwd.extend(norm_fwd);
                 }
-                let current_mask = self.transport_theory_mask();
-                if current_mask != no_redex_mask {
-                    scratch_no_redex.clear();
-                    no_redex_mask = current_mask;
-                }
                 let Some((norm_g, norm_bwd)) = self.normalize_transport_term_with_scratch(
                     ng,
                     &mut rem,
                     &mut scratch_seen,
                     &mut scratch_no_redex,
+                    &mut no_redex_version,
                     &mut scratch_replacements,
                 )?
                 else {
@@ -1692,64 +1689,78 @@ impl Denotation {
                 ng = norm_g;
                 bwd.extend(norm_bwd);
             }
-            if truth_prem
-                && eq_nodes
-                    .iter()
-                    .any(|eq| matches!(eq.conclusion, Proposition::DeclarationIdentity(_)))
-            {
-                let Some(closed) = equality_rules::closed_projection_comparison(
-                    concl,
-                    eq_nodes.iter().map(|eq| &eq.conclusion),
-                ) else {
-                    return Ok(None);
-                };
-                let checked = self.denote(&closed)?;
-                let Some((norm_checked, checked_fwd)) = self
-                    .normalize_transport_term_with_scratch(
-                        checked,
-                        &mut rem,
-                        &mut scratch_seen,
-                        &mut scratch_no_redex,
-                        &mut scratch_replacements,
-                    )?
-                else {
-                    return Ok(None);
-                };
-                if !self.arena.structurally_equal(ng, norm_checked) {
-                    return Ok(None);
-                }
-                // This is the existing closed IEEE decision. The replacements below
-                // carry it back to the actual operands by identity elimination.
-                ev = self.decision(checked)?;
-                for rep in checked_fwd {
-                    ev = self.replace_evidence(rep, ev, false);
-                }
-            } else if truth_prem
-                && let Some((ty, v, _)) = self
-                    .identity_parts(ng)
-                    .filter(|(_, l, r)| self.arena.structurally_equal(*l, *r))
-            {
-                ev = self.refl(ty, v);
-            } else {
-                for rep in fwd {
-                    ev = self.replace_evidence(rep, ev, false);
-                }
-                if !self.arena.structurally_equal(np, ng) {
-                    let Some(o) = self.oriented_evidence(np, ng, ev)? else {
-                        return Ok(None);
-                    };
-                    ev = o;
-                }
-            }
-            for rep in bwd.into_iter().rev() {
-                ev = self.replace_evidence(rep, ev, true);
-            }
-            Ok(Some(ev))
+            Ok(Some((np, ng, fwd, bwd)))
         })();
         self.transport_seen = scratch_seen;
         self.transport_no_redex = scratch_no_redex;
+        self.transport_no_redex_version = no_redex_version;
         self.transport_replacements = scratch_replacements;
-        outcome
+        let Some((np, ng, fwd, bwd)) = normalized_step? else {
+            return Ok(None);
+        };
+        if truth_prem
+            && eq_nodes
+                .iter()
+                .any(|eq| matches!(eq.conclusion, Proposition::DeclarationIdentity(_)))
+        {
+            let Some(closed) = equality_rules::closed_projection_comparison(
+                concl,
+                eq_nodes.iter().map(|eq| &eq.conclusion),
+            ) else {
+                return Ok(None);
+            };
+            let checked = self.denote(&closed)?;
+            let mut scratch_seen = std::mem::take(&mut self.transport_seen);
+            let mut scratch_no_redex = std::mem::take(&mut self.transport_no_redex);
+            let mut scratch_replacements = std::mem::take(&mut self.transport_replacements);
+            scratch_seen.reset_for_arena(&self.arena);
+            scratch_replacements.clear();
+            let mut no_redex_version = self.transport_no_redex_version;
+            let norm_checked_res = self.normalize_transport_term_with_scratch(
+                checked,
+                &mut rem,
+                &mut scratch_seen,
+                &mut scratch_no_redex,
+                &mut no_redex_version,
+                &mut scratch_replacements,
+            );
+            self.transport_seen = scratch_seen;
+            self.transport_no_redex = scratch_no_redex;
+            self.transport_no_redex_version = no_redex_version;
+            self.transport_replacements = scratch_replacements;
+            let Some((norm_checked, checked_fwd)) = norm_checked_res? else {
+                return Ok(None);
+            };
+            if !self.arena.structurally_equal(ng, norm_checked) {
+                return Ok(None);
+            }
+            // This is the existing closed IEEE decision. The replacements below
+            // carry it back to the actual operands by identity elimination.
+            ev = self.decision(checked)?;
+            for rep in checked_fwd {
+                ev = self.replace_evidence(rep, ev, false);
+            }
+        } else if truth_prem
+            && let Some((ty, v, _)) = self
+                .identity_parts(ng)
+                .filter(|(_, l, r)| self.arena.structurally_equal(*l, *r))
+        {
+            ev = self.refl(ty, v);
+        } else {
+            for rep in fwd {
+                ev = self.replace_evidence(rep, ev, false);
+            }
+            if !self.arena.structurally_equal(np, ng) {
+                let Some(o) = self.oriented_evidence(np, ng, ev)? else {
+                    return Ok(None);
+                };
+                ev = o;
+            }
+        }
+        for rep in bwd.into_iter().rev() {
+            ev = self.replace_evidence(rep, ev, true);
+        }
+        Ok(Some(ev))
     }
 
     pub(super) fn collect_reachable_handles(&self, root: TermHandle, seen: &mut DenseIndexSet) {
@@ -1800,7 +1811,7 @@ impl Denotation {
         scratch_seen: &mut DenseIndexSet,
         scratch_no_redex: &mut DenseIndexSet,
         scratch_replacements: &mut ReplacementTable,
-        no_redex_mask: &mut u8,
+        no_redex_version: &mut u64,
     ) -> Result<(), BoundedDenotationError> {
         let equation_count = equations.len();
         if equation_count < 2 {
@@ -1836,17 +1847,13 @@ impl Denotation {
                 else {
                     continue;
                 };
-                let current_mask = self.transport_theory_mask();
-                if current_mask != *no_redex_mask {
-                    scratch_no_redex.clear();
-                    *no_redex_mask = current_mask;
-                }
                 let Some((normalized_term, normalization_replacements)) = self
                     .normalize_transport_term_with_scratch(
                         expanded_term,
                         &mut rewrite_budget,
                         scratch_seen,
                         scratch_no_redex,
+                        no_redex_version,
                         scratch_replacements,
                     )?
                 else {
@@ -1972,17 +1979,13 @@ impl Denotation {
             else {
                 continue;
             };
-            let current_mask = self.transport_theory_mask();
-            if current_mask != *no_redex_mask {
-                scratch_no_redex.clear();
-                *no_redex_mask = current_mask;
-            }
             let Some((normalized_term, normalization_replacements)) = self
                 .normalize_transport_term_with_scratch(
                     expanded_term,
                     &mut rewrite_budget,
                     scratch_seen,
                     scratch_no_redex,
+                    no_redex_version,
                     scratch_replacements,
                 )?
             else {

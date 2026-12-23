@@ -579,6 +579,7 @@ pub(super) struct Denotation {
     pub(super) data: data_subjects::DataSubjectTables,
     pub(super) transport_seen: equality::transport::DenseIndexSet,
     pub(super) transport_no_redex: equality::transport::DenseIndexSet,
+    pub(super) transport_no_redex_version: u64, // `u64::MAX` when `transport_no_redex` was just reset; otherwise matches `transport_no_redex_version()`.
     pub(super) transport_replacements: equality::transport::ReplacementTable,
 }
 
@@ -621,6 +622,7 @@ impl Denotation {
         self.data.clear();
         self.transport_seen.reset_for_arena(&self.arena);
         self.transport_no_redex.reset_for_arena(&self.arena);
+        self.transport_no_redex_version = u64::MAX;
         self.transport_replacements.reset_bounded();
     }
 
@@ -650,6 +652,7 @@ impl Denotation {
         self.data.clear();
         self.transport_seen.reset_for_arena(&self.arena);
         self.transport_no_redex.reset_for_arena(&self.arena);
+        self.transport_no_redex_version = u64::MAX;
         self.transport_replacements.reset_bounded();
     }
 
@@ -668,6 +671,7 @@ impl Denotation {
         self.data.clear();
         self.transport_seen.reset_for_arena(&self.arena);
         self.transport_no_redex.reset_for_arena(&self.arena);
+        self.transport_no_redex_version = u64::MAX;
         self.transport_replacements.reset_bounded();
     }
 
@@ -697,16 +701,21 @@ impl Denotation {
             data: data_subjects::DataSubjectTables::default(),
             transport_seen,
             transport_no_redex,
+            transport_no_redex_version: u64::MAX,
             transport_replacements: equality::transport::ReplacementTable::default(),
         }
     }
 
     #[inline]
-    pub(super) fn transport_theory_mask(&self) -> u8 {
+    pub(super) fn transport_no_redex_version(&self) -> u64 {
         let theory = &self.tables.integer_theory;
-        u8::from(theory.pow2_laws().is_some())
-            | (u8::from(theory.clamp_laws().is_some()) << 1)
-            | (u8::from(theory.div_ops().is_some()) << 2)
+        let mask = u64::from(theory.pow2_laws().is_some())
+            | (u64::from(theory.clamp_laws().is_some()) << 1)
+            | (u64::from(theory.div_ops().is_some()) << 2)
+            | (u64::from(theory.bitwise_ops().is_some()) << 3)
+            | (u64::from(theory.compare_ops().is_some()) << 4)
+            | (u64::from(self.tables.binary_ops[0].is_some()) << 5);
+        mask | ((self.tables.integer_operation_by_decl.entries.len() as u64) << 8)
     }
 
     #[inline]
