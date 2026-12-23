@@ -482,6 +482,210 @@ machine verify_result_captures_loop(
     }
 }
 
+const CAP_HASH_SLOTS: u64 = 512u64;
+const CAP_HASH_MASK: u64 = 511u64;
+const CAP_HASH_LIMIT: u64 = 256u64;
+const CAP_HASH_THRESHOLD: u64 = 12u64;
+
+data CaptureAccessRow [copy] {
+    argument_index: u64;
+    has_shared: bool8;
+    has_mutable: bool8;
+    has_write_only: bool8;
+}
+
+machine cap_hash_u64(
+    key: u64
+) -> u64
+    ensures result < CAP_HASH_SLOTS {
+    let limb0: u64 = key & 65535u64;
+    let limb1: u64 = (key >> 16u64) & 65535u64;
+    let limb2: u64 = (key >> 32u64) & 65535u64;
+    let limb3: u64 = (key >> 48u64) & 65535u64;
+    let folded: u64 = (limb0 + (limb1 * 37u64) + (limb2 * 131u64) + (limb3 * 257u64)) & 65535u64;
+    let mixed: u64 = folded * 40503u64;
+    (mixed ^ (mixed >> 16u64)) & CAP_HASH_MASK
+}
+
+machine cap_record_access(
+    row: @mutable CaptureAccessRow,
+    access: u8
+) {
+    match access == ACCESS_MUTABLE_BORROW {
+        true -> {
+            row.has_mutable = true;
+            row.has_shared = true;
+            row.has_write_only = true;
+        },
+        false ->
+            match access == ACCESS_SHARED_BORROW {
+                true -> {
+                    row.has_shared = true;
+                },
+                false ->
+                    match access == ACCESS_WRITE_ONLY_BORROW {
+                        true -> {
+                            row.has_write_only = true;
+                        },
+                        false -> {}
+                    }
+            }
+    };
+}
+
+machine cap_table_insert_loop(
+    rows: @mutable [CaptureAccessRow],
+    slots: @mutable [u16],
+    row_count: u64,
+    arg_index: u64,
+    access: u8,
+    slot_pos: u64,
+    step: u64
+) -> u64
+    requires row_count <= rows.length
+        && row_count <= CAP_HASH_LIMIT
+        && rows.length >= CAP_HASH_LIMIT
+        && slots.length >= CAP_HASH_SLOTS
+        && slot_pos < CAP_HASH_SLOTS
+        && step <= CAP_HASH_SLOTS
+    ensures result <= CAP_HASH_LIMIT
+    terminates by CAP_HASH_SLOTS - step {
+    match step == CAP_HASH_SLOTS {
+        true -> row_count,
+        false -> {
+            let encoded: u64 = slots[slot_pos] as u64;
+            match encoded > 0u64 {
+                false ->
+                    match row_count < CAP_HASH_LIMIT {
+                        false -> row_count,
+                        true -> {
+                            rows[row_count].argument_index = arg_index;
+                            cap_record_access(@mutable rows[row_count], access);
+                            slots[slot_pos] = (row_count + 1u64) as u16;
+                            row_count + 1u64
+                        }
+                    },
+                true -> {
+                    let stored: u64 = encoded - 1u64;
+                    match stored < row_count && stored < CAP_HASH_LIMIT && rows[stored].argument_index == arg_index {
+                        true -> {
+                            cap_record_access(@mutable rows[stored], access);
+                            row_count
+                        },
+                        false -> cap_table_insert_loop(rows, slots, row_count, arg_index, access, (slot_pos + 1u64) & CAP_HASH_MASK, step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cap_table_fill_loop(
+    captures: @[ReferenceCaptureSummary],
+    capture_count: u64,
+    capture_index: u64,
+    rows: @mutable [CaptureAccessRow],
+    slots: @mutable [u16],
+    row_count: u64
+) -> u64
+    requires capture_count <= captures.length && capture_count <= CAP_HASH_LIMIT && capture_index <= capture_count
+    requires rows.length >= CAP_HASH_LIMIT && slots.length >= CAP_HASH_SLOTS && row_count <= CAP_HASH_LIMIT
+    ensures result <= CAP_HASH_LIMIT
+    terminates by capture_count - capture_index {
+    match capture_index == capture_count {
+        true -> row_count,
+        false -> {
+            let cap: ReferenceCaptureSummary = captures[capture_index];
+            let next_count: u64 = match cap.access != ACCESS_OWNED && cap.access <= ACCESS_WRITE_ONLY_BORROW {
+                true -> cap_table_insert_loop(rows, slots, row_count, cap.argument_index, cap.access, cap_hash_u64(cap.argument_index), 0u64),
+                false -> row_count
+            };
+            cap_table_fill_loop(captures, capture_count, capture_index + 1u64, rows, slots, next_count)
+        }
+    }
+}
+
+machine cap_row_covers(
+    row: CaptureAccessRow,
+    required_access: u8
+) -> bool8 {
+    match required_access == ACCESS_SHARED_BORROW {
+        true -> row.has_shared,
+        false ->
+            match required_access == ACCESS_MUTABLE_BORROW {
+                true -> row.has_mutable,
+                false ->
+                    match required_access == ACCESS_WRITE_ONLY_BORROW {
+                        true -> row.has_write_only,
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine cap_table_probe_loop(
+    rows: @[CaptureAccessRow],
+    slots: @[u16],
+    row_count: u64,
+    arg_index: u64,
+    required_access: u8,
+    slot_pos: u64,
+    step: u64
+) -> bool8
+    requires row_count <= rows.length && row_count <= CAP_HASH_LIMIT && slots.length >= CAP_HASH_SLOTS && slot_pos < CAP_HASH_SLOTS && step <= CAP_HASH_SLOTS
+    terminates by CAP_HASH_SLOTS - step {
+    match step == CAP_HASH_SLOTS {
+        true -> false,
+        false -> {
+            let encoded: u64 = slots[slot_pos] as u64;
+            match encoded > 0u64 {
+                false -> false,
+                true -> {
+                    let stored: u64 = encoded - 1u64;
+                    match stored < row_count && stored < CAP_HASH_LIMIT && rows[stored].argument_index == arg_index {
+                        true -> cap_row_covers(rows[stored], required_access),
+                        false -> cap_table_probe_loop(rows, slots, row_count, arg_index, required_access, (slot_pos + 1u64) & CAP_HASH_MASK, step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_result_captures_indexed_loop(
+    regions: @[ReferenceResultRegion],
+    region_count: u64,
+    region_index: u64,
+    rows: @[CaptureAccessRow],
+    slots: @[u16],
+    row_count: u64
+) -> u8
+    requires region_count <= regions.length
+        && region_index <= region_count
+        && row_count <= rows.length
+        && row_count <= CAP_HASH_LIMIT
+        && slots.length >= CAP_HASH_SLOTS
+    terminates by region_count - region_index {
+    match region_index == region_count {
+        true -> REF_RESULT_OK,
+        false -> {
+            let region: ReferenceResultRegion = regions[region_index];
+            match !region.origin_is_parameter || !region.region_path_is_empty || !cap_table_probe_loop(
+                    rows,
+                    slots,
+                    row_count,
+                    region.origin_argument_index,
+                    region.access,
+                    cap_hash_u64(region.origin_argument_index),
+                    0u64
+                ) {
+                true -> REF_RESULT_MISSING_ADMITTED_CAPTURE,
+                false -> verify_result_captures_indexed_loop(regions, region_count, region_index + 1u64, rows, slots, row_count)
+            }
+        }
+    }
+}
+
 public machine require_reference_result_captures(
     regions: @[ReferenceResultRegion],
     region_count: u64,
@@ -490,7 +694,15 @@ public machine require_reference_result_captures(
 ) -> u8
     requires region_count <= regions.length
     requires capture_count <= captures.length {
-    verify_result_captures_loop(regions, region_count, 0u64, captures, capture_count)
+    match capture_count > CAP_HASH_THRESHOLD && region_count > CAP_HASH_THRESHOLD && capture_count <= CAP_HASH_LIMIT {
+        true -> {
+            mutable rows: [CaptureAccessRow; CAP_HASH_LIMIT];
+            mutable slots: [u16; CAP_HASH_SLOTS];
+            let row_count: u64 = cap_table_fill_loop(captures, capture_count, 0u64, @mutable rows[..], @mutable slots[..], 0u64);
+            verify_result_captures_indexed_loop(regions, region_count, 0u64, @rows[..], @slots[..], row_count)
+        },
+        false -> verify_result_captures_loop(regions, region_count, 0u64, captures, capture_count)
+    }
 }
 
 machine selection_matches_any_region_loop(

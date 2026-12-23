@@ -47,6 +47,12 @@ const CASE_INDEX_SLOTS: u64 = 32768u64;
 const CASE_INDEX_MASK: u64 = 32767u64;
 const BYTE_FIELD_INDEX_SLOTS: u64 = 2048u64;
 const BYTE_FIELD_INDEX_MASK: u64 = 2047u64;
+const FIELD_INDEX_SLOTS: u64 = 8192u64;
+const FIELD_INDEX_MASK: u64 = 8191u64;
+const ARRAY_INDEX_SLOTS: u64 = 2048u64;
+const ARRAY_INDEX_MASK: u64 = 2047u64;
+public const STRUCT_ROW_INDEX_SLOTS: u64 = 2048u64;
+const STRUCT_ROW_INDEX_MASK: u64 = 2047u64;
 
 public const PLACE_EMPTY: u8 = 0u8;
 public const PLACE_HOME: u8 = 1u8;
@@ -237,6 +243,8 @@ public data InterpreterState {
 
     structural_type_count: u64;
     zero_shapes: [ZeroShape; |catalog|::MAX_STRUCTURAL_TYPES];
+    struct_row_slots: [u16; STRUCT_ROW_INDEX_SLOTS];
+    struct_row_indexed_count: u64;
     field_owner_types: [u64; MAX_FIELD_MAP];
     field_case_ids: [u64; MAX_FIELD_MAP];
     field_zeros: [|vals|::ScalarVal; MAX_FIELD_MAP];
@@ -248,10 +256,19 @@ public data InterpreterState {
     field_layouts: [ScalarViewLayout; MAX_FIELD_MAP];
     fields_resolved: bool8;
     field_map_count: u64;
+    field_id_slots: [u16; FIELD_INDEX_SLOTS];
+    field_id_indexed_count: u64;
+    field_id_index_dirty: bool8;
+    field_target_slots: [u16; FIELD_INDEX_SLOTS];
+    field_target_indexed_count: u64;
+    field_target_index_dirty: bool8;
 
     array_type_ids: [u64; MAX_ARRAY_MAP];
     array_shapes: [ArrayShape; MAX_ARRAY_MAP];
     array_map_count: u64;
+    array_slots: [u16; ARRAY_INDEX_SLOTS];
+    array_indexed_count: u64;
+    array_index_dirty: bool8;
 
     frames: [CallFrame; MAX_CALL_DEPTH];
     frame_depth: u64;
@@ -2544,6 +2561,179 @@ public machine write_place_byte_at(
 // Structural field-identity & fixed-array extent tables
 // ============================================================================
 
+machine hash_u64_masked(
+    value: u64,
+    mask: u64
+) -> u64
+    ensures result <= mask {
+    mix_u64_limbs(0u64, value) & mask
+}
+
+machine hash_field_target(
+    owner_type_id: u64,
+    case_id: u64,
+    identity: u32
+) -> u64
+    ensures result < FIELD_INDEX_SLOTS {
+    let h0: u64 = mix_u64_limbs(0u64, owner_type_id);
+    let h1: u64 = mix_u64_limbs(h0, case_id);
+    mix_u64_limbs(h1, identity as u64) & FIELD_INDEX_MASK
+}
+
+machine u16_slots_clear_loop(
+    slots: @mutable [u16],
+    index: u64,
+    limit: u64
+)
+    requires index <= limit && limit <= slots.length
+    terminates by limit - index {
+    match index == limit {
+        true -> {},
+        false -> {
+            slots[index] = 0u16;
+            u16_slots_clear_loop(slots, index + 1u64, limit)
+        }
+    }
+}
+
+machine field_id_slot_insert_if_new_loop(
+    vm: @mutable InterpreterState,
+    entry_index: u64,
+    field_id: u64,
+    slot_pos: u64,
+    step: u64
+)
+    requires entry_index < MAX_FIELD_MAP && slot_pos < FIELD_INDEX_SLOTS && step <= FIELD_INDEX_SLOTS
+    terminates by FIELD_INDEX_SLOTS - step {
+    match step == FIELD_INDEX_SLOTS {
+        true -> {},
+        false -> {
+            let encoded: u64 = vm.field_id_slots[slot_pos] as u64;
+            match encoded > 0u64 {
+                false -> {
+                    vm.field_id_slots[slot_pos] = (entry_index + 1u64) as u16;
+                },
+                true -> {
+                    let stored: u64 = encoded - 1u64;
+                    match stored < entry_index && vm.field_ids[stored] == field_id {
+                        true -> {},
+                        false -> field_id_slot_insert_if_new_loop(vm, entry_index, field_id, (slot_pos + 1u64) & FIELD_INDEX_MASK, step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine field_id_slots_fill_loop(
+    vm: @mutable InterpreterState,
+    index: u64,
+    count: u64
+)
+    requires index <= count && count <= MAX_FIELD_MAP
+    terminates by count - index {
+    match index == count {
+        true -> {},
+        false -> {
+            let fid: u64 = vm.field_ids[index];
+            field_id_slot_insert_if_new_loop(vm, index, fid, hash_u64_masked(fid, FIELD_INDEX_MASK), 0u64);
+            field_id_slots_fill_loop(vm, index + 1u64, count)
+        }
+    }
+}
+
+machine rebuild_field_id_slots(
+    vm: @mutable InterpreterState,
+    count: u64
+)
+    requires count <= MAX_FIELD_MAP {
+    u16_slots_clear_loop(@mutable vm.field_id_slots[..], 0u64, FIELD_INDEX_SLOTS);
+    field_id_slots_fill_loop(vm, 0u64, count);
+    vm.field_id_indexed_count = count;
+    vm.field_id_index_dirty = false;
+}
+
+machine field_target_slot_insert_if_new_loop(
+    vm: @mutable InterpreterState,
+    entry_index: u64,
+    owner_type_id: u64,
+    case_id: u64,
+    identity: u32,
+    slot_pos: u64,
+    step: u64
+)
+    requires entry_index < MAX_FIELD_MAP && slot_pos < FIELD_INDEX_SLOTS && step <= FIELD_INDEX_SLOTS
+    terminates by FIELD_INDEX_SLOTS - step {
+    match step == FIELD_INDEX_SLOTS {
+        true -> {},
+        false -> {
+            let encoded: u64 = vm.field_target_slots[slot_pos] as u64;
+            match encoded > 0u64 {
+                false -> {
+                    vm.field_target_slots[slot_pos] = (entry_index + 1u64) as u16;
+                },
+                true -> {
+                    let stored: u64 = encoded - 1u64;
+                    match stored < entry_index && vm.field_owner_types[stored] == owner_type_id && vm.field_case_ids[stored] == case_id && vm.field_identities[stored] == identity {
+                        true -> {},
+                        false ->
+                            field_target_slot_insert_if_new_loop(
+                                vm,
+                                entry_index,
+                                owner_type_id,
+                                case_id,
+                                identity,
+                                (slot_pos + 1u64) & FIELD_INDEX_MASK,
+                                step + 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine field_target_slots_fill_loop(
+    vm: @mutable InterpreterState,
+    index: u64,
+    count: u64
+)
+    requires index <= count && count <= MAX_FIELD_MAP
+    terminates by count - index {
+    match index == count {
+        true -> {},
+        false -> {
+            let owner: u64 = vm.field_owner_types[index];
+            let case_id: u64 = vm.field_case_ids[index];
+            let ident: u32 = vm.field_identities[index];
+            field_target_slot_insert_if_new_loop(vm, index, owner, case_id, ident, hash_field_target(owner, case_id, ident), 0u64);
+            field_target_slots_fill_loop(vm, index + 1u64, count)
+        }
+    }
+}
+
+public machine rebuild_field_target_slots(
+    vm: @mutable InterpreterState
+) {
+    let count: u64 = vm.field_map_count;
+    transition count <= MAX_FIELD_MAP {
+        false -> {},
+        true ->
+            match count > SMALL_INDEX_THRESHOLD {
+                true -> {
+                    u16_slots_clear_loop(@mutable vm.field_target_slots[..], 0u64, FIELD_INDEX_SLOTS);
+                    field_target_slots_fill_loop(vm, 0u64, count);
+                    vm.field_target_indexed_count = count;
+                    vm.field_target_index_dirty = false;
+                },
+                false -> {
+                    vm.field_target_indexed_count = 0u64;
+                    vm.field_target_index_dirty = false;
+                }
+            }
+    }
+}
+
 public machine register_field_map(
     vm: @mutable InterpreterState,
     owner_type_id: u64,
@@ -2556,14 +2746,75 @@ public machine register_field_map(
     transition cnt < MAX_FIELD_MAP {
         false -> false,
         true -> {
+            let next_count: u64 = cnt + 1u64;
             vm.field_owner_types[cnt] = owner_type_id;
             vm.field_ids[cnt] = field_id;
             vm.field_identities[cnt] = identity;
             vm.field_target_types[cnt] = target_type;
             vm.field_widths[cnt] = layout.element_bytes as u64;
             vm.field_layouts[cnt] = layout;
-            vm.field_map_count = cnt + 1u64;
+            vm.field_map_count = next_count;
+            match next_count > SMALL_INDEX_THRESHOLD {
+                true -> {
+                    match !vm.field_id_index_dirty && vm.field_id_indexed_count == cnt {
+                        true -> {
+                            field_id_slot_insert_if_new_loop(vm, cnt, field_id, hash_u64_masked(field_id, FIELD_INDEX_MASK), 0u64);
+                            vm.field_id_indexed_count = next_count;
+                        },
+                        false -> rebuild_field_id_slots(vm, next_count)
+                    };
+                    let case_id: u64 = vm.field_case_ids[cnt];
+                    match !vm.field_target_index_dirty && vm.field_target_indexed_count == cnt {
+                        true -> {
+                            field_target_slot_insert_if_new_loop(
+                                vm,
+                                cnt,
+                                owner_type_id,
+                                case_id,
+                                identity,
+                                hash_field_target(owner_type_id, case_id, identity),
+                                0u64
+                            );
+                            vm.field_target_indexed_count = next_count;
+                        },
+                        false -> {
+                            u16_slots_clear_loop(@mutable vm.field_target_slots[..], 0u64, FIELD_INDEX_SLOTS);
+                            field_target_slots_fill_loop(vm, 0u64, next_count);
+                            vm.field_target_indexed_count = next_count;
+                            vm.field_target_index_dirty = false;
+                        }
+                    };
+                },
+                false -> {}
+            };
             true
+        }
+    }
+}
+
+machine field_id_probe_loop(
+    vm: @InterpreterState,
+    field_id: u64,
+    count: u64,
+    slot_pos: u64,
+    step: u64
+) -> u64
+    requires count <= MAX_FIELD_MAP && slot_pos < FIELD_INDEX_SLOTS && step <= FIELD_INDEX_SLOTS
+    terminates by FIELD_INDEX_SLOTS - step {
+    match step == FIELD_INDEX_SLOTS {
+        true -> field_id,
+        false -> {
+            let encoded: u64 = vm.field_id_slots[slot_pos] as u64;
+            match encoded > 0u64 {
+                false -> field_id,
+                true -> {
+                    let candidate: u64 = encoded - 1u64;
+                    match candidate < count && vm.field_ids[candidate] == field_id {
+                        true -> vm.field_identities[candidate] as u64,
+                        false -> field_id_probe_loop(vm, field_id, count, (slot_pos + 1u64) & FIELD_INDEX_MASK, step + 1u64)
+                    }
+                }
+            }
         }
     }
 }
@@ -2593,7 +2844,40 @@ public machine resolve_field_identity(
     let cnt: u64 = vm.field_map_count;
     transition cnt <= MAX_FIELD_MAP {
         false -> field_id,
-        true -> resolve_field_identity_loop(vm, field_id, 0u64, cnt)
+        true ->
+            match cnt > SMALL_INDEX_THRESHOLD && !vm.field_id_index_dirty && vm.field_id_indexed_count == cnt {
+                true -> field_id_probe_loop(vm, field_id, cnt, hash_u64_masked(field_id, FIELD_INDEX_MASK), 0u64),
+                false -> resolve_field_identity_loop(vm, field_id, 0u64, cnt)
+            }
+    }
+}
+
+machine field_target_probe_loop(
+    vm: @InterpreterState,
+    owner_type_id: u64,
+    case_id: u64,
+    identity: u32,
+    count: u64,
+    slot_pos: u64,
+    step: u64
+) -> u64
+    requires count <= MAX_FIELD_MAP && slot_pos < FIELD_INDEX_SLOTS && step <= FIELD_INDEX_SLOTS
+    terminates by FIELD_INDEX_SLOTS - step {
+    match step == FIELD_INDEX_SLOTS {
+        true -> 0u64,
+        false -> {
+            let encoded: u64 = vm.field_target_slots[slot_pos] as u64;
+            match encoded > 0u64 {
+                false -> 0u64,
+                true -> {
+                    let candidate: u64 = encoded - 1u64;
+                    match candidate < count && vm.field_owner_types[candidate] == owner_type_id && vm.field_case_ids[candidate] == case_id && vm.field_identities[candidate] == identity {
+                        true -> vm.field_target_types[candidate],
+                        false -> field_target_probe_loop(vm, owner_type_id, case_id, identity, count, (slot_pos + 1u64) & FIELD_INDEX_MASK, step + 1u64)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -2642,11 +2926,72 @@ public machine lookup_field_target_type(
     let cnt: u64 = vm.field_map_count;
     transition cnt <= MAX_FIELD_MAP {
         false -> 0u64,
-        true -> {
-            let range: FieldRange = field_scan_range(vm, owner_type_id);
-            lookup_field_target_loop(vm, owner_type_id, case_id, identity, range.start, range.end)
+        true ->
+            match cnt > SMALL_INDEX_THRESHOLD && !vm.field_target_index_dirty && vm.field_target_indexed_count == cnt {
+                true -> field_target_probe_loop(vm, owner_type_id, case_id, identity, cnt, hash_field_target(owner_type_id, case_id, identity), 0u64),
+                false -> {
+                    let range: FieldRange = field_scan_range(vm, owner_type_id);
+                    lookup_field_target_loop(vm, owner_type_id, case_id, identity, range.start, range.end)
+                }
+            }
+    }
+}
+
+machine array_slot_insert_if_new_loop(
+    vm: @mutable InterpreterState,
+    entry_index: u64,
+    type_id: u64,
+    slot_pos: u64,
+    step: u64
+)
+    requires entry_index < MAX_ARRAY_MAP && slot_pos < ARRAY_INDEX_SLOTS && step <= ARRAY_INDEX_SLOTS
+    terminates by ARRAY_INDEX_SLOTS - step {
+    match step == ARRAY_INDEX_SLOTS {
+        true -> {},
+        false -> {
+            let encoded: u64 = vm.array_slots[slot_pos] as u64;
+            match encoded > 0u64 {
+                false -> {
+                    vm.array_slots[slot_pos] = (entry_index + 1u64) as u16;
+                },
+                true -> {
+                    let stored: u64 = encoded - 1u64;
+                    match stored < entry_index && vm.array_type_ids[stored] == type_id {
+                        true -> {},
+                        false -> array_slot_insert_if_new_loop(vm, entry_index, type_id, (slot_pos + 1u64) & ARRAY_INDEX_MASK, step + 1u64)
+                    }
+                }
+            }
         }
     }
+}
+
+machine array_slots_fill_loop(
+    vm: @mutable InterpreterState,
+    index: u64,
+    count: u64
+)
+    requires index <= count && count <= MAX_ARRAY_MAP
+    terminates by count - index {
+    match index == count {
+        true -> {},
+        false -> {
+            let tid: u64 = vm.array_type_ids[index];
+            array_slot_insert_if_new_loop(vm, index, tid, hash_u64_masked(tid, ARRAY_INDEX_MASK), 0u64);
+            array_slots_fill_loop(vm, index + 1u64, count)
+        }
+    }
+}
+
+machine rebuild_array_slots(
+    vm: @mutable InterpreterState,
+    count: u64
+)
+    requires count <= MAX_ARRAY_MAP {
+    u16_slots_clear_loop(@mutable vm.array_slots[..], 0u64, ARRAY_INDEX_SLOTS);
+    array_slots_fill_loop(vm, 0u64, count);
+    vm.array_indexed_count = count;
+    vm.array_index_dirty = false;
 }
 
 public machine register_array_shape(
@@ -2659,10 +3004,49 @@ public machine register_array_shape(
     transition cnt < MAX_ARRAY_MAP {
         false -> false,
         true -> {
+            let next_count: u64 = cnt + 1u64;
             vm.array_type_ids[cnt] = type_id;
             vm.array_shapes[cnt] = ArrayShape { element: element, extent: extent };
-            vm.array_map_count = cnt + 1u64;
+            vm.array_map_count = next_count;
+            match next_count > SMALL_INDEX_THRESHOLD {
+                true ->
+                    match !vm.array_index_dirty && vm.array_indexed_count == cnt {
+                        true -> {
+                            array_slot_insert_if_new_loop(vm, cnt, type_id, hash_u64_masked(type_id, ARRAY_INDEX_MASK), 0u64);
+                            vm.array_indexed_count = next_count;
+                        },
+                        false -> rebuild_array_slots(vm, next_count)
+                    },
+                false -> {}
+            };
             true
+        }
+    }
+}
+
+machine array_probe_loop(
+    vm: @InterpreterState,
+    type_id: u64,
+    count: u64,
+    slot_pos: u64,
+    step: u64
+) -> ArrayShape
+    requires count <= MAX_ARRAY_MAP && slot_pos < ARRAY_INDEX_SLOTS && step <= ARRAY_INDEX_SLOTS
+    terminates by ARRAY_INDEX_SLOTS - step {
+    match step == ARRAY_INDEX_SLOTS {
+        true -> ArrayShape { element: 0u64, extent: 0u64 },
+        false -> {
+            let encoded: u64 = vm.array_slots[slot_pos] as u64;
+            match encoded > 0u64 {
+                false -> ArrayShape { element: 0u64, extent: 0u64 },
+                true -> {
+                    let candidate: u64 = encoded - 1u64;
+                    match candidate < count && vm.array_type_ids[candidate] == type_id {
+                        true -> vm.array_shapes[candidate],
+                        false -> array_probe_loop(vm, type_id, count, (slot_pos + 1u64) & ARRAY_INDEX_MASK, step + 1u64)
+                    }
+                }
+            }
         }
     }
 }
@@ -2695,8 +3079,110 @@ public machine lookup_array_shape(
         true ->
             match type_id > 0u64 && type_id <= cnt && vm.array_type_ids[type_id - 1u64] == type_id {
                 true -> vm.array_shapes[type_id - 1u64],
-                false -> lookup_array_shape_loop(vm, type_id, 0u64, cnt)
+                false ->
+                    match cnt > SMALL_INDEX_THRESHOLD && !vm.array_index_dirty && vm.array_indexed_count == cnt {
+                        true -> array_probe_loop(vm, type_id, cnt, hash_u64_masked(type_id, ARRAY_INDEX_MASK), 0u64),
+                        false -> lookup_array_shape_loop(vm, type_id, 0u64, cnt)
+                    }
             }
+    }
+}
+
+machine struct_row_place_loop(
+    vm: @mutable InterpreterState,
+    entry_index: u64,
+    slot_pos: u64,
+    step: u64
+)
+    requires entry_index < |catalog|::MAX_STRUCTURAL_TYPES && slot_pos < STRUCT_ROW_INDEX_SLOTS && step <= STRUCT_ROW_INDEX_SLOTS
+    terminates by STRUCT_ROW_INDEX_SLOTS - step {
+    match step == STRUCT_ROW_INDEX_SLOTS {
+        true -> {},
+        false ->
+            match vm.struct_row_slots[slot_pos] == 0u16 {
+                true -> {
+                    vm.struct_row_slots[slot_pos] = (entry_index + 1u64) as u16;
+                },
+                false -> struct_row_place_loop(vm, entry_index, (slot_pos + 1u64) & STRUCT_ROW_INDEX_MASK, step + 1u64)
+            }
+    }
+}
+
+machine struct_row_fill_loop(
+    vm: @mutable InterpreterState,
+    index: u64,
+    count: u64
+)
+    requires index <= count && count <= |catalog|::MAX_STRUCTURAL_TYPES
+    terminates by count - index {
+    match index == count {
+        true -> {},
+        false -> {
+            let tid: u64 = vm.zero_shapes[index].type_id;
+            match tid != 0u64 {
+                true -> struct_row_place_loop(vm, index, hash_u64_masked(tid, STRUCT_ROW_INDEX_MASK), 0u64),
+                false -> {}
+            };
+            struct_row_fill_loop(vm, index + 1u64, count)
+        }
+    }
+}
+
+public machine rebuild_struct_row_slots(
+    vm: @mutable InterpreterState,
+    count: u64
+) {
+    transition count <= |catalog|::MAX_STRUCTURAL_TYPES {
+        false -> {},
+        true ->
+            match count > SMALL_INDEX_THRESHOLD {
+                true -> {
+                    u16_slots_clear_loop(@mutable vm.struct_row_slots[..], 0u64, STRUCT_ROW_INDEX_SLOTS);
+                    struct_row_fill_loop(vm, 0u64, count);
+                    vm.struct_row_indexed_count = count;
+                },
+                false -> {
+                    vm.struct_row_indexed_count = 0u64;
+                }
+            }
+    }
+}
+
+machine struct_row_probe_loop(
+    vm: @InterpreterState,
+    type_id: u64,
+    count: u64,
+    slot_pos: u64,
+    step: u64
+) -> IndexLookupResult
+    requires count <= |catalog|::MAX_STRUCTURAL_TYPES && slot_pos < STRUCT_ROW_INDEX_SLOTS && step <= STRUCT_ROW_INDEX_SLOTS
+    terminates by STRUCT_ROW_INDEX_SLOTS - step {
+    match step == STRUCT_ROW_INDEX_SLOTS {
+        true -> IndexLookupResult { found: false, index: 0u64 },
+        false -> {
+            let encoded: u64 = vm.struct_row_slots[slot_pos] as u64;
+            match encoded > 0u64 {
+                false -> IndexLookupResult { found: false, index: 0u64 },
+                true -> {
+                    let candidate: u64 = encoded - 1u64;
+                    match candidate < count && vm.zero_shapes[candidate].type_id == type_id {
+                        true -> IndexLookupResult { found: true, index: candidate },
+                        false -> struct_row_probe_loop(vm, type_id, count, (slot_pos + 1u64) & STRUCT_ROW_INDEX_MASK, step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_struct_row_indexed(
+    vm: @InterpreterState,
+    type_id: u64,
+    expected_count: u64
+) -> IndexLookupResult {
+    transition type_id != 0u64 && expected_count <= |catalog|::MAX_STRUCTURAL_TYPES && expected_count > SMALL_INDEX_THRESHOLD && vm.struct_row_indexed_count == expected_count {
+        true -> struct_row_probe_loop(vm, type_id, expected_count, hash_u64_masked(type_id, STRUCT_ROW_INDEX_MASK), 0u64),
+        false -> IndexLookupResult { found: false, index: 0u64 }
     }
 }
 
