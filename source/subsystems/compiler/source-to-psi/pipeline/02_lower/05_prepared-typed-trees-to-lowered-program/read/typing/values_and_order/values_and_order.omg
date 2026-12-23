@@ -119,14 +119,6 @@ public machine declared_value_shape(
     |vt|::declared_value_shape(refs, symbols, scope, subs, reading_schema, handle)
 }
 
-public machine storage_carrier(
-    refs: @[|vt|::TypeRefRow],
-    purpose: u64,
-    handle: u64
-) -> |vt|::CarrierResult {
-    |vt|::storage_carrier(refs, purpose, handle)
-}
-
 public machine storage_carrier_into(
     refs: @[|vt|::TypeRefRow],
     purpose: u64,

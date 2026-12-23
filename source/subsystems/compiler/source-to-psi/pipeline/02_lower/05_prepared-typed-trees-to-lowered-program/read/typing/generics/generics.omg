@@ -35,15 +35,6 @@ public machine insert_retained_binding(
     |sc|::insert_retained_binding(entries, count, arena_index, generation, binding_id)
 }
 
-public machine dedup_keep_last_targets(
-    rows: @mutable [|sc|::CallSiteTargetRow],
-    count: u64
-) -> u64
-    requires count <= rows.length
-    ensures result <= count {
-    |sc|::dedup_keep_last_targets(rows, count)
-}
-
 public machine dedup_keep_last_targets_with_scratch(
     rows: @mutable [|sc|::CallSiteTargetRow],
     count: u64,

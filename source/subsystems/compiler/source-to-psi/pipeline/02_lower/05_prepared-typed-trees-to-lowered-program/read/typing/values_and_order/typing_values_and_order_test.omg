@@ -192,13 +192,14 @@ public machine test_declared_value_shape_and_storage_carrier()
     assert_true(|vt|::declared_value_shape(@refs[..], @symbols[..], @scope[..], @subs[0u64..0u64], false, 6u64) == |vt|::STATUS_REJECTED);
     assert_true(|vt|::declared_value_shape(@refs[..], @symbols[..], @scope[..], @subs[0u64..0u64], false, 4u64) == |vt|::STATUS_FOREIGN_IDENTITY);
 
-    let direct: |vt|::CarrierResult = |vt|::storage_carrier(@refs[..], |vt|::PURPOSE_STORAGE, 2u64);
+    mutable carrier_visited: [bool8; 7] = [false, false, false, false, false, false, false];
+    let direct: |vt|::CarrierResult = |vt|::storage_carrier_into(@refs[..], |vt|::PURPOSE_STORAGE, 2u64, @mutable carrier_visited[..]);
     assert_true(direct.status == |vt|::STATUS_OK_VALUE && direct.handle == 2u64);
-    let unwrapped: |vt|::CarrierResult = |vt|::storage_carrier(@refs[..], |vt|::PURPOSE_STORAGE, 1u64);
+    let unwrapped: |vt|::CarrierResult = |vt|::storage_carrier_into(@refs[..], |vt|::PURPOSE_STORAGE, 1u64, @mutable carrier_visited[..]);
     assert_true(unwrapped.status == |vt|::STATUS_OK_VALUE && unwrapped.handle == 0u64);
-    let kept: |vt|::CarrierResult = |vt|::storage_carrier(@refs[..], |vt|::PURPOSE_VALUE, 1u64);
+    let kept: |vt|::CarrierResult = |vt|::storage_carrier_into(@refs[..], |vt|::PURPOSE_VALUE, 1u64, @mutable carrier_visited[..]);
     assert_true(kept.status == |vt|::STATUS_OK_VALUE && kept.handle == 1u64);
-    let cyc: |vt|::CarrierResult = |vt|::storage_carrier(@refs[..], |vt|::PURPOSE_STORAGE, 4u64);
+    let cyc: |vt|::CarrierResult = |vt|::storage_carrier_into(@refs[..], |vt|::PURPOSE_STORAGE, 4u64, @mutable carrier_visited[..]);
     assert_true(cyc.status == |vt|::STATUS_FOREIGN_IDENTITY);
     assert_true(|vt|::result_type_is_unit(@refs[..], 6u64));
     assert_true(!|vt|::result_type_is_unit(@refs[..], 0u64));
@@ -730,10 +731,6 @@ public machine test_storage_carrier_into_beyond_16_hops()
         const_identity: 0u64
     };
     fill_constrained_chain(@mutable refs[..], 1u64, 25u64);
-
-    // Legacy 16-hop wrapper refuses the 24-hop chain.
-    let legacy_res: |vt|::CarrierResult = |vt|::storage_carrier(@refs[..], |vt|::PURPOSE_STORAGE, 24u64);
-    assert_true(legacy_res.status == |vt|::STATUS_FOREIGN_IDENTITY);
 
     // Slice-backed entrypoint peels all 24 hops cleanly even with dirty visited scratch.
     mutable visited_dirty: [bool8; 25];
