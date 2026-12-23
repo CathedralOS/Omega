@@ -544,7 +544,7 @@ machine comparison(
                 // A branch on an immutable Boolean is the comparison
                 // with true. Negation and literal comparisons above have
                 // already selected which successor carries that truth.
-                op == |ir|::OP_LOAD_LOCAL && condition <= 4294967295 ->
+                (op == |ir|::OP_LOAD_LOCAL || op == |ir|::OP_PARAM) && condition <= 4294967295 ->
                     Branch {
                         positive: yes,
                         negative: no,

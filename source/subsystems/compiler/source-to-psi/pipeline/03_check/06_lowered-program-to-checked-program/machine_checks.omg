@@ -311,6 +311,7 @@ machine loop_rpo_blocks(
                         _ -> {
                             workspace.normal_path = block_local_slot == entry_local_slot || workspace.normal_entry[block_local_slot];
                             workspace.dominators[block_local_slot] = |ssa|::compute_block_dominators(block_local_slot, entry_local_slot, workspace);
+                            |ssa|::narrow_correlated_locals(program, local_start as u64, local_count as u64, block_local_slot, workspace, states);
                             workspace.history.latest = workspace.dominators[block_local_slot].effect;
                             |check_block|::check_block(
                                 program,
