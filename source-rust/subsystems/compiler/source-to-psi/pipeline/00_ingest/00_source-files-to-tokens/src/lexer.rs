@@ -1180,16 +1180,19 @@ mod tests {
                     );
                 }
             };
-        let mut tiers: Vec<(&str, Option<simd::X86SimdTier>)> = vec![("scalar", None)];
+        use bitmask_index::NonTriviaScan;
+
+        let tiers = [("scalar", NonTriviaScan::SplitRadix)];
         #[cfg(target_arch = "x86_64")]
-        {
+        let tiers = {
+            let mut tiers = Vec::from(tiers);
             if std::is_x86_feature_detected!("avx2")
                 && std::is_x86_feature_detected!("pclmulqdq")
                 && std::is_x86_feature_detected!("bmi2")
                 && std::is_x86_feature_detected!("bmi1")
                 && std::is_x86_feature_detected!("popcnt")
             {
-                tiers.push(("avx2", Some(simd::X86SimdTier::Avx2)));
+                tiers.push(("avx2", NonTriviaScan::X86(simd::X86SimdTier::Avx2)));
             }
             if std::is_x86_feature_detected!("avx512bw")
                 && std::is_x86_feature_detected!("avx512vl")
@@ -1199,8 +1202,29 @@ mod tests {
                 && std::is_x86_feature_detected!("bmi1")
                 && std::is_x86_feature_detected!("popcnt")
             {
-                tiers.push(("avx512vbmi", Some(simd::X86SimdTier::Avx512Vbmi)));
+                tiers.push((
+                    "avx512vbmi",
+                    NonTriviaScan::X86(simd::X86SimdTier::Avx512Vbmi),
+                ));
             }
+            tiers
+        };
+        let malformed = format!("{}/* open", "x ".repeat(70));
+        for &(label, scan) in &tiers {
+            assert!(
+                bitmask_index::index_unit_non_trivia_bitmask_with_scan(
+                    &malformed,
+                    scan,
+                    &mut nt_scratch
+                )
+                .is_err(),
+                "{label} accepted an unterminated comment"
+            );
+            let empty =
+                bitmask_index::index_unit_non_trivia_bitmask_with_scan("", scan, &mut nt_scratch)
+                    .expect("empty input after a lexical error");
+            assert_eq!(empty.non_trivia_len(), 0);
+            empty.recycle(&mut nt_scratch);
         }
         for pad in 0usize..66 {
             let prefix = " ".repeat(pad);
@@ -1226,7 +1250,7 @@ mod tests {
                     .collect();
 
                 for &(tier_name, tier) in &tiers {
-                    let index = bitmask_index::index_unit_non_trivia_bitmask_with_tier_for_test(
+                    let index = bitmask_index::index_unit_non_trivia_bitmask_with_scan(
                         &input,
                         tier,
                         &mut nt_scratch,
