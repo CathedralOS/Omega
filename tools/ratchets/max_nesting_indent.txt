@@ -400,7 +400,6 @@
 92 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/branches/jump_threading.omg
 84 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/branches/x86_branch_relaxation.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/encoding/body-encoding/body_encoding.omg
-160 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/encoding/entry_encoders/entry_encoders.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/encoding/publication_and_control_encoding.omg
 96 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/functions/exit-contract/exit_contract.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/functions/frame-application/frame_application.omg
