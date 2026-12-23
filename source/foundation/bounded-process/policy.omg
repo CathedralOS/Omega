@@ -9,6 +9,7 @@
 //   parent-directory conflict detection, and read-only input vs writable output classification.
 
 use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg as cas;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 public const PRIVATE_ROOT_MAX_BYTES: u64 = 67108864u64;
 public const PRIVATE_PATH_MAX_LEN: u64 = 4095u64;
@@ -438,8 +439,8 @@ machine bytes_cmp(
     ) -> i8
         requires i <= x.length && i <= y.length
         terminates by x.length - i {
-        match i == x.length || i == y.length {
-            true ->
+        transition {
+            i == x.length || i == y.length ->
                 match x.length < y.length {
                     true -> -1i8,
                     false ->
@@ -448,18 +449,11 @@ machine bytes_cmp(
                             false -> 0i8
                         }
                 },
-            false -> {
-                let bx: u8 = x[i];
-                let by: u8 = y[i];
-                match bx < by {
-                    true -> -1i8,
-                    false ->
-                        match bx > by {
-                            true -> 1i8,
-                            false -> step(x, y, i + 1u64)
-                        }
-                }
-            }
+            x.length - i >= 8u64 && y.length - i >= 8u64 && |byte_obs|::load_u64_le(x, i) == |byte_obs|::load_u64_le(y, i) -> step(x, y, i + 8u64),
+            x.length - i >= 4u64 && y.length - i >= 4u64 && |byte_obs|::load_u32_le(x, i) == |byte_obs|::load_u32_le(y, i) -> step(x, y, i + 4u64),
+            x[i] < y[i] -> -1i8,
+            x[i] > y[i] -> 1i8,
+            _ -> step(x, y, i + 1u64)
         }
     }
 }
