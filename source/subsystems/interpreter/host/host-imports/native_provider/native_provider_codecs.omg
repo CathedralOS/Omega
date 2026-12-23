@@ -249,6 +249,119 @@ machine match_semantic_requests_loop(
     }
 }
 
+const REQUEST_HASH_SLOTS: u64 = 512u64;
+const REQUEST_HASH_MASK: u64 = 511u64;
+const REQUEST_HASH_LIMIT: u64 = 256u64;
+const REQUEST_HASH_THRESHOLD: u64 = 12u64;
+
+machine request_hash_u64(
+    key: u64
+) -> u64
+    ensures result < REQUEST_HASH_SLOTS {
+    let limb0: u64 = key & 65535u64;
+    let limb1: u64 = (key >> 16u64) & 65535u64;
+    let limb2: u64 = (key >> 32u64) & 65535u64;
+    let limb3: u64 = (key >> 48u64) & 65535u64;
+    let folded: u64 = (limb0 + (limb1 * 37u64) + (limb2 * 131u64) + (limb3 * 257u64)) & 65535u64;
+    let mixed: u64 = folded * 40503u64;
+    (mixed ^ (mixed >> 16u64)) & REQUEST_HASH_MASK
+}
+
+machine request_key_insert_if_new(
+    requests: @[SemanticFieldRequest],
+    seen_slots: @mutable [u16],
+    request_index: u64,
+    target_key: u64,
+    slot_pos: u64,
+    step: u64
+) -> bool8
+    requires request_index < requests.length
+        && request_index < REQUEST_HASH_LIMIT
+        && seen_slots.length >= REQUEST_HASH_SLOTS
+        && slot_pos < REQUEST_HASH_SLOTS
+        && step <= REQUEST_HASH_SLOTS
+    terminates by REQUEST_HASH_SLOTS - step {
+    match step == REQUEST_HASH_SLOTS {
+        true -> false,
+        false -> {
+            let encoded: u64 = seen_slots[slot_pos] as u64;
+            match encoded == 0u64 {
+                true -> {
+                    seen_slots[slot_pos] = (request_index + 1u64) as u16;
+                    false
+                },
+                false -> {
+                    let stored: u64 = encoded - 1u64;
+                    match stored < request_index && requests[stored].canonical_path_key == target_key {
+                        true -> true,
+                        false -> request_key_insert_if_new(requests, seen_slots, request_index, target_key, (slot_pos + 1u64) & REQUEST_HASH_MASK, step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine match_semantic_requests_indexed_loop(
+    requests: @[SemanticFieldRequest],
+    request_count: u64,
+    request_index: u64,
+    sorted_placements: @[FieldPlacementEntry],
+    placement_count: u64,
+    seen_slots: @mutable [u16]
+) -> u8
+    requires request_count <= requests.length && request_count <= REQUEST_HASH_LIMIT
+    requires request_index <= request_count
+    requires placement_count <= sorted_placements.length
+    requires seen_slots.length >= REQUEST_HASH_SLOTS
+    terminates by request_count - request_index {
+    match request_index < request_count {
+        false -> PLACEMENT_MATCH_OK,
+        true -> {
+            let request: SemanticFieldRequest = requests[request_index];
+            match request_key_insert_if_new(requests, seen_slots, request_index, request.canonical_path_key, request_hash_u64(request.canonical_path_key), 0u64) {
+                true -> PLACEMENT_MATCH_DUPLICATE_PATH,
+                false -> {
+                    let lookup: PlacementLookup = lookup_placement(sorted_placements, placement_count, request.canonical_path_key);
+                    match lookup.found {
+                        false -> PLACEMENT_MATCH_MISSING_PATH,
+                        true ->
+                            match sorted_placements[lookup.placement_index].logical_carrier_tag == request.expected_logical_carrier_tag {
+                                false -> PLACEMENT_MATCH_CARRIER_MISMATCH,
+                                true ->
+                                    match_semantic_requests_indexed_loop(
+                                        requests,
+                                        request_count,
+                                        request_index + 1u64,
+                                        sorted_placements,
+                                        placement_count,
+                                        seen_slots
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine match_semantic_requests_dispatch(
+    requests: @[SemanticFieldRequest],
+    request_count: u64,
+    sorted_placements: @[FieldPlacementEntry],
+    placement_count: u64
+) -> u8
+    requires request_count <= requests.length
+    requires placement_count <= sorted_placements.length {
+    match request_count > REQUEST_HASH_THRESHOLD && request_count <= REQUEST_HASH_LIMIT {
+        true -> {
+            mutable seen_slots: [u16; REQUEST_HASH_SLOTS];
+            match_semantic_requests_indexed_loop(requests, request_count, 0u64, sorted_placements, placement_count, @mutable seen_slots[..])
+        },
+        false -> match_semantic_requests_loop(requests, request_count, 0u64, sorted_placements, placement_count)
+    }
+}
+
 public machine match_sorted_field_placements(
     requests: @[SemanticFieldRequest],
     request_count: u64,
@@ -261,11 +374,11 @@ public machine match_sorted_field_placements(
         true -> PLACEMENT_MATCH_COUNT_MISMATCH,
         false ->
             match placement_count <= 1u64 {
-                true -> match_semantic_requests_loop(requests, request_count, 0u64, sorted_placements, placement_count),
+                true -> match_semantic_requests_dispatch(requests, request_count, sorted_placements, placement_count),
                 false ->
                     match verify_placements_strictly_sorted_loop(sorted_placements, placement_count - 1u64, 0u64) {
                         false -> PLACEMENT_MATCH_DUPLICATE_PATH,
-                        true -> match_semantic_requests_loop(requests, request_count, 0u64, sorted_placements, placement_count)
+                        true -> match_semantic_requests_dispatch(requests, request_count, sorted_placements, placement_count)
                     }
             }
     }

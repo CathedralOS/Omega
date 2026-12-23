@@ -494,6 +494,170 @@ machine prior_byte_row_has_backing(
     }
 }
 
+const CUSTODY_HASH_SLOTS: u64 = 4096u64;
+const CUSTODY_HASH_MASK: u64 = 4095u64;
+const CUSTODY_HASH_LIMIT: u64 = 2048u64;
+const CUSTODY_HASH_THRESHOLD: u64 = 12u64;
+
+machine custody_hash_u64(
+    key: u64
+) -> u64
+    ensures result < CUSTODY_HASH_SLOTS {
+    let limb0: u64 = key & 65535u64;
+    let limb1: u64 = (key >> 16u64) & 65535u64;
+    let limb2: u64 = (key >> 32u64) & 65535u64;
+    let limb3: u64 = (key >> 48u64) & 65535u64;
+    let folded: u64 = (limb0 + (limb1 * 37u64) + (limb2 * 131u64) + (limb3 * 257u64)) & 65535u64;
+    let mixed: u64 = folded * 40503u64;
+    (mixed ^ (mixed >> 16u64)) & CUSTODY_HASH_MASK
+}
+
+machine backing_slot_insert_if_new(
+    rows: @[ByteBindingRow],
+    seen_slots: @mutable [u16],
+    entry_index: u64,
+    backing_identity: u64,
+    slot_pos: u64,
+    step: u64
+) -> bool8
+    requires entry_index < rows.length
+        && entry_index < CUSTODY_HASH_LIMIT
+        && seen_slots.length >= CUSTODY_HASH_SLOTS
+        && slot_pos < CUSTODY_HASH_SLOTS
+        && step <= CUSTODY_HASH_SLOTS
+    terminates by CUSTODY_HASH_SLOTS - step {
+    match step == CUSTODY_HASH_SLOTS {
+        true -> false,
+        false -> {
+            let encoded: u64 = seen_slots[slot_pos] as u64;
+            match encoded == 0u64 {
+                true -> {
+                    seen_slots[slot_pos] = (entry_index + 1u64) as u16;
+                    false
+                },
+                false -> {
+                    let stored: u64 = encoded - 1u64;
+                    match stored < entry_index && rows[stored].has_retained_backing && rows[stored].backing_identity == backing_identity {
+                        true -> true,
+                        false -> backing_slot_insert_if_new(rows, seen_slots, entry_index, backing_identity, (slot_pos + 1u64) & CUSTODY_HASH_MASK, step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine preflight_byte_binding_rows_indexed_loop(
+    rows: @[ByteBindingRow],
+    row_count: u64,
+    row_index: u64,
+    sorted_backings: @[u64],
+    initial_backing_count: u64,
+    available_slots: u64,
+    added_backings: u64,
+    running_payload_bytes: u64,
+    seen_slots: @mutable [u16]
+) -> u8
+    requires row_count <= rows.length && row_count <= CUSTODY_HASH_LIMIT
+    requires row_index <= row_count
+    requires initial_backing_count <= sorted_backings.length
+    requires added_backings <= available_slots
+    requires seen_slots.length >= CUSTODY_HASH_SLOTS
+    terminates by row_count - row_index {
+    match row_index < row_count {
+        false -> CUSTODY_STATUS_OK,
+        true -> {
+            let row: ByteBindingRow = rows[row_index];
+            match !row.has_retained_backing {
+                true ->
+                    preflight_byte_binding_rows_indexed_loop(
+                        rows,
+                        row_count,
+                        row_index + 1u64,
+                        sorted_backings,
+                        initial_backing_count,
+                        available_slots,
+                        added_backings,
+                        running_payload_bytes,
+                        seen_slots
+                    ),
+                false -> {
+                    let probe: SortedSetProbe = probe_sorted_u64_for_insert(sorted_backings, initial_backing_count, row.backing_identity);
+                    let seen_before: bool8 = match probe.found {
+                        true -> true,
+                        false -> backing_slot_insert_if_new(rows, seen_slots, row_index, row.backing_identity, custody_hash_u64(row.backing_identity), 0u64)
+                    };
+                    match seen_before {
+                        true ->
+                            preflight_byte_binding_rows_indexed_loop(
+                                rows,
+                                row_count,
+                                row_index + 1u64,
+                                sorted_backings,
+                                initial_backing_count,
+                                available_slots,
+                                added_backings,
+                                running_payload_bytes,
+                                seen_slots
+                            ),
+                        false ->
+                            match added_backings < available_slots {
+                                false -> CUSTODY_STATUS_CAPACITY_EXHAUSTED,
+                                true -> {
+                                    let remaining_bytes: u64 = 18446744073709551615u64 - running_payload_bytes;
+                                    match row.retained_payload_bytes > remaining_bytes {
+                                        true -> CUSTODY_STATUS_COUNTER_OVERFLOW,
+                                        false ->
+                                            preflight_byte_binding_rows_indexed_loop(
+                                                rows,
+                                                row_count,
+                                                row_index + 1u64,
+                                                sorted_backings,
+                                                initial_backing_count,
+                                                available_slots,
+                                                added_backings + 1u64,
+                                                running_payload_bytes + row.retained_payload_bytes,
+                                                seen_slots
+                                            )
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine preflight_byte_binding_rows_dispatch(
+    rows: @[ByteBindingRow],
+    row_count: u64,
+    sorted_backings: @[u64],
+    initial_backing_count: u64,
+    available_slots: u64,
+    running_payload_bytes: u64
+) -> u8
+    requires row_count <= rows.length
+    requires initial_backing_count <= sorted_backings.length {
+    match row_count > CUSTODY_HASH_THRESHOLD && row_count <= CUSTODY_HASH_LIMIT {
+        true -> {
+            mutable seen_slots: [u16; CUSTODY_HASH_SLOTS];
+            preflight_byte_binding_rows_indexed_loop(
+                rows,
+                row_count,
+                0u64,
+                sorted_backings,
+                initial_backing_count,
+                available_slots,
+                0u64,
+                running_payload_bytes,
+                @mutable seen_slots[..]
+            )
+        },
+        false -> preflight_byte_binding_rows_loop(rows, row_count, 0u64, sorted_backings, initial_backing_count, available_slots, 0u64, running_payload_bytes)
+    }
+}
+
 machine preflight_byte_binding_rows_loop(
     rows: @[ByteBindingRow],
     row_count: u64,
@@ -590,14 +754,12 @@ public machine measure_byte_binding_rows_single_pass(
                     },
                 false -> {
                     let available_slots: u64 = sorted_backings.length - totals.backing_count;
-                    let backing_preflight: u8 = preflight_byte_binding_rows_loop(
+                    let backing_preflight: u8 = preflight_byte_binding_rows_dispatch(
                         rows,
                         row_count,
-                        0u64,
                         @sorted_backings[..],
                         totals.backing_count,
                         available_slots,
-                        0u64,
                         totals.payload_byte_count
                     );
                     match backing_preflight != CUSTODY_STATUS_OK {
@@ -776,6 +938,276 @@ machine shift_and_insert_entry_slot_loop(
 public data EntryTableBuildResult [copy] {
     slot_count: u64;
     status: u8;
+}
+
+machine entry_slot_sift_down(
+    slots: @mutable [EntryResultSlot],
+    heap_len: u64,
+    root_index: u64
+)
+    requires heap_len <= slots.length && heap_len <= CUSTODY_HASH_LIMIT
+    requires root_index < heap_len
+    terminates by heap_len - root_index {
+    let left_index: u64 = (root_index * 2u64) + 1u64;
+    match left_index < heap_len {
+        false -> {},
+        true -> {
+            let right_index: u64 = left_index + 1u64;
+            let largest_child: u64 = match right_index < heap_len {
+                true ->
+                    match slots[right_index].value_id > slots[left_index].value_id {
+                        true -> right_index,
+                        false -> left_index
+                    },
+                false -> left_index
+            };
+            match largest_child > root_index && largest_child < heap_len && slots[largest_child].value_id > slots[root_index].value_id {
+                false -> {},
+                true -> {
+                    let temp: EntryResultSlot = slots[root_index];
+                    slots[root_index] = slots[largest_child];
+                    slots[largest_child] = temp;
+                    entry_slot_sift_down(slots, heap_len, largest_child)
+                }
+            }
+        }
+    }
+}
+
+machine entry_slot_build_heap_loop(
+    slots: @mutable [EntryResultSlot],
+    count: u64,
+    remaining: u64
+)
+    requires count <= slots.length && count <= CUSTODY_HASH_LIMIT && remaining <= count
+    terminates by remaining {
+    match remaining == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = remaining - 1u64;
+            entry_slot_sift_down(slots, count, root_index);
+            entry_slot_build_heap_loop(slots, count, root_index)
+        }
+    }
+}
+
+machine entry_slot_extract_heap_loop(
+    slots: @mutable [EntryResultSlot],
+    heap_len: u64
+)
+    requires heap_len <= slots.length && heap_len <= CUSTODY_HASH_LIMIT
+    terminates by heap_len {
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_len - 1u64;
+            let max_slot: EntryResultSlot = slots[0u64];
+            slots[0u64] = slots[last_index];
+            slots[last_index] = max_slot;
+            entry_slot_sift_down(slots, last_index, 0u64);
+            entry_slot_extract_heap_loop(slots, last_index)
+        }
+    }
+}
+
+machine heapsort_entry_slots(
+    slots: @mutable [EntryResultSlot],
+    count: u64
+)
+    requires count <= slots.length && count <= CUSTODY_HASH_LIMIT {
+    match count > 1u64 {
+        true -> {
+            entry_slot_build_heap_loop(slots, count, count / 2u64);
+            entry_slot_extract_heap_loop(slots, count);
+        },
+        false -> {}
+    }
+}
+
+machine entry_slot_probe_loop(
+    slots: @[EntryResultSlot],
+    slot_count: u64,
+    seen_slots: @[u16],
+    value_id: u32,
+    slot_pos: u64,
+    step: u64
+) -> EntrySlotProbe
+    requires slot_count <= slots.length
+        && slot_count <= CUSTODY_HASH_LIMIT
+        && seen_slots.length >= CUSTODY_HASH_SLOTS
+        && slot_pos < CUSTODY_HASH_SLOTS
+        && step <= CUSTODY_HASH_SLOTS
+    ensures result.slot_index < CUSTODY_HASH_SLOTS
+    ensures !result.found || result.slot_index < slot_count
+    terminates by CUSTODY_HASH_SLOTS - step {
+    match step == CUSTODY_HASH_SLOTS {
+        true -> EntrySlotProbe { found: false, slot_index: 0u64 },
+        false -> {
+            let encoded: u64 = seen_slots[slot_pos] as u64;
+            match encoded > 0u64 {
+                false -> EntrySlotProbe { found: false, slot_index: slot_pos },
+                true -> {
+                    let stored: u64 = encoded - 1u64;
+                    match stored < slot_count && stored < CUSTODY_HASH_LIMIT && slots[stored].value_id == value_id {
+                        true -> EntrySlotProbe { found: true, slot_index: stored },
+                        false -> entry_slot_probe_loop(slots, slot_count, seen_slots, value_id, (slot_pos + 1u64) & CUSTODY_HASH_MASK, step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine entry_slot_place_loop(
+    seen_slots: @mutable [u16],
+    entry_index: u64,
+    slot_pos: u64,
+    step: u64
+)
+    requires entry_index < CUSTODY_HASH_LIMIT && seen_slots.length >= CUSTODY_HASH_SLOTS && slot_pos < CUSTODY_HASH_SLOTS && step <= CUSTODY_HASH_SLOTS
+    terminates by CUSTODY_HASH_SLOTS - step {
+    match step == CUSTODY_HASH_SLOTS {
+        true -> {},
+        false ->
+            match seen_slots[slot_pos] == 0u16 {
+                true -> {
+                    seen_slots[slot_pos] = (entry_index + 1u64) as u16;
+                },
+                false -> entry_slot_place_loop(seen_slots, entry_index, (slot_pos + 1u64) & CUSTODY_HASH_MASK, step + 1u64)
+            }
+    }
+}
+
+machine entry_slots_seed_loop(
+    slots: @[EntryResultSlot],
+    slot_count: u64,
+    index: u64,
+    seen_slots: @mutable [u16]
+)
+    requires slot_count <= slots.length && slot_count <= CUSTODY_HASH_LIMIT && index <= slot_count && seen_slots.length >= CUSTODY_HASH_SLOTS
+    terminates by slot_count - index {
+    match index == slot_count {
+        true -> {},
+        false -> {
+            entry_slot_place_loop(seen_slots, index, custody_hash_u64(slots[index].value_id as u64), 0u64);
+            entry_slots_seed_loop(slots, slot_count, index + 1u64, seen_slots)
+        }
+    }
+}
+
+machine insert_requested_entries_indexed_loop(
+    requests: @[EntryResultCarrier],
+    request_count: u64,
+    request_index: u64,
+    sorted_slots: @mutable [EntryResultSlot],
+    slot_count: u64,
+    allow_same_carrier_duplicate: bool8,
+    seen_slots: @mutable [u16],
+    needs_sort: bool8
+) -> EntryTableBuildResult
+    requires request_count <= requests.length
+    requires request_index <= request_count
+    requires slot_count <= sorted_slots.length && slot_count <= CUSTODY_HASH_LIMIT
+    requires seen_slots.length >= CUSTODY_HASH_SLOTS
+    terminates by request_count - request_index {
+    match request_index < request_count {
+        false -> {
+            match needs_sort {
+                true -> heapsort_entry_slots(sorted_slots, slot_count),
+                false -> {}
+            };
+            EntryTableBuildResult { slot_count: slot_count, status: ENTRY_RESULT_OK }
+        },
+        true -> {
+            let request: EntryResultCarrier = requests[request_index];
+            let probe: EntrySlotProbe = entry_slot_probe_loop(
+                @sorted_slots[..],
+                slot_count,
+                @seen_slots[..],
+                request.value_id,
+                custody_hash_u64(request.value_id as u64),
+                0u64
+            );
+            match probe.found {
+                true ->
+                    match allow_same_carrier_duplicate {
+                        false -> EntryTableBuildResult { slot_count: 0u64, status: ENTRY_RESULT_REPEATED_REQUEST },
+                        true -> {
+                            let existing: EntryResultSlot = sorted_slots[probe.slot_index];
+                            match existing.expected_carrier_tag == request.scalar_carrier_tag {
+                                true ->
+                                    insert_requested_entries_indexed_loop(
+                                        requests,
+                                        request_count,
+                                        request_index + 1u64,
+                                        sorted_slots,
+                                        slot_count,
+                                        allow_same_carrier_duplicate,
+                                        seen_slots,
+                                        needs_sort
+                                    ),
+                                false -> EntryTableBuildResult { slot_count: 0u64, status: ENTRY_RESULT_CARRIER_DISAGREEMENT }
+                            }
+                        }
+                    },
+                false ->
+                    match slot_count < sorted_slots.length && slot_count < CUSTODY_HASH_LIMIT {
+                        false -> EntryTableBuildResult { slot_count: 0u64, status: ENTRY_RESULT_CAPACITY_EXHAUSTED },
+                        true -> {
+                            let out_of_order: bool8 = needs_sort || match slot_count > 0u64 {
+                                true -> sorted_slots[slot_count - 1u64].value_id > request.value_id,
+                                false -> false
+                            };
+                            sorted_slots[slot_count] = EntryResultSlot {
+                                value_id: request.value_id,
+                                expected_carrier_tag: request.scalar_carrier_tag,
+                                is_observed: false,
+                                observed_value_word: 0u64
+                            };
+                            seen_slots[probe.slot_index] = (slot_count + 1u64) as u16;
+                            insert_requested_entries_indexed_loop(
+                                requests,
+                                request_count,
+                                request_index + 1u64,
+                                sorted_slots,
+                                slot_count + 1u64,
+                                allow_same_carrier_duplicate,
+                                seen_slots,
+                                out_of_order
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine insert_requested_entries_dispatch(
+    requests: @[EntryResultCarrier],
+    request_count: u64,
+    sorted_slots: @mutable [EntryResultSlot],
+    slot_count: u64,
+    allow_same_carrier_duplicate: bool8
+) -> EntryTableBuildResult
+    requires request_count <= requests.length
+    requires slot_count <= sorted_slots.length {
+    match request_count > CUSTODY_HASH_THRESHOLD && slot_count <= CUSTODY_HASH_LIMIT && request_count <= CUSTODY_HASH_LIMIT - slot_count {
+        true -> {
+            mutable seen_slots: [u16; CUSTODY_HASH_SLOTS];
+            entry_slots_seed_loop(@sorted_slots[..], slot_count, 0u64, @mutable seen_slots[..]);
+            insert_requested_entries_indexed_loop(
+                requests,
+                request_count,
+                0u64,
+                sorted_slots,
+                slot_count,
+                allow_same_carrier_duplicate,
+                @mutable seen_slots[..],
+                false
+            )
+        },
+        false -> insert_requested_entries_loop(requests, request_count, 0u64, sorted_slots, slot_count, allow_same_carrier_duplicate)
+    }
 }
 
 machine insert_requested_entries_loop(
@@ -971,10 +1403,9 @@ public machine build_entry_result_table_single_pass(
                         status: ENTRY_RESULT_DIFFERENT_ROOT_ACTIVATION
                     },
                 false -> {
-                    let explicit_build: EntryTableBuildResult = insert_requested_entries_loop(
+                    let explicit_build: EntryTableBuildResult = insert_requested_entries_dispatch(
                         explicit_requests,
                         explicit_request_count,
-                        0u64,
                         sorted_slots,
                         0u64,
                         false
@@ -985,10 +1416,9 @@ public machine build_entry_result_table_single_pass(
                             match explicit_build.slot_count <= sorted_slots.length {
                                 false -> EntryTableBuildResult { slot_count: 0u64, status: ENTRY_RESULT_CAPACITY_EXHAUSTED },
                                 true -> {
-                                    let merged_build: EntryTableBuildResult = insert_requested_entries_loop(
+                                    let merged_build: EntryTableBuildResult = insert_requested_entries_dispatch(
                                         scalar_check_requests,
                                         scalar_check_count,
-                                        0u64,
                                         sorted_slots,
                                         explicit_build.slot_count,
                                         true
