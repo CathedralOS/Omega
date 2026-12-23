@@ -202,7 +202,115 @@ machine check_field_coverage(
     }
 }
 
+machine needs_constructor_inference(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    receiver: u32
+) -> bool8 {
+    let owner: u32 = |tside|::type_data_a(@typed.pool, receiver);
+    let index: u64 = owner as u64;
+    transition {
+        index == 0 || index > resolved.type_parameters.length || |tside|::type_kind(@typed.pool, receiver) != |tside|::TY_KIND_DATA -> false,
+        resolved.generic_binders[index - 1].plain_types -> false,
+        _ -> true
+    }
+}
+
 machine check_struct_literal_fields(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    receiver: u32,
+    fields_span: |rel|::PageHandleSpan,
+    zero_omitted: bool8,
+    start: u64,
+    end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let count: u64 = fields_span.count as u64;
+    transition !needs_constructor_inference(resolved, typed, receiver) && count <= 16u64 {
+        true -> check_struct_literal_fields_plain_small(source, tables, resolved, owner, receiver, fields_span, zero_omitted, start, end, typed),
+        false -> check_struct_literal_fields_full(source, tables, resolved, owner, receiver, fields_span, zero_omitted, start, end, typed)
+    }
+}
+
+machine check_struct_literal_fields_plain_small(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    receiver: u32,
+    fields_span: |rel|::PageHandleSpan,
+    zero_omitted: bool8,
+    start: u64,
+    end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    mutable small_fields: [u32; 16];
+    let base: u64 = match fields_span.start.arena_index > 0 {
+        true -> (fields_span.start.arena_index - 1) as u64,
+        false -> tables.expressions.fields.length
+    };
+    let count: u64 = fields_span.count as u64;
+    let valid: bool8 = base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base;
+    |tside|::begin_field_selection(@mutable typed.selected_fields);
+    match valid {
+        true -> collect_plain(source, tables, resolved, owner, base, 0, count, @mutable small_fields[..], typed),
+        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0)
+    };
+    match valid {
+        true -> check_fields(source, tables, resolved, receiver, base, 0, count, @small_fields[..], typed),
+        false -> {}
+    };
+    let limit: u64 = resolved.symbol_count as u64;
+    match {
+        !|tside|::is_ok(typed) || |tside|::is_variant(typed, owner) -> {},
+        limit > |rside|::MAX_SYMBOLS -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
+        _ -> check_field_coverage(resolved, owner, zero_omitted, start, end, 0, limit, typed)
+    };
+    receiver
+
+    machine collect_plain(
+        source: @|spelling_pool|::StringPool,
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        owner: u32,
+        base: u64,
+        offset: u64,
+        count: u64,
+        fields: @mutable [u32],
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= count && base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base
+        terminates by count - offset {
+        transition offset < count && offset < fields.length && |tside|::is_ok(typed) {
+            true -> {
+                let field_init: |exprs|::TableStructLiteralField = tables.expressions.fields[base + offset];
+                let field_sym: u32 = literal_field(source, tables, resolved, owner, field_init);
+                match !|tside|::select_field_once(@mutable typed.selected_fields, field_sym) || (field_init.qualifier.kind != |ids|::IDENT_KIND_MISSING
+                        && |tside|::is_variant(typed, owner)) {
+                    true ->
+                        |tside|::record_refusal(
+                            typed,
+                            |tside|::TYPE_REFUSAL_UNKNOWN_FIELD,
+                            field_init.name.source_span.span.start,
+                            field_init.name.source_span.span.end,
+                            0u32,
+                            0u32
+                        ),
+                    false -> {
+                        fields[offset] = field_sym;
+                    }
+                };
+                collect_plain(source, tables, resolved, owner, base, offset + 1u64, count, fields, typed)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine check_struct_literal_fields_full(
     source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -280,95 +388,90 @@ machine check_struct_literal_fields(
             false -> {}
         }
     }
+}
 
-    machine check_fields(
-        source: @|spelling_pool|::StringPool,
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        receiver: u32,
-        base: u64,
-        offset: u64,
-        count: u64,
-        fields: @[u32],
-        typed: @mutable |tside|::TypedSyntaxSideTable
-    )
-        requires offset <= count && base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base
-        terminates by count - offset {
-        transition offset < count && offset < fields.length && |tside|::is_ok(typed) {
-            true -> {
-                let field_init: |exprs|::TableStructLiteralField = tables.expressions.fields[base + offset];
-                let field_sym: u32 = fields[offset];
-                let operand_id: u64 = field_init.value.arena_index as u64;
-                match operand_id > 0 && operand_id <= typed.initializer_fields.length {
-                    true -> {
-                        typed.initializer_fields[operand_id - 1] = field_sym;
-                        typed.expr_dirty = typed.expr_dirty | |tside|::EXPR_DIRTY_INITIALIZER_FIELDS;
-                    },
-                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
-                };
-                let declared: u32 = field_type(resolved, typed, receiver, field_sym);
-                let expected_ty: u32 = |input_indices|::bind_fields(@tables.expressions, resolved, base, count, fields, declared, typed);
-                let operand: |rel|::PageHandle = |record_casts|::operand(@tables.expressions, field_init.value);
-                match operand.arena_index != field_init.value.arena_index {
-                    true ->
-                        |domains|::check_record_cast(
-                            source,
-                            tables,
-                            resolved,
-                            |record_casts|::field_destination(tables, resolved, field_sym),
-                            expected_ty,
-                            field_init.value,
-                            operand,
-                            typed
-                        ),
-                    false ->
-                        match |record_casts|::byte_field(tables, resolved, field_sym as u64, expected_ty, field_init.value, typed) {
-                            true -> {},
-                            false -> {
-                                let got: u32 = |queries|::get_expr_type(typed, field_init.value);
-                                |tside|::record_refusal(
-                                    typed,
-                                    |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
-                                    |queries|::expr_span_start(tables, field_init.value),
-                                    |queries|::expr_span_end(tables, field_init.value),
-                                    expected_ty,
-                                    got
-                                );
-                            }
+machine check_fields(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    receiver: u32,
+    base: u64,
+    offset: u64,
+    count: u64,
+    fields: @[u32],
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    requires offset <= count && base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base
+    terminates by count - offset {
+    transition offset < count && offset < fields.length && |tside|::is_ok(typed) {
+        true -> {
+            let field_init: |exprs|::TableStructLiteralField = tables.expressions.fields[base + offset];
+            let field_sym: u32 = fields[offset];
+            let operand_id: u64 = field_init.value.arena_index as u64;
+            match operand_id > 0 && operand_id <= typed.initializer_fields.length {
+                true -> {
+                    typed.initializer_fields[operand_id - 1] = field_sym;
+                    typed.expr_dirty = typed.expr_dirty | |tside|::EXPR_DIRTY_INITIALIZER_FIELDS;
+                },
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+            };
+            let declared: u32 = field_type(resolved, typed, receiver, field_sym);
+            let expected_ty: u32 = |input_indices|::bind_fields(@tables.expressions, resolved, base, count, fields, declared, typed);
+            let operand: |rel|::PageHandle = |record_casts|::operand(@tables.expressions, field_init.value);
+            match operand.arena_index != field_init.value.arena_index {
+                true ->
+                    |domains|::check_record_cast(
+                        source,
+                        tables,
+                        resolved,
+                        |record_casts|::field_destination(tables, resolved, field_sym),
+                        expected_ty,
+                        field_init.value,
+                        operand,
+                        typed
+                    ),
+                false ->
+                    match |record_casts|::byte_field(tables, resolved, field_sym as u64, expected_ty, field_init.value, typed) {
+                        true -> {},
+                        false -> {
+                            let got: u32 = |queries|::get_expr_type(typed, field_init.value);
+                            |tside|::record_refusal(
+                                typed,
+                                |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
+                                |queries|::expr_span_start(tables, field_init.value),
+                                |queries|::expr_span_end(tables, field_init.value),
+                                expected_ty,
+                                got
+                            );
                         }
-                };
-                let actual_ty: u32 = |destinations|::destination_type(tables, resolved, field_init.value, expected_ty, typed);
-                let resolved_expected_ty: u32 = |members|::resolve_callable_type(resolved, typed, expected_ty);
-                // The receiver has already been instantiated. Its arguments
-                // name caller binders, even when those binders are generic.
-                let accepts: bool8 = match {
-                    declared != expected_ty && expected_ty != actual_ty -> false,
-                    |tside|::is_never_type(typed, actual_ty) || |tside|::is_never_type(typed, resolved_expected_ty) -> true,
-                    |tside|::type_kind(@typed.pool, resolved_expected_ty) == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_kind(@typed.pool, actual_ty) == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_data_a(@typed.pool, resolved_expected_ty) == |tside|::type_data_a(@typed.pool, actual_ty) ->
-                        |compatibility|::compatible_application(
-                            @typed.pool,
-                            unspecialized_generic_data(resolved, typed, receiver),
-                            resolved_expected_ty,
-                            actual_ty
-                        ),
-                    _ -> |compatibility|::types_compatible_with_generic(resolved, @typed.pool, resolved_expected_ty, actual_ty)
-                };
-                match accepts {
-                    true -> {},
-                    false ->
-                        |destinations|::reject_destination(
-                            @tables.expressions,
-                            field_init.value,
-                            |tside|::TypeEvidence::Field,
-                            resolved_expected_ty,
-                            actual_ty,
-                            typed
-                        )
-                };
-                check_fields(source, tables, resolved, receiver, base, offset + 1, count, fields, typed)
-            },
-            false -> {}
-        }
+                    }
+            };
+            let actual_ty: u32 = |destinations|::destination_type(tables, resolved, field_init.value, expected_ty, typed);
+            let resolved_expected_ty: u32 = |members|::resolve_callable_type(resolved, typed, expected_ty);
+            // The receiver has already been instantiated. Its arguments
+            // name caller binders, even when those binders are generic.
+            let accepts: bool8 = match {
+                declared != expected_ty && expected_ty != actual_ty -> false,
+                |tside|::is_never_type(typed, actual_ty) || |tside|::is_never_type(typed, resolved_expected_ty) -> true,
+                |tside|::type_kind(@typed.pool, resolved_expected_ty) == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_kind(@typed.pool, actual_ty) == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_data_a(@typed.pool, resolved_expected_ty) == |tside|::type_data_a(@typed.pool, actual_ty) ->
+                    |compatibility|::compatible_application(@typed.pool, unspecialized_generic_data(resolved, typed, receiver), resolved_expected_ty, actual_ty),
+                _ -> |compatibility|::types_compatible_with_generic(resolved, @typed.pool, resolved_expected_ty, actual_ty)
+            };
+            match accepts {
+                true -> {},
+                false ->
+                    |destinations|::reject_destination(
+                        @tables.expressions,
+                        field_init.value,
+                        |tside|::TypeEvidence::Field,
+                        resolved_expected_ty,
+                        actual_ty,
+                        typed
+                    )
+            };
+            check_fields(source, tables, resolved, receiver, base, offset + 1, count, fields, typed)
+        },
+        false -> {}
     }
 }
 
