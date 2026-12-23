@@ -25,6 +25,17 @@ public machine find_covering_slot_vector_qword(
     |vp|::find_covering_slot_vector_qword(entries, entry_count, slot_id, total_offset, vector_bytes)
 }
 
+public machine find_covering_slot_vector_half(
+    entries: @[|vp|::SortedSlotVectorEntry],
+    entry_count: u64,
+    slot_id: u32,
+    total_offset: u32,
+    vector_bytes: u32
+) -> |vp|::CoveringVectorQwordMatch
+    requires entry_count <= entries.length && vector_bytes >= 16u32 && vector_bytes <= 64u32 {
+    |vp|::find_covering_slot_vector_half(entries, entry_count, slot_id, total_offset, vector_bytes)
+}
+
 public machine analyze_vec256_slots_with_scratch(
     slots: @[|vp|::SlotSpec],
     blocks: @[|vp|::BlockSpan],
