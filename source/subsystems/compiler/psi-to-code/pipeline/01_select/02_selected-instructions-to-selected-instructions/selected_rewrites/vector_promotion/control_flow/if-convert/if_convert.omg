@@ -796,7 +796,38 @@ machine lookup_block_range(
     block_id: u32,
     vreg_id: u32
 ) -> BlockRangeEntry {
-    scan(block_ranges, 0u64, block_id, vreg_id)
+    match block_ranges.length == 0u64 {
+        true -> BlockRangeEntry {
+                block_id: block_id,
+                vreg_id: vreg_id,
+                has_range: false,
+                min_v: 0i64,
+                max_v: 0i64
+            },
+        false -> {
+            let v64: u64 = vreg_id as u64;
+            match v64 < block_ranges.length && block_ranges[v64].block_id == block_id && block_ranges[v64].vreg_id == vreg_id {
+                true -> block_ranges[v64],
+                false ->
+                    match v64 > 0u64 && v64 - 1u64 < block_ranges.length && block_ranges[v64 - 1u64].block_id == block_id && block_ranges[v64 - 1u64].vreg_id == vreg_id {
+                        true -> block_ranges[v64 - 1u64],
+                        false -> {
+                            let first_v: u64 = block_ranges[0u64].vreg_id as u64;
+                            match v64 >= first_v {
+                                true -> {
+                                    let delta: u64 = v64 - first_v;
+                                    match delta < block_ranges.length && block_ranges[delta].block_id == block_id && block_ranges[delta].vreg_id == vreg_id {
+                                        true -> block_ranges[delta],
+                                        false -> scan(block_ranges, 0u64, block_id, vreg_id)
+                                    }
+                                },
+                                false -> scan(block_ranges, 0u64, block_id, vreg_id)
+                            }
+                        }
+                    }
+            }
+        }
+    }
 
     machine scan(
         block_ranges: @[BlockRangeEntry],
@@ -969,7 +1000,32 @@ machine vreg_is_select_input_compatible(
     compat: @[VregCompatibility],
     vreg_id: u32
 ) -> bool8 {
-    scan(compat, 0u64, vreg_id)
+    match compat.length == 0u64 {
+        true -> false,
+        false -> {
+            let v64: u64 = vreg_id as u64;
+            match v64 < compat.length && compat[v64].vreg_id == vreg_id {
+                true -> compat[v64].matches_gpr64_and_type && !compat[v64].is_multi_def,
+                false ->
+                    match v64 > 0u64 && v64 - 1u64 < compat.length && compat[v64 - 1u64].vreg_id == vreg_id {
+                        true -> compat[v64 - 1u64].matches_gpr64_and_type && !compat[v64 - 1u64].is_multi_def,
+                        false -> {
+                            let first_v: u64 = compat[0u64].vreg_id as u64;
+                            match v64 >= first_v {
+                                true -> {
+                                    let delta: u64 = v64 - first_v;
+                                    match delta < compat.length && compat[delta].vreg_id == vreg_id {
+                                        true -> compat[delta].matches_gpr64_and_type && !compat[delta].is_multi_def,
+                                        false -> scan(compat, 0u64, vreg_id)
+                                    }
+                                },
+                                false -> scan(compat, 0u64, vreg_id)
+                            }
+                        }
+                    }
+            }
+        }
+    }
 
     machine scan(
         compat: @[VregCompatibility],
