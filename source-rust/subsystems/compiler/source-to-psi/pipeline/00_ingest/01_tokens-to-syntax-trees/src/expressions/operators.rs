@@ -487,10 +487,13 @@ pub(crate) fn take_right_shift<'tokens, 'source>(
     let [GREATER, GREATER, tail @ ..] = input.compact_kinds() else {
         return None;
     };
+    if !input.is_contiguous_at(0) {
+        return None;
+    }
     let (policy, token_count) = match tail {
-        [PERCENT, ..] => (ArithmeticDomain::Wrapping, 3),
-        [PIPE, ..] => (ArithmeticDomain::Saturating, 3),
-        [EXCLAMATION, ..] => (ArithmeticDomain::Trapping, 3),
+        [PERCENT, ..] if input.is_contiguous_at(1) => (ArithmeticDomain::Wrapping, 3),
+        [PIPE, ..] if input.is_contiguous_at(1) => (ArithmeticDomain::Saturating, 3),
+        [EXCLAMATION, ..] if input.is_contiguous_at(1) => (ArithmeticDomain::Trapping, 3),
         _ => (ArithmeticDomain::Exact, 2),
     };
     Some((

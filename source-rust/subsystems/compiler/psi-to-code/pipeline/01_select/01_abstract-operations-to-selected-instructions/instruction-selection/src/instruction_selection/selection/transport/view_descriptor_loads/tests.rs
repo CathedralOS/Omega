@@ -3802,6 +3802,7 @@ fn local_slot_forwarding_and_dse_guard_obligation_roles_and_inlined_obligations(
             id: slot,
             byte_size: 8,
             alignment: 8,
+            reason: selected_instructions::StackSlotReason::for_test_slot(slot),
         });
 
     let mut cfg = None;

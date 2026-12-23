@@ -84,10 +84,10 @@ impl TerminalExecution<'_> {
             &mut storage,
             &mut cursor,
         )?;
-        let mut value_row = RuntimeRows::from_rows(self.account.as_ref(), [(result.place, value)])?;
-        self.structural_values.validate_append(&value_row)?;
+        let mut budget = self.reserve_cell_budget(1)?;
         storage.publish(self)?;
-        self.structural_values.append(&mut value_row)?;
+        self.structural_values
+            .insert_funded(result.place, value, &mut budget)?;
         self.local_structural_identities.commit_cursor(cursor);
         self.track_affine_result(result);
         Ok(())
@@ -514,7 +514,7 @@ impl TerminalExecution<'_> {
         let member_root = StructuralRuntimePlace::from(&value);
         let mut storage = ConstructorStorage::new(self.account.as_ref());
         let mut consumed = Vec::new();
-        let mut frontier = self.live_affine_frontier.clone();
+        let mut frontier = None;
         let mut claim_operands = Vec::new();
         for ((declaration, namespace), binding) in roster.zip(fields) {
             if binding.field != declaration.id || declaration.relevance.is_erased() {
@@ -562,11 +562,13 @@ impl TerminalExecution<'_> {
                     };
                     let child = ConstructorValue::resolve(self, argument)?;
                     child.append_memberships(&member.path, &mut value.projected_qualifications);
+                    let frontier_mut =
+                        frontier.get_or_insert_with(|| self.live_affine_frontier.clone());
                     if let Some(bytes) = self.prepare_constructor_byte_field(
                         declaration,
                         argument,
                         &child,
-                        &mut frontier,
+                        frontier_mut,
                         &mut consumed,
                     )? {
                         claim_operands.push((argument, member.path));
@@ -581,7 +583,7 @@ impl TerminalExecution<'_> {
                         continue;
                     }
                     let transfers_custody =
-                        self.stage_constructor_operand(argument, &mut frontier, &mut consumed)?;
+                        self.stage_constructor_operand(argument, frontier_mut, &mut consumed)?;
                     if declaration.field_type.atomic_cell_type().is_some() {
                         storage.stage_atomic_field(
                             self,
@@ -630,7 +632,15 @@ impl TerminalExecution<'_> {
                 )
             }),
         )?;
-        storage.publish_construction(self, result, value, &claim_operands, frontier, &consumed)?;
+        storage.publish_construction(
+            self,
+            result,
+            value,
+            &claim_operands,
+            frontier,
+            &consumed,
+            Some((Some(result_case), fields)),
+        )?;
         self.local_structural_identities.commit_cursor(cursor);
         Ok(())
     }

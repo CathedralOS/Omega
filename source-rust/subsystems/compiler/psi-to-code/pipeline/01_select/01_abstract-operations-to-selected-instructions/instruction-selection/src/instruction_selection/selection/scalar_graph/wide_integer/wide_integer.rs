@@ -83,6 +83,7 @@ pub(crate) fn ensure_wide_slot(
                 id: slot,
                 byte_size,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::WideIntegerHome,
             });
     }
     slot
@@ -111,6 +112,7 @@ pub(crate) fn alloc_scratch_slot(
                 id: slot,
                 byte_size: byte_size.max(8),
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::WideIntegerHome,
             });
     }
     slot

@@ -587,10 +587,6 @@ public machine check_identity_term(
                                     transition carrier == |side|::TYPE_NONE {
                                         true -> false,
                                         false -> {
-                                            let limit: u64 = match (resolved.symbol_count as u64) <= |symbols|::MAX_SYMBOLS {
-                                                true -> resolved.symbol_count as u64,
-                                                false -> |symbols|::MAX_SYMBOLS
-                                            };
                                             let left_ty: u32 = check_value_term(
                                                 source,
                                                 tables,
@@ -598,7 +594,6 @@ public machine check_identity_term(
                                                 owner,
                                                 tables.expressions.expression_handles[arg_first],
                                                 carrier,
-                                                limit,
                                                 typed
                                             );
                                             let right_ty: u32 = check_value_term(
@@ -608,7 +603,6 @@ public machine check_identity_term(
                                                 owner,
                                                 tables.expressions.expression_handles[arg_first + 1u64],
                                                 carrier,
-                                                limit,
                                                 typed
                                             );
                                             transition left_ty != |side|::TYPE_NONE && right_ty != |side|::TYPE_NONE {
@@ -687,25 +681,6 @@ public machine check_identity_term(
         }
     }
 
-    machine find_field_by_name(
-        resolved: @|symbols|::ResolvedSyntaxSideTable,
-        parent_sym: u32,
-        name_id: u32,
-        index: u64,
-        limit: u64
-    ) -> u32
-        requires index <= limit && limit <= |symbols|::MAX_SYMBOLS
-        terminates by limit - index {
-        transition name_id == 0u32 || index >= limit {
-            true -> 0u32,
-            false ->
-                match resolved.symbol_kind[index] == |symbols|::KIND_FIELD && resolved.symbol_parent[index] == parent_sym && resolved.symbol_name[index] == name_id {
-                    true -> (index + 1u64) as u32,
-                    false -> find_field_by_name(resolved, parent_sym, name_id, index + 1u64, limit)
-                }
-        }
-    }
-
     machine value_type_matches(
         typed: @|side|::TypedSyntaxSideTable,
         actual: u32,
@@ -753,12 +728,11 @@ public machine check_identity_term(
         ctor_sym: u32,
         fields: |rel|::PageHandleSpan,
         offset: u32,
-        limit: u64,
         typed: @|side|::TypedSyntaxSideTable,
         work: @mutable [ValueWorkItem],
         top: u64
     ) -> u64
-        requires offset <= fields.count && limit <= |symbols|::MAX_SYMBOLS && top <= work.length && work.length <= 64u64
+        requires offset <= fields.count && top <= work.length && work.length <= 64u64
         terminates by fields.count - offset {
         transition offset == fields.count {
             true -> top,
@@ -769,7 +743,7 @@ public machine check_identity_term(
                     false -> {
                         let field_entry: |exprs|::TableStructLiteralField = tables.expressions.fields[field_slot];
                         let name_id: u32 = lookup_ident_name_id(source, @tables.expressions.path_text, resolved, field_entry.name);
-                        let field_sym: u32 = find_field_by_name(resolved, ctor_sym, name_id, 0u64, limit);
+                        let field_sym: u32 = |symbols|::find_child_by_name_and_kind(resolved, ctor_sym, name_id, |symbols|::KIND_FIELD);
                         let field_sym_slot: u64 = slot_of(field_sym);
                         transition field_sym == 0u32 || field_sym_slot >= typed.sym_types.length || typed.sym_types[field_sym_slot] == |side|::TYPE_NONE {
                             true -> 65u64,
@@ -778,7 +752,7 @@ public machine check_identity_term(
                                     handle: field_entry.value,
                                     expected: typed.sym_types[field_sym_slot]
                                 };
-                                push_struct_fields(source, tables, resolved, ctor_sym, fields, offset + 1u32, limit, typed, work, top + 1u64)
+                                push_struct_fields(source, tables, resolved, ctor_sym, fields, offset + 1u32, typed, work, top + 1u64)
                             }
                         }
                     }
@@ -794,13 +768,11 @@ public machine check_identity_term(
         owner: u32,
         expr_handle: |rel|::PageHandle,
         expected: u32,
-        limit: u64,
         typed: @mutable |side|::TypedSyntaxSideTable
-    ) -> u32
-        requires limit <= |symbols|::MAX_SYMBOLS {
+    ) -> u32 {
         mutable work: [ValueWorkItem; 64];
         work[0] = ValueWorkItem { handle: expr_handle, expected: expected };
-        transition check_value_work(source, tables, resolved, owner, limit, typed, @mutable work[..], 1u64, 256u64) {
+        transition check_value_work(source, tables, resolved, owner, typed, @mutable work[..], 1u64, 256u64) {
             true -> expected,
             false -> |side|::TYPE_NONE
         }
@@ -811,13 +783,12 @@ public machine check_identity_term(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         owner: u32,
-        limit: u64,
         typed: @mutable |side|::TypedSyntaxSideTable,
         work: @mutable [ValueWorkItem],
         top: u64,
         fuel: u64
     ) -> bool8
-        requires limit <= |symbols|::MAX_SYMBOLS && top <= work.length && work.length <= 64u64
+        requires top <= work.length && work.length <= 64u64
         terminates by fuel {
         transition {
             top == 0u64 -> true,
@@ -841,7 +812,7 @@ public machine check_identity_term(
                                 transition value_type_matches(typed, actual, item.expected) {
                                     true -> {
                                         typed.expr_types[slot] = actual;
-                                        check_value_work(source, tables, resolved, owner, limit, typed, work, top - 1u64, fuel - 1u64)
+                                        check_value_work(source, tables, resolved, owner, typed, work, top - 1u64, fuel - 1u64)
                                     },
                                     false -> false
                                 }
@@ -850,7 +821,7 @@ public machine check_identity_term(
                                 transition value_type_matches(typed, |side|::TYPE_BOOL, item.expected) {
                                     true -> {
                                         typed.expr_types[slot] = |side|::TYPE_BOOL;
-                                        check_value_work(source, tables, resolved, owner, limit, typed, work, top - 1u64, fuel - 1u64)
+                                        check_value_work(source, tables, resolved, owner, typed, work, top - 1u64, fuel - 1u64)
                                     },
                                     false -> false
                                 }
@@ -880,7 +851,7 @@ public machine check_identity_term(
                                         transition value_type_matches(typed, actual, item.expected) {
                                             true -> {
                                                 typed.expr_types[slot] = actual;
-                                                check_value_work(source, tables, resolved, owner, limit, typed, work, top - 1u64, fuel - 1u64)
+                                                check_value_work(source, tables, resolved, owner, typed, work, top - 1u64, fuel - 1u64)
                                             },
                                             false -> false
                                         }
@@ -914,7 +885,12 @@ public machine check_identity_term(
                                                                     resolved,
                                                                     value.member
                                                                 );
-                                                                let field_sym: u32 = find_field_by_name(resolved, data_sym, name_id, 0u64, limit);
+                                                                let field_sym: u32 = |symbols|::find_child_by_name_and_kind(
+                                                                    resolved,
+                                                                    data_sym,
+                                                                    name_id,
+                                                                    |symbols|::KIND_FIELD
+                                                                );
                                                                 let field_slot: u64 = slot_of(field_sym);
                                                                 transition field_sym == 0u32 || field_slot >= typed.sym_types.length {
                                                                     true -> false,
@@ -935,7 +911,6 @@ public machine check_identity_term(
                                                                                     tables,
                                                                                     resolved,
                                                                                     owner,
-                                                                                    limit,
                                                                                     typed,
                                                                                     work,
                                                                                     top - 1u64,
@@ -997,7 +972,7 @@ public machine check_identity_term(
                                                                     false -> {}
                                                                 };
                                                                 typed.expr_types[slot] = ret;
-                                                                check_value_work(source, tables, resolved, owner, limit, typed, work, next_top, fuel - 1u64)
+                                                                check_value_work(source, tables, resolved, owner, typed, work, next_top, fuel - 1u64)
                                                             },
                                                             false -> false
                                                         }
@@ -1029,8 +1004,7 @@ public machine check_identity_term(
                                             true -> {
                                                 let base_top: u64 = top - 1u64;
                                                 let field_span: |rel|::PageHandleSpan = value.fields;
-                                                transition 0u32 <= field_span.count && limit <= |symbols|::MAX_SYMBOLS && base_top <= work.length
-                                                        && work.length <= 64u64 {
+                                                transition 0u32 <= field_span.count && base_top <= work.length && work.length <= 64u64 {
                                                     true -> {
                                                         let next_top: u64 = push_struct_fields(
                                                             source,
@@ -1039,7 +1013,6 @@ public machine check_identity_term(
                                                             ctor_sym,
                                                             field_span,
                                                             0u32,
-                                                            limit,
                                                             typed,
                                                             work,
                                                             base_top
@@ -1047,7 +1020,7 @@ public machine check_identity_term(
                                                         transition next_top <= work.length {
                                                             true -> {
                                                                 typed.expr_types[slot] = typed.sym_types[data_slot];
-                                                                check_value_work(source, tables, resolved, owner, limit, typed, work, next_top, fuel - 1u64)
+                                                                check_value_work(source, tables, resolved, owner, typed, work, next_top, fuel - 1u64)
                                                             },
                                                             false -> false
                                                         }

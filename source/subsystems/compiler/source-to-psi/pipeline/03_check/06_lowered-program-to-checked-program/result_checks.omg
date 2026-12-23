@@ -893,6 +893,235 @@ machine proves_ensures_comparisons(
     }
 }
 
+// Discharge `program.ensures_guards` (currently `ScalarGuard::NoWrap`) at
+// normal return from `requires` `NoWrap` entry guards and parameter order.
+machine proves_ensures_guards(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    machine_idx: u32
+) -> bool8 {
+    let owner: u64 = (machine_idx as u64) -| 1u64;
+    let limit: u64 = match program.ensures_guard_count <= |lpir|::MAX_ENSURES_GUARDS {
+        true -> program.ensures_guard_count,
+        false -> |lpir|::MAX_ENSURES_GUARDS
+    };
+    transition machine_idx == 0u32 || owner >= program.machines.length || owner >= (program.machine_count as u64) {
+        true -> false,
+        false -> check_all(program, facts, machine_idx, owner, 0u64, limit)
+    }
+
+    machine check_all(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        machine_idx: u32,
+        owner: u64,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= |lpir|::MAX_ENSURES_GUARDS && owner < program.machines.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> true,
+            false -> {
+                let goal: |lpir|::EntryGuard = program.ensures_guards[index];
+                match goal.machine_id == machine_idx {
+                    false -> check_all(program, facts, machine_idx, owner, index + 1u64, limit),
+                    true ->
+                        match proves_one_guard(program, facts, machine_idx, owner, goal) {
+                            true -> check_all(program, facts, machine_idx, owner, index + 1u64, limit),
+                            false -> false
+                        }
+                }
+            }
+        }
+    }
+
+    machine proves_one_guard(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        machine_idx: u32,
+        owner: u64,
+        goal: |lpir|::EntryGuard
+    ) -> bool8
+        requires owner < program.machines.length {
+        match goal.predicate {
+            |lpir|::ScalarGuard::NoWrap { base, length, strict_u64 } -> proves_ensures_no_wrap(program, facts, machine_idx, owner, base, length, strict_u64),
+            |lpir|::ScalarGuard::Ordered { .. } -> false,
+            |lpir|::ScalarGuard::Alternative { .. } -> false,
+            |lpir|::ScalarGuard::Affine { .. } -> false,
+            |lpir|::ScalarGuard::EmbeddedSum { .. } -> false,
+            |lpir|::ScalarGuard::LengthBound { .. } -> false,
+            |lpir|::ScalarGuard::DifferenceBound { .. } -> false,
+            |lpir|::ScalarGuard::NotEqual { .. } -> false,
+            |lpir|::ScalarGuard::LinearRelation { .. } -> false
+        }
+    }
+
+    machine is_immutable_u64_or_addr_param(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        row: |lpir|::LoweredMachine,
+        local: u32
+    ) -> bool8 {
+        let local_id: u64 = local as u64;
+        let param_start: u64 = row.param_start as u64;
+        let param_count: u64 = row.param_count as u64;
+        transition local_id <= param_start || local_id > param_start + param_count || local_id > program.locals.length {
+            true -> false,
+            false -> {
+                let info: |lpir|::LoweredLocal = program.locals[local_id - 1u64];
+                let carrier: u32 = info.type_id;
+                let unsigned_ok: bool8 = carrier == |lowered_types|::TYPE_ADDRESS || (|lowered_types|::type_kind(@facts.pool, carrier) == |lowered_types|::TY_KIND_INT
+                    && |lowered_types|::type_data_a(@facts.pool, carrier) == 0u32 && |lowered_types|::type_data_b(@facts.pool, carrier) <= 64u32);
+                info.is_param && !info.is_mutable && unsigned_ok
+            }
+        }
+    }
+
+    machine proves_ensures_no_wrap(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        machine_idx: u32,
+        owner: u64,
+        base: |lpir|::GuardSubject,
+        length: |lpir|::GuardSubject,
+        strict_u64: bool8
+    ) -> bool8
+        requires owner < program.machines.length {
+        let row: |lpir|::LoweredMachine = program.machines[owner];
+        let valid_subjects: bool8 = base.field == 0u32 && length.field == 0u32 && !base.is_length && !length.is_length && is_immutable_u64_or_addr_param(
+            program,
+            facts,
+            row,
+            base.local
+        ) && is_immutable_u64_or_addr_param(program, facts, row, length.local);
+        let guard_limit: u64 = match program.guard_count <= program.guards.length {
+            true -> program.guard_count,
+            false -> program.guards.length
+        };
+        transition !valid_subjects {
+            true -> false,
+            false -> scan_entry_guards(program, facts, machine_idx, owner, base.local, length.local, strict_u64, guard_limit)
+        }
+    }
+
+    machine param_ordered_for_no_wrap(
+        program: @|lpir|::LoweredProgram,
+        owner: u64,
+        small_local: u32,
+        large_local: u32,
+        need_strict: bool8
+    ) -> bool8 {
+        let small_id: u64 = small_local as u64;
+        let large_id: u64 = large_local as u64;
+        transition small_id == 0u64 || large_id == 0u64 || small_id > program.locals.length || large_id > program.locals.length {
+            true -> false,
+            false -> {
+                let carrier: u32 = program.locals[small_id - 1u64].type_id;
+                transition program.locals[large_id - 1u64].type_id != carrier {
+                    true -> false,
+                    false ->
+                        match need_strict {
+                            true ->
+                                |order_proof|::promised(
+                                    program,
+                                    |lpir|::ParameterComparison {
+                                        relation: |lpir|::ParameterRelation::Less,
+                                        owner: owner,
+                                        left: small_local,
+                                        right: large_local,
+                                        left_length: false,
+                                        right_length: false,
+                                        carrier: carrier
+                                    }
+                                ),
+                            false ->
+                                small_local == large_local || |order_proof|::promised(
+                                    program,
+                                    |lpir|::ParameterComparison {
+                                        relation: |lpir|::ParameterRelation::LessOrEqual,
+                                        owner: owner,
+                                        left: small_local,
+                                        right: large_local,
+                                        left_length: false,
+                                        right_length: false,
+                                        carrier: carrier
+                                    }
+                                )
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_entry_guards(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        machine_idx: u32,
+        owner: u64,
+        base_local: u32,
+        length_local: u32,
+        strict_u64: bool8,
+        remaining: u64
+    ) -> bool8
+        requires remaining <= program.guards.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                let guard: |lpir|::EntryGuard = program.guards[remaining - 1u64];
+                let discharged: bool8 = guard.machine_id == machine_idx && match guard.predicate {
+                    |lpir|::ScalarGuard::NoWrap { base as guard_base, length as guard_length, strict_u64 as guard_strict } -> {
+                        let need_strict: bool8 = strict_u64 && !guard_strict;
+                        let plain_fields: bool8 = guard_base.field == 0u32 && guard_length.field == 0u32 && !guard_base.is_length && !guard_length.is_length;
+                        let match_direct: bool8 = guard_base.local == base_local && param_ordered_for_no_wrap(
+                            program,
+                            owner,
+                            length_local,
+                            guard_length.local,
+                            need_strict
+                        );
+                        let match_swapped: bool8 = guard_length.local == base_local && param_ordered_for_no_wrap(
+                            program,
+                            owner,
+                            length_local,
+                            guard_base.local,
+                            need_strict
+                        );
+                        let match_base_shrunk: bool8 = guard_length.local == length_local && param_ordered_for_no_wrap(
+                            program,
+                            owner,
+                            base_local,
+                            guard_base.local,
+                            need_strict
+                        );
+                        let match_base_swapped: bool8 = guard_base.local == length_local && param_ordered_for_no_wrap(
+                            program,
+                            owner,
+                            base_local,
+                            guard_length.local,
+                            need_strict
+                        );
+                        plain_fields && (match_direct || match_swapped || match_base_shrunk || match_base_swapped)
+                    },
+                    |lpir|::ScalarGuard::Ordered { .. } -> false,
+                    |lpir|::ScalarGuard::Alternative { .. } -> false,
+                    |lpir|::ScalarGuard::Affine { .. } -> false,
+                    |lpir|::ScalarGuard::EmbeddedSum { .. } -> false,
+                    |lpir|::ScalarGuard::LengthBound { .. } -> false,
+                    |lpir|::ScalarGuard::DifferenceBound { .. } -> false,
+                    |lpir|::ScalarGuard::NotEqual { .. } -> false,
+                    |lpir|::ScalarGuard::LinearRelation { .. } -> false
+                };
+                transition discharged {
+                    true -> true,
+                    false -> scan_entry_guards(program, facts, machine_idx, owner, base_local, length_local, strict_u64, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
 // Discharge field postconditions at every normal return. Indexed paths
 // retain their existing equality and constant-bound interpretation.
 machine proves_ensures_field_bounds(

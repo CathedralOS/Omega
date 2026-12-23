@@ -330,14 +330,19 @@ fn parse_page(
         sources: Vec::with_capacity(sources.len()),
         ..Default::default()
     };
-    // Keep this frontier streamed: lex directly into the 5-byte/token SoA
-    // `tokens::TokenStream`, parse directly without a wrapper, and recycle the
-    // buffers for the next unit. After a parse error we still scan later units
-    // to preserve lexical-error precedence.
+    // Strict linear Stage 00 -> Stage 01 boundary: Stage 00 emits the 2-bit/byte
+    // `NonTriviaBitmaskIndex` (whitespace/comment starts cleared in SIMD registers),
+    // and Stage 01 consumes only non-trivia tokens via recycled per-worker buffers.
+    // After a parse error we still scan later units to preserve lexical-error precedence.
+    let mut bitmask_scratch = source_lexer::NonTriviaBitmaskScratch::default();
+    let mut ends_scratch = Vec::new();
     if !timings_enabled {
         for source in sources {
-            let tokens = match source_lexer::lex_unit_reusing(&source.source, scratch) {
-                Ok(tokens) => tokens,
+            let index = match source_lexer::index_unit_non_trivia_bitmask_reusing(
+                &source.source,
+                &mut bitmask_scratch,
+            ) {
+                Ok(index) => index,
                 Err(error) => {
                     page.error =
                         Some((PageErrorKind::Lexical, lex_error_diagnostic(source, error)));
@@ -345,12 +350,18 @@ fn parse_page(
                 }
             };
             if page.error.is_none() {
+                let tokens = source_lexer::materialize_non_trivia_stream_with_ends_reusing(
+                    &index,
+                    scratch,
+                    &mut ends_scratch,
+                );
                 let path = std::mem::take(&mut source.path);
-                match source_parser::parse_with_shared_source(
+                match source_parser::parse_non_trivia_with_shared_source(
                     syntax,
                     source.source_id,
                     source.source.clone(),
                     &tokens,
+                    &ends_scratch,
                 ) {
                     Ok(root_items) => page.sources.push(ParsedSource {
                         source_id: source.source_id,
@@ -370,8 +381,9 @@ fn parse_page(
                         ));
                     }
                 }
+                tokens.recycle(scratch);
             }
-            tokens.recycle(scratch);
+            index.recycle(&mut bitmask_scratch);
         }
         return page;
     }
@@ -379,31 +391,40 @@ fn parse_page(
     for source in sources {
         let bytes = source.source.len() as u64;
         let lex_start = Instant::now();
-        let lexed = source_lexer::lex_unit_reusing(&source.source, scratch);
+        let lexed = source_lexer::index_unit_non_trivia_bitmask_reusing(
+            &source.source,
+            &mut bitmask_scratch,
+        );
         page.timings.lex_us = page
             .timings
             .lex_us
             .saturating_add(lex_start.elapsed().as_micros());
         page.timings.lex_files = page.timings.lex_files.saturating_add(1);
         page.timings.lex_bytes = page.timings.lex_bytes.saturating_add(bytes);
-        let tokens = match lexed {
-            Ok(tokens) => tokens,
+        let index = match lexed {
+            Ok(index) => index,
             Err(error) => {
                 page.error = Some((PageErrorKind::Lexical, lex_error_diagnostic(source, error)));
                 break;
             }
         };
-        let token_count = tokens.len() as u64;
+        let token_count = index.len() as u64;
         page.timings.lex_tokens = page.timings.lex_tokens.saturating_add(token_count);
         if page.error.is_none() {
             let nodes_before = syntax.syntax_node_count() as u64;
             let parse_start = Instant::now();
+            let tokens = source_lexer::materialize_non_trivia_stream_with_ends_reusing(
+                &index,
+                scratch,
+                &mut ends_scratch,
+            );
             let path = std::mem::take(&mut source.path);
-            let parsed = source_parser::parse_with_shared_source(
+            let parsed = source_parser::parse_non_trivia_with_shared_source(
                 syntax,
                 source.source_id,
                 source.source.clone(),
                 &tokens,
+                &ends_scratch,
             );
             page.timings.parse_us = page
                 .timings
@@ -411,6 +432,7 @@ fn parse_page(
                 .saturating_add(parse_start.elapsed().as_micros());
             page.timings.parse_files = page.timings.parse_files.saturating_add(1);
             page.timings.parse_tokens = page.timings.parse_tokens.saturating_add(token_count);
+            tokens.recycle(scratch);
             match parsed {
                 Ok(root_items) => {
                     let nodes_after = syntax.syntax_node_count() as u64;
@@ -437,7 +459,7 @@ fn parse_page(
                 }
             }
         }
-        tokens.recycle(scratch);
+        index.recycle(&mut bitmask_scratch);
     }
     page
 }

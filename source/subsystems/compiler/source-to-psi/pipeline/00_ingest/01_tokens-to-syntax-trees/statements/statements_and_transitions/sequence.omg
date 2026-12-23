@@ -26,6 +26,7 @@ use {psi_tokens}/punctuation.omg as punct;
 use {psi_tokens}/token_stream.omg as text;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/storage/relocation.omg as spans;
+use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/expressions/values.omg;
 
 public data Issue [copy] {
@@ -131,7 +132,20 @@ public machine parse_statements_with_stack(
     requires_result: bool8,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable SequenceStack,
-    ref_stack: @mutable |refs|::Stack
+    _ref_stack: @mutable |refs|::Stack
+) -> Result
+    crashes? Trap {
+    parse_statements_reusing(source, stream, cursor, generation, requires_result, table, stack)
+}
+
+public machine parse_statements_reusing(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    requires_result: bool8,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable SequenceStack
 ) -> Result
     crashes? Trap {
     let first: u32 = table.statements.count;
@@ -148,18 +162,11 @@ public machine parse_statements_with_stack(
     stack.pending.subject_count = 0;
     stack.published = first;
     stack.site = cursor;
+    stack.step = ExpressionStep::Read { cursor: cursor };
+    stack.result = Result::Incomplete;
     |refs|::initialize(@mutable stack.parser);
-    let parsed: Result = sequence(
-        source,
-        stream,
-        generation,
-        table,
-        stack,
-        ref_stack,
-        handles,
-        ExpressionStep::Read { cursor: cursor },
-        4 * |tokens|::COMPACT_MAX_TOKENS + 128
-    );
+    let _done: u8 = sequence(source, stream, generation, table, stack, handles, 4 * |tokens|::COMPACT_MAX_TOKENS + 128);
+    let parsed: Result = stack.result;
     match parsed {
         Result::Parsed { .. } -> {},
         _ -> {
@@ -202,40 +209,41 @@ public data SequenceStack {
     pending: |blocks|::Pending;
     published: u32;
     site: |input|::ParserCursor;
+    step: ExpressionStep;
+    result: Result;
     parser: |refs|::Stack;
     blocks: [Block; 128];
     depth: u64;
 }
 
-// One stack serves the whole body. Each statement reads its head, can
-// request a left and right operand, then publishes its handle. Opening
-// and closing a block each consume a delimiter.
+// One stack serves the whole body. Returning a scalar `u8` enables true
+// zero-frame native tail-call lowering for the statement loop.
 machine sequence(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable SequenceStack,
-    ref_stack: @mutable |refs|::Stack,
     first: u32,
-    step: ExpressionStep,
     remaining: u64
-) -> Result
+) -> u8
     terminates by remaining
     crashes? Trap {
-    transition {
-        remaining == 0 -> Result::Incomplete,
-        step in ExpressionStep::Stop -> {
-            match step {
-                ExpressionStep::Stop { result } -> result,
-                _ -> Result::Incomplete
-            }
+    transition remaining == 0u64 {
+        true -> {
+            stack.result = Result::Incomplete;
+            0u8
         },
-        _ -> {
-            let next: ExpressionStep = match step {
+        false -> {
+            let current: ExpressionStep = stack.step;
+            transition current {
+                ExpressionStep::Stop { result } -> {
+                    stack.result = result;
+                    1u8
+                },
                 ExpressionStep::Read { cursor } -> {
                     stack.site = cursor;
-                    match |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE || (stack.depth == 0 && at_member(
+                    stack.step = match |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE || (stack.depth == 0 && at_member(
                             source,
                             stream,
                             cursor,
@@ -244,14 +252,19 @@ machine sequence(
                             @table.statements
                         )) {
                         true -> close_scope(source, stream, generation, table, stack, first, cursor),
-                        false -> statement(source, stream, cursor, generation, table, @mutable stack.pending, @mutable stack.parser, ref_stack, stack.depth > 0)
-                    }
+                        false -> statement(source, stream, cursor, generation, table, stack, stack.depth > 0)
+                    };
+                    sequence(source, stream, generation, table, stack, first, remaining - 1u64)
                 },
-                ExpressionStep::Need { operand } -> read_operand(source, stream, generation, table, stack, operand),
-                ExpressionStep::Parsed { rest } -> publish(stream, generation, @mutable table.statements, stack, rest),
-                _ -> step
-            };
-            sequence(source, stream, generation, table, stack, ref_stack, first, next, remaining - 1)
+                ExpressionStep::Need { operand } -> {
+                    stack.step = read_operand(source, stream, generation, table, stack, operand);
+                    sequence(source, stream, generation, table, stack, first, remaining - 1u64)
+                },
+                ExpressionStep::Parsed { rest } -> {
+                    stack.step = publish(stream, generation, @mutable table.statements, stack, rest);
+                    sequence(source, stream, generation, table, stack, first, remaining - 1u64)
+                }
+            }
         }
     }
 }
@@ -374,8 +387,136 @@ machine read_operand(
         false -> {
             let goal: |expressions|::Goal = stack.parser.expressions.goal;
             stack.parser.expressions.goal = operand_goal(operand.form, goal);
-            let request: |expressions|::Step = |expressions|::Step::Operand { cursor: start, depth: stack.parser.expressions.base };
-            let progress: |refs|::Progress = |refs|::statement_operand(source, stream, generation, table, @mutable stack.parser, request);
+            let status: u8 = |expressions|::parse_expr_fast(
+                source,
+                stream,
+                start,
+                generation,
+                @mutable table.expressions,
+                @mutable table.type_references,
+                @mutable stack.parser.expressions,
+                stack.parser.expressions.base
+            );
+            finish_fast_operand(source, stream, start, generation, table, stack, operand, goal, status)
+        }
+    }
+}
+
+machine finish_fast_operand(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable SequenceStack,
+    operand: Operand,
+    goal: |expressions|::Goal,
+    status: u8
+) -> ExpressionStep
+    crashes? Trap {
+    transition status == |expressions|::FAST_PARSED && stack.parser.depth == 0u64 {
+        true -> {
+            stack.parser.expressions.goal = goal;
+            mutable rest: |input|::ParserCursor = start;
+            rest.pos = stack.parser.expressions.fast_pos;
+            dispatch_parsed_operand(source, stream, generation, table, stack, operand, stack.parser.expressions.fast_handle, rest)
+        },
+        false -> handle_non_parsed_operand_with_goal(source, stream, start, generation, table, stack, operand, goal, status)
+    }
+}
+
+machine dispatch_parsed_operand(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable SequenceStack,
+    operand: Operand,
+    handle: |spans|::PageHandle,
+    rest: |input|::ParserCursor
+) -> ExpressionStep
+    crashes? Trap {
+    transition operand.form {
+        Assignment::Header { frame, header } ->
+            dispatch_step(|blocks|::resume_header(source, stream, rest, generation, table, @mutable stack.pending, @mutable stack.parser, frame, header, handle)),
+        Assignment::Target { frame } -> {
+            let node: |flow|::TransitionTargetNode = |construction|::target_node(source, stream, operand.site, @table.expressions, handle);
+            dispatch_step(|blocks|::resume_target(source, stream, rest, generation, table, @mutable stack.pending, @mutable stack.parser, frame, node))
+        },
+        Assignment::Statement -> expression_statement(source, stream, operand.site, generation, table, handle, rest),
+        _ -> assignment(stream, operand.site, generation, table, operand.target, operand.form, handle, rest)
+    }
+}
+
+machine handle_non_parsed_operand_with_goal(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable SequenceStack,
+    operand: Operand,
+    goal: |expressions|::Goal,
+    status: u8
+) -> ExpressionStep
+    crashes? Trap {
+    transition status {
+        |expressions|::FAST_EXPECTED -> {
+            stack.parser.expressions.goal = goal;
+            mutable site: |input|::ParserCursor = start;
+            site.pos = stack.parser.expressions.fast_pos;
+            refused(Issue::Expected { code: stack.parser.expressions.fast_expected_code }, site)
+        },
+        |expressions|::FAST_REFUSED -> {
+            stack.parser.expressions.goal = goal;
+            mutable site: |input|::ParserCursor = start;
+            site.pos = stack.parser.expressions.fast_pos;
+            refused(Issue::Expression { error: stack.parser.expressions.fast_error }, site)
+        },
+        |expressions|::FAST_INCOMPLETE -> {
+            stack.parser.expressions.goal = goal;
+            ExpressionStep::Stop { result: Result::Incomplete }
+        },
+        _ -> handle_operand_handoff(source, stream, start, generation, table, stack, operand, goal, status)
+    }
+}
+
+machine handle_operand_handoff(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable SequenceStack,
+    operand: Operand,
+    goal: |expressions|::Goal,
+    status: u8
+) -> ExpressionStep
+    crashes? Trap {
+    transition status == |expressions|::FAST_HANDOFF && stack.parser.depth == 0u64 && (stack.parser.expressions.handoff in |expressions|::Step::Block) {
+        true -> {
+            stack.parser.expressions.goal = goal;
+            match stack.parser.expressions.handoff {
+                |expressions|::Step::Block { opening, depth } -> {
+                    let resume: Continuation = Continuation::Match { operand: operand, root: stack.parser.expressions.base };
+                    stack.parser.expressions.base = depth;
+                    open_block(stream, table.statements.handle_count, stack, opening, resume)
+                },
+                _ -> ExpressionStep::Stop { result: Result::Incomplete }
+            }
+        },
+        false -> {
+            let progress: |refs|::Progress = match status == |expressions|::FAST_HANDOFF {
+                true -> |refs|::statement_operand_handoff(source, stream, generation, table, @mutable stack.parser),
+                false -> {
+                    mutable rest: |input|::ParserCursor = start;
+                    rest.pos = stack.parser.expressions.fast_pos;
+                    let stop_step: |expressions|::Step = |expressions|::Step::Stop {
+                        result: |expressions|::ExpressionResult::Parsed { handle: stack.parser.expressions.fast_handle, rest: rest }
+                    };
+                    |refs|::statement_operand(source, stream, generation, table, @mutable stack.parser, stop_step)
+                }
+            };
             stack.parser.expressions.goal = goal;
             continue_operand(source, stream, generation, table, stack, operand, progress)
         }
@@ -643,28 +784,40 @@ machine close_scope(
                                 node
                             ))
                         },
-                        Continuation::Match { operand, root } -> {
-                            let goal: |expressions|::Goal = stack.parser.expressions.goal;
-                            stack.parser.expressions.goal = operand_goal(operand.form, goal);
-                            let request: |expressions|::Step = |expressions|::resume_match(
-                                source,
-                                stream,
-                                generation,
-                                @mutable table.expressions,
-                                @mutable stack.parser.expressions,
-                                root,
-                                handle,
-                                rest
-                            );
-                            let progress: |refs|::Progress = |refs|::statement_operand(source, stream, generation, table, @mutable stack.parser, request);
-                            stack.parser.expressions.goal = goal;
-                            continue_operand(source, stream, generation, table, stack, operand, progress)
-                        }
+                        Continuation::Match { operand, root } -> resume_match_block(source, stream, generation, table, stack, operand, root, handle, rest)
                     }
                 }
             }
         }
     }
+}
+
+machine resume_match_block(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable SequenceStack,
+    operand: Operand,
+    root: u64,
+    handle: |spans|::PageHandle,
+    rest: |input|::ParserCursor
+) -> ExpressionStep
+    crashes? Trap {
+    let goal: |expressions|::Goal = stack.parser.expressions.goal;
+    stack.parser.expressions.goal = operand_goal(operand.form, goal);
+    let status: u8 = |expressions|::resume_match_fast(
+        source,
+        stream,
+        generation,
+        @mutable table.expressions,
+        @mutable table.type_references,
+        @mutable stack.parser.expressions,
+        root,
+        handle,
+        rest
+    );
+    finish_fast_operand(source, stream, rest, generation, table, stack, operand, goal, status)
 }
 
 machine finish_block(
@@ -716,9 +869,7 @@ machine statement(
     cursor: |input|::ParserCursor,
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
-    pending: @mutable |blocks|::Pending,
-    parser: @mutable |refs|::Stack,
-    ref_stack: @mutable |refs|::Stack,
+    stack: @mutable SequenceStack,
     in_block: bool8
 ) -> ExpressionStep
     crashes? Trap {
@@ -729,10 +880,10 @@ machine statement(
         cursor.pos >= cursor.end || cursor.end > stream.kinds.length -> ExpressionStep::Stop { result: Result::Incomplete },
         // 1-byte keyword dispatch: skips spelling slice and word classification on the most common statements.
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRANSITION ->
-            dispatch_step(|blocks|::parse_transition_block(source, stream, cursor, generation, table, pending, parser)),
-        code == |locals|::KW_LET -> local_or_expression(source, stream, cursor, generation, table, ref_stack),
+            dispatch_step(|blocks|::parse_transition_block(source, stream, cursor, generation, table, @mutable stack.pending, @mutable stack.parser)),
+        code == |locals|::KW_LET -> local_or_expression_fast(source, stream, cursor, generation, table, stack, false),
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_IF -> refused(Issue::RetiredIf, cursor),
-        code != |tokens|::KIND_IDENTIFIER -> need(cursor, |spans|::PageHandle { .. }, Assignment::Statement),
+        code != |tokens|::KIND_IDENTIFIER -> parse_expression_statement_fast(source, stream, cursor, generation, table, stack),
         _ -> {
             let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
             let start_offset: u64 = span.start as u64;
@@ -749,14 +900,14 @@ machine statement(
                 && first_byte == 116u8) || (byte_length == 5u64 && (first_byte == 99u8 || first_byte == 114u8 || first_byte == 115u8)) || (byte_length == 7u64
                 && first_byte == 109u8);
             transition !needs_word_check {
-                true -> need(cursor, |spans|::PageHandle { .. }, Assignment::Statement),
+                true -> parse_expression_statement_fast(source, stream, cursor, generation, table, stack),
                 false -> {
                     let word: @[u8] = |text|::spelling(source, span);
                     transition byte_length == 7u64 {
                         true ->
                             match |keywords|::lexeme_equals(word, "mutable") {
-                                true -> local_or_expression(source, stream, cursor, generation, table, ref_stack),
-                                false -> need(cursor, |spans|::PageHandle { .. }, Assignment::Statement)
+                                true -> local_or_expression_fast(source, stream, cursor, generation, table, stack, true),
+                                false -> parse_expression_statement_fast(source, stream, cursor, generation, table, stack)
                             },
                         false -> {
                             let kind: u8 = |dispatch|::classify_statement_word(word, @stream.kinds[cursor.pos + 1..cursor.end]);
@@ -772,8 +923,16 @@ machine statement(
                                     },
                                 |dispatch|::STATEMENT_WORD_CRASH -> crash_statement(source, stream, cursor, generation, table, span),
                                 |dispatch|::STATEMENT_WORD_TRANSITION ->
-                                    dispatch_step(|blocks|::parse_transition_block(source, stream, cursor, generation, table, pending, parser)),
-                                |dispatch|::STATEMENT_WORD_EXPRESSION -> need(cursor, |spans|::PageHandle { .. }, Assignment::Statement),
+                                    dispatch_step(|blocks|::parse_transition_block(
+                                        source,
+                                        stream,
+                                        cursor,
+                                        generation,
+                                        table,
+                                        @mutable stack.pending,
+                                        @mutable stack.parser
+                                    )),
+                                |dispatch|::STATEMENT_WORD_EXPRESSION -> parse_expression_statement_fast(source, stream, cursor, generation, table, stack),
                                 |dispatch|::STATEMENT_WORD_DISCARD_UNDERSCORE ->
                                     need(|input|::cursor_advance(stream, cursor), |spans|::PageHandle { .. }, Assignment::Discard),
                                 _ -> ExpressionStep::Stop { result: Result::Incomplete }
@@ -784,6 +943,384 @@ machine statement(
             }
         }
     }
+}
+
+// Fast direct expression statement (`expr;`, `lhs = rhs;`, or tail `expr` before `}`)
+// collapsing 3-5 `sequence` turns into 1 without exceeding flat nesting depth.
+machine parse_expression_statement_fast(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable SequenceStack
+) -> ExpressionStep
+    crashes? Trap {
+    let status: u8 = |expressions|::parse_expr_fast(
+        source,
+        stream,
+        cursor,
+        generation,
+        @mutable table.expressions,
+        @mutable table.type_references,
+        @mutable stack.parser.expressions,
+        stack.parser.expressions.base
+    );
+    transition status == |expressions|::FAST_PARSED && stack.parser.depth == 0u64 {
+        true -> {
+            mutable rest: |input|::ParserCursor = cursor;
+            rest.pos = stack.parser.expressions.fast_pos;
+            finish_fast_expression_statement(source, stream, cursor, generation, table, stack, stack.parser.expressions.fast_handle, rest)
+        },
+        false ->
+            handle_non_parsed_operand_with_goal(
+                source,
+                stream,
+                cursor,
+                generation,
+                table,
+                stack,
+                Operand {
+                    site: cursor,
+                    target: |spans|::PageHandle { .. },
+                    form: Assignment::Statement
+                },
+                stack.parser.expressions.goal,
+                status
+            )
+    }
+}
+
+machine finish_fast_expression_statement(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable SequenceStack,
+    handle: |spans|::PageHandle,
+    rest: |input|::ParserCursor
+) -> ExpressionStep
+    crashes? Trap {
+    let next_code: u8 = |input|::cursor_code(stream, rest);
+    let id: u64 = handle.arena_index as u64;
+    let is_call: bool8 = id > 0u64 && id <= table.expressions.nodes.length && (table.expressions.nodes[id - 1u64] in |values|::ExpressionNode::Call);
+    let retired: |spans|::SyntaxSpan = match is_call {
+        true -> retired_root_receiver(source, @table.expressions, id),
+        false -> |spans|::SyntaxSpan { .. }
+    };
+    transition {
+        retired.start < retired.end ->
+            ExpressionStep::Stop {
+                result: Result::Refused {
+                    issue: Issue::Expression {
+                        error: |expressions|::ExpressionError::RetiredRootBinding { span: retired }
+                    },
+                    site: cursor
+                }
+            },
+        next_code == |input|::PUNCT_SEMICOLON -> fast_emit_semi_statement(source, stream, cursor, generation, table, stack, handle, is_call, rest),
+        next_code == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL -> fast_emit_assign_statement(source, stream, rest, generation, table, stack, handle),
+        next_code == |input|::PUNCT_RIGHT_BRACE && id > 0u64 && id <= table.expressions.spans.length ->
+            fast_emit_tail_statement(source, stream, cursor, generation, table, stack, handle, id, rest),
+        _ -> expression_statement(source, stream, cursor, generation, table, handle, rest)
+    }
+}
+
+machine fast_emit_semi_statement(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable SequenceStack,
+    handle: |spans|::PageHandle,
+    is_call: bool8,
+    rest: |input|::ParserCursor
+) -> ExpressionStep {
+    let row: u32 = table.statements.count;
+    let h_idx: u32 = table.statements.handle_count;
+    transition row == stack.published && (row as u64) < table.statements.statements.length && row < 4294967295u32 && (h_idx as u64) < table.statements.handles.length
+            && h_idx < 4294967295u32 && (stack.depth == 0u64 || is_call) {
+        true -> {
+            table.statements.statements[row as u64] = match is_call {
+                true -> |flow|::StatementNode::Call {
+                        value: |flow|::TableCall { expression: handle, discards_result: false }
+                    },
+                false -> |flow|::StatementNode::Expression { expression: handle }
+            };
+            table.statements.count = row + 1u32;
+            table.statements.handles[h_idx as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
+            table.statements.handle_count = h_idx + 1u32;
+            stack.published = row + 1u32;
+            ExpressionStep::Read { cursor: |input|::cursor_advance(stream, rest) }
+        },
+        false -> expression_statement(source, stream, cursor, generation, table, handle, rest)
+    }
+}
+
+machine fast_emit_assign_statement(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    equal_site: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable SequenceStack,
+    target: |spans|::PageHandle
+) -> ExpressionStep
+    crashes? Trap {
+    let rhs_start: |input|::ParserCursor = |input|::cursor_advance(stream, equal_site);
+    let rhs_status: u8 = |expressions|::parse_expr_fast(
+        source,
+        stream,
+        rhs_start,
+        generation,
+        @mutable table.expressions,
+        @mutable table.type_references,
+        @mutable stack.parser.expressions,
+        stack.parser.expressions.base
+    );
+    transition rhs_status == |expressions|::FAST_PARSED && stack.parser.depth == 0u64 {
+        true -> {
+            mutable rhs_rest: |input|::ParserCursor = rhs_start;
+            rhs_rest.pos = stack.parser.expressions.fast_pos;
+            let rhs_handle: |spans|::PageHandle = stack.parser.expressions.fast_handle;
+            let row: u32 = table.statements.count;
+            let h_idx: u32 = table.statements.handle_count;
+            transition |input|::cursor_code(stream, rhs_rest) == |input|::PUNCT_SEMICOLON && rhs_handle.arena_index != 0u32 && row == stack.published
+                    && (row as u64) < table.statements.statements.length && row < 4294967295u32 && (h_idx as u64) < table.statements.handles.length
+                    && h_idx < 4294967295u32 {
+                true -> {
+                    table.statements.statements[row as u64] = |flow|::StatementNode::Assignment {
+                        value: |flow|::TableAssignment { target: target, value: rhs_handle }
+                    };
+                    table.statements.count = row + 1u32;
+                    table.statements.handles[h_idx as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
+                    table.statements.handle_count = h_idx + 1u32;
+                    stack.published = row + 1u32;
+                    ExpressionStep::Read { cursor: |input|::cursor_advance(stream, rhs_rest) }
+                },
+                false -> assignment(stream, equal_site, generation, table, target, Assignment::Direct, rhs_handle, rhs_rest)
+            }
+        },
+        false ->
+            handle_non_parsed_operand_with_goal(
+                source,
+                stream,
+                rhs_start,
+                generation,
+                table,
+                stack,
+                Operand { site: equal_site, target: target, form: Assignment::Direct },
+                stack.parser.expressions.goal,
+                rhs_status
+            )
+    }
+}
+
+machine fast_emit_tail_statement(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable SequenceStack,
+    handle: |spans|::PageHandle,
+    id: u64,
+    rest: |input|::ParserCursor
+) -> ExpressionStep
+    requires id > 0u64 && id <= table.expressions.spans.length {
+    let row: u32 = table.statements.count;
+    let t_idx: u32 = table.statements.target_count;
+    let h_idx: u32 = table.statements.handle_count;
+    transition row == stack.published && (row as u64) < table.statements.statements.length && row < 4294967295u32 && (t_idx as u64) < table.statements.targets.length
+            && t_idx < 4294967295u32 && (h_idx as u64) < table.statements.handles.length && h_idx < 4294967295u32 && (stack.depth == 0u64 || stack.depth <= stack.blocks.length) {
+        true -> {
+            let span: |spans|::SyntaxSourceSpan = table.expressions.spans[id - 1u64];
+            table.statements.targets[t_idx as u64] = |flow|::TransitionTargetNode::Value { expression: handle };
+            table.statements.statements[row as u64] = |flow|::StatementNode::Transition {
+                value: |flow|::TableTransition {
+                    target: |spans|::PageHandle { arena_index: t_idx + 1u32, generation: generation },
+                    guard: |flow|::TransitionGuardNode::Always,
+                    exit: |flow|::TransitionExit::Ordinary,
+                    ends_dispatch: true,
+                    source_span: span,
+                    ..
+                }
+            };
+            table.statements.target_count = t_idx + 1u32;
+            table.statements.count = row + 1u32;
+            table.statements.handles[h_idx as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
+            table.statements.handle_count = h_idx + 1u32;
+            stack.published = row + 1u32;
+            match stack.depth > 0u64 {
+                true -> {
+                    stack.blocks[stack.depth - 1u64].tail = handle;
+                },
+                false -> {}
+            };
+            ExpressionStep::Read { cursor: rest }
+        },
+        false -> expression_statement(source, stream, cursor, generation, table, handle, rest)
+    }
+}
+
+// Fast path for `let/mutable ident : SimpleType = expr;` collapsing 4 turns into 1.
+machine local_or_expression_fast(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable SequenceStack,
+    writable: bool8
+) -> ExpressionStep
+    crashes? Trap {
+    let name: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let name_code: u8 = |input|::cursor_code(stream, name);
+    let after_name: |input|::ParserCursor = match name_code == |tokens|::KIND_IDENTIFIER {
+        true -> |input|::cursor_advance(stream, name),
+        false -> name
+    };
+    let is_plain_ident_colon: bool8 = match name_code == |tokens|::KIND_IDENTIFIER && |input|::cursor_code(stream, after_name) == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON {
+        false -> false,
+        true -> {
+            let n_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, name.pos);
+            let n_start: u64 = n_span.start as u64;
+            let n_end: u64 = n_span.end as u64;
+            !(n_end == n_start + 7u64 && n_end <= source.length && source[n_start] == 109u8 && |keywords|::lexeme_equals(@source[n_start..n_end], "mutable"))
+        }
+    };
+    transition is_plain_ident_colon {
+        false -> local_or_expression_fallback(source, stream, cursor, generation, table, stack),
+        true -> {
+            let type_start: |input|::ParserCursor = |input|::cursor_advance(stream, after_name);
+            transition |refs|::try_parse_simple_type(
+                    source,
+                    stream,
+                    type_start,
+                    generation,
+                    |refs|::TypePosition::BindingAnnotation,
+                    @mutable table.type_references
+                ) {
+                |refs|::TypeResult::Parsed { handle, rest as after } -> {
+                    let n_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, name.pos);
+                    let member: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                        source_id: name.source_id as u64,
+                        span: |spans|::SyntaxSpan { start: n_span.start as u64, end: n_span.end as u64 }
+                    };
+                    let binding: |flow|::TableLocalData = |flow|::TableLocalData {
+                        role: |semantics|::ROLE_VALUE,
+                        name: |ids|::ident_source_backed(generation, member),
+                        type_reference: handle,
+                        is_mutable: writable,
+                        relevance: |semantics|::RELEVANCE_RELEVANT,
+                        ..
+                    };
+                    transition |input|::cursor_code(stream, after) == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL {
+                        true -> fast_init_local(source, stream, after, generation, table, stack, binding),
+                        false -> terminated(stream, after, @mutable table.statements, |flow|::StatementNode::LocalData { value: binding })
+                    }
+                },
+                _ -> local_or_expression_fallback(source, stream, cursor, generation, table, stack)
+            }
+        }
+    }
+}
+
+machine fast_init_local(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    equal_site: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable SequenceStack,
+    initial_binding: |flow|::TableLocalData
+) -> ExpressionStep
+    crashes? Trap {
+    let init_start: |input|::ParserCursor = |input|::cursor_advance(stream, equal_site);
+    let init_status: u8 = |expressions|::parse_expr_fast(
+        source,
+        stream,
+        init_start,
+        generation,
+        @mutable table.expressions,
+        @mutable table.type_references,
+        @mutable stack.parser.expressions,
+        stack.parser.expressions.base
+    );
+    transition init_status == |expressions|::FAST_PARSED && stack.parser.depth == 0u64 {
+        true -> {
+            mutable binding: |flow|::TableLocalData = initial_binding;
+            mutable init_rest: |input|::ParserCursor = init_start;
+            init_rest.pos = stack.parser.expressions.fast_pos;
+            binding.initial_value = stack.parser.expressions.fast_handle;
+            let row: u32 = table.statements.count;
+            let h_idx: u32 = table.statements.handle_count;
+            transition |input|::cursor_code(stream, init_rest) == |input|::PUNCT_SEMICOLON && row == stack.published && (row as u64) < table.statements.statements.length
+                    && row < 4294967295u32 && (h_idx as u64) < table.statements.handles.length && h_idx < 4294967295u32 {
+                false -> terminated(stream, init_rest, @mutable table.statements, |flow|::StatementNode::LocalData { value: binding }),
+                true -> {
+                    let shadowed: bool8 = match stack.depth > 0u64 {
+                        true -> |arms|::shadow_local(@mutable stack.parser.expressions.matches, binding.name.source_span.span),
+                        false -> true
+                    };
+                    transition shadowed {
+                        false -> ExpressionStep::Stop { result: Result::Incomplete },
+                        true -> {
+                            table.statements.statements[row as u64] = |flow|::StatementNode::LocalData { value: binding };
+                            table.statements.count = row + 1u32;
+                            table.statements.handles[h_idx as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
+                            table.statements.handle_count = h_idx + 1u32;
+                            stack.published = row + 1u32;
+                            ExpressionStep::Read { cursor: |input|::cursor_advance(stream, init_rest) }
+                        }
+                    }
+                }
+            }
+        },
+        false ->
+            handle_non_parsed_operand_with_goal(
+                source,
+                stream,
+                init_start,
+                generation,
+                table,
+                stack,
+                Operand {
+                    site: equal_site,
+                    target: |spans|::PageHandle { .. },
+                    form: Assignment::Initialize { binding: initial_binding }
+                },
+                stack.parser.expressions.goal,
+                init_status
+            )
+    }
+}
+
+machine local_or_expression_fallback(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable SequenceStack
+) -> ExpressionStep {
+    transition stack.depth == 0u64 {
+        true -> local_or_expression(source, stream, cursor, generation, table, @mutable stack.parser),
+        false -> local_or_expression_nested(source, stream, cursor, generation, table)
+    }
+}
+
+machine local_or_expression_nested(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> ExpressionStep {
+    mutable nested_ref_stack: |refs|::Stack;
+    local_or_expression(source, stream, cursor, generation, table, @mutable nested_ref_stack)
 }
 
 machine crash_statement(

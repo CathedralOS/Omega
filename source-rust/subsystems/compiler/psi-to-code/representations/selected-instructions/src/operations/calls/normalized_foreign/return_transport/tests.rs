@@ -112,6 +112,7 @@ fn hosted_return() -> (
                 id: slot,
                 byte_size: 8,
                 alignment: 8,
+                reason: crate::StackSlotReason::for_test_slot(slot),
             }],
             outgoing_arguments: Vec::new(),
             calls: Vec::new(),
@@ -339,6 +340,7 @@ fn hosted_spill_reload() -> (
             id: slot,
             byte_size: 8,
             alignment: 8,
+            reason: crate::StackSlotReason::for_test_slot(slot),
         });
     block.instructions.insert(1, load);
     (function, block, record, row)

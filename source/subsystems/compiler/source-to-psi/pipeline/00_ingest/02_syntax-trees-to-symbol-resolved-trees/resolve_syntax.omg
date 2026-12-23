@@ -5421,19 +5421,29 @@ machine drain_worklist(
     }
 }
 
-public machine resolve_type_reference(
+machine reset_work_stack(
+    stack: @mutable WorkStack
+) {
+    stack.in_contract = false;
+    stack.postcondition_owner = 0u32;
+    stack.deferred_guarantee = false;
+    stack.lexicographic = false;
+    stack.len = 0u64;
+}
+
+machine resolve_type_reference_with_stack(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     signatures: @|machines|::MachinePage,
     parameters: @|machines|::ParameterPage,
     handle: |rel|::PageHandle,
     scope_symbol: u32,
+    stack: @mutable WorkStack,
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32 {
-    mutable stack: WorkStack;
-    stack.len = 0u64;
-    push_work(@mutable stack, WORK_TYPE, handle, scope_symbol, resolved);
-    drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
+    reset_work_stack(stack);
+    push_work(stack, WORK_TYPE, handle, scope_symbol, resolved);
+    drain_worklist(source, tables, signatures, parameters, stack, resolved);
     transition handle.arena_index > 0u32 && is_ok(resolved) {
         true -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
@@ -5444,6 +5454,19 @@ public machine resolve_type_reference(
         },
         false -> SYMBOL_NONE
     }
+}
+
+public machine resolve_type_reference(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
+    handle: |rel|::PageHandle,
+    scope_symbol: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    mutable stack: WorkStack;
+    resolve_type_reference_with_stack(source, tables, signatures, parameters, handle, scope_symbol, @mutable stack, resolved)
 }
 
 public machine resolve_expression(
@@ -5481,21 +5504,21 @@ public machine resolve_data_types(
     data_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
+    mutable stack: WorkStack;
     // A quotient has a carrier and a mathematical equivalence relation in the
     // data scope, with no record fields. Resolve the carrier first, then resolve
     // the relation in argument position (including NS_MATHEMATICAL); fail closed
     // if the relation handle is missing or undeclared.
     match definition.quotient.carrier.arena_index != 0 && is_ok(resolved) {
         true -> {
-            _ = resolve_type_reference(source, tables, signatures, parameters, definition.quotient.carrier, data_sym, resolved);
+            _ = resolve_type_reference_with_stack(source, tables, signatures, parameters, definition.quotient.carrier, data_sym, @mutable stack, resolved);
             match is_ok(resolved) {
                 true ->
                     match definition.quotient.relation.arena_index != 0 {
                         true -> {
-                            mutable relation_stack: WorkStack;
-                            relation_stack.len = 0u64;
-                            push_work(@mutable relation_stack, WORK_CONST_ARG, definition.quotient.relation, data_sym, resolved);
-                            drain_worklist(source, tables, signatures, parameters, @mutable relation_stack, resolved);
+                            reset_work_stack(@mutable stack);
+                            push_work(@mutable stack, WORK_CONST_ARG, definition.quotient.relation, data_sym, resolved);
+                            drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
                         },
                         false ->
                             record_refusal(
@@ -5515,8 +5538,7 @@ public machine resolve_data_types(
     let binders: |rel|::PageHandleSpan = definition.generics.type_parameters;
     match binders.count > 0 && is_ok(resolved) {
         true -> {
-            mutable stack: WorkStack;
-            stack.len = 0;
+            reset_work_stack(@mutable stack);
             enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, data_sym, @mutable stack, resolved);
             drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
         },
@@ -5529,7 +5551,7 @@ public machine resolve_data_types(
             let start_slot: u64 = (members_span.start.arena_index - 1u32) as u64;
             let count: u64 = members_span.count as u64;
             match start_slot <= tables.data_members.length && count <= tables.data_members.length - start_slot {
-                true -> walk_members(source, tables, signatures, parameters, start_slot, 0u64, count, data_sym, resolved),
+                true -> walk_members(source, tables, signatures, parameters, start_slot, 0u64, count, data_sym, @mutable stack, resolved),
                 false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             }
         },
@@ -5537,8 +5559,7 @@ public machine resolve_data_types(
     };
     match definition.requires_facts.count > 0 && is_ok(resolved) {
         true -> {
-            mutable stack: WorkStack;
-            stack.len = 0;
+            reset_work_stack(@mutable stack);
             resolve_predicate_facts(source, tables, signatures, parameters, clauses, definition.requires_facts, data_sym, 0, 0, @mutable stack, resolved);
         },
         false -> {}
@@ -5553,6 +5574,7 @@ public machine resolve_data_types(
         offset: u64,
         count: u64,
         data_sym: u32,
+        stack: @mutable WorkStack,
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires offset <= count && start_slot <= tables.data_members.length && count <= tables.data_members.length - start_slot
@@ -5562,7 +5584,16 @@ public machine resolve_data_types(
                 let member: |decl|::DataMember = tables.data_members[start_slot + offset];
                 match member {
                     |decl|::DataMember::Field { value } -> {
-                        let field_type: u32 = resolve_type_reference(source, tables, signatures, parameters, value.type_reference, data_sym, resolved);
+                        let field_type: u32 = resolve_type_reference_with_stack(
+                            source,
+                            tables,
+                            signatures,
+                            parameters,
+                            value.type_reference,
+                            data_sym,
+                            stack,
+                            resolved
+                        );
                         match |declarations|::is_universe(resolved, field_type) {
                             true -> {
                                 let field: u32 = |rside|::find_child_by_decl_and_kind(resolved, data_sym, (start_slot + offset) as u32, KIND_FIELD);
@@ -5576,7 +5607,7 @@ public machine resolve_data_types(
                             false -> {}
                         };
                         match value.inline_data != 0u32 && is_ok(resolved) {
-                            true -> resolve_inline_data(source, tables, signatures, parameters, value.inline_data, data_sym, resolved),
+                            true -> resolve_inline_data(source, tables, signatures, parameters, value.inline_data, data_sym, stack, resolved),
                             false -> {}
                         };
                     },
@@ -5586,10 +5617,10 @@ public machine resolve_data_types(
                             true -> variant_sym,
                             false -> data_sym
                         };
-                        resolve_payload_fields(source, tables, signatures, parameters, payload, payload_scope, resolved);
+                        resolve_payload_fields(source, tables, signatures, parameters, payload, payload_scope, stack, resolved);
                     }
                 };
-                walk_members(source, tables, signatures, parameters, start_slot, offset + 1u64, count, data_sym, resolved)
+                walk_members(source, tables, signatures, parameters, start_slot, offset + 1u64, count, data_sym, stack, resolved)
             },
             false -> {}
         }
@@ -5602,6 +5633,7 @@ public machine resolve_data_types(
         parameters: @|machines|::ParameterPage,
         inline_data: u32,
         parent_data_sym: u32,
+        stack: @mutable WorkStack,
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires inline_data > 0u32 {
@@ -5617,7 +5649,7 @@ public machine resolve_data_types(
                         let m_start: u64 = (members_span.start.arena_index - 1u32) as u64;
                         let m_count: u64 = members_span.count as u64;
                         match m_start <= tables.inline_data_members.length && m_count <= tables.inline_data_members.length - m_start {
-                            true -> walk_inline_member_types(source, tables, signatures, parameters, m_start, 0u64, m_count, inline_sym, resolved),
+                            true -> walk_inline_member_types(source, tables, signatures, parameters, m_start, 0u64, m_count, inline_sym, stack, resolved),
                             false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, inline_sym, 0u32)
                         };
                     },
@@ -5636,6 +5668,7 @@ public machine resolve_data_types(
         offset: u64,
         count: u64,
         inline_sym: u32,
+        stack: @mutable WorkStack,
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires offset <= count && start_slot <= tables.inline_data_members.length && count <= tables.inline_data_members.length - start_slot
@@ -5645,7 +5678,7 @@ public machine resolve_data_types(
                 let member: |decl|::DataMember = tables.inline_data_members[start_slot + offset];
                 match member {
                     |decl|::DataMember::Field { value } -> {
-                        _ = resolve_type_reference(source, tables, signatures, parameters, value.type_reference, inline_sym, resolved);
+                        _ = resolve_type_reference_with_stack(source, tables, signatures, parameters, value.type_reference, inline_sym, stack, resolved);
                     },
                     |decl|::DataMember::Variant { payload,.. } -> {
                         let variant_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, inline_sym, (start_slot + offset) as u32, KIND_VARIANT);
@@ -5653,10 +5686,10 @@ public machine resolve_data_types(
                             true -> variant_sym,
                             false -> inline_sym
                         };
-                        resolve_payload_fields(source, tables, signatures, parameters, payload, payload_scope, resolved);
+                        resolve_payload_fields(source, tables, signatures, parameters, payload, payload_scope, stack, resolved);
                     }
                 };
-                walk_inline_member_types(source, tables, signatures, parameters, start_slot, offset + 1u64, count, inline_sym, resolved)
+                walk_inline_member_types(source, tables, signatures, parameters, start_slot, offset + 1u64, count, inline_sym, stack, resolved)
             },
             false -> {}
         }
@@ -5669,6 +5702,7 @@ public machine resolve_data_types(
         parameters: @|machines|::ParameterPage,
         payload_span: |rel|::PageHandleSpan,
         data_sym: u32,
+        stack: @mutable WorkStack,
         resolved: @mutable ResolvedSyntaxSideTable
     ) {
         transition payload_span.count > 0u32 && payload_span.start.arena_index > 0u32 && is_ok(resolved) {
@@ -5676,7 +5710,7 @@ public machine resolve_data_types(
                 let start_slot: u64 = (payload_span.start.arena_index - 1u32) as u64;
                 let count: u64 = payload_span.count as u64;
                 transition start_slot <= tables.payload_fields.length && count <= tables.payload_fields.length - start_slot {
-                    true -> walk_payload(source, tables, signatures, parameters, start_slot, 0u64, count, data_sym, resolved),
+                    true -> walk_payload(source, tables, signatures, parameters, start_slot, 0u64, count, data_sym, stack, resolved),
                     false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
                 }
             },
@@ -5693,6 +5727,7 @@ public machine resolve_data_types(
         offset: u64,
         count: u64,
         data_sym: u32,
+        stack: @mutable WorkStack,
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires offset <= count && start_slot <= tables.payload_fields.length && count <= tables.payload_fields.length - start_slot
@@ -5700,8 +5735,8 @@ public machine resolve_data_types(
         transition offset < count && is_ok(resolved) {
             true -> {
                 let field_decl: |decl|::DataField = tables.payload_fields[start_slot + offset];
-                _ = resolve_type_reference(source, tables, signatures, parameters, field_decl.type_reference, data_sym, resolved);
-                walk_payload(source, tables, signatures, parameters, start_slot, offset + 1u64, count, data_sym, resolved)
+                _ = resolve_type_reference_with_stack(source, tables, signatures, parameters, field_decl.type_reference, data_sym, stack, resolved);
+                walk_payload(source, tables, signatures, parameters, start_slot, offset + 1u64, count, data_sym, stack, resolved)
             },
             false -> {}
         }
@@ -6371,7 +6406,21 @@ public machine resolve_machine_header(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
     mutable stack: WorkStack;
-    stack.len = 0u64;
+    resolve_machine_header_with_stack(source, tables, signatures, parameters, clauses, declaration, machine_sym, @mutable stack, resolved)
+}
+
+machine resolve_machine_header_with_stack(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
+    declaration: |machines|::Machine,
+    machine_sym: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    reset_work_stack(stack);
     let clause: |rel|::PageHandle = declaration.satisfies_clause;
     let id: u64 = clause.arena_index as u64;
     match {
@@ -6381,7 +6430,7 @@ public machine resolve_machine_header(
         _ -> {
             let binding: |machines|::SatisfiesClause = clauses.realizations[id - 1];
             let span: |rel|::SyntaxSpan = binding.requirement.source_span.span;
-            let owner: u32 = bind_trait_reference(source, tables, binding.trait_reference, TraitUse::Declaration, span, machine_sym, @mutable stack, resolved);
+            let owner: u32 = bind_trait_reference(source, tables, binding.trait_reference, TraitUse::Declaration, span, machine_sym, stack, resolved);
             // A signature selects among overloads later. Here the requirement
             // must exist on this trait, independently of unrelated names.
             match owner != SYMBOL_NONE && is_ok(resolved) {
@@ -6396,11 +6445,11 @@ public machine resolve_machine_header(
             };
         }
     };
-    enqueue_signature(source, tables, parameters, declaration, machine_sym, @mutable stack, resolved);
-    drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved)
+    enqueue_signature(source, tables, parameters, declaration, machine_sym, stack, resolved);
+    drain_worklist(source, tables, signatures, parameters, stack, resolved)
 }
 
-machine resolve_single_machine_body(
+machine resolve_single_machine_body_with_stack(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     signatures: @|machines|::MachinePage,
@@ -6408,33 +6457,33 @@ machine resolve_single_machine_body(
     clauses: @|machines|::ClausePage,
     declaration: |machines|::Machine,
     machine_sym: u32,
+    stack: @mutable WorkStack,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
-    mutable stack: WorkStack;
-    stack.len = 0u64;
+    reset_work_stack(stack);
     // names/bodies/statements.rs resolves ranking expressions in entry
     // scope. The range is a single expression with two child bounds.
     |declarations|::resolve_ranking_view(source, tables, declaration.ranking_view, machine_sym, resolved);
     match declaration.ranking_subjects.count != 0 {
         true -> {
-            resolve_ranking_list(source, tables, signatures, parameters, declaration.ranking_subjects, machine_sym, @mutable stack, resolved, 0);
-            resolve_ranking_list(source, tables, signatures, parameters, declaration.ranking_view_arguments, machine_sym, @mutable stack, resolved, 0);
+            resolve_ranking_list(source, tables, signatures, parameters, declaration.ranking_subjects, machine_sym, stack, resolved, 0);
+            resolve_ranking_list(source, tables, signatures, parameters, declaration.ranking_view_arguments, machine_sym, stack, resolved, 0);
             let bounds: |rel|::PageHandle = declaration.ranking_range;
             match {
                 bounds.arena_index == 0 -> {},
                 bounds.generation != tables.text.sources[0].generation -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, machine_sym, 0),
                 _ -> {
-                    push_work(@mutable stack, WORK_EXPR, bounds, machine_sym, resolved);
-                    drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
+                    push_work(stack, WORK_EXPR, bounds, machine_sym, resolved);
+                    drain_worklist(source, tables, signatures, parameters, stack, resolved);
                 }
             };
         },
         false -> {}
     };
     // Preconditions can name parameters but cannot see locals introduced in the body.
-    resolve_preconditions(source, tables, signatures, parameters, clauses, declaration.clauses, machine_sym, 0, @mutable stack, resolved);
-    enqueue_handle_slice(@tables.statements.handles[..], declaration.statements, WORK_STMT, machine_sym, @mutable stack, resolved);
-    drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
+    resolve_preconditions(source, tables, signatures, parameters, clauses, declaration.clauses, machine_sym, 0, stack, resolved);
+    enqueue_handle_slice(@tables.statements.handles[..], declaration.statements, WORK_STMT, machine_sym, stack, resolved);
+    drain_worklist(source, tables, signatures, parameters, stack, resolved);
 }
 
 machine resolve_preconditions(
@@ -6668,8 +6717,9 @@ public machine resolve_machine_body(
     machine_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
-    resolve_machine_header(source, tables, signatures, parameters, clauses, declaration, machine_sym, resolved);
-    resolve_body_after_header(source, tables, signatures, parameters, clauses, members, declaration, machine_sym, resolved)
+    mutable stack: WorkStack;
+    resolve_machine_header_with_stack(source, tables, signatures, parameters, clauses, declaration, machine_sym, @mutable stack, resolved);
+    resolve_body_after_header_with_stack(source, tables, signatures, parameters, clauses, members, declaration, machine_sym, @mutable stack, resolved)
 }
 
 // An installed policy can demand its helper signature before loading the
@@ -6685,11 +6735,32 @@ public machine resolve_body_after_header(
     machine_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
-    resolve_single_machine_body(source, tables, signatures, parameters, clauses, declaration, machine_sym, resolved);
-    mutable work: MachineWorkStack;
-    work.len = 0u64;
-    push_nested_machine_span(tables, declaration.nested_machines, machine_sym, @mutable work, resolved);
-    drain_nested_bodies(source, tables, signatures, parameters, clauses, members, @mutable work, WORKLIST_FUEL, resolved);
+    mutable stack: WorkStack;
+    resolve_body_after_header_with_stack(source, tables, signatures, parameters, clauses, members, declaration, machine_sym, @mutable stack, resolved)
+}
+
+machine resolve_body_after_header_with_stack(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
+    members: @[|ids|::Identifier],
+    declaration: |machines|::Machine,
+    machine_sym: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    resolve_single_machine_body_with_stack(source, tables, signatures, parameters, clauses, declaration, machine_sym, stack, resolved);
+    transition declaration.nested_machines.count > 0u32 && is_ok(resolved) {
+        false -> {},
+        true -> {
+            mutable work: MachineWorkStack;
+            work.len = 0u64;
+            push_nested_machine_span(tables, declaration.nested_machines, machine_sym, @mutable work, resolved);
+            drain_nested_bodies(source, tables, signatures, parameters, clauses, members, @mutable work, stack, WORKLIST_FUEL, resolved);
+        }
+    }
 
     machine drain_nested_bodies(
         source: @[u8],
@@ -6699,6 +6770,7 @@ public machine resolve_body_after_header(
         clauses: @|machines|::ClausePage,
         members: @[|ids|::Identifier],
         work: @mutable MachineWorkStack,
+        stack: @mutable WorkStack,
         fuel: u64,
         resolved: @mutable ResolvedSyntaxSideTable
     )
@@ -6719,10 +6791,20 @@ public machine resolve_body_after_header(
                                 let nested_sym: u32 = find_direct_child_in_namespace(resolved, item.parent_symbol, name_id, NS_VALUE);
                                 transition nested_sym != SYMBOL_NONE {
                                     true -> {
-                                        resolve_machine_header(source, tables, signatures, parameters, clauses, nested, nested_sym, resolved);
-                                        resolve_single_machine_body(source, tables, signatures, parameters, clauses, nested, nested_sym, resolved);
+                                        resolve_machine_header_with_stack(source, tables, signatures, parameters, clauses, nested, nested_sym, stack, resolved);
+                                        resolve_single_machine_body_with_stack(
+                                            source,
+                                            tables,
+                                            signatures,
+                                            parameters,
+                                            clauses,
+                                            nested,
+                                            nested_sym,
+                                            stack,
+                                            resolved
+                                        );
                                         push_nested_machine_span(tables, nested.nested_machines, nested_sym, work, resolved);
-                                        drain_nested_bodies(source, tables, signatures, parameters, clauses, members, work, fuel - 1u64, resolved)
+                                        drain_nested_bodies(source, tables, signatures, parameters, clauses, members, work, stack, fuel - 1u64, resolved)
                                     },
                                     false ->
                                         record_refusal(resolved, REFUSAL_INVALID_HANDLE, leaf.source_span.span.start, leaf.source_span.span.end, 0u32, 0u32)

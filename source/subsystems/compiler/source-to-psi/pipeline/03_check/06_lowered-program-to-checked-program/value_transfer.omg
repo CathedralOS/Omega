@@ -35,7 +35,7 @@ machine inherit_reference_loans(
                     match jump.terminator_kind == |lpir|::TERM_JUMP && jump.term_target_true == block_id && value > 0 && value <= program.insts.length {
                         true -> {
                             let incoming: |lpir|::LoweredInst = program.insts[value - 1];
-                            match incoming.op == |lpir|::OP_BORROW && !|borrow_checks|::already_inherited(workspace, incoming.arg_a, incoming.arg_b) {
+                            match incoming.op == |lpir|::OP_BORROW && !|borrow_checks|::already_inherited(program, workspace, incoming.arg_a, incoming.arg_b) {
                                 true ->
                                     |borrow_checks|::register_and_check_borrow(
                                         program,
@@ -178,7 +178,7 @@ machine check_arg_list(
                                 argument.type_id
                             ) == |lowered_types|::TY_KIND_REFERENCE && |instruction_shapes|::reference_allows_write(facts, argument.type_id) {
                             true -> {
-                                let place: |borrow_checks|::Projection = |borrow_checks|::Projection { root: argument.arg_a, field: false, offset: 0 };
+                                let place: |borrow_checks|::Projection = |borrow_checks|::Projection { root: argument.arg_a, field: false, offset: 0, .. };
                                 let query: |borrow_checks|::LoanQuery = match shared {
                                     true ->
                                         |borrow_checks|::LoanQuery::Borrow {
@@ -186,7 +186,7 @@ machine check_arg_list(
                                         },
                                     false -> |borrow_checks|::LoanQuery::Write
                                 };
-                                |borrow_checks|::check_access_against_active_loans(place, query, machine_idx, block_idx, inst_id, workspace, verdict);
+                                |borrow_checks|::check_access_against_active_loans(program, place, query, machine_idx, block_idx, inst_id, workspace, verdict);
                             },
                             false -> {}
                         };
@@ -257,6 +257,7 @@ machine transfer_value(
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, source.arg_a),
                 _ -> {
                     |borrow_checks|::check_write_against_active_loans(
+                        program,
                         root,
                         field,
                         workspace.val_origin_field_offset[slot],

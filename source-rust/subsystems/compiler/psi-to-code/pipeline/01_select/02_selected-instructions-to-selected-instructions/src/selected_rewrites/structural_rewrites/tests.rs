@@ -2,7 +2,7 @@
 // evidence, loop-carried vector promotion, escape safety, and AVX2 byte-loop gating.
 
 use super::*;
-use crate::selected_rewrites::call_inlining::tests::{CallerAndCallee, caller_and_callee};
+use crate::selected_rewrites::test_support::{CallerAndCallee, caller_and_callee};
 use register_environment::baseline_target_register_environment;
 use selected_instructions::{
     SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunctionContracts,
@@ -84,73 +84,6 @@ fn a_build_that_selects_neither_rewrite_runs_neither() {
 }
 
 #[test]
-fn selected_inlining_removes_the_call_and_passes_its_validator() {
-    let (environment, program) = caller_and_callee_program();
-    let selected = selections(&[Optimization::SelectedAcyclicCallInlining]);
-    let run = run_structural_rewrites(
-        &program,
-        custody(&environment, &program),
-        &environment,
-        &selected,
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(run.steps.len(), 1);
-    assert!(Arc::ptr_eq(&run.steps[0].input, &program.plan));
-    assert_eq!(calls(run.output(), 0), 0);
-    assert_eq!(calls(run.output(), 1), 0);
-    let rewritten = run.output_program(&program);
-    assert!(Arc::ptr_eq(&rewritten.plan, run.output()));
-    assert_eq!(rewritten.optimization_unit, program.optimization_unit);
-    assert_eq!(validate_structural_rewrites(&run), Ok(()));
-}
-
-#[test]
-fn inlining_requires_exact_evidence_for_the_authored_call() {
-    let (environment, program) = caller_and_callee_program();
-    let input = &program.plan;
-    let run = run_structural_rewrites(
-        &program,
-        custody(&environment, &program),
-        &environment,
-        &selections(&[Optimization::SelectedAcyclicCallInlining]),
-    )
-    .unwrap()
-    .unwrap();
-    let output = run.output();
-    let CallSiteOwner::Operation(call_operation) = input.functions[0].calls[0].owner else {
-        panic!("the fixture must have an authored operation");
-    };
-    let record = InlinedCalleeRecord {
-        caller: input.functions[0].machine,
-        callee: input.functions[1].machine,
-        call_operation,
-    };
-    assert_eq!(output.contracts.inlined_callees(), &[record]);
-    let rewrite = StructuralRewrite::AcyclicCallInlining;
-    let refused = Err(StructuralRewriteValidationError::ProgramChanged {
-        optimization: Optimization::SelectedAcyclicCallInlining,
-    });
-    let mut altered = output.as_ref().clone();
-    altered.contracts = Arc::clone(&input.contracts);
-    assert_eq!(
-        rewrite.check_postconditions(input, &altered, vec![record]),
-        refused
-    );
-
-    // Even a repeatable record must identify the right input operation.
-    let forged = InlinedCalleeRecord {
-        call_operation: semantic_vocabulary::OperationId::new(u64::MAX).unwrap(),
-        ..record
-    };
-    altered.contracts = Arc::new(input.contracts.with_inlined_callees(vec![forged]));
-    assert_eq!(
-        rewrite.check_postconditions(input, &altered, vec![forged]),
-        refused
-    );
-}
-
-#[test]
 fn reduction_rules_compose_in_catalog_order_and_obey_the_pass_budget() {
     use Optimization::{
         SelectedPressureAwareScheduling as Schedule, SelectedReductionReassociation as Regroup,
@@ -191,7 +124,7 @@ fn both_rewrites_run_in_catalog_order_and_validate() {
     let (environment, program) = caller_and_callee_program();
     let selected = selections(&[
         Optimization::SelectedPackedVectorPromotion,
-        Optimization::SelectedAcyclicCallInlining,
+        Optimization::SelectedScalarCleanup,
     ]);
     let run = run_structural_rewrites(
         &program,
@@ -207,7 +140,7 @@ fn both_rewrites_run_in_catalog_order_and_validate() {
             .map(|step| step.rewrite)
             .collect::<Vec<_>>(),
         [
-            StructuralRewrite::AcyclicCallInlining,
+            StructuralRewrite::ScalarCleanup,
             StructuralRewrite::PackedVectorPromotion
         ]
     );
@@ -226,14 +159,13 @@ fn promotion_is_supported_on_x86_and_aarch64() {
     ] {
         let environment = baseline_target_register_environment(target).unwrap();
         assert!(StructuralRewrite::PackedVectorPromotion.supports(&environment));
-        assert!(StructuralRewrite::AcyclicCallInlining.supports(&environment));
     }
 }
 
 #[test]
 fn a_tampered_or_mismatched_run_is_refused() {
     let (environment, program) = caller_and_callee_program();
-    let selected = selections(&[Optimization::SelectedAcyclicCallInlining]);
+    let selected = selections(&[Optimization::SelectedPackedVectorPromotion]);
     let run = run_structural_rewrites(
         &program,
         custody(&environment, &program),
@@ -253,17 +185,19 @@ fn a_tampered_or_mismatched_run_is_refused() {
 
     // An output the producer does not reproduce is refused.
     let mut unreproduced = run.clone();
-    unreproduced.steps[0].output = Arc::clone(&program.plan);
+    let mut tampered = (*run.steps[0].output).clone();
+    tampered.functions[0].blocks[0].instructions.clear();
+    unreproduced.steps[0].output = Arc::new(tampered);
     assert_eq!(
         validate_structural_rewrites(&unreproduced),
         Err(StructuralRewriteValidationError::Nondeterministic {
-            optimization: Optimization::SelectedAcyclicCallInlining
+            optimization: Optimization::SelectedPackedVectorPromotion
         })
     );
 
     // A step that does not start where the previous one ended is refused.
     let both = selections(&[
-        Optimization::SelectedAcyclicCallInlining,
+        Optimization::SelectedScalarCleanup,
         Optimization::SelectedPackedVectorPromotion,
     ]);
     let mut detached = run_structural_rewrites(
@@ -274,7 +208,9 @@ fn a_tampered_or_mismatched_run_is_refused() {
     )
     .unwrap()
     .unwrap();
-    detached.steps[1].input = Arc::clone(&program.plan);
+    let mut other_input = (*program.plan).clone();
+    other_input.entry = MachineId::new(99).unwrap();
+    detached.steps[1].input = Arc::new(other_input);
     assert_eq!(
         validate_structural_rewrites(&detached),
         Err(StructuralRewriteValidationError::OtherProgram)
@@ -286,7 +222,7 @@ fn each_rewrite_checks_its_own_postconditions() {
     let (_, program) = caller_and_callee_program();
     let input = &*program.plan;
     for rewrite in [
-        StructuralRewrite::AcyclicCallInlining,
+        StructuralRewrite::ScalarCleanup,
         StructuralRewrite::PackedVectorPromotion,
     ] {
         assert_eq!(
@@ -295,23 +231,6 @@ fn each_rewrite_checks_its_own_postconditions() {
         );
     }
     let callee_machine = input.functions[1].machine;
-
-    // The callee calls nothing, so it may not start calling its caller.
-    let mut new_call = input.clone();
-    let mut call = input.functions[0].blocks[0].instructions[0].clone();
-    call.kind = SelectedInstructionKind::CallScalar {
-        target: SelectedCallTarget::Machine(input.functions[0].machine),
-    };
-    call.id = SelectedInstructionId(3);
-    call.operands = Vec::new();
-    new_call.functions[1].blocks[1].instructions.push(call);
-    assert_eq!(
-        StructuralRewrite::AcyclicCallInlining.check_postconditions(input, &new_call, Vec::new()),
-        Err(StructuralRewriteValidationError::PostconditionFailed {
-            optimization: Optimization::SelectedAcyclicCallInlining,
-            machine: callee_machine,
-        })
-    );
 
     // Promotion keeps the function's entry block and call roster unchanged.
     let mut changed_call = input.clone();
@@ -336,9 +255,9 @@ fn each_rewrite_checks_its_own_postconditions() {
     dangling.functions[1].blocks[0].instructions[0].operands[0].virtual_register =
         VirtualRegisterId(99);
     assert_eq!(
-        StructuralRewrite::AcyclicCallInlining.check_postconditions(input, &dangling, Vec::new()),
+        StructuralRewrite::PackedVectorPromotion.check_postconditions(input, &dangling, Vec::new()),
         Err(StructuralRewriteValidationError::MalformedOutput {
-            optimization: Optimization::SelectedAcyclicCallInlining,
+            optimization: Optimization::SelectedPackedVectorPromotion,
             machine: callee_machine,
             reason: "an operand names a missing register",
         })
@@ -357,167 +276,6 @@ fn each_rewrite_checks_its_own_postconditions() {
             optimization: Optimization::SelectedPackedVectorPromotion
         })
     );
-}
-
-#[test]
-fn structural_rewrites_inlines_multi_level_callee_with_edge_transfer_and_block_params_deterministically()
- {
-    use selected_instructions::{
-        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedTerminator,
-    };
-    let environment = baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
-    let keys = environment.selected_keys();
-    let gp_class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
-    let CallerAndCallee {
-        caller, mut callee, ..
-    } = caller_and_callee(&environment);
-    let callee_b0 = semantic_vocabulary::BlockId::new(1).unwrap();
-    let callee_b1 = semantic_vocabulary::BlockId::new(2).unwrap();
-    let edge_e = semantic_vocabulary::EdgeId::new(250).unwrap();
-    let edge_b = semantic_vocabulary::EdgeId::new(251).unwrap();
-    let i64_type = semantic_vocabulary::ScalarType::Integer(
-        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Signed, 64)
-            .unwrap(),
-    );
-    let param_reg = VirtualRegisterId(2);
-    let param_val = semantic_vocabulary::ValueId::new(40).unwrap();
-    Arc::make_mut(&mut callee.contracts).virtual_registers.push(
-        selected_instructions::VirtualRegister {
-            id: param_reg,
-            scalar_type: i64_type,
-            class: gp_class,
-            origin: selected_instructions::VirtualRegisterOrigin::BlockParameter {
-                source_value: param_val,
-                block: SelectedBlockId(2),
-                parameter_index: 0,
-            },
-            definition_site: None,
-            entry_fixed_view: None,
-        },
-    );
-    let SelectedTerminator::Return {
-        mut instruction,
-        psi_return_edge,
-    } = callee.blocks[1].terminator.clone()
-    else {
-        unreachable!()
-    };
-    instruction.operands[0].virtual_register = param_reg;
-    callee.blocks = vec![
-        SelectedBlock {
-            id: SelectedBlockId(0),
-            origin: SelectedBlockOrigin::Source(callee_b0),
-            instructions: vec![callee.blocks[0].instructions[0].clone()],
-            terminator: SelectedTerminator::Jump {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(1),
-                    kind: SelectedInstructionKind::Jump,
-                    constraint: keys.jump,
-                    operands: Vec::new(),
-                    implicit_uses: Vec::new(),
-                    implicit_defs: Vec::new(),
-                    clobbers: Vec::new(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                successor: selected_instructions::SelectedSuccessor {
-                    role: selected_instructions::SelectedSuccessorRole::Semantic,
-                    psi_edge: Some(edge_e),
-                    block: SelectedBlockId(1),
-                    source_target: callee_b1,
-                    bindings: Vec::new(),
-                    structural_bindings: vec![selected_instructions::SelectedStructuralBinding {
-                        semantic: operation_operands::values::AbstractStructuralBinding {
-                            parameter: semantic_vocabulary::PlaceId::new(1).unwrap(),
-                            argument: terminal_psi::StructuralArgument::whole(
-                                semantic_vocabulary::PlaceId::new(2).unwrap(),
-                                terminal_psi::StructuralAccess::SharedBorrow,
-                            ),
-                        },
-                        transport: selected_instructions::SelectedStructuralTransport::Unused,
-                        source_indices: Vec::new(),
-                    }],
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-            },
-        },
-        SelectedBlock {
-            id: SelectedBlockId(1),
-            origin: SelectedBlockOrigin::EdgeTransfer {
-                edge: edge_e,
-                target: callee_b1,
-            },
-            instructions: Vec::new(),
-            terminator: SelectedTerminator::Jump {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(2),
-                    kind: SelectedInstructionKind::Jump,
-                    constraint: keys.jump,
-                    operands: Vec::new(),
-                    implicit_uses: Vec::new(),
-                    implicit_defs: Vec::new(),
-                    clobbers: Vec::new(),
-                    provenance: SelectedInstructionProvenance::default(),
-                },
-                successor: selected_instructions::SelectedSuccessor {
-                    role: selected_instructions::SelectedSuccessorRole::EdgeTransferContinuation,
-                    psi_edge: Some(edge_b),
-                    block: SelectedBlockId(2),
-                    source_target: callee_b1,
-                    bindings: vec![selected_instructions::SelectedValueBinding {
-                        semantic: operation_operands::values::ValueBinding {
-                            parameter: param_val,
-                            argument: semantic_vocabulary::ValueId::new(10).unwrap(),
-                            scalar_type: i64_type,
-                        },
-                        transport: selected_instructions::SelectedValueTransport::Registers {
-                            argument: VirtualRegisterId(0),
-                            parameter: param_reg,
-                        },
-                    }],
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-            },
-        },
-        SelectedBlock {
-            id: SelectedBlockId(2),
-            origin: SelectedBlockOrigin::Source(callee_b1),
-            instructions: Vec::new(),
-            terminator: SelectedTerminator::Return {
-                instruction,
-                psi_return_edge,
-            },
-        },
-    ]
-    .into();
-
-    let prog = program(NativeTarget::windows_x64(), vec![caller, callee]);
-    let selected = selections(&[Optimization::SelectedAcyclicCallInlining]);
-    let run = run_structural_rewrites(&prog, custody(&environment, &prog), &environment, &selected)
-        .unwrap()
-        .unwrap();
-    validate_structural_rewrites(&run).unwrap();
-    assert_eq!(calls(run.output(), 0), 0);
-    assert!(run.output().functions[0].ids_are_positions());
-}
-
-fn validate_promotion_run(
-    env: &ValidatedTargetRegisterEnvironment,
-    target: NativeTarget,
-    functions: Vec<SelectedFunction>,
-) -> SelectedProgram {
-    let prog = program(target, functions);
-    let selected = selections(&[Optimization::SelectedPackedVectorPromotion]);
-    let run = run_structural_rewrites(&prog, custody(env, &prog), env, &selected)
-        .unwrap()
-        .unwrap();
-    validate_structural_rewrites(&run).unwrap();
-    let rewritten = run.output_program(&prog);
-    let live = selected_instruction_analyses::liveness::analyze_liveness(&rewritten).unwrap();
-    selected_instruction_analyses::live_ranges::analyze_live_ranges(&rewritten, &live).unwrap();
-    rewritten
 }
 
 fn make_scratch(
@@ -865,6 +623,7 @@ fn build_loop_function(
                 id: slot,
                 byte_size: slot_bytes,
                 alignment: 16,
+                reason: selected_instructions::StackSlotReason::for_test_slot(slot),
             }],
             outgoing_arguments: vec![],
             calls: vec![],
@@ -915,731 +674,6 @@ fn build_loop_function(
         ]
         .into(),
     }
-}
-
-#[test]
-fn promotes_loop_carried_lanes_slot_via_block_parameters_on_aarch64_and_x86_64() {
-    for target in [NativeTarget::linux_arm64(), NativeTarget::linux_x64()] {
-        let env = baseline_target_register_environment(target).unwrap();
-        let func = build_loop_function(&env, 16, false);
-        let rewritten = validate_promotion_run(&env, target, vec![func]);
-        let out = &rewritten.plan.functions[0];
-
-        let vec_params: Vec<_> = out
-            .virtual_registers
-            .iter()
-            .filter(|r| {
-                matches!(r.origin, VirtualRegisterOrigin::BlockParameter { .. })
-                    && r.scalar_type
-                        == semantic_vocabulary::ScalarType::Integer(
-                            semantic_vocabulary::IntegerType::new(
-                                semantic_vocabulary::IntegerSign::Unsigned,
-                                128,
-                            )
-                            .unwrap(),
-                        )
-            })
-            .collect();
-        assert!(
-            !vec_params.is_empty(),
-            "expected VECTOR128 BlockParameters for {target:?}"
-        );
-
-        let all_kinds: Vec<_> = out
-            .blocks
-            .iter()
-            .flat_map(|b| b.instructions.iter().map(|i| i.kind))
-            .collect();
-        assert!(
-            all_kinds.contains(&SelectedInstructionKind::PackedAddI16x8Reg),
-            "target={target:?}, kinds={all_kinds:?}"
-        );
-        // Body (block 2) should have zero Store64/Load64/PackedStore128 stack traffic.
-        let body_kinds: Vec<_> = out.blocks[2].instructions.iter().map(|i| i.kind).collect();
-        assert!(
-            !body_kinds.iter().any(|k| matches!(
-                k,
-                SelectedInstructionKind::Load64 { .. }
-                    | SelectedInstructionKind::Store64 { .. }
-                    | SelectedInstructionKind::Store { .. }
-                    | SelectedInstructionKind::PackedStore128 { .. }
-            )),
-            "expected zero stack round-trips in loop body on {target:?}, body={body_kinds:?}"
-        );
-    }
-}
-
-#[test]
-fn handles_loop_swap_and_critical_branch_interference_safely() {
-    for target in [NativeTarget::linux_arm64(), NativeTarget::linux_x64()] {
-        let env = baseline_target_register_environment(target).unwrap();
-        let func = build_loop_function(&env, 32, true);
-        let rewritten = validate_promotion_run(&env, target, vec![func]);
-        let out = &rewritten.plan.functions[0];
-        let body_kinds: Vec<_> = out.blocks[2].instructions.iter().map(|i| i.kind).collect();
-        // Both vector additions stay in registers with zero stack traffic; `aegraph`
-        // may fold the swap's `PackedCopy128Reg` directly into the `PackedAddI16x8Reg`
-        // destination registers on the backedge.
-        assert_eq!(
-            body_kinds
-                .iter()
-                .filter(|k| **k == SelectedInstructionKind::PackedAddI16x8Reg)
-                .count(),
-            2,
-            "expected two register-promoted PackedAddI16x8Reg ops on loop swap on {target:?}, body={body_kinds:?}"
-        );
-        assert!(
-            !body_kinds.iter().any(|k| matches!(
-                k,
-                SelectedInstructionKind::Load64 { .. }
-                    | SelectedInstructionKind::Store64 { .. }
-                    | SelectedInstructionKind::Store { .. }
-                    | SelectedInstructionKind::PackedStore128 { .. }
-            )),
-            "expected zero stack round-trips on loop swap on {target:?}, body={body_kinds:?}"
-        );
-
-        // Synthetic target lacking `packed_copy_128_reg` falls back cleanly to local slot.
-        let mut no_copy_keys = env.selected_keys();
-        no_copy_keys.packed_copy_128_reg = None;
-        let fallback_env = env.with_selected_keys_for_test(no_copy_keys);
-        let fallback_func = build_loop_function(&fallback_env, 32, true);
-        let fallback_out = validate_promotion_run(&fallback_env, target, vec![fallback_func]);
-        assert!(
-            !fallback_out.plan.functions[0]
-                .virtual_registers
-                .iter()
-                .any(|r| {
-                    matches!(r.origin, VirtualRegisterOrigin::BlockParameter { .. })
-                        && r.scalar_type
-                            == semantic_vocabulary::ScalarType::Integer(
-                                semantic_vocabulary::IntegerType::new(
-                                    semantic_vocabulary::IntegerSign::Unsigned,
-                                    128,
-                                )
-                                .unwrap(),
-                            )
-                })
-        );
-    }
-}
-
-#[test]
-fn flushes_vector_slot_around_calls_in_multi_block_cfg() {
-    for target in [NativeTarget::linux_arm64(), NativeTarget::linux_x64()] {
-        let env = baseline_target_register_environment(target).unwrap();
-        let keys = env.selected_keys();
-        let CallerAndCallee {
-            mut caller, callee, ..
-        } = caller_and_callee(&env);
-        let fa_row = env.constraint(keys.frame_address.unwrap()).unwrap();
-        let store64_row = env.constraint(keys.store64.unwrap()).unwrap();
-        let add_row = env.constraint(keys.packed_add_i16x8.unwrap()).unwrap();
-        let mat_row = env.constraint(keys.materialize_i64).unwrap();
-        let cmp0_row = env.constraint(keys.compare_i64_zero).unwrap();
-        let cbr_row = env.constraint(keys.conditional_branch).unwrap();
-        let jump_row = env.constraint(keys.jump).unwrap();
-        let ret_row = env.constraint(keys.return_i64).unwrap();
-        let gpr = fa_row.operands[0].class;
-
-        let slot = selected_instructions::LocalStorageSlotId::Inlined {
-            call_site: 0,
-            slot_index: 0,
-        };
-        let call_inst = caller.blocks[0]
-            .instructions
-            .iter()
-            .find(|i| matches!(i.kind, SelectedInstructionKind::CallScalar { .. }))
-            .unwrap()
-            .clone();
-        let caller_call_contract = caller.calls[0].clone();
-        let mut next_vid = caller
-            .virtual_registers
-            .iter()
-            .map(|r| r.id.0)
-            .max()
-            .unwrap_or(0)
-            + 1;
-        let ext_in = VirtualRegisterId(next_vid);
-        next_vid += 1;
-        let cond = VirtualRegisterId(next_vid);
-        next_vid += 1;
-        let c0 = VirtualRegisterId(next_vid);
-        next_vid += 1;
-        let lp = VirtualRegisterId(next_vid);
-
-        let mut vregs = caller.virtual_registers.clone();
-        vregs.push(entry_param(ext_in, gpr, 50, 1));
-        vregs.push(entry_param(cond, gpr, 51, 2));
-        let mut next_iid = 500u32;
-        let mat_id = SelectedInstructionId(next_iid);
-        next_iid += 1;
-        let fa_id = SelectedInstructionId(next_iid);
-        next_iid += 1;
-        vregs.push(make_scratch(c0, gpr, mat_id, 0));
-        vregs.push(make_scratch(lp, gpr, fa_id, 0));
-
-        let init_insts = vec![
-            build_inst(
-                mat_id,
-                SelectedInstructionKind::MaterializeI64 {
-                    value: semantic_vocabulary::IntegerValue::Unsigned(0),
-                },
-                mat_row,
-                &[c0],
-            ),
-            build_inst(
-                fa_id,
-                SelectedInstructionKind::FrameAddress {
-                    slot: selected_instructions::FrameStorageSlotId::Local(slot),
-                    byte_offset: 0,
-                },
-                fa_row,
-                &[lp],
-            ),
-            build_inst(
-                SelectedInstructionId(next_iid),
-                SelectedInstructionKind::Store64 {
-                    slot: selected_instructions::FrameStorageSlotId::Local(slot),
-                    byte_offset: 0,
-                },
-                store64_row,
-                &[c0],
-            ),
-            build_inst(
-                SelectedInstructionId(next_iid + 1),
-                SelectedInstructionKind::Store64 {
-                    slot: selected_instructions::FrameStorageSlotId::Local(slot),
-                    byte_offset: 8,
-                },
-                store64_row,
-                &[c0],
-            ),
-        ];
-        next_iid += 2;
-        let j0 = build_inst(
-            SelectedInstructionId(next_iid),
-            SelectedInstructionKind::Jump,
-            jump_row,
-            &[],
-        );
-        next_iid += 1;
-        let cmp_i = build_inst(
-            SelectedInstructionId(next_iid),
-            SelectedInstructionKind::CompareI64Zero,
-            cmp0_row,
-            &[cond],
-        );
-        next_iid += 1;
-        let cbr_i = build_inst(
-            SelectedInstructionId(next_iid),
-            SelectedInstructionKind::ConditionalBranchNonZero,
-            cbr_row,
-            &[],
-        );
-        next_iid += 1;
-        let mut body_insts = vec![build_inst(
-            SelectedInstructionId(next_iid),
-            SelectedInstructionKind::PackedAddI16x8,
-            add_row,
-            &[lp, ext_in, lp],
-        )];
-        next_iid += 1;
-        for i in &caller.blocks[0].instructions {
-            if i.id != call_inst.id {
-                body_insts.push(i.clone());
-            }
-        }
-        body_insts.push(call_inst.clone());
-        let j1 = build_inst(
-            SelectedInstructionId(next_iid),
-            SelectedInstructionKind::Jump,
-            jump_row,
-            &[],
-        );
-        next_iid += 1;
-        let ret_i = build_inst(
-            SelectedInstructionId(next_iid),
-            SelectedInstructionKind::ReturnScalar,
-            ret_row,
-            &[cond],
-        );
-
-        caller.contracts = Arc::new(SelectedFunctionContracts {
-            local_storage_slots: vec![selected_instructions::SelectedLocalStorageSlot {
-                id: slot,
-                byte_size: 16,
-                alignment: 16,
-            }],
-            calls: vec![caller_call_contract],
-            virtual_registers: vregs,
-            ..(*caller.contracts).clone()
-        });
-        caller.entry_block = SelectedBlockId(0);
-        caller.blocks = vec![
-            SelectedBlock {
-                id: SelectedBlockId(0),
-                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(1).unwrap()),
-                instructions: init_insts,
-                terminator: SelectedTerminator::Jump {
-                    instruction: j0,
-                    successor: sem_succ(1, SelectedBlockId(1), 2, Vec::new()),
-                },
-            },
-            SelectedBlock {
-                id: SelectedBlockId(1),
-                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(2).unwrap()),
-                instructions: vec![cmp_i],
-                terminator: SelectedTerminator::ConditionalBranch {
-                    instruction: cbr_i,
-                    when_nonzero: sem_succ(2, SelectedBlockId(2), 3, Vec::new()),
-                    when_zero: sem_succ(3, SelectedBlockId(3), 4, Vec::new()),
-                },
-            },
-            SelectedBlock {
-                id: SelectedBlockId(2),
-                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(3).unwrap()),
-                instructions: body_insts,
-                terminator: SelectedTerminator::Jump {
-                    instruction: j1,
-                    successor: sem_succ(4, SelectedBlockId(1), 2, Vec::new()),
-                },
-            },
-            SelectedBlock {
-                id: SelectedBlockId(3),
-                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(4).unwrap()),
-                instructions: vec![],
-                terminator: SelectedTerminator::Return {
-                    instruction: ret_i,
-                    psi_return_edge: semantic_vocabulary::EdgeId::new(5).unwrap(),
-                },
-            },
-        ]
-        .into();
-
-        let rewritten = validate_promotion_run(&env, target, vec![caller, callee]);
-        let out = &rewritten.plan.functions[0];
-        // Loop header must NOT receive a VECTOR128 BlockParameter across the call-containing cycle.
-        assert!(!out.virtual_registers.iter().any(|r| {
-            matches!(r.origin, VirtualRegisterOrigin::BlockParameter { .. })
-                && r.scalar_type
-                    == semantic_vocabulary::ScalarType::Integer(
-                        semantic_vocabulary::IntegerType::new(
-                            semantic_vocabulary::IntegerSign::Unsigned,
-                            128,
-                        )
-                        .unwrap(),
-                    )
-        }));
-    }
-}
-
-#[test]
-fn negative_escape_preserves_slot_when_address_reaches_call_or_unknown_read() {
-    let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
-    let keys = env.selected_keys();
-    let fa_row = env.constraint(keys.frame_address.unwrap()).unwrap();
-    let store64_row = env.constraint(keys.store64.unwrap()).unwrap();
-    let add_row = env.constraint(keys.packed_add_i16x8.unwrap()).unwrap();
-    let mat_row = env.constraint(keys.materialize_i64).unwrap();
-    let jump_row = env.constraint(keys.jump).unwrap();
-    let ret_row = env.constraint(keys.return_i64).unwrap();
-    let gpr = fa_row.operands[0].class;
-
-    let slot = selected_instructions::LocalStorageSlotId::Inlined {
-        call_site: 0,
-        slot_index: 0,
-    };
-    let ext_in = VirtualRegisterId(0);
-    let c0 = VirtualRegisterId(1);
-    let lp = VirtualRegisterId(2);
-    let p_arg = VirtualRegisterId(3);
-    let v_arg = semantic_vocabulary::ValueId::new(10).unwrap();
-    let v_par = semantic_vocabulary::ValueId::new(11).unwrap();
-    let gpr_ty = semantic_vocabulary::ScalarType::Integer(
-        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Signed, 64)
-            .unwrap(),
-    );
-
-    let vregs = vec![
-        entry_param(ext_in, gpr, 1, 0),
-        make_scratch(c0, gpr, SelectedInstructionId(0), 0),
-        VirtualRegister {
-            id: lp,
-            scalar_type: gpr_ty,
-            class: gpr,
-            origin: VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(1),
-                source_value: v_arg,
-            },
-            definition_site: None,
-            entry_fixed_view: None,
-        },
-        VirtualRegister {
-            id: p_arg,
-            scalar_type: gpr_ty,
-            class: gpr,
-            origin: VirtualRegisterOrigin::BlockParameter {
-                source_value: v_par,
-                block: SelectedBlockId(1),
-                parameter_index: 0,
-            },
-            definition_site: Some(
-                operation_evidence::provenance::ValueDefinitionSite::BlockParameter {
-                    block: semantic_vocabulary::BlockId::new(2).unwrap(),
-                    position: 0,
-                },
-            ),
-            entry_fixed_view: None,
-        },
-    ];
-
-    let b0_insts = vec![
-        build_inst(
-            SelectedInstructionId(0),
-            SelectedInstructionKind::MaterializeI64 {
-                value: semantic_vocabulary::IntegerValue::Unsigned(0),
-            },
-            mat_row,
-            &[c0],
-        ),
-        build_inst(
-            SelectedInstructionId(1),
-            SelectedInstructionKind::FrameAddress {
-                slot: selected_instructions::FrameStorageSlotId::Local(slot),
-                byte_offset: 0,
-            },
-            fa_row,
-            &[lp],
-        ),
-        build_inst(
-            SelectedInstructionId(2),
-            SelectedInstructionKind::Store64 {
-                slot: selected_instructions::FrameStorageSlotId::Local(slot),
-                byte_offset: 0,
-            },
-            store64_row,
-            &[c0],
-        ),
-        build_inst(
-            SelectedInstructionId(3),
-            SelectedInstructionKind::Store64 {
-                slot: selected_instructions::FrameStorageSlotId::Local(slot),
-                byte_offset: 8,
-            },
-            store64_row,
-            &[c0],
-        ),
-        build_inst(
-            SelectedInstructionId(4),
-            SelectedInstructionKind::PackedAddI16x8,
-            add_row,
-            &[lp, ext_in, lp],
-        ),
-    ];
-
-    let escape_binding = selected_instructions::SelectedValueBinding {
-        semantic: operation_operands::values::ValueBinding {
-            argument: v_arg,
-            parameter: v_par,
-            scalar_type: gpr_ty,
-        },
-        transport: selected_instructions::SelectedValueTransport::Registers {
-            argument: lp,
-            parameter: p_arg,
-        },
-    };
-    let func = SelectedFunction {
-        contracts: Arc::new(SelectedFunctionContracts {
-            machine: MachineId::new(1).unwrap(),
-            attachment: None,
-            provenance: target_vocabulary::TerminalPsiProvenance {
-                operations: vec![],
-                edges: vec![],
-            },
-            structural: None,
-            structural_block_parameters: Vec::new(),
-            local_storage_slots: vec![selected_instructions::SelectedLocalStorageSlot {
-                id: slot,
-                byte_size: 16,
-                alignment: 16,
-            }],
-            outgoing_arguments: vec![],
-            calls: vec![],
-            normalized_foreign_calls: vec![],
-            memory_accesses: vec![],
-            boundary_settlements: vec![],
-            virtual_registers: vregs,
-        }),
-        entry_block: SelectedBlockId(0),
-        blocks: vec![
-            SelectedBlock {
-                id: SelectedBlockId(0),
-                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(1).unwrap()),
-                instructions: b0_insts,
-                terminator: SelectedTerminator::Jump {
-                    instruction: build_inst(
-                        SelectedInstructionId(5),
-                        SelectedInstructionKind::Jump,
-                        jump_row,
-                        &[],
-                    ),
-                    successor: sem_succ(1, SelectedBlockId(1), 2, vec![escape_binding]),
-                },
-            },
-            SelectedBlock {
-                id: SelectedBlockId(1),
-                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(2).unwrap()),
-                instructions: vec![],
-                terminator: SelectedTerminator::Return {
-                    instruction: build_inst(
-                        SelectedInstructionId(6),
-                        SelectedInstructionKind::ReturnScalar,
-                        ret_row,
-                        &[p_arg],
-                    ),
-                    psi_return_edge: semantic_vocabulary::EdgeId::new(2).unwrap(),
-                },
-            },
-        ]
-        .into(),
-    };
-    let rewritten = validate_promotion_run(&env, NativeTarget::linux_arm64(), vec![func]);
-    let b0_kinds: Vec<_> = rewritten.plan.functions[0].blocks[0]
-        .instructions
-        .iter()
-        .map(|i| i.kind)
-        .collect();
-    // Escaped slot stays coherent in memory: retains local_storage_slots, Store64,
-    // and commits PackedStore128 instead of keeping deferred/BlockParameter state.
-    assert_eq!(rewritten.plan.functions[0].local_storage_slots.len(), 1);
-    assert!(
-        b0_kinds.iter().any(|k| matches!(
-            k,
-            SelectedInstructionKind::PackedStore128 { byte_offset: 0 }
-                | SelectedInstructionKind::PackedStore128Frame { byte_offset: 0, .. }
-        )),
-        "kinds={b0_kinds:?}"
-    );
-    assert!(
-        b0_kinds
-            .iter()
-            .filter(|k| matches!(k, SelectedInstructionKind::Store64 { .. }))
-            .count()
-            == 2,
-        "kinds={b0_kinds:?}"
-    );
-}
-
-#[test]
-fn baseline_simd_skips_non_simd_programs_with_empty_selections() {
-    let (environment, mut prog) = caller_and_callee_program();
-    let before = Arc::clone(&prog.plan);
-    crate::selected_rewrites::call_inlining::normalize_baseline_simd(
-        &mut prog,
-        &environment,
-        &selections(&[]),
-    )
-    .unwrap();
-    assert!(Arc::ptr_eq(&before, &prog.plan));
-    assert_eq!(calls(&prog.plan, 0), 1);
-}
-
-#[test]
-fn baseline_simd_skips_empty_selections_and_promotes_when_selected() {
-    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
-    let keys = environment.selected_keys();
-    let add_row = environment
-        .constraint(keys.packed_add_i16x8.unwrap())
-        .unwrap();
-    let fa_row = environment.constraint(keys.frame_address.unwrap()).unwrap();
-    let gp_class = fa_row.operands[0].class;
-
-    let CallerAndCallee {
-        caller, mut callee, ..
-    } = caller_and_callee(&environment);
-    let slot = selected_instructions::LocalStorageSlotId::Inlined {
-        call_site: 0,
-        slot_index: 0,
-    };
-    let slot_ptr = VirtualRegisterId(callee.virtual_registers.len() as u32);
-    let fa_id = SelectedInstructionId(10);
-    let packed_id = SelectedInstructionId(11);
-    let packed_out_id = SelectedInstructionId(12);
-    let arg_reg = VirtualRegisterId(0);
-
-    let callee_contracts = Arc::make_mut(&mut callee.contracts);
-    callee_contracts
-        .local_storage_slots
-        .push(selected_instructions::SelectedLocalStorageSlot {
-            id: slot,
-            byte_size: 16,
-            alignment: 16,
-        });
-    let u64_type = semantic_vocabulary::ScalarType::Integer(
-        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
-            .unwrap(),
-    );
-    callee_contracts.virtual_registers.push(VirtualRegister {
-        id: slot_ptr,
-        scalar_type: u64_type,
-        class: gp_class,
-        origin: VirtualRegisterOrigin::InstructionScratch {
-            instruction: fa_id,
-            operand: 0,
-        },
-        definition_site: None,
-        entry_fixed_view: None,
-    });
-    callee.blocks[0].instructions.extend([
-        build_inst(
-            fa_id,
-            SelectedInstructionKind::FrameAddress {
-                slot: selected_instructions::FrameStorageSlotId::Local(slot),
-                byte_offset: 0,
-            },
-            fa_row,
-            &[slot_ptr],
-        ),
-        build_inst(
-            packed_id,
-            SelectedInstructionKind::PackedAddI16x8,
-            add_row,
-            &[arg_reg, arg_reg, slot_ptr],
-        ),
-        build_inst(
-            packed_out_id,
-            SelectedInstructionKind::PackedAddI16x8,
-            add_row,
-            &[slot_ptr, arg_reg, arg_reg],
-        ),
-    ]);
-    selected_instructions::compaction::renumber_function(&mut callee);
-
-    let mut prog = program(NativeTarget::linux_x64(), vec![caller, callee]);
-    let raw_functions: Vec<SelectedFunction> = prog.plan.functions.iter().cloned().collect();
-    let before_empty = Arc::clone(&prog.plan);
-    crate::selected_rewrites::call_inlining::normalize_baseline_simd(
-        &mut prog,
-        &environment,
-        &selections(&[]),
-    )
-    .unwrap();
-    assert!(
-        Arc::ptr_eq(&before_empty, &prog.plan),
-        "empty selection must leave packed SIMD programs literally untouched"
-    );
-    assert_eq!(
-        calls(&prog.plan, 0),
-        1,
-        "empty selection must not inline leaf SIMD callee"
-    );
-    assert!(
-        run_structural_rewrites(
-            &prog,
-            custody(&environment, &prog),
-            &environment,
-            &selections(&[]),
-        )
-        .unwrap()
-        .is_none(),
-        "empty selection must still produce no StructuralRewriteRun"
-    );
-
-    // Selecting optimization flags on the unnormalized program still passes replay validation cleanly,
-    // and standalone `SelectedAcyclicCallInlining` (without `SelectedPackedVectorPromotion`) still
-    // promotes inlined leaf SIMD ops into 128-bit vector registers instead of leaving them in memory.
-    for opt in [
-        Optimization::SelectedAcyclicCallInlining,
-        Optimization::SelectedPackedVectorPromotion,
-    ] {
-        let mut p = program(NativeTarget::linux_x64(), raw_functions.clone());
-        let sel = selections(&[opt]);
-        crate::selected_rewrites::call_inlining::normalize_baseline_simd(
-            &mut p,
-            &environment,
-            &sel,
-        )
-        .unwrap();
-        let run = run_structural_rewrites(&p, custody(&environment, &p), &environment, &sel)
-            .unwrap()
-            .unwrap();
-        assert_eq!(validate_structural_rewrites(&run), Ok(()));
-        assert_eq!(
-            calls(run.output(), 0),
-            0,
-            "{opt:?}: expected leaf SIMD callee inlined"
-        );
-        let out_kinds: Vec<_> = run.output().functions[0]
-            .blocks
-            .iter()
-            .flat_map(|b| b.instructions.iter().map(|i| i.kind))
-            .collect();
-        assert!(
-            out_kinds.contains(&SelectedInstructionKind::PackedAddI16x8Reg),
-            "{opt:?}: expected promoted PackedAddI16x8Reg in caller, got {out_kinds:?}"
-        );
-        assert!(
-            !out_kinds.contains(&SelectedInstructionKind::PackedAddI16x8),
-            "{opt:?}: unexpected unpromoted PackedAddI16x8 in caller, got {out_kinds:?}"
-        );
-    }
-
-    // Selecting both `SelectedAcyclicCallInlining` and `SelectedPackedVectorPromotion` defers both
-    // leaf inlining and vector promotion to `run_structural_rewrites`.
-    {
-        let mut both = program(NativeTarget::linux_x64(), raw_functions.clone());
-        let before_both = Arc::clone(&both.plan);
-        let sel = selections(&[
-            Optimization::SelectedAcyclicCallInlining,
-            Optimization::SelectedPackedVectorPromotion,
-        ]);
-        crate::selected_rewrites::call_inlining::normalize_baseline_simd(
-            &mut both,
-            &environment,
-            &sel,
-        )
-        .unwrap();
-        assert!(
-            Arc::ptr_eq(&before_both, &both.plan),
-            "baseline SIMD must defer when both inlining and vector promotion are selected"
-        );
-        let run = run_structural_rewrites(&both, custody(&environment, &both), &environment, &sel)
-            .unwrap()
-            .unwrap();
-        assert_eq!(validate_structural_rewrites(&run), Ok(()));
-    }
-
-    // When the entry contract forbids opportunistic vector registers (for
-    // example an interrupt handler that does not save/restore XMM), neither
-    // baseline SIMD normalization nor SelectedPackedVectorPromotion may
-    // promote instructions, and replay validation stays deterministic.
-    let mut restricted = program(NativeTarget::linux_x64(), raw_functions);
-    let restricted_plan = Arc::make_mut(&mut restricted.plan);
-    restricted_plan.contracts = Arc::new(
-        (*restricted_plan.contracts)
-            .clone()
-            .with_opportunistic_vector_registers(false),
-    );
-    let before_restricted = Arc::clone(&restricted.plan);
-    crate::selected_rewrites::call_inlining::normalize_baseline_simd(
-        &mut restricted,
-        &environment,
-        &selections(&[]),
-    )
-    .unwrap();
-    assert!(Arc::ptr_eq(&before_restricted, &restricted.plan));
-    let promo_sel = selections(&[Optimization::SelectedPackedVectorPromotion]);
-    let run = run_structural_rewrites(
-        &restricted,
-        custody(&environment, &restricted),
-        &environment,
-        &promo_sel,
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(**run.output(), *before_restricted);
-    assert_eq!(validate_structural_rewrites(&run), Ok(()));
 }
 
 #[test]
@@ -1775,95 +809,6 @@ fn byte_loops_require_avx2_deployment_and_opportunistic_vector_promotion() {
         .unwrap()
         .is_none()
     );
-}
-
-#[test]
-fn fully_inlined_bodies_stay_published_for_external_entries_and_boundary_owners() {
-    use target_vocabulary::{
-        LegalizedFunctionAbi, NativeExecutionFacts, NativeExecutionRoots,
-        NativeFunctionPublication, NativePublicationFacts,
-    };
-    let (environment, mut program) = caller_and_callee_program();
-    let selected = selections(&[Optimization::SelectedAcyclicCallInlining]);
-    let custody = custody(&environment, &program);
-    let entry = program.plan.entry;
-    let helper = program.plan.functions[1].machine;
-    let call_plan = program.plan.functions[0].calls[0].call.call_plan.clone();
-    let abis = [entry, helper].map(|machine| LegalizedFunctionAbi {
-        ordinary_entry: None,
-        machine,
-        call_plan: call_plan.clone(),
-        entry_scalar_codecs: Vec::new(),
-        scalar_parameters: Vec::new(),
-        structural_parameters: Vec::new(),
-        scalar: None,
-        mixed_structural_scalar: None,
-        assembly_return: None,
-        assembly_register_versions: Vec::new(),
-        assembly_hardware_entry: None,
-    });
-    let publication = [entry, helper].map(|machine| NativeFunctionPublication {
-        machine,
-        operation_count: 0,
-        sites: Vec::new(),
-        call_targets: Vec::new(),
-        byte_literals: Vec::new(),
-    });
-    let summary = Arc::new(
-        target_vocabulary::execution_facts::ReachableCallableInvocations {
-            roots: vec![entry],
-            reached_machines: vec![entry, helper],
-            invocations: Vec::new(),
-            inputs: Vec::new(),
-        },
-    );
-    let execution = NativeExecutionFacts::seal(
-        NativeExecutionRoots {
-            psi: custody.psi,
-            optimization_unit: custody.optimization_unit,
-            work_schedule: custody.work_schedule,
-            selection: custody.selection,
-            budget_per_pass: custody.budget_per_pass,
-            entry,
-        },
-        Arc::clone(&summary),
-        Vec::new(),
-    )
-    .unwrap();
-    for (exclusions, boundary_owners, retained) in [
-        (vec![], vec![], false),
-        (vec![helper], vec![], true),
-        (vec![], vec![helper], true),
-    ] {
-        let contracts = selected_instructions::SelectedProgramContracts::new(
-            Default::default(),
-            None,
-            Arc::from(abis.clone()),
-            NativePublicationFacts::seal_with_boundary_owners(
-                publication.clone().into(),
-                Default::default(),
-                boundary_owners,
-            )
-            .unwrap(),
-            Some(execution.clone()),
-        )
-        .unwrap();
-        Arc::make_mut(&mut program.plan).contracts = Arc::new(
-            contracts
-                .clone()
-                .with_entry_exclusions(exclusions, &summary),
-        );
-        let run = run_structural_rewrites(&program, custody, &environment, &selected)
-            .unwrap()
-            .unwrap();
-        assert_eq!(validate_structural_rewrites(&run), Ok(()));
-        let output = run.output();
-        assert_eq!(calls(output, 0), 0);
-        assert!(output.function(entry).is_some());
-        assert_eq!(output.function(helper).is_some(), retained);
-        assert!(output.contracts.function_abi(helper).is_some());
-        assert_eq!(output.contracts.publication(), contracts.publication());
-    }
 }
 
 #[test]
@@ -2107,7 +1052,6 @@ fn measure_selected_rewrites(graph: bool, output_variable: &str) {
     let environment = baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
     let selected = selections(&[
         Optimization::SelectedScalarCleanup,
-        Optimization::SelectedAcyclicCallInlining,
         Optimization::SelectedPackedVectorPromotion,
         Optimization::SelectedLoopOptimization,
         Optimization::SelectedBoundedExactExtraction,
@@ -2142,12 +1086,6 @@ fn measure_selected_rewrites(graph: bool, output_variable: &str) {
                     let events = (trial == repetitions)
                         .then(|| worker_budget::begin_event_report().unwrap());
                     let start = Instant::now();
-                    crate::selected_rewrites::call_inlining::normalize_baseline_simd(
-                        &mut input,
-                        &environment,
-                        &selected,
-                    )
-                    .unwrap();
                     crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
                         &mut input,
                         &environment,

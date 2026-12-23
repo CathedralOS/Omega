@@ -10839,18 +10839,18 @@ machine OmegaScalarCompiler::emit_case_value(@mutable self, expression: i32) -> 
 machine OmegaScalarCompiler::applied_payload_extent(
     @mutable self, source: @[u8], owner: i32, application: i32
 ) -> i32 {
-    transition self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Data, owner)) {
-        0 -> container(self.parser.data_items[owner])
-        _ -> 0
+    // A linear container contributes only a loan extent, even in the
+    // subject package. A direct sum payload still needs a supplier.
+    transition self.parser.data_items[owner].multiplicity {
+        OmegaDataMultiplicity::Linear -> visible()
+        _ -> payload()
     }
-    machine container(row: OmegaDataSyntax) {
-        transition row.multiplicity {
-            OmegaDataMultiplicity::Linear -> visible()
-            _ -> payload(row)
+    machine payload() {
+        transition (self.parser.data_items[owner].case_count > 0) &&
+            (self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Data, owner)) == 0) {
+            true -> visible()
+            _ -> 0
         }
-    }
-    machine payload(row: OmegaDataSyntax) {
-        transition row.case_count > 0 { true -> visible() _ -> 0 }
     }
     machine visible() {
         transition self.template_type(source, owner, -1, application, 0) {

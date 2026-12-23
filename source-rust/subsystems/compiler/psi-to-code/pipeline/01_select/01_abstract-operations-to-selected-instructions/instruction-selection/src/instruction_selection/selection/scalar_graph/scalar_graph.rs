@@ -293,6 +293,27 @@ pub(crate) fn select_function(
         &place_aliasing,
         publication,
     );
+    let place_facts = input.plan().place_facts_for(source.machine);
+    let mut escaped_address_places: Vec<semantic_vocabulary::PlaceId> = place_facts
+        .iter()
+        .filter(|fact| fact.escapes_address)
+        .map(|fact| fact.place)
+        .collect();
+    escaped_address_places.sort_unstable();
+    escaped_address_places.dedup();
+    let vector_ssa = structural::vector_ssa::VectorSsaPlan::analyze(
+        source,
+        place_facts,
+        &selected_positions,
+        wide_features,
+        input.x86_deployment_features,
+        environment.target(),
+        constraints,
+        input.allow_vector128_copy,
+        &place_aliasing,
+        publication,
+        &byte_slice_aliases,
+    );
     let proved_ranges = &input.plan().proved_value_ranges;
     let scoped_ranges = arithmetic::scoped_ranges::ScopedValueRanges::analyze(
         source,
@@ -347,6 +368,7 @@ pub(crate) fn select_function(
             Vec::new()
         },
         pending_provenance: SelectedInstructionProvenance::default(),
+        current_inlined_machine: None,
         required_values,
         class,
         constraints,
@@ -373,6 +395,8 @@ pub(crate) fn select_function(
         transport: structural::Transport {
             place_aliasing,
             byte_slice_aliases,
+            vector_ssa,
+            escaped_address_places,
             ..structural::Transport::default()
         },
     };
@@ -713,6 +737,17 @@ pub(crate) fn select_function(
             }
         }
     }
+    builder
+        .transport
+        .vector_ssa
+        .allocate_block_parameter_registers(
+            source,
+            &order,
+            constraints,
+            catalog,
+            &mut builder.registers,
+        )?;
+    let inlined_origins = input.plan().inlined_origins_for(source.machine);
     let mut blocks = Vec::with_capacity(order.len());
     for (block_index, source_index) in order.iter().copied().enumerate() {
         let block = &source.blocks[source_index];
@@ -736,6 +771,15 @@ pub(crate) fn select_function(
         let branch = &branch_plans[source_index];
         let branch_suffix = branch.start;
         for (operation_index, operation) in block.instructions.iter().enumerate() {
+            attribute_inlined_obligations(
+                builder.current_inlined_machine,
+                &mut builder.pending_provenance,
+            );
+            builder.current_inlined_machine = inlined_origins.and_then(|origins| {
+                let (origin_machine, _) =
+                    origins.resolve_operation(source.machine, operation.operation);
+                (origin_machine != source.machine).then_some(origin_machine)
+            });
             let open = builder.open_block.ok_or_else(invalid)?;
             *current_operation = Some(operation.operation);
             if ieee_float_arithmetic::is_float_vec_barrier(operation)
@@ -1172,6 +1216,14 @@ pub(crate) fn select_function(
                 .definitions
                 .push((result.value, output, result.definition_site, scalar_type));
         }
+        attribute_inlined_obligations(
+            builder.current_inlined_machine,
+            &mut builder.pending_provenance,
+        );
+        builder.current_inlined_machine = inlined_origins.and_then(|origins| {
+            let (origin_machine, _) = origins.resolve_block(source.machine, block.id);
+            (origin_machine != source.machine).then_some(origin_machine)
+        });
         *current_operation = None;
         let open = builder.open_block.ok_or_else(invalid)?;
         let terminator = if let Some(exited) = process_exit::build(
@@ -1227,6 +1279,10 @@ pub(crate) fn select_function(
         if let Some(effect) = effect {
             for (owner, call) in block.terminator.cleanup_calls() {
                 let edge = owner.edge().ok_or_else(invalid)?;
+                builder.current_inlined_machine = inlined_origins.and_then(|origins| {
+                    let (origin_machine, _) = origins.resolve_edge(source.machine, edge);
+                    (origin_machine != source.machine).then_some(origin_machine)
+                });
                 let start = builder.instructions.len();
                 cleanup_call::emit(
                     function,
@@ -1242,6 +1298,7 @@ pub(crate) fn select_function(
             }
         }
     }
+    builder.current_inlined_machine = None;
     if !builder.implementation_blocks.is_empty() {
         blocks.append(&mut builder.implementation_blocks);
         blocks.sort_unstable_by_key(|block| block.id);
@@ -1258,15 +1315,32 @@ pub(crate) fn select_function(
             provenance: source.provenance.clone(),
             structural: source.structural.clone(),
             structural_block_parameters: {
+                let has_promoted_params = builder.transport.vector_ssa.has_block_parameters();
                 let mut rows: Vec<_> = source
                     .blocks
                     .iter()
-                    .filter(|block| !block.structural_parameters.is_empty())
-                    .map(|block| {
-                        (
-                            block.id,
-                            std::sync::Arc::clone(&block.structural_parameters),
-                        )
+                    .filter_map(|block| {
+                        if block.structural_parameters.is_empty() {
+                            return None;
+                        }
+                        if !has_promoted_params {
+                            return Some((
+                                block.id,
+                                std::sync::Arc::clone(&block.structural_parameters),
+                            ));
+                        }
+                        let retained: Vec<_> = block
+                            .structural_parameters
+                            .iter()
+                            .filter(|param| {
+                                !builder
+                                    .transport
+                                    .vector_ssa
+                                    .is_promoted_block_parameter(block.id, param.place)
+                            })
+                            .cloned()
+                            .collect();
+                        (!retained.is_empty()).then(|| (block.id, retained.into()))
                     })
                     .collect();
                 if !rows.is_sorted_by_key(|(block, _)| *block) {
@@ -1308,10 +1382,10 @@ pub(crate) fn select_function(
         function,
         &mut selected,
         constraints,
-        catalog,
         environment,
         builder.edge_work,
         builder.allow_vector128_copy,
+        builder.x86_deployment_features,
     )?;
     if let Some(dissolved) = dissolved {
         crate::instruction_selection::selection::shared_parameters::drop_copies_with_register_flags(
@@ -1411,6 +1485,12 @@ pub(crate) fn select_function(
             "selected block or virtual register ID differs from its position",
         ));
     }
+    crate::instruction_selection::selection::residency_verifier::verify_stage01_register_residency(
+        &selected,
+        place_facts,
+        &builder.transport.vector_ssa,
+        catalog,
+    )?;
     let transport = fact_transport::project_function_selection_transport(
         &selected,
         source,
@@ -1428,6 +1508,7 @@ pub(crate) fn select_function(
                 )
             })?;
     }
+
     Ok(fact_transport::SelectedFunctionBundle {
         function: selected,
         local_wide_features,
@@ -1623,6 +1704,7 @@ pub(crate) struct Builder<'a> {
 
     // Per-function mutable emission and value-binding state.
     pub(crate) pending_provenance: SelectedInstructionProvenance, // Elided ops/work carried onto the next emitted instruction; must be empty at block close.
+    pub(crate) current_inlined_machine: Option<semantic_vocabulary::MachineId>,
     pub(crate) transport: structural::Transport,
     pub(crate) registers: Vec<VirtualRegister>, // Indexed by `VirtualRegisterId.0`.
     pub(crate) activation_owner: Option<VirtualRegisterId>, // Lazily materialized fixed callee-saved execution-owner register for suspension-crossing calls.
@@ -1708,8 +1790,9 @@ impl Builder<'_> {
 
     pub(crate) fn settle_provenance(
         &mut self,
-        provenance: SelectedInstructionProvenance,
+        mut provenance: SelectedInstructionProvenance,
     ) -> SelectedInstructionProvenance {
+        attribute_inlined_obligations(self.current_inlined_machine, &mut provenance);
         if self.pending_provenance.is_empty() {
             return provenance;
         }
@@ -2543,6 +2626,22 @@ fn merge_selected_provenance(
         } else {
             dst.work.push(settlement);
         }
+    }
+}
+
+fn attribute_inlined_obligations(
+    origin_machine: Option<semantic_vocabulary::MachineId>,
+    provenance: &mut selected_instructions::SelectedInstructionProvenance,
+) {
+    let Some(origin_machine) = origin_machine else {
+        return;
+    };
+    if provenance.obligations.is_empty() {
+        return;
+    }
+    let moved = std::mem::take(&mut provenance.obligations);
+    for obligation in moved {
+        provenance.push_inlined_obligation(origin_machine, obligation);
     }
 }
 

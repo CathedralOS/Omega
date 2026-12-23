@@ -564,52 +564,6 @@ fn matching_full_word_field_read(
     }
 }
 
-/// Independently verify entry-block register-fragment copies of immutable
-/// by-value structural parameters and map each 8-byte single-field fragment
-/// register to its canonical Stage 04 field read `ValueId`.
-/// Independently verify that `place` is an immutable owned by-value parameter
-/// of `function` whose verified 8-byte full-word primitive field read at
-/// `byte_offset` produces a canonical `ValueId`. Fails closed on any mutable,
-/// borrowed, mismatched-type, or unverified field read.
-pub(super) fn verified_owned_parameter_field_value(
-    module: &TerminalModule,
-    plan: &SelectedInstructionPlan,
-    function: &LegalizedScalarFunction,
-    place: PlaceId,
-    byte_offset: u32,
-) -> Option<ValueId> {
-    let contract = function.structural.as_ref()?;
-    let declaration = contract.structural_place(place)?;
-    let StructuralPlaceKind::Parameter { position } = declaration.kind else {
-        return None;
-    };
-    let mut matching_params = contract
-        .parameters
-        .iter()
-        .filter(|row| row.semantic.place == place);
-    let (Some(parameter), None) = (matching_params.next(), matching_params.next()) else {
-        return None;
-    };
-    if parameter.semantic.position != position
-        || parameter.semantic.access != StructuralAccess::Owned
-        || parameter.target.place != place
-        || parameter.target.structural_type != parameter.semantic.structural_type
-    {
-        return None;
-    }
-    let parameter_type = parameter.semantic.structural_type;
-    if module.structural_type(parameter_type) != contract.structural_type(parameter_type) {
-        return None;
-    }
-    if !place_is_immutable(function, place) {
-        return None;
-    }
-    let geometry = NativeGeometry::new(contract.structural_types.as_slice(), plan.target).ok()?;
-    function.instructions().find_map(|row| {
-        matching_full_word_field_read(&geometry, place, parameter_type, byte_offset, row)
-    })
-}
-
 pub(super) fn collect_register_fields(
     module: &TerminalModule,
     function: &LegalizedScalarFunction,
@@ -961,6 +915,8 @@ mod tests {
             publication: Default::default(),
             execution: None,
             proved_value_ranges: ProvedValueRanges::empty(),
+            place_facts: Vec::new(),
+            inlined_origins: Vec::new(),
         };
 
         let use_op = |operand, virtual_register| SelectedOperand {

@@ -756,7 +756,8 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                 return false;
             }
             if let Some(call) = execution.awaiting_effect.as_ref() {
-                return call.park == Some(suspension.occurrence) && call.site == suspension.site;
+                return call.park == Some(suspension.occurrence)
+                    && call.site().is_ok_and(|site| *site == suspension.site);
             }
             let op = execution
                 .program

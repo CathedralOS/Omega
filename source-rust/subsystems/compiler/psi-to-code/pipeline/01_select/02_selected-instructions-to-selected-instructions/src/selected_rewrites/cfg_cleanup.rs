@@ -1,0 +1,1153 @@
+// Support module for `call_inlining`: post-inlining CFG and peephole cleanups
+// (edge-transfer chain folding, trivial jump threading, single-predecessor
+// block merging, x86-64 float min/max diamond folding, and float-bit roundtrip
+// cancellation).
+
+use crate::selected_rewrites::structural_rewrites::{StructuralRewriteError, instruction_from_row};
+use register_model::{RegisterClassId, RegisterInstructionConstraint};
+use selected_instructions::scratch::{StampMap, StampSet};
+use selected_instructions::{
+    SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks, SelectedFunction,
+    SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+    SelectedInstructionProvenance, SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
+    VirtualRegisterOrigin, terminator_instruction, terminator_successors,
+    terminator_successors_mut,
+};
+use semantic_vocabulary::BlockId;
+
+fn merge_provenance_and_work(
+    dst: &mut SelectedInstructionProvenance,
+    src_provenance: SelectedInstructionProvenance,
+    edge_work: Vec<operation_evidence::provenance::WorkSettlement>,
+) {
+    let inlined_obligations: Vec<_> = src_provenance.inlined_obligations().to_vec();
+    let src = src_provenance.into_data();
+    if src.is_empty() && inlined_obligations.is_empty() && edge_work.is_empty() {
+        return;
+    }
+    if !inlined_obligations.is_empty() {
+        dst.extend_inlined_obligations(inlined_obligations);
+    }
+    // Prepend absorbed predecessor operations ahead of `dst`'s own operations so
+    // `dst.operations.last()` stays the instruction's owning operation (required
+    // by Stage 14 text placement for `TailCall` `CallSiteOwner::Operation` and
+    // matching `vector_promotion::cleanup::merge_provenance_into`).
+    let mut prefix_ops = Vec::new();
+    for op in src.operations {
+        if !dst.operations.contains(&op) && !prefix_ops.contains(&op) {
+            prefix_ops.push(op);
+        }
+    }
+    for val in src.values {
+        if !dst.values.contains(&val) {
+            dst.values.push(val);
+        }
+    }
+    for obl in src.obligations {
+        if !dst.obligations.contains(&obl) {
+            dst.obligations.push(obl);
+        }
+    }
+    let mut edges_changed = !src.edges.is_empty();
+    dst.edges.extend(src.edges);
+    for w in src.work.into_iter().chain(edge_work) {
+        if w.units == 0 {
+            continue;
+        }
+        match w.site {
+            operation_evidence::provenance::PsiProvenance::Operation(op) => {
+                if !dst.operations.contains(&op) && !prefix_ops.contains(&op) {
+                    prefix_ops.push(op);
+                }
+            }
+            operation_evidence::provenance::PsiProvenance::Edge(edge) => {
+                if !dst.edges.contains(&edge) {
+                    dst.edges.push(edge);
+                    edges_changed = true;
+                }
+            }
+        }
+        if let Some(existing) = dst.work.iter_mut().find(|item| item.site == w.site) {
+            existing.units = existing.units.saturating_add(w.units);
+        } else {
+            dst.work.push(w);
+        }
+    }
+    if !prefix_ops.is_empty() {
+        prefix_ops.extend(std::mem::take(&mut dst.operations));
+        dst.operations = prefix_ops;
+    }
+    if edges_changed {
+        dst.edges.sort();
+        dst.edges.dedup();
+    }
+}
+
+fn merge_work_settlements(
+    target: &mut Vec<operation_evidence::provenance::WorkSettlement>,
+    extra: impl IntoIterator<Item = operation_evidence::provenance::WorkSettlement>,
+) {
+    for settlement in extra {
+        if let Some(existing) = target
+            .iter_mut()
+            .find(|existing| existing.site == settlement.site)
+        {
+            existing.units = existing.units.saturating_add(settlement.units);
+        } else {
+            target.push(settlement);
+        }
+    }
+}
+
+fn instruction_blocks_work_sinking(inst: &SelectedInstruction) -> bool {
+    inst.kind.is_call_or_barrier() || inst.kind.effect().may_trap
+}
+
+fn instruction_blocks_obligation_motion(inst: &SelectedInstruction) -> bool {
+    instruction_blocks_work_sinking(inst) || inst.provenance.has_any_obligations()
+}
+
+pub(crate) struct EdgeCopyRows<'a> {
+    pub(crate) copy_i64_row: &'a RegisterInstructionConstraint, // Validated 2-operand GP copy constraint.
+    pub(crate) copy_i64_class: RegisterClassId,
+    pub(crate) copy_128: Option<(
+        register_model::RegisterConstraintKey,
+        &'a RegisterInstructionConstraint,
+        RegisterClassId,
+    )>, // Optional 128-bit vector register copy constraint when the target exposes one.
+    pub(crate) copy_256: Option<(
+        register_model::RegisterConstraintKey,
+        &'a RegisterInstructionConstraint,
+        RegisterClassId,
+    )>,
+    pub(crate) copy_512: Option<(
+        register_model::RegisterConstraintKey,
+        &'a RegisterInstructionConstraint,
+        RegisterClassId,
+    )>,
+}
+
+/// Folds `A -> E -> B` into `A` when `A` jumps unconditionally to edge-transfer block `E`,
+/// `E` has single predecessor `A`, and `B` is entered only from `E`. Turns `B`'s block
+/// parameters into explicit copies (usually coalesced during allocation) and moves edge work
+/// onto those copies. Also bypasses `E` directly to `B` when `B` has multiple predecessors
+/// and `E` holds only register bindings with no instructions or work.
+pub(crate) fn fold_edge_transfer_chains(
+    function: &mut SelectedFunction,
+    copy_rows: &EdgeCopyRows<'_>,
+) -> Result<(), StructuralRewriteError> {
+    if !function
+        .blocks
+        .iter()
+        .any(|block| matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. }))
+    {
+        return Ok(());
+    }
+    let mut index_by_id: StampMap<usize> = StampMap::new();
+    let mut pred_counts: Vec<usize> = Vec::new();
+    let mut removed: Vec<bool> = Vec::new();
+    let mut bound: StampSet = StampSet::new();
+    let mut settlement_blocks: StampSet = StampSet::new();
+    for settlement in &function.boundary_settlements {
+        settlement_blocks.insert(settlement.block.0);
+    }
+    let mut next_inst_id: Option<u32> = None;
+    loop {
+        index_by_id.clear();
+        for (i, b) in function.blocks.iter().enumerate() {
+            index_by_id.insert(b.id.0, i);
+        }
+        pred_counts.clear();
+        pred_counts.resize(function.blocks.len(), 0);
+        for block in function.blocks.iter() {
+            for succ in terminator_successors(&block.terminator) {
+                if let Some(&dst) = index_by_id.get(succ.block.0) {
+                    pred_counts[dst] += 1;
+                }
+            }
+        }
+        enum Action {
+            FoldIntoA(usize, usize, usize),
+            BypassEdgeTransfer(usize, usize),
+        }
+        let mut action = None;
+        for (a_idx, a) in function.blocks.iter().enumerate() {
+            if matches!(
+                a.origin,
+                SelectedBlockOrigin::EdgeTransfer { .. } | SelectedBlockOrigin::CaseDispatch { .. }
+            ) {
+                continue;
+            }
+            let SelectedTerminator::Jump {
+                instruction: a_jump,
+                successor: a_succ,
+            } = &a.terminator
+            else {
+                continue;
+            };
+            // The jump to `E` only names bindings; `E`'s successor carries their registers.
+            if !a_jump.provenance.work.is_empty()
+                || a_succ.bindings.iter().any(|binding| {
+                    binding.transport != selected_instructions::SelectedValueTransport::Unused
+                })
+                || !a_succ.structural_bindings.is_empty()
+                || a_succ.structural_case.is_some()
+            {
+                continue;
+            }
+            let Some(&e_idx) = index_by_id.get(a_succ.block.0) else {
+                continue;
+            };
+            let e = &function.blocks[e_idx];
+            if e_idx == a_idx
+                || e.id == function.entry_block
+                || pred_counts[e_idx] != 1
+                || settlement_blocks.contains(e.id.0)
+                || !matches!(e.origin, SelectedBlockOrigin::EdgeTransfer { .. })
+            {
+                continue;
+            }
+            let SelectedTerminator::Jump {
+                instruction: e_jump,
+                successor: e_succ,
+            } = &e.terminator
+            else {
+                continue;
+            };
+            if !e_succ.structural_bindings.is_empty() || e_succ.structural_case.is_some() {
+                continue;
+            }
+            let Some(&b_idx) = index_by_id.get(e_succ.block.0) else {
+                continue;
+            };
+            let b = &function.blocks[b_idx];
+            if b_idx != e_idx
+                && e.instructions.is_empty()
+                && e_succ.work.is_empty()
+                && !e_jump.provenance.has_any_obligations()
+                && matches!(b.origin, SelectedBlockOrigin::Source(_))
+                && e_succ.bindings.iter().all(|binding| {
+                    matches!(
+                        binding.transport,
+                        selected_instructions::SelectedValueTransport::Registers { .. }
+                            | selected_instructions::SelectedValueTransport::Unused
+                    )
+                })
+            {
+                action = Some(Action::BypassEdgeTransfer(a_idx, e_idx));
+                break;
+            }
+            let has_register_binding = e_succ.bindings.iter().any(|binding| {
+                matches!(
+                    binding.transport,
+                    selected_instructions::SelectedValueTransport::Registers { .. }
+                )
+            });
+            let a_has_terminator_settlement = function
+                .boundary_settlements
+                .iter()
+                .any(|s| s.block == a.id && (s.instruction_index as usize) >= a.instructions.len());
+            let a_work_sinks_across_e_barrier = !a_succ.work.is_empty()
+                && e.instructions.iter().any(instruction_blocks_work_sinking);
+            let a_work_all_claimed_by_edges = a_succ.work.iter().all(|settlement| {
+                matches!(
+                    settlement.site,
+                    operation_evidence::provenance::PsiProvenance::Edge(edge)
+                        if a_succ.psi_edge == Some(edge)
+                            || e_succ.psi_edge == Some(edge)
+                            || a_jump.provenance.edges.contains(&edge)
+                            || e_jump.provenance.edges.contains(&edge)
+                )
+            });
+            // Edge work attaches to the first parameter copy, so work needs at least one binding.
+            if a_has_terminator_settlement
+                || a_jump.provenance.has_any_obligations()
+                || !a_jump.provenance.operations.is_empty()
+                || !a_jump.provenance.values.is_empty()
+                || !e_succ.work.is_empty()
+                || !e_jump.provenance.work.is_empty()
+                || !e_jump.provenance.operations.is_empty()
+                || !e_jump.provenance.values.is_empty()
+                || e_jump.provenance.has_any_obligations()
+                || a_work_sinks_across_e_barrier
+                || !a_work_all_claimed_by_edges
+                || ((!e_jump.provenance.edges.is_empty() || !a_jump.provenance.edges.is_empty())
+                    && !has_register_binding
+                    && !matches!(b.terminator, SelectedTerminator::Jump { .. }))
+                || (!a_succ.work.is_empty() && !has_register_binding)
+                || !e_succ
+                    .bindings
+                    .iter()
+                    .all(|binding| match binding.transport {
+                        selected_instructions::SelectedValueTransport::Registers {
+                            parameter,
+                            ..
+                        } => {
+                            let class = function.virtual_registers[parameter.0 as usize].class;
+                            class == copy_rows.copy_i64_class
+                                || copy_rows
+                                    .copy_128
+                                    .is_some_and(|(_, _, vec_class)| class == vec_class)
+                                || copy_rows
+                                    .copy_256
+                                    .is_some_and(|(_, _, vec_class)| class == vec_class)
+                                || copy_rows
+                                    .copy_512
+                                    .is_some_and(|(_, _, vector_class)| class == vector_class)
+                        }
+                        selected_instructions::SelectedValueTransport::Unused => true,
+                    })
+            {
+                continue;
+            }
+            if b_idx == a_idx
+                || b_idx == e_idx
+                || b.id == function.entry_block
+                || pred_counts[b_idx] != 1
+                || !matches!(
+                    b.origin,
+                    SelectedBlockOrigin::Source(_) | SelectedBlockOrigin::Operation { .. }
+                )
+                || matches!(
+                    b.terminator,
+                    SelectedTerminator::OperationTrap { .. }
+                        | SelectedTerminator::OperationInvokeNoNormal { .. }
+                )
+                // Keep `OperationContinuation` edges in the same source block that owns them.
+                || (b.source_block() != a.source_block()
+                    && terminator_successors(&b.terminator).iter().any(|next| {
+                        matches!(next.role, SelectedSuccessorRole::OperationContinuation { .. })
+                    }))
+            {
+                continue;
+            }
+            // Require the edge to bind every parameter of `B` without duplicate targets or
+            // parallel-move write-before-read hazards (sequential copies cannot clobber a
+            // parameter that is also read as an argument by another binding on the same edge).
+            bound.clear();
+            let mut duplicate_parameter = false;
+            for binding in &e_succ.bindings {
+                if let selected_instructions::SelectedValueTransport::Registers {
+                    parameter, ..
+                } = binding.transport
+                    && !bound.insert(parameter.0)
+                {
+                    duplicate_parameter = true;
+                    break;
+                }
+            }
+            let has_parallel_binding_hazard = e_succ.bindings.iter().any(|binding| {
+                matches!(
+                    binding.transport,
+                    selected_instructions::SelectedValueTransport::Registers {
+                        argument,
+                        parameter,
+                    } if argument != parameter && bound.contains(argument.0)
+                )
+            });
+            if duplicate_parameter
+                || has_parallel_binding_hazard
+                || function.virtual_registers.iter().enumerate().any(|(index, reg)| {
+                    matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { block, .. } if block == b.id)
+                        && !bound.contains(index as u32)
+                })
+            {
+                continue;
+            }
+            action = Some(Action::FoldIntoA(a_idx, e_idx, b_idx));
+            break;
+        }
+        let Some(action) = action else {
+            return Ok(());
+        };
+        if let Action::BypassEdgeTransfer(a_idx, e_idx) = action {
+            let e_id = function.blocks[e_idx].id;
+            let (e_provenance, mut new_succ) = let_else_jump(&function.blocks[e_idx].terminator);
+            new_succ.role = SelectedSuccessorRole::Semantic;
+            if let SelectedTerminator::Jump {
+                instruction,
+                successor,
+            } = &mut function.blocks[a_idx].terminator
+            {
+                let a_work = std::mem::take(&mut successor.work);
+                merge_provenance_and_work(&mut instruction.provenance, e_provenance, a_work);
+                *successor = new_succ;
+            }
+            removed.clear();
+            removed.extend(function.blocks.iter().map(|block| block.id == e_id));
+            remove_blocks(&mut function.blocks, &removed);
+            continue;
+        }
+        let Action::FoldIntoA(a_idx, e_idx, b_idx) = action else {
+            unreachable!()
+        };
+        let first_id = *next_inst_id.get_or_insert_with(|| {
+            function
+                .blocks
+                .iter()
+                .flat_map(|block| {
+                    block
+                        .instructions
+                        .iter()
+                        .map(|inst| inst.id.0)
+                        .chain(std::iter::once(
+                            terminator_instruction(&block.terminator).id.0,
+                        ))
+                })
+                .max()
+                .unwrap_or(0)
+                + 1
+        });
+        let a_id = function.blocks[a_idx].id;
+        let b_id = function.blocks[b_idx].id;
+        let e_id = function.blocks[e_idx].id;
+        let (a_edge, a_work, a_jump_edges) = {
+            let SelectedTerminator::Jump {
+                instruction,
+                successor,
+            } = &function.blocks[a_idx].terminator
+            else {
+                unreachable!("checked above")
+            };
+            (
+                successor.psi_edge,
+                successor.work.clone(),
+                instruction.provenance.edges.clone(),
+            )
+        };
+        let (e_provenance, e_succ) = let_else_jump(&function.blocks[e_idx].terminator);
+        let e_inlined_machine = e_provenance.inlined_machine();
+        let e_inlined_call_chain = e_provenance.inlined_call_chain().to_vec();
+        let (e_edge, bindings) = (e_succ.psi_edge, e_succ.bindings);
+        let e_instructions = std::mem::take(&mut function.blocks[e_idx].instructions);
+        let mut copies = Vec::with_capacity(bindings.len());
+        let mut pending_work = Some(a_work);
+        let mut combined_jump_edges = a_jump_edges;
+        combined_jump_edges.extend(e_provenance.into_data().edges);
+        let mut pending_e_edges = Some(combined_jump_edges);
+        let mut next_copy_id = first_id;
+        for binding in &bindings {
+            let selected_instructions::SelectedValueTransport::Registers {
+                argument,
+                parameter,
+            } = binding.transport
+            else {
+                continue;
+            };
+            let id = SelectedInstructionId(next_copy_id);
+            next_copy_id += 1;
+            let mut provenance = SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    values: vec![binding.semantic.parameter],
+                    ..Default::default()
+                },
+            );
+            if let Some(inlined_machine) = e_inlined_machine {
+                provenance.set_inlined_machine(inlined_machine);
+            }
+            if !e_inlined_call_chain.is_empty() {
+                provenance.set_inlined_call_chain(e_inlined_call_chain.clone());
+            }
+            if let Some(work) = pending_work.take().filter(|work| !work.is_empty()) {
+                provenance.edges.extend(a_edge);
+                merge_work_settlements(&mut provenance.work, work);
+            }
+            if let Some(extra_edges) = pending_e_edges.take() {
+                provenance.edges.extend(extra_edges);
+            }
+            provenance.edges.extend(e_edge);
+            provenance.edges.sort();
+            provenance.edges.dedup();
+            let class = function.virtual_registers[parameter.0 as usize].class;
+            let (kind, copy_row) = if class == copy_rows.copy_i64_class {
+                (SelectedInstructionKind::CopyI64, copy_rows.copy_i64_row)
+            } else if let Some((_, row, vec_class)) = copy_rows.copy_128
+                && class == vec_class
+            {
+                (SelectedInstructionKind::PackedCopy128Reg, row)
+            } else if let Some((_, row, vec_class)) = copy_rows.copy_256
+                && class == vec_class
+            {
+                (SelectedInstructionKind::PackedCopy256Reg, row)
+            } else if let Some((_, row, vector_class)) = copy_rows.copy_512
+                && class == vector_class
+            {
+                (SelectedInstructionKind::PackedCopy512Reg, row)
+            } else {
+                unreachable!("checked above")
+            };
+            copies.push(instruction_from_row(
+                id,
+                kind,
+                &[argument, parameter],
+                provenance,
+                copy_row,
+            )?);
+            function.virtual_registers[parameter.0 as usize].origin =
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: id,
+                    source_value: binding.semantic.parameter,
+                };
+        }
+        next_inst_id = Some(next_copy_id);
+        debug_assert!(pending_work.is_none_or(|work| work.is_empty()));
+        let a_len = (function.blocks[a_idx].instructions.len()
+            + e_instructions.len()
+            + copies.len()) as u32;
+        let b_instructions = std::mem::take(&mut function.blocks[b_idx].instructions);
+        let mut b_terminator = function.blocks[b_idx].terminator.clone();
+        if let Some(extra_edges) = pending_e_edges.take().filter(|edges| !edges.is_empty())
+            && let SelectedTerminator::Jump { instruction, .. } = &mut b_terminator
+        {
+            let mut edges = extra_edges;
+            edges.extend(std::mem::take(&mut instruction.provenance.edges));
+            edges.sort();
+            edges.dedup();
+            instruction.provenance.edges = edges;
+        }
+        let a_block = &mut function.blocks[a_idx];
+        a_block.instructions.extend(e_instructions);
+        a_block.instructions.extend(copies);
+        a_block.instructions.extend(b_instructions);
+        a_block.terminator = b_terminator;
+        for settlement in &mut function.boundary_settlements {
+            if settlement.block == b_id {
+                settlement.block = a_id;
+                settlement.instruction_index += a_len;
+                settlement_blocks.insert(a_id.0);
+            }
+        }
+        removed.clear();
+        removed.extend(
+            function
+                .blocks
+                .iter()
+                .map(|block| block.id == e_id || block.id == b_id),
+        );
+        remove_blocks(&mut function.blocks, &removed);
+    }
+}
+
+/// Removes blocks marked in `removed` in place while keeping the rest in order.
+fn remove_blocks(blocks: &mut SelectedBlocks, removed: &[bool]) {
+    let mut rows: Vec<&mut SelectedBlock> = blocks.iter_mut().collect();
+    let mut kept = 0;
+    for (index, &gone) in removed.iter().enumerate() {
+        if gone {
+            continue;
+        }
+        if kept != index {
+            let (front, back) = rows.split_at_mut(index);
+            std::mem::swap(&mut *front[kept], &mut *back[0]);
+        }
+        kept += 1;
+    }
+    blocks.truncate(kept);
+}
+
+/// Extracts `(provenance, successor)` from a `Jump` terminator already verified above.
+fn let_else_jump(
+    terminator: &SelectedTerminator,
+) -> (SelectedInstructionProvenance, SelectedSuccessor) {
+    let SelectedTerminator::Jump {
+        instruction,
+        successor,
+    } = terminator
+    else {
+        unreachable!("checked above");
+    };
+    (instruction.provenance.clone(), successor.clone())
+}
+
+fn conditional_fallthrough(terminator: &SelectedTerminator) -> Option<SelectedBlockId> {
+    match terminator {
+        SelectedTerminator::ConditionalBranch { when_zero, .. }
+        | SelectedTerminator::ConditionalBranchZero {
+            when_nonzero: when_zero,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchU64LessThan {
+            when_not_less: when_zero,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchI64LessThan {
+            when_not_less: when_zero,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+            when_less: when_zero,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+            when_less: when_zero,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchU64LessOrEqual {
+            when_greater: when_zero,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchU64GreaterThan {
+            when_less_or_equal: when_zero,
+            ..
+        } => Some(when_zero.block),
+        SelectedTerminator::Jump { .. }
+        | SelectedTerminator::EliminateEmpty { .. }
+        | SelectedTerminator::InvokeNoNormal { .. }
+        | SelectedTerminator::OperationInvokeNoNormal { .. }
+        | SelectedTerminator::OperationTrap { .. }
+        | SelectedTerminator::Crash { .. }
+        | SelectedTerminator::PrivilegeExit { .. }
+        | SelectedTerminator::HostedExitProcess { .. }
+        | SelectedTerminator::Return { .. }
+        | SelectedTerminator::TailCall { .. } => None,
+    }
+}
+
+/// Threads `Semantic` edges past trivial empty `Jump` blocks (no instructions, no live
+/// bindings, no structural payload, no work/edges/obligations) directly to the terminal
+/// `SelectedBlockOrigin::Source` block, respecting Stage 12 `ordinary::derive_order`
+/// fallthrough constraints, and removes unreachable blocks.
+pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> bool {
+    let mut changed = false;
+    let mut block_param_blocks = StampSet::new();
+    for reg in &function.virtual_registers {
+        if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
+            block_param_blocks.insert(block.0);
+        }
+    }
+    let mut settlement_blocks = StampSet::new();
+    for settlement in &function.boundary_settlements {
+        settlement_blocks.insert(settlement.block.0);
+    }
+    let mut by_id: StampMap<usize> = StampMap::new();
+    let mut trivial_next: StampMap<SelectedBlockId> = StampMap::new();
+    let mut trivial_keys: Vec<SelectedBlockId> = Vec::new();
+    let mut resolved: StampMap<(SelectedBlockId, BlockId)> = StampMap::new();
+    let mut visited = StampSet::new();
+    let mut fallthrough_pred_counts: StampMap<usize> = StampMap::new();
+    let mut fallthrough_next: StampMap<SelectedBlockId> = StampMap::new();
+    let mut reachable: Vec<bool> = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
+    let mut removed: Vec<bool> = Vec::new();
+    loop {
+        by_id.clear();
+        for (i, b) in function.blocks.iter().enumerate() {
+            by_id.insert(b.id.0, i);
+        }
+        trivial_next.clear();
+        trivial_keys.clear();
+        for block in &function.blocks {
+            if block.id == function.entry_block
+                || !block.instructions.is_empty()
+                || block_param_blocks.contains(block.id.0)
+                || settlement_blocks.contains(block.id.0)
+                || !matches!(
+                    block.origin,
+                    SelectedBlockOrigin::Source(_)
+                        | SelectedBlockOrigin::EdgeTransfer { .. }
+                        | SelectedBlockOrigin::Operation { .. }
+                )
+            {
+                continue;
+            }
+            let SelectedTerminator::Jump {
+                instruction: j_inst,
+                successor: j_succ,
+            } = &block.terminator
+            else {
+                continue;
+            };
+            if j_succ.block == block.id
+                || j_succ.bindings.iter().any(|binding| {
+                    binding.transport != selected_instructions::SelectedValueTransport::Unused
+                })
+                || !j_succ.structural_bindings.is_empty()
+                || j_succ.structural_case.is_some()
+                || !j_succ.work.is_empty()
+                || !j_inst.provenance.work.is_empty()
+                || !j_inst.provenance.edges.is_empty()
+                || j_inst.provenance.has_any_obligations()
+            {
+                continue;
+            }
+            if trivial_next.insert(block.id.0, j_succ.block).is_none() {
+                trivial_keys.push(block.id);
+            }
+        }
+        if trivial_keys.is_empty() {
+            break;
+        }
+        resolved.clear();
+        let mut resolved_any = false;
+        for &start in &trivial_keys {
+            visited.clear();
+            let cur = crate::follow_trivial_jumps(
+                start,
+                |id| trivial_next.get(id.0).copied(),
+                |id| visited.insert(id.0),
+            );
+            if cur != start
+                && let Some(&idx) = by_id.get(cur.0)
+                && matches!(function.blocks[idx].origin, SelectedBlockOrigin::Source(_))
+            {
+                resolved.insert(start.0, (cur, function.blocks[idx].source_block()));
+                resolved_any = true;
+            }
+        }
+        if !resolved_any {
+            break;
+        }
+        fallthrough_pred_counts.clear();
+        fallthrough_next.clear();
+        let mut fallthrough_edges = 0usize;
+        for block in &function.blocks {
+            if let Some(target) = conditional_fallthrough(&block.terminator) {
+                *fallthrough_pred_counts.get_or_insert_with(target.0, || 0) += 1;
+                if fallthrough_next.insert(block.id.0, target).is_none() {
+                    fallthrough_edges += 1;
+                }
+            }
+        }
+        let entry_block = function.entry_block;
+        let mut step_changed = false;
+        for block in &mut function.blocks {
+            if !matches!(
+                block.origin,
+                SelectedBlockOrigin::Source(_)
+                    | SelectedBlockOrigin::CaseDispatch { .. }
+                    | SelectedBlockOrigin::Operation { .. }
+            ) {
+                continue;
+            }
+            let block_id = block.id;
+            let is_cond = matches!(
+                block.terminator,
+                SelectedTerminator::ConditionalBranch { .. }
+                    | SelectedTerminator::ConditionalBranchZero { .. }
+                    | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                    | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                    | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                    | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                    | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                    | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+            );
+            let succs = terminator_successors_mut(&mut block.terminator);
+            let total_succs = succs.len();
+            for (ord, edge) in succs.into_iter().enumerate() {
+                if edge.role != SelectedSuccessorRole::Semantic
+                    || edge.bindings.iter().any(|binding| {
+                        binding.transport != selected_instructions::SelectedValueTransport::Unused
+                    })
+                    || !edge.structural_bindings.is_empty()
+                    || edge.structural_case.is_some()
+                    || !edge.work.is_empty()
+                {
+                    continue;
+                }
+                let Some(&(target_block, target_source_block)) = resolved.get(edge.block.0) else {
+                    continue;
+                };
+                if target_block == edge.block {
+                    continue;
+                }
+                let is_fallthrough = is_cond && total_succs == 2 && ord == 1;
+                if is_fallthrough {
+                    if target_block == entry_block
+                        || target_block == block_id
+                        || fallthrough_pred_counts
+                            .get(target_block.0)
+                            .copied()
+                            .unwrap_or(0)
+                            != 0
+                    {
+                        continue;
+                    }
+                    let mut cycle = false;
+                    let mut cursor = Some(target_block);
+                    for _ in 0..fallthrough_edges {
+                        let Some(next) = cursor else { break };
+                        if next == block_id {
+                            cycle = true;
+                            break;
+                        }
+                        cursor = fallthrough_next.get(next.0).copied();
+                    }
+                    if cycle {
+                        continue;
+                    }
+                    if let Some(count) = fallthrough_pred_counts.get_mut(edge.block.0) {
+                        *count = count.saturating_sub(1);
+                    }
+                    *fallthrough_pred_counts.get_or_insert_with(target_block.0, || 0) += 1;
+                    if fallthrough_next.insert(block_id.0, target_block).is_none() {
+                        fallthrough_edges += 1;
+                    }
+                }
+                edge.block = target_block;
+                edge.source_target = target_source_block;
+                edge.bindings.clear();
+                step_changed = true;
+            }
+        }
+        if !step_changed {
+            break;
+        }
+        // Prune blocks now unreachable from `entry_block`.
+        by_id.clear();
+        for (i, b) in function.blocks.iter().enumerate() {
+            by_id.insert(b.id.0, i);
+        }
+        reachable.clear();
+        reachable.resize(function.blocks.len(), false);
+        if let Some(&entry_idx) = by_id.get(function.entry_block.0) {
+            stack.clear();
+            stack.push(entry_idx);
+            reachable[entry_idx] = true;
+            while let Some(idx) = stack.pop() {
+                for succ in terminator_successors(&function.blocks[idx].terminator) {
+                    if let Some(&next) = by_id.get(succ.block.0)
+                        && !reachable[next]
+                    {
+                        reachable[next] = true;
+                        stack.push(next);
+                    }
+                }
+            }
+            removed.clear();
+            let mut any_removed = false;
+            for (idx, &is_reachable) in reachable.iter().enumerate() {
+                let is_dead =
+                    !is_reachable && !settlement_blocks.contains(function.blocks[idx].id.0);
+                any_removed |= is_dead;
+                removed.push(is_dead);
+            }
+            if any_removed {
+                remove_blocks(&mut function.blocks, &removed);
+            }
+        }
+        changed = true;
+    }
+    changed
+}
+
+/// Merges each single-predecessor block into its predecessor when the jump carries no work
+/// or bindings. One forward pass suffices: merging `b2` into `b1` preserves all other
+/// predecessor counts and cannot unlock merges for earlier blocks, so re-checking `b1` in
+/// place reaches the same fixpoint.
+pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
+    if function.blocks.len() <= 1 {
+        return;
+    }
+
+    let mut block_param_blocks = StampSet::new();
+    for reg in &function.virtual_registers {
+        if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
+            block_param_blocks.insert(block.0);
+        }
+    }
+    let mut settlement_blocks = StampSet::new();
+    for settlement in &function.boundary_settlements {
+        settlement_blocks.insert(settlement.block.0);
+    }
+    // Only Stage 09's `StructuralBlockParameter` view descriptors and `NormalizedForeignCall`
+    // results match `SelectedMemoryAccessOrigin::Block(owner)` against `block.source_block()`.
+    let mut block_origin_memory_access_blocks: Vec<semantic_vocabulary::BlockId> =
+        function
+            .memory_accesses
+            .iter()
+            .filter_map(|access| match (access.origin, access.role) {
+                (
+                    selected_instructions::SelectedMemoryAccessOrigin::Block(owner),
+                    selected_instructions::SelectedMemoryAccessRole::AddressLocal {
+                        slot:
+                            selected_instructions::LocalStorageSlotId::StructuralBlockParameter {
+                                ..
+                            },
+                    },
+                ) => Some(owner),
+                _ => None,
+            })
+            .collect();
+    if block_origin_memory_access_blocks.len() > 1 {
+        if !block_origin_memory_access_blocks.is_sorted() {
+            block_origin_memory_access_blocks.sort_unstable();
+        }
+        block_origin_memory_access_blocks.dedup();
+    }
+
+    // Merge intra-source-block chains first so multi-block inlined `OperationContinuation`
+    // regions collapse to their enclosing `Semantic` terminator before cross-source merging.
+    let mut index_by_id: StampMap<usize> = StampMap::new();
+    let mut fallthrough_next: StampMap<SelectedBlockId> = StampMap::new();
+    let mut removed: Vec<bool> = Vec::new();
+    let mut pred_counts: Vec<usize> = Vec::new();
+    for same_source_only in [true, false] {
+        removed.clear();
+        removed.resize(function.blocks.len(), false);
+        index_by_id.clear();
+        fallthrough_next.clear();
+        let mut fallthrough_edges = 0usize;
+        for (i, b) in function.blocks.iter().enumerate() {
+            index_by_id.insert(b.id.0, i);
+            if let Some(target) = conditional_fallthrough(&b.terminator)
+                && fallthrough_next.insert(b.id.0, target).is_none()
+            {
+                fallthrough_edges += 1;
+            }
+        }
+        pred_counts.clear();
+        pred_counts.resize(function.blocks.len(), 0);
+        for block in function.blocks.iter() {
+            for succ in terminator_successors(&block.terminator) {
+                if let Some(&dst) = index_by_id.get(succ.block.0) {
+                    pred_counts[dst] += 1;
+                }
+            }
+        }
+
+        for b1_idx in 0..function.blocks.len() {
+            if removed[b1_idx] {
+                continue;
+            }
+            loop {
+                let (b2_idx, b1_id, b2_id, b2_fallthrough, b1_jump_prov, b1_edge_work) = {
+                    let b1 = &function.blocks[b1_idx];
+                    if matches!(
+                        b1.origin,
+                        SelectedBlockOrigin::EdgeTransfer { .. }
+                            | SelectedBlockOrigin::CaseDispatch { .. }
+                    ) {
+                        break;
+                    }
+                    let SelectedTerminator::Jump {
+                        instruction: jump_inst,
+                        successor,
+                    } = &b1.terminator
+                    else {
+                        break;
+                    };
+                    if successor.bindings.iter().any(|binding| {
+                        binding.transport != selected_instructions::SelectedValueTransport::Unused
+                    }) || !successor.structural_bindings.is_empty()
+                        || successor.structural_case.is_some()
+                    {
+                        break;
+                    }
+                    let Some(&b2_idx) = index_by_id.get(successor.block.0) else {
+                        break;
+                    };
+                    if b1_idx == b2_idx || removed[b2_idx] {
+                        break;
+                    }
+                    let b2 = &function.blocks[b2_idx];
+                    let source_ok = if same_source_only {
+                        b1.source_block() == b2.source_block()
+                    } else {
+                        block_origin_memory_access_blocks
+                            .binary_search(&b2.source_block())
+                            .is_err()
+                            && !b2.instructions.iter().any(|inst| {
+                                matches!(
+                                    inst.kind,
+                                    SelectedInstructionKind::NormalizedForeignCall { .. }
+                                )
+                            })
+                    };
+                    let has_any_continuation =
+                        terminator_successors(&b2.terminator).iter().any(|next| {
+                            matches!(
+                                next.role,
+                                SelectedSuccessorRole::OperationContinuation { .. }
+                                    | SelectedSuccessorRole::EdgeTransferContinuation
+                                    | SelectedSuccessorRole::CaseDispatchContinuation
+                            )
+                        });
+                    let has_nonsemantic_continuation =
+                        terminator_successors(&b2.terminator).iter().any(|next| {
+                            matches!(
+                                next.role,
+                                SelectedSuccessorRole::EdgeTransferContinuation
+                                    | SelectedSuccessorRole::CaseDispatchContinuation
+                            ) || (!same_source_only
+                                && matches!(
+                                    next.role,
+                                    SelectedSuccessorRole::OperationContinuation { .. }
+                                ))
+                        });
+                    let b2_term_is_jump_or_branch = matches!(
+                        b2.terminator,
+                        SelectedTerminator::Jump { .. }
+                            | SelectedTerminator::ConditionalBranch { .. }
+                            | SelectedTerminator::ConditionalBranchZero { .. }
+                            | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                            | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+                    );
+                    let b2_term_is_semantic = (b2_term_is_jump_or_branch
+                        || matches!(
+                            b2.terminator,
+                            SelectedTerminator::Return { .. } | SelectedTerminator::TailCall { .. }
+                        ))
+                        && !has_any_continuation;
+                    // `OperationContinuation` terminators may absorb extra `operations`/`values`
+                    // from a merged jump while keeping `work`, `edges`, and `obligations` empty
+                    // (matching Stage 15 `implementation_successor` attribution).
+                    let b2_term_accepts_op_only = b2_term_is_jump_or_branch
+                        && terminator_successors(&b2.terminator).iter().all(|next| {
+                            matches!(
+                                next.role,
+                                SelectedSuccessorRole::Semantic
+                                    | SelectedSuccessorRole::OperationContinuation { .. }
+                            )
+                        });
+                    let has_work_or_edge_payload = !jump_inst.provenance.work.is_empty()
+                        || !jump_inst.provenance.edges.is_empty()
+                        || jump_inst.provenance.has_any_obligations()
+                        || !successor.work.is_empty();
+                    let has_work_to_sink =
+                        !jump_inst.provenance.work.is_empty() || !successor.work.is_empty();
+                    let has_obligation_to_sink = jump_inst.provenance.has_any_obligations();
+                    let b1_has_terminator_settlement = settlement_blocks.contains(b1.id.0)
+                        && function.boundary_settlements.iter().any(|s| {
+                            s.block == b1.id
+                                && (s.instruction_index as usize) >= b1.instructions.len()
+                        });
+                    // Pure non-trapping, non-call/barrier instructions with proved static
+                    // obligations execute unconditionally along the straight-line merged block,
+                    // so edge/jump work settlements may sink past them to `b2`'s terminator
+                    // without losing or reordering work. Obligations themselves still do not
+                    // cross other obligation-bearing instructions.
+                    let b2_blocks_sinking = (has_work_to_sink
+                        && (settlement_blocks.contains(b2.id.0)
+                            || b2.instructions.iter().any(instruction_blocks_work_sinking)))
+                        || (has_obligation_to_sink
+                            && (settlement_blocks.contains(b2.id.0)
+                                || b2
+                                    .instructions
+                                    .iter()
+                                    .any(instruction_blocks_obligation_motion)));
+                    let has_payload_to_transfer =
+                        !jump_inst.provenance.is_empty() || !successor.work.is_empty();
+                    let payload_ok = !has_payload_to_transfer
+                        || b2_term_is_semantic
+                        || (!has_work_or_edge_payload && b2_term_accepts_op_only);
+                    let b2_fallthrough = conditional_fallthrough(&b2.terminator);
+                    // Merging `b2` into `b1` transfers `b2`'s conditional fallthrough edge
+                    // onto `b1`. Refuse when that would form a self-fallthrough (`b1 -> b1`)
+                    // or a fallthrough cycle (`b1 -> ... -> b1`), which Stage 12 rejects.
+                    let creates_fallthrough_cycle = if let Some(ft) = b2_fallthrough {
+                        let mut cycle = false;
+                        let mut cursor = Some(ft);
+                        for _ in 0..=fallthrough_edges {
+                            let Some(next) = cursor else { break };
+                            if next == b1.id {
+                                cycle = true;
+                                break;
+                            }
+                            cursor = fallthrough_next.get(next.0).copied();
+                        }
+                        cycle
+                    } else {
+                        false
+                    };
+                    if b2.id == function.entry_block
+                        || pred_counts[b2_idx] != 1
+                        || !source_ok
+                        || block_param_blocks.contains(b2.id.0)
+                        || b1_has_terminator_settlement
+                        || b2_blocks_sinking
+                        || !matches!(
+                            b2.origin,
+                            SelectedBlockOrigin::Source(_) | SelectedBlockOrigin::Operation { .. }
+                        )
+                        || matches!(
+                            b2.terminator,
+                            SelectedTerminator::OperationTrap { .. }
+                                | SelectedTerminator::OperationInvokeNoNormal { .. }
+                        )
+                        || has_nonsemantic_continuation
+                        || !payload_ok
+                        || creates_fallthrough_cycle
+                    {
+                        break;
+                    }
+                    (
+                        b2_idx,
+                        b1.id,
+                        b2.id,
+                        b2_fallthrough,
+                        jump_inst.provenance.clone(),
+                        successor.work.clone(),
+                    )
+                };
+
+                let b2_instructions = std::mem::take(&mut function.blocks[b2_idx].instructions);
+                let mut b2_terminator = function.blocks[b2_idx].terminator.clone();
+                if !b1_jump_prov.is_empty() || !b1_edge_work.is_empty() {
+                    let tp = match &mut b2_terminator {
+                        SelectedTerminator::Return { instruction, .. }
+                        | SelectedTerminator::TailCall { instruction, .. }
+                        | SelectedTerminator::Jump { instruction, .. }
+                        | SelectedTerminator::ConditionalBranch { instruction, .. }
+                        | SelectedTerminator::ConditionalBranchZero { instruction, .. }
+                        | SelectedTerminator::ConditionalBranchU64LessThan {
+                            instruction, ..
+                        }
+                        | SelectedTerminator::ConditionalBranchI64LessThan {
+                            instruction, ..
+                        }
+                        | SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                            instruction,
+                            ..
+                        }
+                        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+                            instruction,
+                            ..
+                        }
+                        | SelectedTerminator::ConditionalBranchU64LessOrEqual {
+                            instruction, ..
+                        }
+                        | SelectedTerminator::ConditionalBranchU64GreaterThan {
+                            instruction, ..
+                        } => &mut instruction.provenance,
+                        SelectedTerminator::EliminateEmpty { .. }
+                        | SelectedTerminator::InvokeNoNormal { .. }
+                        | SelectedTerminator::OperationInvokeNoNormal { .. }
+                        | SelectedTerminator::OperationTrap { .. }
+                        | SelectedTerminator::Crash { .. }
+                        | SelectedTerminator::PrivilegeExit { .. }
+                        | SelectedTerminator::HostedExitProcess { .. } => {
+                            unreachable!("checked b2_term_is_semantic")
+                        }
+                    };
+                    merge_provenance_and_work(tp, b1_jump_prov, b1_edge_work);
+                }
+                let b1_orig_len = function.blocks[b1_idx].instructions.len() as u32;
+                let b1_mut = &mut function.blocks[b1_idx];
+                b1_mut.instructions.extend(b2_instructions);
+                b1_mut.terminator = b2_terminator;
+                if let Some(ft) = b2_fallthrough
+                    && fallthrough_next.insert(b1_id.0, ft).is_none()
+                {
+                    fallthrough_edges += 1;
+                }
+
+                for settlement in &mut function.boundary_settlements {
+                    if settlement.block == b2_id {
+                        settlement.block = b1_id;
+                        settlement.instruction_index += b1_orig_len;
+                        settlement_blocks.insert(b1_id.0);
+                    }
+                }
+                removed[b2_idx] = true;
+            }
+        }
+
+        if removed.iter().any(|&r| r) {
+            remove_blocks(&mut function.blocks, &removed);
+        }
+    }
+}

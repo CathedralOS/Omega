@@ -37,6 +37,7 @@ public machine progress(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     declaration: @|machines|::Machine,
     program: @mutable |lpir|::LoweredProgram,
     first_local: u32,
@@ -62,7 +63,7 @@ public machine progress(
         start + count > program.rank_components.length ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, declaration.span.span.start, declaration.span.span.end, 0),
         _ -> {
-            bind(tables, resolved, typed, declaration, program, first_local, start, 0, count);
+            bind(tables, resolved, typed, prepared, declaration, program, first_local, start, 0, count);
             // Preserve the existing inference path for a scalar subject
             // that does not bind a local. Never shorten a tuple.
             match count == 1 && start < program.rank_components.length && program.rank_components[start].rank_local == 0 {
@@ -81,6 +82,7 @@ public machine progress(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
         declaration: @|machines|::Machine,
         program: @mutable |lpir|::LoweredProgram,
         first_local: u32,
@@ -93,9 +95,9 @@ public machine progress(
         transition index < count && start +| index < program.rank_components.length {
             false -> {},
             true -> {
-                let row: |lpir|::RankingComponent = component(tables, resolved, typed, declaration, program, first_local, index);
+                let row: |lpir|::RankingComponent = component(tables, resolved, typed, prepared, declaration, program, first_local, index);
                 program.rank_components[start +| index] = row;
-                bind(tables, resolved, typed, declaration, program, first_local, start, index + 1, count)
+                bind(tables, resolved, typed, prepared, declaration, program, first_local, start, index + 1, count)
             }
         }
     }
@@ -105,8 +107,9 @@ machine component(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     declaration: @|machines|::Machine,
-    program: @|lpir|::LoweredProgram,
+    program: @mutable |lpir|::LoweredProgram,
     first_local: u32,
     index_in_rank: u64
 ) -> |lpir|::RankingComponent {
@@ -118,6 +121,7 @@ machine component(
                 tables,
                 resolved,
                 typed,
+                prepared,
                 declaration,
                 program,
                 first_local,
@@ -147,7 +151,7 @@ machine component(
                     }
             };
             transition index > 0 && index <= resolved.expr_syms.length && index <= tables.expressions.nodes.length && tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::Name {
-                false -> affine_difference_progress(tables, resolved, typed, declaration, program, first_local, id),
+                false -> affine_difference_progress(tables, resolved, typed, prepared, declaration, program, first_local, id),
                 true -> {
                     let local: u32 = |lpir|::find_local_by_sym(program, first_local, declaration.parameters.count, resolved.expr_syms[index - 1]);
                     |lpir|::RankingComponent { rank_local: local, .. }
@@ -262,8 +266,9 @@ machine component(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
         declaration: @|machines|::Machine,
-        program: @|lpir|::LoweredProgram,
+        program: @mutable |lpir|::LoweredProgram,
         first_local: u32,
         root_id: u64
     ) -> |lpir|::RankingComponent {
@@ -281,6 +286,7 @@ machine component(
                                     tables,
                                     resolved,
                                     typed,
+                                    prepared,
                                     declaration,
                                     program,
                                     first_local,
@@ -293,7 +299,7 @@ machine component(
                                 // Keep the distinction between an exact
                                 // subtraction and a distance clamped to zero.
                                 match {
-                                    distance.rank_upper_field_symbol != 0 && (scl.inner_id != root_id || (expression.policy != |numeric|::ARITH_EXACT && expression.policy != |numeric|::ARITH_SATURATING)) ->
+                                    distance.rank_upper_path.field != 0 && (scl.inner_id != root_id || (expression.policy != |numeric|::ARITH_EXACT && expression.policy != |numeric|::ARITH_SATURATING)) ->
                                         |lpir|::RankingComponent { .. },
                                     distance.fixed_limit != 0 && expression.policy != |numeric|::ARITH_EXACT && expression.policy != |numeric|::ARITH_SATURATING ->
                                         |lpir|::RankingComponent { .. },
@@ -311,8 +317,9 @@ machine component(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
         declaration: @|machines|::Machine,
-        program: @|lpir|::LoweredProgram,
+        program: @mutable |lpir|::LoweredProgram,
         first_local: u32,
         cursor: |rel|::PageHandle,
         upper: |rel|::PageHandle,
@@ -324,28 +331,39 @@ machine component(
         let right_id: u64 = cursor.arena_index as u64;
         let left_slot: u64 = left_id -| 1u64;
         let member: bool8 = left_id > 0u64 && left_slot < tables.expressions.nodes.length && left_slot < typed.member_fields.length && left_slot < typed.expr_types.length
-            && typed.expr_types[left_slot] == |tside|::TYPE_U64 && (tables.expressions.nodes[left_slot] in |exprs|::ExpressionNode::Member);
+            && catalog_natural(@typed.pool, typed.expr_types[left_slot]) && (tables.expressions.nodes[left_slot] in |exprs|::ExpressionNode::Member);
         let field: u32 = match member {
             true -> typed.member_fields[left_slot],
             false -> 0
         };
-        let upper_name_id: u64 = match member && left_slot < tables.expressions.nodes.length {
+        let generation: u32 = tables.text.sources[0].generation;
+        let endpoint: |parameter_bounds|::ParameterPath = match field != 0 && generation != 0 && upper.generation == generation && cursor.generation == generation {
             true ->
-                match tables.expressions.nodes[left_slot] {
-                    |exprs|::ExpressionNode::Member { value } -> {
-                        let receiver: u64 = value.receiver.arena_index as u64;
-                        let generation: u32 = tables.text.sources[0].generation;
-                        match field == 0 || (receiver <= left_slot && generation != 0 && value.receiver.generation == generation && upper.generation == generation
-                                && cursor.generation == generation) {
-                            true -> receiver,
-                            false -> 0
-                        }
+                |parameter_bounds|::parameter_path(
+                    tables,
+                    resolved,
+                    typed,
+                    prepared,
+                    program,
+                    |lpir|::LoweredMachine {
+                        param_start: first_local,
+                        param_count: declaration.parameters.count,
+                        ..
                     },
-                    _ -> 0u64
-                },
-            false -> left_id
+                    left_slot
+                ),
+            false -> |parameter_bounds|::ParameterPath { .. }
         };
-        let upper_local: u32 = name_local(tables, resolved, declaration, program, first_local, upper_name_id);
+        let upper_local: u32 = match {
+            field != 0 -> endpoint.local,
+            member && left_slot < tables.expressions.nodes.length ->
+                match tables.expressions.nodes[left_slot] {
+                    |exprs|::ExpressionNode::Member { value } ->
+                        name_local(tables, resolved, declaration, program, first_local, value.receiver.arena_index as u64),
+                    _ -> 0
+                },
+            _ -> name_local(tables, resolved, declaration, program, first_local, left_id)
+        };
         let cursor_local: u32 = name_local(tables, resolved, declaration, program, first_local, right_id);
         // A fixed array extent is independent of the containing place.
         // Keep dynamic lengths bound to their parameter as before.
@@ -361,7 +379,7 @@ machine component(
                     fixed_limit: limit,
                     rank_upper_local: upper_local,
                     rank_upper_is_length: member && field == 0 && limit == 0,
-                    rank_upper_field_symbol: field,
+                    rank_upper_path: endpoint.path,
                     rank_scale: scale,
                     rank_offset: offset,
                     ..

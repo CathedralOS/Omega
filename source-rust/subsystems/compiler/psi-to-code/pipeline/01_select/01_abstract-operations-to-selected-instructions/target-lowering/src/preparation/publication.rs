@@ -2528,6 +2528,8 @@ mod tests {
                         },
                     ],
                 }],
+                place_facts: Vec::new(),
+                inlined_origins: Default::default(),
             }],
         }
     }
@@ -2948,6 +2950,8 @@ mod tests {
                     cleanup_actions: Vec::new(),
                 }],
             }],
+            place_facts: Vec::new(),
+            inlined_origins: Default::default(),
         });
         plan.functions.push(AbstractFunction {
             machine: unrelated,
@@ -2986,6 +2990,8 @@ mod tests {
                     },
                 ],
             }],
+            place_facts: Vec::new(),
+            inlined_origins: Default::default(),
         });
         let ops = &mut plan.functions[0].blocks[0].operations;
         let ret = ops.pop().unwrap();

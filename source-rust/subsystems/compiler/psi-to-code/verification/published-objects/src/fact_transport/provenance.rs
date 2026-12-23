@@ -1,7 +1,4 @@
-use super::backed_facts::BackedNonExactFact;
-use super::{
-    ExactOperationTokenRecord, FactTransportAuditReport, FactTransportViolation, sort_if_needed,
-};
+use super::{FactTransportAuditReport, FactTransportViolation, sort_if_needed};
 use operation_evidence::value_ranges::ProvedValueRanges;
 use selected_instructions::SelectedInstructionPlan;
 use semantic_vocabulary::{MachineId, ObligationId, ScalarType, ValueId};
@@ -102,18 +99,14 @@ pub(super) fn collect_selected_provenance_obligations(
 pub(super) fn collect_module_obligations(
     terminal_module: &TerminalModule,
     lowered_machines: &[MachineId],
-    upstream_tokens: &[ExactOperationTokenRecord],
-    backed_non_exact_facts: &[BackedNonExactFact],
+    upstream_token_obligations: &[(MachineId, ObligationId)],
+    backed_non_exact_obligations: &[(MachineId, ObligationId)],
     abstract_ranges: &ProvedValueRanges,
     stage00_evidence_seals: Option<&[ObligationEvidenceSeal]>,
 ) -> Vec<(MachineId, ObligationId)> {
     let mut obligations = Vec::new();
-    for token in upstream_tokens {
-        obligations.push((token.machine, token.obligation));
-    }
-    for entry in backed_non_exact_facts {
-        obligations.push((entry.machine, entry.obligation));
-    }
+    obligations.extend_from_slice(upstream_token_obligations);
+    obligations.extend_from_slice(backed_non_exact_obligations);
     if let Some(seals) = stage00_evidence_seals {
         for seal in seals {
             if lowered_machines.binary_search(&seal.machine).is_ok() {

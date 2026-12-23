@@ -148,6 +148,8 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInst
         block_entry_claims: Vec::new(),
         published_service_ceiling: Vec::new(),
         blocks: vec![entry(1, vec![establish_op, return_op])],
+        place_facts: Vec::new(),
+        inlined_origins: Default::default(),
     };
     let abstract_plan = plan(names, types, function);
     let unit = reconstruct_psi_optimization_unit_seed(

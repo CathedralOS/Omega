@@ -1,3 +1,5 @@
+use proofs/bounds/record_limits.omg as records;
+use check_workspace.omg as flow;
 use proofs/bounds/value_origins.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
@@ -462,6 +464,76 @@ machine apply_call_ensures_element_bounds(
                     },
                     _ -> 0u32
                 }
+            }
+        }
+    }
+}
+
+// A checked result field can carry a numeric upper bound. Substitute
+// the actual argument from the producing call, never a sibling call.
+machine result_interval(
+    program: @|lpir|::LoweredProgram,
+    workspace: @|flow|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    value: u32,
+    prior: |cverdict|::Interval
+) -> |cverdict|::Interval {
+    let id: u32 = |records|::result_projection(program, value);
+    transition id == 0 || program.ensures_field_bound_count > program.ensures_field_bounds.length {
+        true -> prior,
+        false -> {
+            let call: |lpir|::LoweredInst = |records|::instruction(program, id);
+            let callee: u64 = |lpir|::find_machine_by_spec(program, call.arg_a) as u64;
+            transition callee > 0 && callee <= program.residual_ensures.length && !program.residual_ensures[callee - 1] {
+                true ->
+                    collect(
+                        program,
+                        workspace,
+                        verdict,
+                        call,
+                        callee - 1,
+                        |records|::instruction(program, value).arg_b,
+                        prior,
+                        program.ensures_field_bound_count
+                    ),
+                false -> prior
+            }
+        }
+    }
+
+    machine collect(
+        program: @|lpir|::LoweredProgram,
+        workspace: @|flow|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        call: |lpir|::LoweredInst,
+        owner: u64,
+        field: u32,
+        prior: |cverdict|::Interval,
+        remaining: u64
+    ) -> |cverdict|::Interval
+        requires remaining <= program.ensures_field_bounds.length
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> prior,
+            false -> {
+                let row: |lpir|::EnsuresFieldBound = program.ensures_field_bounds[remaining - 1];
+                let arg: u64 = |records|::result_bound_argument(program, call, owner, field, row) as u64;
+                let cap: |cverdict|::Interval = match {
+                    arg > 0 && row.value_param_is_length && arg <= workspace.collection_lengths.length -> workspace.collection_lengths[arg - 1],
+                    arg > 0 && !row.value_param_is_length && arg <= verdict.ranges.length -> verdict.ranges[arg - 1],
+                    _ -> |records|::constant_field_upper(owner, field, row)
+                };
+                let next: |cverdict|::Interval = match cap.known && cap.minimum >= 0 && cap.minimum <= cap.maximum && cap.maximum <= 18446744073709551615i128 {
+                    false -> prior,
+                    true -> {
+                        let bound: |cverdict|::Interval = |cverdict|::unsigned_interval(0, cap.maximum as u64);
+                        match prior.known {
+                            true -> |scalar_facts|::intersect_intervals(prior, bound),
+                            false -> bound
+                        }
+                    }
+                };
+                collect(program, workspace, verdict, call, owner, field, next, remaining - 1)
             }
         }
     }

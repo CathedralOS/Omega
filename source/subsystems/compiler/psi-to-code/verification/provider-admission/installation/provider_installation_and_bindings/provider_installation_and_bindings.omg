@@ -1,34 +1,16 @@
-/*
-1:1 structurally total Omega port of:
-- `source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/src/installation/provider_installation/provider_installation.rs`
-- `source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/src/bindings/native_binding_settlements.rs`
+// Select concrete provider candidates and settle retained native bindings.
 
-Covers:
-- `select_provider_candidates` (empty candidates fast path, guarded sort of
-  candidates by boundary and selected adapters by requirement, boundary chunk
-  uniformity verification, narrowed `partition_point` slicing, unique exact
-  match across `(provider_declaration, provider_identity, machine_identity)`)
-- `settle_native_bindings` (empty retained rows fast path, duplicate boundary
-  check, competing provider/builtin refusal, execution-scope filtering, unique
-  installed calling application lookup, Import / FunctionField / Syscall
-  transport policy validation, and valid physical entry mechanism check)
-
-All loops are structurally total (`terminates by`, zero `terminates?`).
-*/
-
-public const MAX_CANDIDATES: u64 = 16;
-public const MAX_SELECTED: u64 = 16;
 public const MAX_ROWS: u64 = 16;
 public const MAX_CALLING: u64 = 16;
 
 // Provider installation status codes.
-public const PI_OK: u64 = 0;
-public const PI_ERR_PSI_MISMATCH: u64 = 1;
-public const PI_ERR_INVALID_CATALOG: u64 = 2;
-public const PI_ERR_MISSING_SELECTED: u64 = 3;
-public const PI_ERR_SELECTED_MISMATCH: u64 = 4;
-public const PI_ERR_AMBIGUOUS_SELECTED: u64 = 5;
-public const PI_ERR_CAPACITY: u64 = 6;
+public const PI_OK: u32 = 0;
+public const PI_ERR_PSI_MISMATCH: u32 = 1;
+public const PI_ERR_INVALID_CATALOG: u32 = 2;
+public const PI_ERR_MISSING_SELECTED: u32 = 3;
+public const PI_ERR_SELECTED_MISMATCH: u32 = 4;
+public const PI_ERR_AMBIGUOUS_SELECTED: u32 = 5;
+public const PI_ERR_CAPACITY: u32 = 6;
 
 // Native binding kind tags.
 public const NB_IMPORT: u64 = 1;
@@ -66,30 +48,6 @@ public data SelectedAdapterRow [copy] {
     provider_declaration: u64;
     provider_identity: u64;
     machine_identity: u64;
-}
-
-public data AdmittedSelection [copy] {
-    boundary_id: u64;
-    provider_identity: u64;
-    candidate_machine: u64;
-    provider_declaration: u64;
-}
-
-public data InstallInput [copy] {
-    plan_psi: u64;
-    artifact_psi: u64;
-    candidate_count: u64;
-    candidates: [CandidateRow; 16];
-    selected_count: u64;
-    selected: [SelectedAdapterRow; 16];
-}
-
-public data InstallResult [copy] {
-    status: u64;
-    selection_count: u64;
-    selections: [AdmittedSelection; 16];
-    error_boundary: u64;
-    empty_fast_path: bool8;
 }
 
 public data InstalledCallingApp [copy] {
@@ -168,41 +126,6 @@ machine cands_is_sorted(
     }
 }
 
-machine insert_cand_step(
-    arr: @mutable [CandidateRow],
-    j: u64,
-    key: CandidateRow
-)
-    requires j < arr.length
-    terminates by j {
-    transition j > 0 && key.boundary_id < arr[j - 1].boundary_id {
-        true -> {
-            arr[j] = arr[j - 1];
-            insert_cand_step(arr, j - 1, key)
-        },
-        _ -> {
-            arr[j] = key;
-        }
-    }
-}
-
-machine sort_cands_loop(
-    arr: @mutable [CandidateRow],
-    i: u64,
-    n: u64
-)
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
-        true -> {
-            let key: CandidateRow = arr[i];
-            insert_cand_step(arr, i, key);
-            sort_cands_loop(arr, i + 1, n)
-        },
-        _ -> {}
-    }
-}
-
 machine sel_is_sorted(
     arr: @[SelectedAdapterRow],
     i: u64,
@@ -220,46 +143,12 @@ machine sel_is_sorted(
     }
 }
 
-machine insert_sel_step(
-    arr: @mutable [SelectedAdapterRow],
-    j: u64,
-    key: SelectedAdapterRow
-)
-    requires j < arr.length
-    terminates by j {
-    transition j > 0 && key.requirement_id < arr[j - 1].requirement_id {
-        true -> {
-            arr[j] = arr[j - 1];
-            insert_sel_step(arr, j - 1, key)
-        },
-        _ -> {
-            arr[j] = key;
-        }
-    }
-}
-
-machine sort_sel_loop(
-    arr: @mutable [SelectedAdapterRow],
-    i: u64,
-    n: u64
-)
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
-        true -> {
-            let key: SelectedAdapterRow = arr[i];
-            insert_sel_step(arr, i, key);
-            sort_sel_loop(arr, i + 1, n)
-        },
-        _ -> {}
-    }
-}
-
-machine pp_sel_lt(
+machine partition_adapters(
     arr: @[SelectedAdapterRow],
     lo: u64,
     hi: u64,
-    req: u64
+    req: u64,
+    inclusive: bool8
 ) -> u64
     requires lo <= hi && hi <= arr.length
     ensures result <= hi
@@ -269,34 +158,9 @@ machine pp_sel_lt(
             let mid: u64 = lo + (hi - lo) / 2;
             match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
                 true ->
-                    match arr[mid].requirement_id < req {
-                        true -> pp_sel_lt(arr, mid + 1, hi, req),
-                        _ -> pp_sel_lt(arr, lo, mid, req)
-                    },
-                _ -> lo
-            }
-        },
-        _ -> lo
-    }
-}
-
-machine pp_sel_eq(
-    arr: @[SelectedAdapterRow],
-    lo: u64,
-    hi: u64,
-    req: u64
-) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result <= hi
-    terminates by hi - lo {
-    transition lo < hi {
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
-                true ->
-                    match arr[mid].requirement_id == req {
-                        true -> pp_sel_eq(arr, mid + 1, hi, req),
-                        _ -> pp_sel_eq(arr, lo, mid, req)
+                    match arr[mid].requirement_id < req || (inclusive && arr[mid].requirement_id == req) {
+                        true -> partition_adapters(arr, mid + 1, hi, req, inclusive),
+                        _ -> partition_adapters(arr, lo, mid, req, inclusive)
                     },
                 _ -> lo
             }
@@ -356,175 +220,150 @@ machine selected_range_matches_cand(
     }
 }
 
-data ExactMatchAcc [copy] {
-    count: u64;
-    first_idx: u64;
+data Winner [copy] {
+    case Missing;
+    case Unique(candidate: CandidateRow);
+    case Ambiguous;
 }
 
-machine find_exact_candidates_in_chunk(
-    cands: @[CandidateRow],
-    i: u64,
+machine choose(
+    candidates: @[CandidateRow],
+    index: u64,
     end: u64,
-    sel: @[SelectedAdapterRow],
-    s_start: u64,
-    s_end: u64,
-    acc: ExactMatchAcc
-) -> ExactMatchAcc
-    requires i <= end && end <= cands.length && s_start <= s_end && s_end <= sel.length && acc.count <= i
-    terminates by end - i {
-    transition i < end {
+    adapters: @[SelectedAdapterRow],
+    first: u64,
+    limit: u64,
+    winner: Winner
+) -> Winner
+    requires index <= end && end <= candidates.length && first <= limit && limit <= adapters.length
+    terminates by end - index {
+    transition index < end {
         true -> {
-            let cand: CandidateRow = cands[i];
-            match cand.provider_declaration == 0 || cand.provider_identity == 0 || cand.candidate_identity == 0 {
-                true -> find_exact_candidates_in_chunk(cands, i + 1, end, sel, s_start, s_end, acc),
-                _ ->
-                    match selected_range_matches_cand(sel, s_start, s_end, cand) {
-                        true -> {
-                            let first: u64 = match acc.count == 0 {
-                                true -> i,
-                                _ -> acc.first_idx
-                            };
-                            find_exact_candidates_in_chunk(cands, i + 1, end, sel, s_start, s_end, ExactMatchAcc { count: acc.count + 1, first_idx: first })
-                        },
-                        _ -> find_exact_candidates_in_chunk(cands, i + 1, end, sel, s_start, s_end, acc)
+            let candidate: CandidateRow = candidates[index];
+            let matches: bool8 = candidate.provider_declaration != 0 && candidate.provider_identity != 0 && candidate.candidate_identity != 0
+                && selected_range_matches_cand(adapters, first, limit, candidate);
+            match matches {
+                false -> choose(candidates, index + 1, end, adapters, first, limit, winner),
+                true ->
+                    match winner {
+                        Winner::Missing -> choose(candidates, index + 1, end, adapters, first, limit, Winner::Unique { candidate: candidate }),
+                        Winner::Unique { .. } -> Winner::Ambiguous,
+                        Winner::Ambiguous -> Winner::Ambiguous
                     }
             }
         },
-        _ -> acc
+        false -> winner
     }
 }
 
-machine select_chunks_loop(
-    cands: @[CandidateRow],
-    i: u64,
-    cands_n: u64,
-    sel: @[SelectedAdapterRow],
-    sel_n: u64,
-    out: @mutable InstallResult
-) -> u64
-    requires i <= cands_n && cands_n <= cands.length && sel_n <= sel.length
-    terminates by cands_n - i {
-    transition i < cands_n {
+public data InstallSummary [copy] {
+    status: u32;
+    selection_count: u64;
+    error_boundary: u64;
+}
+
+machine refused(
+    status: u32,
+    boundary: u64
+) -> InstallSummary {
+    InstallSummary { status: status, error_boundary: boundary, selection_count: 0 }
+}
+
+// Each winner carries both the selected provider and its installed candidate.
+// Only a successful summary publishes the written prefix.
+machine install_groups(
+    candidates: @[CandidateRow],
+    index: u64,
+    adapters: @[SelectedAdapterRow],
+    installed: @mutable [CandidateRow],
+    count: u64
+) -> InstallSummary
+    requires index <= candidates.length
+    terminates by candidates.length - index {
+    transition index < candidates.length {
+        false -> InstallSummary { status: PI_OK, selection_count: count, error_boundary: 0 },
         true -> {
-            let bid: u64 = cands[i].boundary_id;
-            let c_end: u64 = chunk_end_boundary(cands, i + 1, cands_n, bid);
-            let req: u64 = cands[i].requirement_id;
-            match bid == 0 || req == 0 || c_end > cands.length || !chunk_req_uniform(cands, i, c_end, req) {
-                true -> PI_ERR_INVALID_CATALOG,
+            let boundary: u64 = candidates[index].boundary_id;
+            let end: u64 = chunk_end_boundary(candidates, index + 1, candidates.length, boundary);
+            let requirement: u64 = candidates[index].requirement_id;
+            let first: u64 = partition_adapters(adapters, 0, adapters.length, requirement, false);
+            match {
+                boundary == 0 || requirement == 0 || !chunk_req_uniform(candidates, index, end, requirement) -> refused(PI_ERR_INVALID_CATALOG, boundary),
+                first >= adapters.length || adapters[first].requirement_id != requirement -> refused(PI_ERR_MISSING_SELECTED, boundary),
                 _ -> {
-                    let s_start: u64 = pp_sel_lt(sel, 0, sel_n, req);
-                    match s_start >= sel_n || s_start >= sel.length || sel[s_start].requirement_id != req {
-                        true -> {
-                            out.error_boundary = bid;
-                            PI_ERR_MISSING_SELECTED
-                        },
-                        _ -> {
-                            let s_end: u64 = pp_sel_eq(sel, s_start, sel_n, req);
-                            match s_start <= s_end && s_end <= sel_n && s_end <= sel.length {
-                                true -> {
-                                    let found: ExactMatchAcc = find_exact_candidates_in_chunk(
-                                        cands,
-                                        i,
-                                        c_end,
-                                        sel,
-                                        s_start,
-                                        s_end,
-                                        ExactMatchAcc { count: 0, first_idx: cands.length }
-                                    );
-                                    match found.count == 0 {
+                    let limit: u64 = partition_adapters(adapters, first, adapters.length, requirement, true);
+                    match first <= limit && limit <= adapters.length {
+                        false -> refused(PI_ERR_INVALID_CATALOG, boundary),
+                        true ->
+                            match choose(candidates, index, end, adapters, first, limit, Winner::Missing) {
+                                Winner::Missing -> refused(PI_ERR_SELECTED_MISMATCH, boundary),
+                                Winner::Ambiguous -> refused(PI_ERR_AMBIGUOUS_SELECTED, boundary),
+                                Winner::Unique { candidate } ->
+                                    match count < installed.length {
+                                        false -> refused(PI_ERR_CAPACITY, boundary),
                                         true -> {
-                                            out.error_boundary = bid;
-                                            PI_ERR_SELECTED_MISMATCH
-                                        },
-                                        _ ->
-                                            match found.count > 1 || found.first_idx >= cands_n || found.first_idx >= cands.length {
-                                                true -> {
-                                                    out.error_boundary = bid;
-                                                    PI_ERR_AMBIGUOUS_SELECTED
-                                                },
-                                                _ -> {
-                                                    let winner: CandidateRow = cands[found.first_idx];
-                                                    match winner.provider_declaration == 0 || winner.provider_identity == 0 || winner.candidate_identity == 0 {
-                                                        true -> PI_ERR_INVALID_CATALOG,
-                                                        _ ->
-                                                            match out.selection_count >= MAX_CANDIDATES {
-                                                                true -> PI_ERR_CAPACITY,
-                                                                _ -> {
-                                                                    let cnt: u64 = out.selection_count;
-                                                                    out.selections[cnt] = AdmittedSelection {
-                                                                        boundary_id: bid,
-                                                                        provider_identity: winner.provider_identity,
-                                                                        candidate_machine: winner.candidate_machine,
-                                                                        provider_declaration: winner.provider_declaration
-                                                                    };
-                                                                    out.selection_count = cnt + 1;
-                                                                    select_chunks_loop(cands, c_end, cands_n, sel, sel_n, out)
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
+                                            installed[count] = candidate;
+                                            install_groups(candidates, end, adapters, installed, count + 1)
+                                        }
                                     }
-                                },
-                                _ -> PI_ERR_INVALID_CATALOG
                             }
-                        }
                     }
                 }
             }
-        },
-        _ -> PI_OK
+        }
+    }
+}
+
+machine install_by_boundary(
+    candidates: @[CandidateRow],
+    adapters: @[SelectedAdapterRow],
+    scratch: @mutable [SelectedAdapterRow],
+    installed: @mutable [CandidateRow]
+) -> InstallSummary {
+    transition {
+        sel_is_sorted(adapters, 0, adapters.length) -> install_groups(candidates, 0, adapters, installed, 0),
+        adapters.length > scratch.length -> refused(PI_ERR_CAPACITY, 0),
+        _ -> {
+            copy_sel_loop(adapters, scratch, 0, adapters.length);
+            heapsort_sel(scratch, adapters.length);
+            install_groups(candidates, 0, @scratch[..adapters.length], installed, 0)
+        }
+    }
+}
+
+machine same_identity(
+    left: [u8; 32],
+    right: [u8; 32],
+    index: u64
+) -> bool8
+    requires index <= 32
+    terminates by 32 - index {
+    transition {
+        index >= 32 -> true,
+        left[index] != right[index] -> false,
+        _ -> same_identity(left, right, index + 1)
     }
 }
 
 public machine select_provider_candidates(
-    input: @InstallInput
-) -> InstallResult {
-    mutable out: InstallResult;
-    transition input.artifact_psi != input.plan_psi {
-        true -> {
-            out.status = PI_ERR_PSI_MISMATCH;
-            out
-        },
-        _ ->
-            match input.candidate_count > MAX_CANDIDATES || input.selected_count > MAX_SELECTED {
-                true -> {
-                    out.status = PI_ERR_CAPACITY;
-                    out
-                },
-                _ -> {
-                    let cands_n: u64 = input.candidate_count;
-                    match cands_n == 0 {
-                        true -> {
-                            out.status = PI_OK;
-                            out.empty_fast_path = true;
-                            out
-                        },
-                        _ -> {
-                            let sel_n: u64 = input.selected_count;
-                            mutable cands: [CandidateRow; 16] = input.candidates;
-                            match cands_n > 1 && !cands_is_sorted(@cands[..], 1, cands_n) {
-                                true -> sort_cands_loop(@mutable cands[..], 1, cands_n),
-                                _ -> {}
-                            };
-                            mutable sel: [SelectedAdapterRow; 16] = input.selected;
-                            match sel_n > 1 && !sel_is_sorted(@sel[..], 1, sel_n) {
-                                true -> sort_sel_loop(@mutable sel[..], 1, sel_n),
-                                _ -> {}
-                            };
-                            let st: u64 = select_chunks_loop(@cands[..], 0, cands_n, @sel[..], sel_n, @mutable out);
-                            out.status = st;
-                            match st != PI_OK {
-                                true -> {
-                                    out.selection_count = 0;
-                                },
-                                _ -> {}
-                            };
-                            out
-                        }
-                    }
-                }
-            }
+    plan_psi: [u8; 32],
+    artifact_psi: [u8; 32],
+    candidates: @[CandidateRow],
+    selected: @[SelectedAdapterRow],
+    candidate_scratch: @mutable [CandidateRow],
+    adapter_scratch: @mutable [SelectedAdapterRow],
+    installed: @mutable [CandidateRow]
+) -> InstallSummary {
+    transition {
+        !same_identity(artifact_psi, plan_psi, 0) -> refused(PI_ERR_PSI_MISMATCH, 0),
+        candidates.length == 0 -> InstallSummary { status: PI_OK, .. },
+        cands_is_sorted(candidates, 0, candidates.length) -> install_by_boundary(candidates, selected, adapter_scratch, installed),
+        candidates.length > candidate_scratch.length -> refused(PI_ERR_CAPACITY, 0),
+        _ -> {
+            copy_cands_loop(candidates, candidate_scratch, 0, candidates.length);
+            heapsort_cands(candidate_scratch, candidates.length);
+            install_by_boundary(@candidate_scratch[..candidates.length], selected, adapter_scratch, installed)
+        }
     }
 }
 
@@ -567,13 +406,18 @@ machine rows_has_dup_boundary(
     }
 }
 
+data CallingMatches [copy] {
+    count: u64;
+    first_idx: u64;
+}
+
 machine find_calling_by_abi(
     apps: @[InstalledCallingApp],
     i: u64,
     n: u64,
     abi_id: u64,
-    acc: ExactMatchAcc
-) -> ExactMatchAcc
+    acc: CallingMatches
+) -> CallingMatches
     requires i <= n && n <= apps.length && acc.count <= i
     terminates by n - i {
     transition i < n {
@@ -584,7 +428,7 @@ machine find_calling_by_abi(
                         true -> i,
                         _ -> acc.first_idx
                     };
-                    find_calling_by_abi(apps, i + 1, n, abi_id, ExactMatchAcc { count: acc.count + 1, first_idx: first })
+                    find_calling_by_abi(apps, i + 1, n, abi_id, CallingMatches { count: acc.count + 1, first_idx: first })
                 },
                 _ -> find_calling_by_abi(apps, i + 1, n, abi_id, acc)
             },
@@ -619,12 +463,12 @@ machine settle_nb_rows_loop(
                                             match !row.in_execution_scope {
                                                 true -> settle_nb_rows_loop(input, i + 1, rows_n, calling_n, out),
                                                 _ -> {
-                                                    let found: ExactMatchAcc = find_calling_by_abi(
+                                                    let found: CallingMatches = find_calling_by_abi(
                                                         @input.calling[..],
                                                         0,
                                                         calling_n,
                                                         row.abi_id,
-                                                        ExactMatchAcc { count: 0, first_idx: 16 }
+                                                        CallingMatches { count: 0, first_idx: 16 }
                                                     );
                                                     match found.count != 1 || found.first_idx >= calling_n {
                                                         true -> NB_ERR_NO_UNIQUE_CALLING_APP,
@@ -737,23 +581,8 @@ public machine settle_native_bindings(
     }
 }
 
-// =========================================================================
-// Unbounded flat-slice APIs (zero fixed-array ceilings, O(n log n))
-// =========================================================================
-
-public const PI_FLAG_EMPTY_FAST_PATH: u64 = 1;
-public const PI_FLAG_CANDS_DIRECT: u64 = 2;
-public const PI_FLAG_SELECTED_DIRECT: u64 = 4;
-
 public const NB_FLAG_EMPTY_FAST_PATH: u64 = 1;
 public const NB_FLAG_CALLING_DIRECT: u64 = 2;
-
-public data UnboundedInstallSummary [copy] {
-    status: u64;
-    selection_count: u64;
-    error_boundary: u64;
-    flags: u64;
-}
 
 public data UnboundedNativeBindingSummary [copy] {
     status: u64;
@@ -1276,207 +1105,6 @@ machine u64_has_adjacent_dup(
                 _ -> u64_has_adjacent_dup(arr, i + 1, n)
             },
         _ -> false
-    }
-}
-
-// --- Unbounded provider installation ---
-
-machine select_chunks_unbounded_loop(
-    cands: @[CandidateRow],
-    i: u64,
-    cands_n: u64,
-    sel: @[SelectedAdapterRow],
-    sel_n: u64,
-    out_selections: @mutable [AdmittedSelection],
-    summary: @mutable UnboundedInstallSummary
-) -> u64
-    requires i <= cands_n && cands_n <= cands.length && sel_n <= sel.length
-    terminates by cands_n - i {
-    transition i < cands_n {
-        true -> {
-            let bid: u64 = cands[i].boundary_id;
-            let c_end: u64 = chunk_end_boundary(cands, i + 1, cands_n, bid);
-            let req: u64 = cands[i].requirement_id;
-            match bid == 0 || req == 0 || c_end > cands.length || !chunk_req_uniform(cands, i, c_end, req) {
-                true -> PI_ERR_INVALID_CATALOG,
-                _ -> {
-                    let s_start: u64 = pp_sel_lt(sel, 0, sel_n, req);
-                    match s_start >= sel_n || s_start >= sel.length || sel[s_start].requirement_id != req {
-                        true -> {
-                            summary.error_boundary = bid;
-                            PI_ERR_MISSING_SELECTED
-                        },
-                        _ -> {
-                            let s_end: u64 = pp_sel_eq(sel, s_start, sel_n, req);
-                            match s_start <= s_end && s_end <= sel_n && s_end <= sel.length {
-                                true -> {
-                                    let found: ExactMatchAcc = find_exact_candidates_in_chunk(
-                                        cands,
-                                        i,
-                                        c_end,
-                                        sel,
-                                        s_start,
-                                        s_end,
-                                        ExactMatchAcc { count: 0, first_idx: cands.length }
-                                    );
-                                    match found.count == 0 {
-                                        true -> {
-                                            summary.error_boundary = bid;
-                                            PI_ERR_SELECTED_MISMATCH
-                                        },
-                                        _ ->
-                                            match found.count > 1 || found.first_idx >= cands_n || found.first_idx >= cands.length {
-                                                true -> {
-                                                    summary.error_boundary = bid;
-                                                    PI_ERR_AMBIGUOUS_SELECTED
-                                                },
-                                                _ -> {
-                                                    let winner: CandidateRow = cands[found.first_idx];
-                                                    match winner.provider_declaration == 0 || winner.provider_identity == 0 || winner.candidate_identity == 0 {
-                                                        true -> PI_ERR_INVALID_CATALOG,
-                                                        _ ->
-                                                            match summary.selection_count >= out_selections.length {
-                                                                true -> PI_ERR_CAPACITY,
-                                                                _ -> {
-                                                                    let cnt: u64 = summary.selection_count;
-                                                                    out_selections[cnt] = AdmittedSelection {
-                                                                        boundary_id: bid,
-                                                                        provider_identity: winner.provider_identity,
-                                                                        candidate_machine: winner.candidate_machine,
-                                                                        provider_declaration: winner.provider_declaration
-                                                                    };
-                                                                    summary.selection_count = cnt + 1;
-                                                                    select_chunks_unbounded_loop(cands, c_end, cands_n, sel, sel_n, out_selections, summary)
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    }
-                                },
-                                _ -> PI_ERR_INVALID_CATALOG
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        _ -> PI_OK
-    }
-}
-
-machine run_select_unbounded_with_active(
-    active_cands: @[CandidateRow],
-    cands_n: u64,
-    active_sel: @[SelectedAdapterRow],
-    sel_n: u64,
-    flags: u64,
-    out_selections: @mutable [AdmittedSelection]
-) -> UnboundedInstallSummary
-    requires cands_n <= active_cands.length && sel_n <= active_sel.length {
-    mutable summary: UnboundedInstallSummary;
-    summary.flags = flags;
-    let st: u64 = select_chunks_unbounded_loop(active_cands, 0, cands_n, active_sel, sel_n, out_selections, @mutable summary);
-    summary.status = st;
-    match st != PI_OK {
-        true -> {
-            summary.selection_count = 0;
-        },
-        _ -> {}
-    };
-    summary
-}
-
-public machine select_provider_candidates_unbounded(
-    plan_psi: u64,
-    artifact_psi: u64,
-    candidates: @[CandidateRow],
-    selected: @[SelectedAdapterRow],
-    sorted_cands_scratch: @mutable [CandidateRow],
-    sorted_sel_scratch: @mutable [SelectedAdapterRow],
-    out_selections: @mutable [AdmittedSelection]
-) -> UnboundedInstallSummary {
-    mutable out: UnboundedInstallSummary;
-    transition artifact_psi != plan_psi {
-        true -> {
-            out.status = PI_ERR_PSI_MISMATCH;
-            out
-        },
-        _ -> {
-            let cands_n: u64 = candidates.length;
-            let sel_n: u64 = selected.length;
-            match cands_n == 0 {
-                true -> {
-                    out.status = PI_OK;
-                    out.flags = PI_FLAG_EMPTY_FAST_PATH;
-                    out
-                },
-                _ -> {
-                    let cands_direct: bool8 = cands_n <= 1 || cands_is_sorted(candidates, 1, cands_n);
-                    let sel_direct: bool8 = sel_n <= 1 || sel_is_sorted(selected, 1, sel_n);
-                    match !cands_direct && sorted_cands_scratch.length < cands_n {
-                        true -> {
-                            out.status = PI_ERR_CAPACITY;
-                            out
-                        },
-                        _ ->
-                            match !sel_direct && sorted_sel_scratch.length < sel_n {
-                                true -> {
-                                    out.status = PI_ERR_CAPACITY;
-                                    out
-                                },
-                                _ -> {
-                                    match !cands_direct {
-                                        true -> {
-                                            copy_cands_loop(candidates, sorted_cands_scratch, 0, cands_n);
-                                            heapsort_cands(sorted_cands_scratch, cands_n);
-                                        },
-                                        _ -> {}
-                                    };
-                                    match !sel_direct {
-                                        true -> {
-                                            copy_sel_loop(selected, sorted_sel_scratch, 0, sel_n);
-                                            heapsort_sel(sorted_sel_scratch, sel_n);
-                                        },
-                                        _ -> {}
-                                    };
-                                    let f_cands: u64 = match cands_direct {
-                                        true -> PI_FLAG_CANDS_DIRECT,
-                                        _ -> 0
-                                    };
-                                    let f_sel: u64 = match sel_direct {
-                                        true -> PI_FLAG_SELECTED_DIRECT,
-                                        _ -> 0
-                                    };
-                                    let flags: u64 = f_cands + f_sel;
-                                    match cands_direct {
-                                        true ->
-                                            match sel_direct {
-                                                true -> run_select_unbounded_with_active(candidates, cands_n, selected, sel_n, flags, out_selections),
-                                                _ ->
-                                                    run_select_unbounded_with_active(candidates, cands_n, @sorted_sel_scratch[..], sel_n, flags, out_selections)
-                                            },
-                                        _ ->
-                                            match sel_direct {
-                                                true ->
-                                                    run_select_unbounded_with_active(@sorted_cands_scratch[..], cands_n, selected, sel_n, flags, out_selections),
-                                                _ ->
-                                                    run_select_unbounded_with_active(
-                                                        @sorted_cands_scratch[..],
-                                                        cands_n,
-                                                        @sorted_sel_scratch[..],
-                                                        sel_n,
-                                                        flags,
-                                                        out_selections
-                                                    )
-                                            }
-                                    }
-                                }
-                            }
-                    }
-                }
-            }
-        }
     }
 }
 

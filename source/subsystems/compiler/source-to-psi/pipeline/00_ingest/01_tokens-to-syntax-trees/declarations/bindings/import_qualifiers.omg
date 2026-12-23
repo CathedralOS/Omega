@@ -22,6 +22,7 @@ public data QualifierPage {
 
 public data Start [copy] {
     types: u64;
+    type_qualifiers: u64;
     expressions: u64;
     statements: u32;
 }
@@ -31,6 +32,7 @@ public machine begin_declaration(
 ) -> Start {
     Start {
         types: tables.type_references.count,
+        type_qualifiers: tables.type_references.qualified_count,
         statements: tables.statements.count,
         expressions: tables.expressions.qualifier_count
     }
@@ -53,8 +55,9 @@ public machine close_declaration(
         first.types > end || end > tables.type_references.nodes.length || used > tables.type_references.constraints.length || owner.start >= owner.end -> false,
         first.expressions > recorded || recorded > tables.expressions.qualifiers.length -> false,
         !record_qualifier(pending, head, owner.start) -> false,
-        !collect(pending, @tables.type_references.nodes[first.types..end], @tables.type_references.constraints[0..used], 0) -> false,
-        !record_expressions(pending, @tables.expressions.qualifiers[first.expressions..recorded], 0) -> false,
+        first.type_qualifiers != tables.type_references.qualified_count && !collect(pending, @tables.type_references.nodes[first.types..end], @tables.type_references.constraints[0..used], 0) ->
+            false,
+        first.expressions != recorded && !record_expressions(pending, @tables.expressions.qualifiers[first.expressions..recorded], 0) -> false,
         _ -> {
             let limit: u64 = pending.count;
             transition start <= limit && limit <= pending.rows.length {
@@ -192,7 +195,8 @@ machine group(
             let first: u64 = output.used;
             transition {
                 alias.start >= alias.end || alias.end > source.length -> false,
-                !append_matches(source, @source[alias.start..alias.end], items, members, rows, output, 0) -> false,
+                !append_matches(source, @source[alias.start..alias.end], alias.end - alias.start, source[alias.start], source[alias.end - 1u64], items, members, rows, output, 0) ->
+                    false,
                 _ -> {
                     let end: u64 = output.used;
                     match first < end && end <= output.rows.length {
@@ -214,6 +218,9 @@ machine group(
 machine append_matches(
     source: @[u8],
     alias: @[u8],
+    alias_length: u64,
+    alias_first: u8,
+    alias_last: u8,
     items: @[|imports|::UseItem],
     members: @[|ids|::Identifier],
     rows: @[|uses|::Occurrence],
@@ -225,16 +232,16 @@ machine append_matches(
     transition index == rows.length {
         true -> true,
         false -> {
-            let row: |uses|::Occurrence = rows[index];
-            let start: u64 = row.alias.start;
-            let end: u64 = row.alias.end;
+            let start: u64 = rows[index].alias.start;
+            let end: u64 = rows[index].alias.end;
             let slot: u64 = output.used;
             transition {
                 start >= end || end > source.length -> false,
-                end - start != alias.length || alias.length == 0u64 || source[start] != alias[0u64] || !|keywords|::lexeme_equals(@source[start..end], alias) ->
-                    append_matches(source, alias, items, members, rows, output, index + 1),
+                end - start != alias_length || alias_length == 0u64 || source[start] != alias_first || source[end - 1u64] != alias_last || !|keywords|::lexeme_equals(@source[start..end], alias) ->
+                    append_matches(source, alias, alias_length, alias_first, alias_last, items, members, rows, output, index + 1),
                 slot >= output.rows.length -> false,
                 _ -> {
+                    let row: |uses|::Occurrence = rows[index];
                     let reflect: bool8 = match row.role {
                         |uses|::QualifierUse::Description { api } ->
                             api.start < api.end && api.end <= source.length && reflect_import(source, @source[api.start..api.end], items, members, 0),
@@ -242,7 +249,7 @@ machine append_matches(
                     };
                     output.rows[slot] = |uses|::file_qualifier(row, reflect, false, false);
                     output.used = slot + 1;
-                    append_matches(source, alias, items, members, rows, output, index + 1)
+                    append_matches(source, alias, alias_length, alias_first, alias_last, items, members, rows, output, index + 1)
                 }
             }
         }

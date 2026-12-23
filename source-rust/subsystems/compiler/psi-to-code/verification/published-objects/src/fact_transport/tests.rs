@@ -1,12 +1,11 @@
 use super::backed_facts::{BackedNonExactFact, BackedNonExactKind};
 use super::exact_tokens::{proof_key, reconcile_selected_exact_tokens};
-use super::inlined_callees::is_accounted_inlined_callee;
 use super::operands::{ExactDefinition, collect_field_reads};
 use super::selected_tokens::{audit_selected_word, shifted_product, temporary_exact_result};
 use super::*;
-use legalized_operations::{LegalizedExactIntegerOperator, LegalizedScalarInstructionKind};
+use legalized_operations::LegalizedScalarInstructionKind;
 use operation_evidence::value_ranges::{MachineValueRanges, ValueOrder, ValueRange};
-use selected_instructions::{SelectedFunction, SelectedInstructionKind, VirtualRegisterOrigin};
+use selected_instructions::SelectedInstructionKind;
 use semantic_vocabulary::{BlockId, ContractId, EdgeId, IntegerSign, IntegerType, ScalarType};
 use semantic_vocabulary::{IntegerValue, Proposition, ScalarTerm};
 use terminal_codec::ObligationEvidenceSeal;
@@ -119,6 +118,5 @@ pub(super) fn sample_terminal_module_with_contract()
 mod accounting;
 mod backed_facts;
 mod exact_tokens;
-mod inlined_callees;
 mod operands;
 mod ranges;

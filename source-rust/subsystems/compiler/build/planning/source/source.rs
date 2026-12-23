@@ -25,7 +25,6 @@ use super::super::{PlanningServices, refusal};
 use source_compiler::SourcePreparation;
 
 mod build_recheck;
-mod handoff_declarations;
 mod pending_check;
 mod product_queries;
 mod successor_providers;
@@ -402,38 +401,20 @@ impl PlannedProduct {
                 deferred_services: Vec::new(),
             }
         } else {
-            let capture_key = handoff_declarations::declaration_capture_key(
-                &self.source.parsed,
-                inputs.root(),
-                profile,
-                self.build_profile,
-                build,
+            let stage = timings.record_result(
+                artifacts::compile_timings::StageMeta::new(
+                    "dependency handoff / select Product",
+                    "PlannedProduct",
+                    "ProductStage",
+                ),
+                || self.product_stage(&[profile]),
+            )?;
+            source_compiler::PackageHandoffDeclarations::capture(
+                &stage.source(),
+                &build.native_formations,
                 authors,
-            );
-            if let Some(key) = capture_key
-                && let Some(reused) = handoff_declarations::lookup_retained_declarations(key)
-            {
-                reused
-            } else {
-                let stage = timings.record_result(
-                    artifacts::compile_timings::StageMeta::new(
-                        "dependency handoff / select Product",
-                        "PlannedProduct",
-                        "ProductStage",
-                    ),
-                    || self.product_stage(&[profile]),
-                )?;
-                let captured = source_compiler::PackageHandoffDeclarations::capture(
-                    &stage.source(),
-                    &build.native_formations,
-                    authors,
-                    timings,
-                )?;
-                if let Some(key) = capture_key {
-                    handoff_declarations::record_retained_declarations(key, &captured);
-                }
-                captured
-            }
+                timings,
+            )?
         };
         let handoff = handoff
             .with_retained_provider_selections(
@@ -1154,16 +1135,61 @@ impl PlanningSource {
         ))
     }
 
+    /// Populate shared operator-family inventories and parsed syntax units for
+    /// this Product's base closure concurrently with dependency handoff waves.
+    pub(crate) fn prepare_product_syntax_closure(
+        mut self,
+        evaluated: &EvaluatedBuild,
+        inputs: &PackageCompilationInputs,
+    ) -> Option<CompileTimings> {
+        self.preparation = self.preparation.fork_catalogue().ok()?;
+        let mut catalogue = self.preparation.catalogue().ok()?;
+        let mut timings = if self.timings.is_enabled() {
+            CompileTimings::enabled()
+        } else {
+            CompileTimings::default()
+        };
+        self.deferred
+            .prepare_syntax_closure(
+                inputs,
+                ProductEntrySources {
+                    bindings: &evaluated.configuration.root_binding_requests,
+                    has_registered_tests: evaluated.configuration.entry_schema.has_registered_tests,
+                    exclude_product_subject: false,
+                    is_shared_library: evaluated.configuration.entry_schema.shared_library(),
+                },
+                &evaluated.configuration.generated_sources,
+                &evaluated.configuration.declared_product_selections,
+                &mut timings,
+                &mut catalogue,
+            )
+            .ok()?;
+        Some(timings)
+    }
+
     /// Open the Product and adopt `speculative` if its canonical Build-scope
     /// fingerprint matches the opened Product's `BuildScopeStageInputs`;
     /// otherwise discard it and start a fresh recheck fail-closed.
     pub(crate) fn open_pending_with_speculative(
-        self,
+        mut self,
         evaluated: EvaluatedBuild,
         inputs: Option<&PackageCompilationInputs>,
         speculative: Option<SpeculativeBuildRecheck>,
+        prepared_timings: Option<CompileTimings>,
     ) -> Result<PendingProduct, CompileFailure> {
-        let product = self.open_unchecked(evaluated, inputs, false, true)?;
+        let skip_initial_preparse = prepared_timings.is_some();
+        if let Some(measured) = &prepared_timings
+            && measured.is_enabled()
+        {
+            self.timings.extend(measured);
+        }
+        let product = self.open_unchecked_with_preparse(
+            evaluated,
+            inputs,
+            false,
+            true,
+            skip_initial_preparse,
+        )?;
         let owed = BuildRecheck::owed_by(&product).map(|(recheck, owed)| {
             if let Some(adopted) = speculative.and_then(|spec| spec.into_owed_if_matches(&recheck))
             {
@@ -1227,11 +1253,28 @@ impl PlanningSource {
     }
 
     pub(super) fn open_unchecked(
+        self,
+        evaluated: EvaluatedBuild,
+        inputs: Option<&PackageCompilationInputs>,
+        exclude_product_subject: bool,
+        observe_file_imports: bool,
+    ) -> Result<PlannedProduct, CompileFailure> {
+        self.open_unchecked_with_preparse(
+            evaluated,
+            inputs,
+            exclude_product_subject,
+            observe_file_imports,
+            false,
+        )
+    }
+
+    fn open_unchecked_with_preparse(
         mut self,
         evaluated: EvaluatedBuild,
         inputs: Option<&PackageCompilationInputs>,
         exclude_product_subject: bool,
         observe_file_imports: bool,
+        skip_initial_preparse: bool,
     ) -> Result<PlannedProduct, CompileFailure> {
         for library in self.supplied_libraries.iter() {
             let joined = inputs.ok_or_else(|| {
@@ -1241,7 +1284,7 @@ impl PlanningSource {
         }
         let source = self
             .deferred
-            .assemble(
+            .assemble_with_prepared_closure(
                 inputs,
                 ProductEntrySources {
                     bindings: &evaluated.configuration.root_binding_requests,
@@ -1254,6 +1297,7 @@ impl PlanningSource {
                 &evaluated.interpreter_providers,
                 &mut self.timings,
                 &mut *self.preparation.catalogue()?,
+                skip_initial_preparse,
             )
             .map_err(|diagnostics| {
                 CompileFailure::source_completion(

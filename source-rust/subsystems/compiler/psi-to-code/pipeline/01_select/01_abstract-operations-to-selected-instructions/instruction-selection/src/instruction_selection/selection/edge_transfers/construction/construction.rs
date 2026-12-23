@@ -46,11 +46,12 @@ pub(crate) fn prepare(
     function_index: usize,
     function: &mut SelectedFunction,
     constraints: &SelectedConstraintKeys,
-    catalog: &PreparedRegisterConstraintCatalog,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     mut edge_work: Vec<super::EdgeWork>,
     allow_vector128_copy: bool,
+    x86_deployment_features: target::X86FeatureSet,
 ) -> Result<(), SelectedInstructionError> {
+    let catalog = environment.constraints();
     // Preserve full-width loop arguments when selection admitted ZMM operations
     // and at least one successor carries a structural binding.
     let has_structural_bindings = function.blocks.iter().any(|block| {
@@ -97,6 +98,30 @@ pub(crate) fn prepare(
         BlockHeatAnalysis::empty()
     };
     let copy_float64 = constraints.copy_float64.and_then(|key| {
+        let class = crate::instruction_selection::selection::constraints::row(catalog, key)
+            .ok()?
+            .operands
+            .first()?
+            .class;
+        Some((key, class))
+    });
+    let copy_vec128 = constraints.packed_copy_128_reg.and_then(|key| {
+        let class = crate::instruction_selection::selection::constraints::row(catalog, key)
+            .ok()?
+            .operands
+            .first()?
+            .class;
+        Some((key, class))
+    });
+    let copy_vec256 = constraints.packed_copy_256_reg.and_then(|key| {
+        let class = crate::instruction_selection::selection::constraints::row(catalog, key)
+            .ok()?
+            .operands
+            .first()?
+            .class;
+        Some((key, class))
+    });
+    let copy_vec512 = constraints.packed_copy_512_reg.and_then(|key| {
         let class = crate::instruction_selection::selection::constraints::row(catalog, key)
             .ok()?
             .operands
@@ -290,7 +315,23 @@ pub(crate) fn prepare(
                             definition_site: source_register.definition_site,
                             entry_fixed_view: None,
                         });
-                        let (copy_kind, copy_key) = if let Some((key, float_class)) = copy_float64
+                        let (copy_kind, copy_key) = if let Some((key, vec512_class)) = copy_vec512
+                            && source_register.class == vec512_class
+                        {
+                            (SelectedInstructionKind::PackedCopy512Reg, key)
+                        } else if let Some((key, vec256_class)) = copy_vec256
+                            && source_register.class == vec256_class
+                        {
+                            (SelectedInstructionKind::PackedCopy256Reg, key)
+                        } else if let Some((key, vec128_class)) = copy_vec128
+                            && source_register.class == vec128_class
+                            && !matches!(
+                                source_register.scalar_type,
+                                semantic_vocabulary::ScalarType::IeeeFloat(_)
+                            )
+                        {
+                            (SelectedInstructionKind::PackedCopy128Reg, key)
+                        } else if let Some((key, float_class)) = copy_float64
                             && source_register.class == float_class
                         {
                             (SelectedInstructionKind::CopyFloat64, key)
@@ -334,6 +375,7 @@ pub(crate) fn prepare(
                     constraints,
                     catalog,
                     allow_vector128_copy,
+                    x86_deployment_features,
                     allow_vector512_copy,
                 };
                 if direct_descriptor_plan.is_none() {
@@ -362,6 +404,7 @@ pub(crate) fn prepare(
                     constraints,
                     catalog,
                     allow_vector128_copy,
+                    x86_deployment_features,
                     allow_vector512_copy,
                 };
                 if let Some(plan) = &direct_descriptor_plan {
@@ -1732,6 +1775,7 @@ mod tests {
                         id: dest_slot,
                         byte_size: 8,
                         alignment: 8,
+                        reason: selected_instructions::StackSlotReason::for_test_slot(dest_slot),
                     }],
                     outgoing_arguments: Vec::new(),
                     calls: Vec::new(),
@@ -1770,10 +1814,10 @@ mod tests {
                 0,
                 &mut function,
                 &constraints,
-                catalog,
                 &environment,
                 Vec::new(),
                 true,
+                target::X86FeatureSet::EMPTY,
             )
             .expect("edge transfer preparation succeeds");
 

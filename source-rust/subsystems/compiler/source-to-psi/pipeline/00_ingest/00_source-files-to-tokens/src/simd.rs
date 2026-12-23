@@ -182,6 +182,158 @@ pub(crate) struct FastSimdKinds {
     pub comment_line: u8,
 }
 
+#[inline(always)]
+pub(crate) fn next_boundary_offset_unchecked(
+    masks_ptr: *const u64,
+    mask_count: usize,
+    start: usize,
+    source_len: usize,
+) -> usize {
+    let mut chunk_idx = start >> 6;
+    let bit = start & 63;
+    // SAFETY: `start < source_len` implies `chunk_idx < mask_count`.
+    let after = unsafe { (*masks_ptr.add(chunk_idx) >> bit) >> 1 };
+    if after != 0 {
+        return (chunk_idx << 6) + bit + 1 + after.trailing_zeros() as usize;
+    }
+    chunk_idx += 1;
+    while chunk_idx < mask_count {
+        // SAFETY: Loop guard `chunk_idx < mask_count`.
+        let mask = unsafe { *masks_ptr.add(chunk_idx) };
+        if mask != 0 {
+            return ((chunk_idx << 6) + mask.trailing_zeros() as usize).min(source_len);
+        }
+        chunk_idx += 1;
+    }
+    source_len
+}
+
+/// Compacts only `non_trivia_masks` into `starts` (plus trailing `source_len` sentinel), writes
+/// exact exclusive token ends into `ends`, and writes `fast_count` 1-byte `CompactTokenKind`
+/// values into `kinds`, so trivia tokens are never compacted, classified, or emitted.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compact_and_fill_non_trivia_with_ends(
+    bytes: &[u8],
+    starts_masks: &[u64],
+    non_trivia_masks: &[u64],
+    non_trivia_count: usize,
+    starts: &mut Vec<u32>,
+    ends: &mut Vec<u32>,
+    kinds: &mut Vec<u8>,
+    fast_kind_128: &[u8; 128],
+    wide_fast_kind_128: &[u8; 128],
+    first_prefix_mask_128: &[u8; 128],
+    second_prefix_mask_128: &[u8; 128],
+    fast_simd_kinds: FastSimdKinds,
+    resolve_fast: impl Fn(u64, usize, usize, u8) -> u8,
+    resolve_special: impl FnMut(usize, usize, usize, u8) -> u8,
+) -> usize {
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    if !bytes.starts_with(b"\xEF\xBB\xBF") {
+        let _ = (
+            fast_kind_128,
+            wide_fast_kind_128,
+            first_prefix_mask_128,
+            second_prefix_mask_128,
+            fast_simd_kinds,
+        );
+        // SAFETY: NEON is mandatory on AArch64.
+        return unsafe {
+            crate::simd_neon_pass2::compact_and_fill_non_trivia_with_ends_neon(
+                bytes,
+                starts_masks,
+                non_trivia_masks,
+                non_trivia_count,
+                starts,
+                ends,
+                kinds,
+                resolve_fast,
+                resolve_special,
+            )
+        };
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    if !bytes.starts_with(b"\xEF\xBB\xBF")
+        && std::is_x86_feature_detected!("avx512vbmi2")
+        && std::is_x86_feature_detected!("avx512vbmi")
+        && std::is_x86_feature_detected!("avx512bw")
+        && std::is_x86_feature_detected!("avx512vl")
+        && std::is_x86_feature_detected!("bmi2")
+        && std::is_x86_feature_detected!("bmi1")
+        && std::is_x86_feature_detected!("popcnt")
+    {
+        // SAFETY: AVX-512 VBMI2 + VBMI + BW + VL + BMI2 + BMI1 + POPCNT verified at runtime.
+        return unsafe {
+            x86_64_impl::compact_and_fill_non_trivia_avx512_vbmi2(
+                bytes,
+                starts_masks,
+                non_trivia_masks,
+                non_trivia_count,
+                starts,
+                ends,
+                kinds,
+                fast_kind_128,
+                wide_fast_kind_128,
+                first_prefix_mask_128,
+                second_prefix_mask_128,
+                fast_simd_kinds,
+                resolve_fast,
+                resolve_special,
+            )
+        };
+    }
+
+    let _ = (
+        fast_kind_128,
+        wide_fast_kind_128,
+        first_prefix_mask_128,
+        second_prefix_mask_128,
+        fast_simd_kinds,
+        resolve_fast,
+        resolve_special,
+    );
+    compact_and_fill_non_trivia_with_ends_generic(
+        bytes,
+        starts_masks,
+        non_trivia_masks,
+        non_trivia_count,
+        starts,
+        ends,
+        kinds,
+    )
+}
+
+#[inline(always)]
+pub(crate) fn compact_and_fill_non_trivia_with_ends_generic(
+    bytes: &[u8],
+    starts_masks: &[u64],
+    non_trivia_masks: &[u64],
+    non_trivia_count: usize,
+    starts: &mut Vec<u32>,
+    ends: &mut Vec<u32>,
+    kinds: &mut Vec<u8>,
+) -> usize {
+    starts.clear();
+    compact_masks_into(non_trivia_masks, non_trivia_count, starts);
+    let source_len = bytes.len();
+    ends.clear();
+    ends.reserve(non_trivia_count);
+    let masks_ptr = starts_masks.as_ptr();
+    let mask_count = starts_masks.len();
+    for &start in starts.iter() {
+        ends.push(
+            next_boundary_offset_unchecked(masks_ptr, mask_count, start as usize, source_len)
+                as u32,
+        );
+    }
+    starts.push(source_len as u32);
+    kinds.clear();
+    kinds.reserve(non_trivia_count + 8);
+    0
+}
+
 /// Compacts `starts_masks` into `starts` (plus the trailing `source_len` sentinel) and writes
 /// `fast_count` 1-byte `CompactTokenKind` values directly into `kinds` without zero-filling first.
 ///
@@ -214,6 +366,8 @@ pub(crate) fn compact_and_fill_kinds(
         && std::is_x86_feature_detected!("avx512bw")
         && std::is_x86_feature_detected!("avx512vl")
         && std::is_x86_feature_detected!("bmi2")
+        && std::is_x86_feature_detected!("bmi1")
+        && std::is_x86_feature_detected!("popcnt")
     {
         // SAFETY: AVX-512 VBMI2 + VBMI + BW + VL + BMI2 verified at runtime.
         return unsafe {
@@ -523,6 +677,7 @@ static ASCII_CLASS_HI: AlignedTable64 = AlignedTable64(build_ascii_class_tables(
 pub(crate) struct FastScanState {
     pub chunk_idx: usize,          // Next 64-byte chunk to scan.
     pub token_count: usize,        // Cumulative token starts emitted across `0..chunk_idx`.
+    pub non_trivia_count: usize,   // Cumulative non-trivia token starts emitted when requested.
     pub previous_byte_class: u8, // `CLS_*` bitmask of byte `chunk_idx * 64 - 1`, or 0 after a suppressed/skipped span.
     pub prev_byte: u8,           // Raw byte at `chunk_idx * 64 - 1`, or 0 when no carry is active.
     pub prev_in_string: u64, // `0` or `u64::MAX` (all-ones mask) when an unclosed `"` crosses into `chunk_idx`.
@@ -559,7 +714,38 @@ pub(crate) fn scan_run_x86_64(
     let out_ptr = starts_masks.as_mut_ptr();
     // SAFETY: `full_chunks * 64 <= source.len()`, `starts_masks` has capacity for at least
     // `full_chunks` `u64`s, and `tier` was verified by `resolve_x86_simd_tier()`.
-    unsafe { x86_64_impl::scan_run(tier, source, full_chunks, out_ptr, state) }
+    unsafe {
+        x86_64_impl::scan_run::<false>(
+            tier,
+            source,
+            full_chunks,
+            out_ptr,
+            std::ptr::null_mut(),
+            state,
+        )
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline(never)]
+pub(crate) fn scan_run_x86_64_with_non_trivia(
+    tier: X86SimdTier,
+    source: &str,
+    full_chunks: usize,
+    starts_masks: &mut Vec<u64>,
+    non_trivia_masks: &mut Vec<u64>,
+    state: &mut FastScanState,
+) -> bool {
+    assert!(full_chunks * 64 <= source.len());
+    assert!(full_chunks <= starts_masks.capacity());
+    assert!(full_chunks <= non_trivia_masks.capacity());
+    let out_ptr = starts_masks.as_mut_ptr();
+    let non_trivia_ptr = non_trivia_masks.as_mut_ptr();
+    // SAFETY: `full_chunks * 64 <= source.len()`, both mask buffers have capacity for at least
+    // `full_chunks` `u64`s, and `tier` was verified by `resolve_x86_simd_tier()`.
+    unsafe {
+        x86_64_impl::scan_run::<true>(tier, source, full_chunks, out_ptr, non_trivia_ptr, state)
+    }
 }
 
 /// Runs the AArch64 Stage-1 clean-chunk loop starting at
@@ -578,6 +764,35 @@ pub(crate) fn scan_fast_run_aarch64(
     // SAFETY: `full_chunks * 64 <= bytes.len()` and `starts_masks` has capacity for at least
     // `full_chunks` `u64`s.
     unsafe { aarch64_impl::scan_fast_run_aarch64(source, full_chunks, out_ptr, state) }
+}
+
+/// Runs the AArch64 Stage-1 loop emitting paired `starts_masks` and `non_trivia_masks`
+/// (with whitespace and `//` comment starts cleared in NEON registers) starting at `state.chunk_idx`.
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[inline(never)]
+pub(crate) fn scan_fast_run_aarch64_with_non_trivia(
+    source: &str,
+    full_chunks: usize,
+    starts_masks: &mut Vec<u64>,
+    non_trivia_masks: &mut Vec<u64>,
+    state: &mut FastScanState,
+) -> bool {
+    assert!(full_chunks * 64 <= source.len());
+    assert!(full_chunks <= starts_masks.capacity());
+    assert!(full_chunks <= non_trivia_masks.capacity());
+    let out_ptr = starts_masks.as_mut_ptr();
+    let non_trivia_ptr = non_trivia_masks.as_mut_ptr();
+    // SAFETY: `full_chunks * 64 <= source.len()` and both mask buffers have capacity for at least
+    // `full_chunks` `u64`s.
+    unsafe {
+        aarch64_impl::scan_fast_run_aarch64_with_non_trivia(
+            source,
+            full_chunks,
+            out_ptr,
+            non_trivia_ptr,
+            state,
+        )
+    }
 }
 
 /// Runs the branchless `pmull` (`vmull_p64`) string & `//` line-comment AArch64 Stage-1 loop
@@ -1421,6 +1636,7 @@ mod aarch64_impl {
         CheckRadix {
             chunk_start: usize,
             starts: u64,
+            non_trivia: u64,
             next_previous_byte_class: u8,
             next_prev_in_string: u64,
             next_prev_escaped: u64,
@@ -1447,11 +1663,12 @@ mod aarch64_impl {
     ///   `//` line comments (including `// "quoted"` comments and a whitespace-only fast path),
     ///   and single `/` division/policy operators (`/`, `/=`, `/%`, `/!`, `/|`) in-register.
     #[inline(never)]
-    unsafe fn scan_run_neon_leaf(
+    unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
         bytes_ptr: *const u8,
         source_len: usize,
         full_chunks: usize,
         out_ptr: *mut u64,
+        non_trivia_ptr: *mut u64,
         state: &mut FastScanState,
     ) -> NeonLeafExit {
         unsafe {
@@ -1491,6 +1708,7 @@ mod aarch64_impl {
             let mut prev_f = vdupq_n_u8(init_prev_f);
             let mut chunk_idx = state.chunk_idx;
             let mut token_count = state.token_count;
+            let mut non_trivia_count = state.non_trivia_count;
 
             let mut prev_in_string = state.prev_in_string;
             let mut prev_escaped = state.prev_escaped;
@@ -1527,6 +1745,11 @@ mod aarch64_impl {
                         let p0 = vandq_u8(ext_f0, s0);
                         let nc0 = vceqq_u8(vorrq_u8(vandq_u8(vandq_u8(c0, ext_c0), v03), p0), zero);
                         let bm0 = vandq_u8(nc0, bit_mask);
+                        let ws_bm0 = if WITH_NON_TRIVIA {
+                            vandq_u8(vtstq_u8(c0, v01), bit_mask)
+                        } else {
+                            zero
+                        };
                         let mut ov_acc = vminq_u8(p0, vextq_u8::<15>(zero, p0));
                         let mut p_acc = p0;
                         let mut flt_acc = vorrq_u8(vandq_u8(f0, ext_c0), vandq_u8(ext_f0, c0));
@@ -1541,6 +1764,11 @@ mod aarch64_impl {
                         let p1 = vandq_u8(ext_f1, s1);
                         let nc1 = vceqq_u8(vorrq_u8(vandq_u8(vandq_u8(c1, ext_c1), v03), p1), zero);
                         let sum01 = vpaddq_u8(bm0, vandq_u8(nc1, bit_mask));
+                        let ws_sum01 = if WITH_NON_TRIVIA {
+                            vpaddq_u8(ws_bm0, vandq_u8(vtstq_u8(c1, v01), bit_mask))
+                        } else {
+                            zero
+                        };
                         ov_acc = vorrq_u8(ov_acc, vminq_u8(p1, vextq_u8::<15>(p0, p1)));
                         p_acc = vorrq_u8(p_acc, p1);
                         flt_acc = vorrq_u8(
@@ -1567,6 +1795,11 @@ mod aarch64_impl {
                         let p2 = vandq_u8(ext_f2, s2);
                         let nc2 = vceqq_u8(vorrq_u8(vandq_u8(vandq_u8(c2, ext_c2), v03), p2), zero);
                         let bm2 = vandq_u8(nc2, bit_mask);
+                        let ws_bm2 = if WITH_NON_TRIVIA {
+                            vandq_u8(vtstq_u8(c2, v01), bit_mask)
+                        } else {
+                            zero
+                        };
                         ov_acc = vorrq_u8(ov_acc, vminq_u8(p2, vextq_u8::<15>(p1, p2)));
                         p_acc = vorrq_u8(p_acc, p2);
                         flt_acc = vorrq_u8(
@@ -1584,6 +1817,11 @@ mod aarch64_impl {
                         let p3 = vandq_u8(ext_f3, s3);
                         let nc3 = vceqq_u8(vorrq_u8(vandq_u8(vandq_u8(c3, ext_c3), v03), p3), zero);
                         let sum23 = vpaddq_u8(bm2, vandq_u8(nc3, bit_mask));
+                        let ws_sum23 = if WITH_NON_TRIVIA {
+                            vpaddq_u8(ws_bm2, vandq_u8(vtstq_u8(c3, v01), bit_mask))
+                        } else {
+                            zero
+                        };
                         ov_acc = vorrq_u8(ov_acc, vminq_u8(p3, vextq_u8::<15>(p2, p3)));
                         p_acc = vorrq_u8(p_acc, p3);
                         flt_acc = vorrq_u8(
@@ -1595,6 +1833,12 @@ mod aarch64_impl {
                         let sum = vpaddq_u8(sum01, sum23);
                         let sv = vpaddq_u8(sum, sum);
                         let mut starts = vgetq_lane_u64::<0>(vreinterpretq_u64_u8(sv));
+                        let ws_mask = if WITH_NON_TRIVIA {
+                            let ws_sum = vpaddq_u8(ws_sum01, ws_sum23);
+                            vgetq_lane_u64::<0>(vreinterpretq_u64_u8(vpaddq_u8(ws_sum, ws_sum)))
+                        } else {
+                            0
+                        };
 
                         let mut next_prev_c = vbslq_u8(nc3, c3, vandq_u8(c3, veb));
                         let mut next_prev_f = vandq_u8(f3, nc3);
@@ -1724,6 +1968,11 @@ mod aarch64_impl {
                                     exit = NeonLeafExit::CheckRadix {
                                         chunk_start,
                                         starts,
+                                        non_trivia: if WITH_NON_TRIVIA {
+                                            starts & !ws_mask
+                                        } else {
+                                            0
+                                        },
                                         next_previous_byte_class,
                                         next_prev_in_string: 0,
                                         next_prev_escaped: 0,
@@ -1738,6 +1987,11 @@ mod aarch64_impl {
 
                         *out_ptr.add(chunk_idx) = starts;
                         token_count += starts.count_ones() as usize;
+                        if WITH_NON_TRIVIA {
+                            let non_trivia = starts & !ws_mask;
+                            *non_trivia_ptr.add(chunk_idx) = non_trivia;
+                            non_trivia_count += non_trivia.count_ones() as usize;
+                        }
                         prev_c = next_prev_c;
                         prev_f = next_prev_f;
                         chunk_idx += 1;
@@ -1768,6 +2022,9 @@ mod aarch64_impl {
                         );
                         if vmaxvq_u8(nl_any) == 0 {
                             *out_ptr.add(chunk_idx) = 0;
+                            if WITH_NON_TRIVIA {
+                                *non_trivia_ptr.add(chunk_idx) = 0;
+                            }
                             prev_c = zero;
                             prev_f = zero;
                             chunk_idx += 1;
@@ -1897,6 +2154,10 @@ mod aarch64_impl {
                             prev_f = zero;
                             *out_ptr.add(chunk_idx) = string_starts;
                             token_count += string_starts.count_ones() as usize;
+                            if WITH_NON_TRIVIA {
+                                *non_trivia_ptr.add(chunk_idx) = string_starts;
+                                non_trivia_count += string_starts.count_ones() as usize;
+                            }
                             chunk_idx += 1;
                             continue;
                         }
@@ -2039,6 +2300,7 @@ mod aarch64_impl {
                             exit = NeonLeafExit::CheckRadix {
                                 chunk_start,
                                 starts,
+                                non_trivia: if WITH_NON_TRIVIA { starts & !ws } else { 0 },
                                 next_previous_byte_class,
                                 next_prev_in_string: next_in_str,
                                 next_prev_escaped,
@@ -2064,6 +2326,11 @@ mod aarch64_impl {
                         }
                         *out_ptr.add(chunk_idx) = starts;
                         token_count += starts.count_ones() as usize;
+                        if WITH_NON_TRIVIA {
+                            let non_trivia = starts & !ws;
+                            *non_trivia_ptr.add(chunk_idx) = non_trivia;
+                            non_trivia_count += non_trivia.count_ones() as usize;
+                        }
                         chunk_idx += 1;
                         if prev_in_string == 0 {
                             continue 'outer;
@@ -2130,6 +2397,13 @@ mod aarch64_impl {
                                         rem_slash &= u64::MAX << end;
                                     }
                                 } else if slash_offset == 63 {
+                                    if WITH_NON_TRIVIA
+                                        && (chunk_start + 64 >= source_len
+                                            || *bytes_ptr.add(chunk_start + 64) != b'/')
+                                    {
+                                        bail = true;
+                                        break;
+                                    }
                                     comment_starts |= 1u64 << 63;
                                     in_comment |= 1u64 << 63;
                                     next_prev_slash = 1;
@@ -2170,6 +2444,9 @@ mod aarch64_impl {
                             prev_f = zero;
                             *out_ptr.add(chunk_idx) = comment_starts;
                             token_count += comment_starts.count_ones() as usize;
+                            if WITH_NON_TRIVIA {
+                                *non_trivia_ptr.add(chunk_idx) = 0;
+                            }
                             chunk_idx += 1;
                             if (prev_in_line_comment | prev_slash) == 0 {
                                 continue 'outer;
@@ -2204,6 +2481,9 @@ mod aarch64_impl {
                             prev_f = zero;
                             *out_ptr.add(chunk_idx) = starts;
                             token_count += starts.count_ones() as usize;
+                            if WITH_NON_TRIVIA {
+                                *non_trivia_ptr.add(chunk_idx) = 0;
+                            }
                             chunk_idx += 1;
                             if (prev_in_line_comment | prev_slash) == 0 {
                                 continue 'outer;
@@ -2327,6 +2607,11 @@ mod aarch64_impl {
                             exit = NeonLeafExit::CheckRadix {
                                 chunk_start,
                                 starts,
+                                non_trivia: if WITH_NON_TRIVIA {
+                                    starts & !ws & !comment_starts
+                                } else {
+                                    0
+                                },
                                 next_previous_byte_class,
                                 next_prev_in_string: 0,
                                 next_prev_escaped: 0,
@@ -2351,6 +2636,11 @@ mod aarch64_impl {
                         }
                         *out_ptr.add(chunk_idx) = starts;
                         token_count += starts.count_ones() as usize;
+                        if WITH_NON_TRIVIA {
+                            let non_trivia = starts & !ws & !comment_starts;
+                            *non_trivia_ptr.add(chunk_idx) = non_trivia;
+                            non_trivia_count += non_trivia.count_ones() as usize;
+                        }
                         chunk_idx += 1;
                         if (prev_in_line_comment | prev_slash) == 0 {
                             continue 'outer;
@@ -2384,6 +2674,7 @@ mod aarch64_impl {
 
             state.chunk_idx = chunk_idx;
             state.token_count = token_count;
+            state.non_trivia_count = non_trivia_count;
             state.previous_byte_class = canonical_prev_class(bytes_ptr, chunk_idx, prev_raw);
             state.prev_byte = if chunk_idx > 0 {
                 *bytes_ptr.add(chunk_idx * 64 - 1)
@@ -2400,10 +2691,11 @@ mod aarch64_impl {
     }
 
     #[inline(never)]
-    unsafe fn scan_run_neon_driver(
+    unsafe fn scan_run_neon_driver<const WITH_NON_TRIVIA: bool>(
         source: &str,
         full_chunks: usize,
         out_ptr: *mut u64,
+        non_trivia_ptr: *mut u64,
         state: &mut FastScanState,
     ) -> bool {
         unsafe {
@@ -2411,7 +2703,14 @@ mod aarch64_impl {
             let bytes_ptr = bytes.as_ptr();
             let source_len = bytes.len();
             loop {
-                match scan_run_neon_leaf(bytes_ptr, source_len, full_chunks, out_ptr, state) {
+                match scan_run_neon_leaf::<WITH_NON_TRIVIA>(
+                    bytes_ptr,
+                    source_len,
+                    full_chunks,
+                    out_ptr,
+                    non_trivia_ptr,
+                    state,
+                ) {
                     NeonLeafExit::Done | NeonLeafExit::ColdBridge => return false,
                     NeonLeafExit::CheckRadixPrev {
                         prev_chunk_start,
@@ -2426,6 +2725,7 @@ mod aarch64_impl {
                     NeonLeafExit::CheckRadix {
                         chunk_start,
                         starts,
+                        non_trivia,
                         next_previous_byte_class,
                         next_prev_in_string,
                         next_prev_escaped,
@@ -2442,6 +2742,10 @@ mod aarch64_impl {
                         }
                         *out_ptr.add(state.chunk_idx) = starts;
                         state.token_count += starts.count_ones() as usize;
+                        if WITH_NON_TRIVIA {
+                            *non_trivia_ptr.add(state.chunk_idx) = non_trivia;
+                            state.non_trivia_count += non_trivia.count_ones() as usize;
+                        }
                         state.previous_byte_class = next_previous_byte_class;
                         state.prev_byte = *bytes_ptr.add(chunk_start + 63);
                         state.prev_in_string = next_prev_in_string;
@@ -2463,7 +2767,20 @@ mod aarch64_impl {
         out_ptr: *mut u64,
         state: &mut FastScanState,
     ) -> bool {
-        unsafe { scan_run_neon_driver(source, full_chunks, out_ptr, state) }
+        unsafe {
+            scan_run_neon_driver::<false>(source, full_chunks, out_ptr, std::ptr::null_mut(), state)
+        }
+    }
+
+    #[inline(never)]
+    pub(super) unsafe fn scan_fast_run_aarch64_with_non_trivia(
+        source: &str,
+        full_chunks: usize,
+        out_ptr: *mut u64,
+        non_trivia_ptr: *mut u64,
+        state: &mut FastScanState,
+    ) -> bool {
+        unsafe { scan_run_neon_driver::<true>(source, full_chunks, out_ptr, non_trivia_ptr, state) }
     }
 
     #[inline(always)]
@@ -2622,10 +2939,9 @@ mod x86_64_impl {
         _mm512_and_si512, _mm512_cmpeq_epi8_mask, _mm512_cmpgt_epi8_mask, _mm512_cmplt_epu8_mask,
         _mm512_loadu_si512, _mm512_mask_blend_epi8, _mm512_mask_mov_epi8,
         _mm512_maskz_compress_epi8, _mm512_maskz_compress_epi32, _mm512_maskz_permutex2var_epi8,
-        _mm512_maskz_permutexvar_epi8, _mm512_movepi8_mask, _mm512_or_si512,
-        _mm512_permutex2var_epi8, _mm512_set_epi32, _mm512_set_epi64, _mm512_set1_epi8,
-        _mm512_set1_epi32, _mm512_setzero_si512, _mm512_storeu_si512, _mm512_sub_epi8,
-        _mm512_test_epi8_mask, _pext_u64,
+        _mm512_movepi8_mask, _mm512_or_si512, _mm512_permutex2var_epi8, _mm512_set_epi32,
+        _mm512_set_epi64, _mm512_set1_epi8, _mm512_set1_epi32, _mm512_setzero_si512,
+        _mm512_storeu_si512, _mm512_sub_epi8, _mm512_test_epi8_mask, _pext_u64,
     };
 
     const OP_POLICY: u8 = 1 << 0;
@@ -2753,34 +3069,55 @@ mod x86_64_impl {
             && std::is_x86_feature_detected!("avx512vbmi")
             && std::is_x86_feature_detected!("pclmulqdq")
             && std::is_x86_feature_detected!("bmi2")
+            && std::is_x86_feature_detected!("bmi1")
+            && std::is_x86_feature_detected!("popcnt")
         {
             super::X86SimdTier::Avx512Vbmi
         } else if std::is_x86_feature_detected!("avx2")
             && std::is_x86_feature_detected!("pclmulqdq")
             && std::is_x86_feature_detected!("bmi2")
+            && std::is_x86_feature_detected!("bmi1")
+            && std::is_x86_feature_detected!("popcnt")
         {
             super::X86SimdTier::Avx2
         } else {
-            unsupported_x86_simd("AVX2 + PCLMULQDQ + BMI2")
+            unsupported_x86_simd("AVX2 + PCLMULQDQ + BMI2 + BMI1 + POPCNT")
         }
     }
 
     #[inline(always)]
-    pub(super) unsafe fn scan_run(
+    pub(super) unsafe fn scan_run<const WITH_NON_TRIVIA: bool>(
         tier: super::X86SimdTier,
         source: &str,
         full_chunks: usize,
         out_ptr: *mut u64,
+        non_trivia_ptr: *mut u64,
         state: &mut FastScanState,
     ) -> bool {
         match tier {
             super::X86SimdTier::Avx512Vbmi => {
                 // SAFETY: `Avx512Vbmi` verified by `resolve_simd_tier()`.
-                unsafe { scan_run_avx512(source, full_chunks, out_ptr, state) }
+                unsafe {
+                    scan_run_avx512::<WITH_NON_TRIVIA>(
+                        source,
+                        full_chunks,
+                        out_ptr,
+                        non_trivia_ptr,
+                        state,
+                    )
+                }
             }
             super::X86SimdTier::Avx2 => {
                 // SAFETY: `Avx2` verified by `resolve_simd_tier()`.
-                unsafe { scan_run_avx2(source, full_chunks, out_ptr, state) }
+                unsafe {
+                    scan_run_avx2::<WITH_NON_TRIVIA>(
+                        source,
+                        full_chunks,
+                        out_ptr,
+                        non_trivia_ptr,
+                        state,
+                    )
+                }
             }
         }
     }
@@ -2888,9 +3225,8 @@ mod x86_64_impl {
     /// Returns `true` only if this 64-byte chunk genuinely has a float/exponent boundary
     /// (`.5`, `1.`, `1.5`, `...`, or `e+`/`e-`) that needs the scalar bridge; returns `false`
     /// for false positives like `0..64`, `v0.field`, `i+1`, `n-1`, `-1u64`.
-    #[cold]
-    #[inline(never)]
-    #[target_feature(enable = "avx512bw,avx512vl,avx512vbmi")]
+    #[inline]
+    #[target_feature(enable = "avx512bw,avx512vl,avx512vbmi,bmi1,popcnt")]
     unsafe fn has_real_float_boundary_avx512(
         chunk_bytes: __m512i,
         byte_classes: __m512i,
@@ -2977,11 +3313,12 @@ mod x86_64_impl {
     /// in a sibling loop inside the same `#[target_feature]` frame so clean <-> special transitions
     /// pay zero Windows x64 `xmm6..xmm15` ABI save/restore, zero `vzeroupper`, and zero feature
     /// re-checks.
-    #[target_feature(enable = "avx512bw,avx512vl,avx512vbmi,pclmulqdq,bmi2")]
-    unsafe fn scan_run_avx512(
+    #[target_feature(enable = "avx512bw,avx512vl,avx512vbmi,pclmulqdq,bmi2,bmi1,popcnt")]
+    unsafe fn scan_run_avx512<const WITH_NON_TRIVIA: bool>(
         source: &str,
         full_chunks: usize,
         out_ptr: *mut u64,
+        non_trivia_ptr: *mut u64,
         state: &mut FastScanState,
     ) -> bool {
         unsafe {
@@ -3005,12 +3342,10 @@ mod x86_64_impl {
             let float_adj_vec = _mm512_set1_epi8(CLS_FLOAT_ADJ as i8);
             let float_punct_vec = _mm512_set1_epi8(CLS_FLOAT_PUNCT as i8);
             let zero_char_vec = _mm512_set1_epi8(b'0' as i8);
-            let case_bit_vec = _mm512_set1_epi8(0x20);
-            let b_char_vec = _mm512_set1_epi8(b'b' as i8);
-            let o_char_vec = _mm512_set1_epi8(b'o' as i8);
 
             let mut chunk_idx = state.chunk_idx;
             let mut token_count = state.token_count;
+            let mut non_trivia_count = state.non_trivia_count;
             let mut previous_byte_class = state.previous_byte_class;
             let mut prev_in_string = state.prev_in_string;
             let mut prev_escaped = state.prev_escaped;
@@ -3090,30 +3425,24 @@ mod x86_64_impl {
                             break 'outer;
                         }
 
-                        // Branchless 2-byte operator resolution for ALL multi-byte operators
-                        // (`::`, `->`, `==`, `!=`, `<=`, `>=`, `&&`, `||`, `+=`, `+%`, etc.)
-                        // in 5 AVX-512 instructions — eliminates the ~36% unpredictable branch!
+                        // Issue `op_first` and `op_second` unmasked so they run completely in
+                        // parallel with `byte_classes` and `boundary_op_cont`, then mask bit 0 in
+                        // scalar GPRs (`& op_active`).
                         let op_active = !boundary_op_cont;
-                        let op_first = _mm512_maskz_permutex2var_epi8(
-                            op_active,
-                            op_first_lo,
-                            chunk_bytes,
-                            op_first_hi,
-                        );
-                        let op_second = _mm512_maskz_permutex2var_epi8(
-                            op_active,
-                            op_second_lo,
-                            chunk_bytes,
-                            op_second_hi,
-                        );
-                        let op_second_s1 = _mm512_maskz_permutexvar_epi8(
-                            0x7FFF_FFFF_FFFF_FFFFu64,
-                            shift_left_1,
+                        let op_first =
+                            _mm512_permutex2var_epi8(op_first_lo, chunk_bytes, op_first_hi);
+                        let op_second =
+                            _mm512_permutex2var_epi8(op_second_lo, chunk_bytes, op_second_hi);
+                        let op_second_next_128 =
+                            std::arch::x86_64::_mm512_alignr_epi64::<2>(zero, op_second);
+                        let op_second_s1 = std::arch::x86_64::_mm512_alignr_epi8::<1>(
+                            op_second_next_128,
                             op_second,
                         );
                         let op_classes = _mm512_and_si512(op_first, op_second_s1);
-                        let pair_mask = _mm512_test_epi8_mask(op_classes, op_classes);
-                        let triple_candidates = _mm512_test_epi8_mask(op_classes, op_triple_vec);
+                        let pair_mask = _mm512_test_epi8_mask(op_classes, op_classes) & op_active;
+                        let triple_candidates =
+                            _mm512_test_epi8_mask(op_classes, op_triple_vec) & op_active;
 
                         let op_continuations = if (triple_candidates
                             | (pair_mask & (pair_mask << 1)))
@@ -3122,9 +3451,8 @@ mod x86_64_impl {
                             (pair_mask << 1) | boundary_op_cont
                         } else {
                             let op_second_s2 = if (triple_candidates >> 62) == 0 {
-                                _mm512_maskz_permutexvar_epi8(
-                                    0x3FFF_FFFF_FFFF_FFFFu64,
-                                    shift_left_2,
+                                std::arch::x86_64::_mm512_alignr_epi8::<2>(
+                                    op_second_next_128,
                                     op_second,
                                 )
                             } else {
@@ -3164,7 +3492,7 @@ mod x86_64_impl {
                                         op_second_s2,
                                         _mm512_set1_epi8(OP_POLICY as i8),
                                     );
-                            let triple_mask = range_mask | shift_mask;
+                            let triple_mask = (range_mask | shift_mask) & op_active;
                             let continuations = (pair_mask << 1) | (triple_mask << 2);
                             if (triple_mask >> 62) != 0 || (pair_mask & continuations) != 0 {
                                 break 'outer;
@@ -3177,14 +3505,11 @@ mod x86_64_impl {
                             | (ident_mask & ((ident_mask << 1) | prev_ident));
                         let starts_mask = !(same_run | op_continuations);
 
-                        // Branchless filter for binary/octal radix prefixes (`0b`/`0B`/`0o`/`0O`):
-                        // ignores `0u64`/`0u8`/`0` without branching (<0.1% taken!).
+                        // Gate `0b`/`0B`/`0o`/`0O` check so chunks without a `'0'` token start
+                        // skip the `or`/`cmpeq`/`cmpeq` vector ops entirely.
                         let zero_starts =
                             starts_mask & _mm512_cmpeq_epi8_mask(chunk_bytes, zero_char_vec);
-                        let lower_bytes = _mm512_or_si512(chunk_bytes, case_bit_vec);
-                        let bo_mask = _mm512_cmpeq_epi8_mask(lower_bytes, b_char_vec)
-                            | _mm512_cmpeq_epi8_mask(lower_bytes, o_char_vec);
-                        if (zero_starts & ((bo_mask >> 1) | (1u64 << 63))) != 0
+                        if zero_starts != 0
                             && has_short_radix_prefix_avx512(
                                 chunk_bytes,
                                 bytes,
@@ -3202,6 +3527,11 @@ mod x86_64_impl {
 
                         *out_ptr.add(chunk_idx) = starts_mask;
                         token_count += starts_mask.count_ones() as usize;
+                        if WITH_NON_TRIVIA {
+                            let non_trivia_mask = starts_mask & !ws_mask;
+                            *non_trivia_ptr.add(chunk_idx) = non_trivia_mask;
+                            non_trivia_count += non_trivia_mask.count_ones() as usize;
+                        }
                         let last_class = *ASCII_CLASS_256.get_unchecked(*ptr.add(63) as usize);
                         previous_byte_class = if (starts_mask as i64) < 0 {
                             last_class
@@ -3227,6 +3557,9 @@ mod x86_64_impl {
 
                     if prev_in_line_comment != 0 && nl_mask == 0 {
                         *out_ptr.add(chunk_idx) = 0;
+                        if WITH_NON_TRIVIA {
+                            *non_trivia_ptr.add(chunk_idx) = 0;
+                        }
                         previous_byte_class = 0;
                         chunk_idx += 1;
                         continue;
@@ -3299,6 +3632,10 @@ mod x86_64_impl {
                             previous_byte_class = 0;
                             *out_ptr.add(chunk_idx) = string_starts;
                             token_count += string_starts.count_ones() as usize;
+                            if WITH_NON_TRIVIA {
+                                *non_trivia_ptr.add(chunk_idx) = string_starts;
+                                non_trivia_count += string_starts.count_ones() as usize;
+                            }
                             chunk_idx += 1;
                             continue;
                         }
@@ -3410,6 +3747,11 @@ mod x86_64_impl {
 
                         *out_ptr.add(chunk_idx) = starts;
                         token_count += starts.count_ones() as usize;
+                        if WITH_NON_TRIVIA {
+                            let non_trivia_mask = starts & !ws;
+                            *non_trivia_ptr.add(chunk_idx) = non_trivia_mask;
+                            non_trivia_count += non_trivia_mask.count_ones() as usize;
+                        }
                         chunk_idx += 1;
                         continue;
                     }
@@ -3459,6 +3801,13 @@ mod x86_64_impl {
                                         rem_slash &= u64::MAX << end;
                                     }
                                 } else if slash_offset == 63 {
+                                    if WITH_NON_TRIVIA
+                                        && !(chunk_start + 64 < source_len
+                                            && matches!(*ptr.add(64), b'/' | b'*'))
+                                    {
+                                        bail = true;
+                                        break;
+                                    }
                                     comment_starts |= 1u64 << 63;
                                     in_comment |= 1u64 << 63;
                                     next_prev_slash = 1;
@@ -3490,6 +3839,9 @@ mod x86_64_impl {
                             previous_byte_class = 0;
                             *out_ptr.add(chunk_idx) = comment_starts;
                             token_count += comment_starts.count_ones() as usize;
+                            if WITH_NON_TRIVIA {
+                                *non_trivia_ptr.add(chunk_idx) = 0;
+                            }
                             chunk_idx += 1;
                             continue;
                         }
@@ -3505,6 +3857,9 @@ mod x86_64_impl {
                             previous_byte_class = if (active as i64) < 0 { CLS_WS } else { 0 };
                             *out_ptr.add(chunk_idx) = starts;
                             token_count += starts.count_ones() as usize;
+                            if WITH_NON_TRIVIA {
+                                *non_trivia_ptr.add(chunk_idx) = 0;
+                            }
                             chunk_idx += 1;
                             continue;
                         }
@@ -3606,6 +3961,11 @@ mod x86_64_impl {
 
                         *out_ptr.add(chunk_idx) = starts;
                         token_count += starts.count_ones() as usize;
+                        if WITH_NON_TRIVIA {
+                            let non_trivia_mask = starts & !(ws | comment_starts);
+                            *non_trivia_ptr.add(chunk_idx) = non_trivia_mask;
+                            non_trivia_count += non_trivia_mask.count_ones() as usize;
+                        }
                         chunk_idx += 1;
                         continue;
                     }
@@ -3616,6 +3976,7 @@ mod x86_64_impl {
 
             state.chunk_idx = chunk_idx;
             state.token_count = token_count;
+            state.non_trivia_count = non_trivia_count;
             state.previous_byte_class = previous_byte_class;
             state.prev_byte = if chunk_idx > 0 {
                 *bytes_ptr.add(chunk_idx * 64 - 1)
@@ -3892,11 +4253,12 @@ mod x86_64_impl {
     /// `0b`/`0o` radix filter) and handles `//` comments and `"..."` strings in a sibling loop
     /// inside the same `#[target_feature]` frame so clean <-> special transitions pay zero Windows
     /// x64 `xmm6..xmm15` ABI save/restore, zero `vzeroupper`, and zero `FastScanState` round-trips.
-    #[target_feature(enable = "avx2,pclmulqdq,bmi2")]
-    unsafe fn scan_run_avx2(
+    #[target_feature(enable = "avx2,pclmulqdq,bmi2,bmi1,popcnt")]
+    unsafe fn scan_run_avx2<const WITH_NON_TRIVIA: bool>(
         source: &str,
         full_chunks: usize,
         out_ptr: *mut u64,
+        non_trivia_ptr: *mut u64,
         state: &mut FastScanState,
     ) -> bool {
         unsafe {
@@ -3930,6 +4292,7 @@ mod x86_64_impl {
 
             let mut chunk_idx = state.chunk_idx;
             let mut token_count = state.token_count;
+            let mut non_trivia_count = state.non_trivia_count;
             let mut previous_byte_class = state.previous_byte_class;
             let mut prev_in_string = state.prev_in_string;
             let mut prev_escaped = state.prev_escaped;
@@ -4147,6 +4510,11 @@ mod x86_64_impl {
 
                         *out_ptr.add(chunk_idx) = starts_mask;
                         token_count += starts_mask.count_ones() as usize;
+                        if WITH_NON_TRIVIA {
+                            let non_trivia_mask = starts_mask & !ws_mask;
+                            *non_trivia_ptr.add(chunk_idx) = non_trivia_mask;
+                            non_trivia_count += non_trivia_mask.count_ones() as usize;
+                        }
                         let last_class = *ASCII_CLASS_256.get_unchecked(*ptr.add(63) as usize);
                         // Branchless update: when `starts_mask` bit 63 is 1, keep all bits of
                         // `last_class`; when 0 (continuation byte), keep only `WS | IDENT | FLOAT_ADJ`.
@@ -4178,6 +4546,9 @@ mod x86_64_impl {
                     let nl_mask = eq64(_mm256_set1_epi8(b'\n' as i8));
                     if prev_in_line_comment != 0 && nl_mask == 0 {
                         *out_ptr.add(chunk_idx) = 0;
+                        if WITH_NON_TRIVIA {
+                            *non_trivia_ptr.add(chunk_idx) = 0;
+                        }
                         previous_byte_class = 0;
                         chunk_idx += 1;
                         continue;
@@ -4262,6 +4633,10 @@ mod x86_64_impl {
                             previous_byte_class = 0;
                             *out_ptr.add(chunk_idx) = string_starts;
                             token_count += string_starts.count_ones() as usize;
+                            if WITH_NON_TRIVIA {
+                                *non_trivia_ptr.add(chunk_idx) = string_starts;
+                                non_trivia_count += string_starts.count_ones() as usize;
+                            }
                             chunk_idx += 1;
                             continue;
                         }
@@ -4434,6 +4809,11 @@ mod x86_64_impl {
 
                         *out_ptr.add(chunk_idx) = starts;
                         token_count += starts.count_ones() as usize;
+                        if WITH_NON_TRIVIA {
+                            let non_trivia_mask = starts & !ws;
+                            *non_trivia_ptr.add(chunk_idx) = non_trivia_mask;
+                            non_trivia_count += non_trivia_mask.count_ones() as usize;
+                        }
                         chunk_idx += 1;
                         continue;
                     }
@@ -4512,6 +4892,9 @@ mod x86_64_impl {
                             previous_byte_class = 0;
                             *out_ptr.add(chunk_idx) = comment_starts;
                             token_count += comment_starts.count_ones() as usize;
+                            if WITH_NON_TRIVIA {
+                                *non_trivia_ptr.add(chunk_idx) = 0;
+                            }
                             chunk_idx += 1;
                             continue;
                         }
@@ -4536,6 +4919,9 @@ mod x86_64_impl {
                             previous_byte_class = if (active as i64) >= 0 { 0 } else { CLS_WS };
                             *out_ptr.add(chunk_idx) = starts;
                             token_count += starts.count_ones() as usize;
+                            if WITH_NON_TRIVIA {
+                                *non_trivia_ptr.add(chunk_idx) = 0;
+                            }
                             chunk_idx += 1;
                             continue;
                         }
@@ -4690,6 +5076,11 @@ mod x86_64_impl {
 
                         *out_ptr.add(chunk_idx) = starts;
                         token_count += starts.count_ones() as usize;
+                        if WITH_NON_TRIVIA {
+                            let non_trivia_mask = starts & !(ws | comment_starts);
+                            *non_trivia_ptr.add(chunk_idx) = non_trivia_mask;
+                            non_trivia_count += non_trivia_mask.count_ones() as usize;
+                        }
                         chunk_idx += 1;
                         continue;
                     }
@@ -4700,6 +5091,7 @@ mod x86_64_impl {
 
             state.chunk_idx = chunk_idx;
             state.token_count = token_count;
+            state.non_trivia_count = non_trivia_count;
             state.previous_byte_class = previous_byte_class;
             state.prev_byte = if chunk_idx > 0 {
                 *bytes_ptr.add(chunk_idx * 64 - 1)
@@ -4862,7 +5254,343 @@ mod x86_64_impl {
     /// via register `vpcompressd` inside the same 64-byte chunk loop that packs `first_bytes` and
     /// `second_bytes` into a ~2.5 KiB L1-resident tile, then flushes full 64-token ZMM vectors
     /// while the tile's `starts` slice is still hot in L1d.
-    #[target_feature(enable = "avx512bw,avx512vl,avx512vbmi,avx512vbmi2,bmi2")]
+    #[target_feature(enable = "avx512bw,avx512vl,avx512vbmi,avx512vbmi2,bmi2,bmi1,popcnt")]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) unsafe fn compact_and_fill_non_trivia_avx512_vbmi2(
+        bytes: &[u8],
+        starts_masks: &[u64],
+        non_trivia_masks: &[u64],
+        non_trivia_count: usize,
+        starts: &mut Vec<u32>,
+        ends: &mut Vec<u32>,
+        kinds: &mut Vec<u8>,
+        fast_kind_128: &[u8; 128],
+        wide_fast_kind_128: &[u8; 128],
+        first_prefix_mask_128: &[u8; 128],
+        second_prefix_mask_128: &[u8; 128],
+        fast_simd_kinds: super::FastSimdKinds,
+        resolve_fast: impl Fn(u64, usize, usize, u8) -> u8,
+        mut resolve_special: impl FnMut(usize, usize, usize, u8) -> u8,
+    ) -> usize {
+        starts.clear();
+        starts.reserve(non_trivia_count + 17);
+        ends.clear();
+        ends.reserve(non_trivia_count);
+        kinds.clear();
+        kinds.reserve(non_trivia_count + 64);
+        let source_len = bytes.len();
+        if non_trivia_count == 0 {
+            starts.push(source_len as u32);
+            return 0;
+        }
+        let mask_count = starts_masks.len();
+        let safe_chunks = source_len.saturating_sub(8) / 64;
+        if safe_chunks == 0 {
+            unsafe {
+                let written = compact_masks_raw_avx512(non_trivia_masks, 0, starts.as_mut_ptr());
+                debug_assert_eq!(written, non_trivia_count);
+                let starts_ptr = starts.as_ptr();
+                let ends_ptr = ends.as_mut_ptr();
+                let masks_ptr = starts_masks.as_ptr();
+                for i in 0..written {
+                    *ends_ptr.add(i) = super::next_boundary_offset_unchecked(
+                        masks_ptr,
+                        mask_count,
+                        *starts_ptr.add(i) as usize,
+                        source_len,
+                    ) as u32;
+                }
+                ends.set_len(written);
+                *starts.as_mut_ptr().add(written) = source_len as u32;
+                starts.set_len(written + 1);
+            }
+            return 0;
+        }
+        debug_assert!(safe_chunks < mask_count);
+        debug_assert_eq!(mask_count, non_trivia_masks.len());
+
+        unsafe {
+            let kind_lo = _mm512_loadu_si512(fast_kind_128.as_ptr().cast());
+            let kind_hi = _mm512_loadu_si512(fast_kind_128.as_ptr().add(64).cast());
+            let wide_kind_lo = _mm512_loadu_si512(wide_fast_kind_128.as_ptr().cast());
+            let wide_kind_hi = _mm512_loadu_si512(wide_fast_kind_128.as_ptr().add(64).cast());
+            let kw1_lo = _mm512_loadu_si512(first_prefix_mask_128.as_ptr().cast());
+            let kw1_hi = _mm512_loadu_si512(first_prefix_mask_128.as_ptr().add(64).cast());
+            let kw2_lo = _mm512_loadu_si512(second_prefix_mask_128.as_ptr().cast());
+            let kw2_hi = _mm512_loadu_si512(second_prefix_mask_128.as_ptr().add(64).cast());
+
+            let v_zero = _mm512_set1_epi8(b'0' as i8);
+            let v_ten = _mm512_set1_epi8(10);
+            let v_u = _mm512_set1_epi8(b'u' as i8);
+            let v_i = _mm512_set1_epi8(b'i' as i8);
+            let v_minus = _mm512_set1_epi8(b'-' as i8);
+            let v_gt = _mm512_set1_epi8(b'>' as i8);
+            let v_dot = _mm512_set1_epi8(b'.' as i8);
+            let v_lt = _mm512_set1_epi8(b'<' as i8);
+            let v_eq = _mm512_set1_epi8(b'=' as i8);
+
+            let v_kind_dec_suffix = _mm512_set1_epi8(fast_simd_kinds.dec_int_suffix as i8);
+            let v_kind_arrow = _mm512_set1_epi8(fast_simd_kinds.arrow as i8);
+            let v_kind_dotdot = _mm512_set1_epi8(fast_simd_kinds.dot_dot as i8);
+            let v_kind_lesseq = _mm512_set1_epi8(fast_simd_kinds.less_equal as i8);
+            let identifier_kind = fast_simd_kinds.identifier;
+
+            let step_16 = _mm512_set1_epi32(16);
+            let step_64 = _mm512_set1_epi32(64);
+            let mut offsets =
+                _mm512_set_epi32(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
+
+            let bytes_ptr = bytes.as_ptr();
+            let starts_masks_ptr = starts_masks.as_ptr();
+            let nt_masks_ptr = non_trivia_masks.as_ptr();
+            let starts_base = starts.as_mut_ptr();
+            let mut starts_out = starts_base;
+            let ends_base = ends.as_mut_ptr();
+            let mut ends_out = ends_base;
+            let kinds_ptr = kinds.as_mut_ptr();
+
+            const TILE_FLUSH_THRESHOLD: usize = 960;
+            let mut tile_first = [0u8; 1024 + 64];
+            let mut tile_second = [0u8; 1024 + 64];
+            let mut tile_wide_bits = [0u64; 18];
+            let mut tile_w2_bits = [0u64; 18];
+            let tile_first_ptr = tile_first.as_mut_ptr();
+            let tile_second_ptr = tile_second.as_mut_ptr();
+            let tile_wide_ptr = tile_wide_bits.as_mut_ptr();
+            let tile_w2_ptr = tile_w2_bits.as_mut_ptr();
+
+            let mut tile_tok_start = 0usize;
+            let mut tile_len = 0usize;
+
+            macro_rules! flush_tile_nt {
+                () => {{
+                    let mut local = 0usize;
+                    let mut word_idx = 0usize;
+                    while local < tile_len {
+                        let remaining = tile_len - local;
+                        let valid_mask = if remaining >= 64 {
+                            u64::MAX
+                        } else {
+                            (1u64 << remaining) - 1
+                        };
+                        let tok_base = tile_tok_start + local;
+                        let first_bytes = _mm512_loadu_si512(tile_first_ptr.add(local).cast());
+                        let second_bytes = _mm512_loadu_si512(tile_second_ptr.add(local).cast());
+                        let wide_in_tokens = *tile_wide_ptr.add(word_idx) & valid_mask;
+                        let width2_in_tokens = *tile_w2_ptr.add(word_idx) & valid_mask;
+
+                        let base_kinds = _mm512_permutex2var_epi8(kind_lo, first_bytes, kind_hi);
+                        let wide_kinds =
+                            _mm512_permutex2var_epi8(wide_kind_lo, first_bytes, wide_kind_hi);
+
+                        let digit_first =
+                            _mm512_cmplt_epu8_mask(_mm512_sub_epi8(first_bytes, v_zero), v_ten);
+                        let digit_second =
+                            _mm512_cmplt_epu8_mask(_mm512_sub_epi8(second_bytes, v_zero), v_ten);
+                        let ui_second = _mm512_cmpeq_epi8_mask(second_bytes, v_u)
+                            | _mm512_cmpeq_epi8_mask(second_bytes, v_i);
+                        let dec_suffix_fast = digit_first & ui_second & wide_in_tokens;
+                        let dec_2d_fast = digit_first & digit_second & width2_in_tokens;
+
+                        let arrow_fast = _mm512_cmpeq_epi8_mask(first_bytes, v_minus)
+                            & _mm512_cmpeq_epi8_mask(second_bytes, v_gt)
+                            & width2_in_tokens;
+                        let dotdot_fast = _mm512_cmpeq_epi8_mask(first_bytes, v_dot)
+                            & _mm512_cmpeq_epi8_mask(second_bytes, v_dot)
+                            & width2_in_tokens;
+                        let lesseq_fast = _mm512_cmpeq_epi8_mask(first_bytes, v_lt)
+                            & _mm512_cmpeq_epi8_mask(second_bytes, v_eq)
+                            & width2_in_tokens;
+
+                        let mut merged_kinds = _mm512_mask_blend_epi8(
+                            wide_in_tokens & !dec_2d_fast,
+                            base_kinds,
+                            wide_kinds,
+                        );
+                        merged_kinds =
+                            _mm512_mask_mov_epi8(merged_kinds, dec_suffix_fast, v_kind_dec_suffix);
+                        merged_kinds = _mm512_mask_mov_epi8(merged_kinds, arrow_fast, v_kind_arrow);
+                        merged_kinds =
+                            _mm512_mask_mov_epi8(merged_kinds, dotdot_fast, v_kind_dotdot);
+                        merged_kinds =
+                            _mm512_mask_mov_epi8(merged_kinds, lesseq_fast, v_kind_lesseq);
+                        _mm512_storeu_si512(kinds_ptr.add(tok_base).cast(), merged_kinds);
+
+                        let kw1 = _mm512_permutex2var_epi8(kw1_lo, first_bytes, kw1_hi);
+                        let kw2 = _mm512_permutex2var_epi8(kw2_lo, second_bytes, kw2_hi);
+                        let mut prefix_fixup =
+                            (_mm512_test_epi8_mask(kw1, kw2) & wide_in_tokens) & !arrow_fast;
+                        while prefix_fixup != 0 {
+                            let i0 = prefix_fixup.trailing_zeros() as usize;
+                            let rem = prefix_fixup & (prefix_fixup - 1);
+                            if rem != 0 {
+                                let i1 = rem.trailing_zeros() as usize;
+                                prefix_fixup = rem & (rem - 1);
+                                let t0 = tok_base + i0;
+                                let t1 = tok_base + i1;
+                                let s0 = *starts_base.add(t0) as usize;
+                                let e0 = *ends_base.add(t0) as usize;
+                                let s1 = *starts_base.add(t1) as usize;
+                                let e1 = *ends_base.add(t1) as usize;
+                                let w0 = std::ptr::read_unaligned(bytes_ptr.add(s0).cast::<u64>())
+                                    .to_le();
+                                let w1 = std::ptr::read_unaligned(bytes_ptr.add(s1).cast::<u64>())
+                                    .to_le();
+                                *kinds_ptr.add(t0) = resolve_fast(w0, s0, e0 - s0, identifier_kind);
+                                *kinds_ptr.add(t1) = resolve_fast(w1, s1, e1 - s1, identifier_kind);
+                            } else {
+                                prefix_fixup = 0;
+                                let t0 = tok_base + i0;
+                                let s0 = *starts_base.add(t0) as usize;
+                                let e0 = *ends_base.add(t0) as usize;
+                                let w0 = std::ptr::read_unaligned(bytes_ptr.add(s0).cast::<u64>())
+                                    .to_le();
+                                *kinds_ptr.add(t0) = resolve_fast(w0, s0, e0 - s0, identifier_kind);
+                            }
+                        }
+
+                        let special_handled =
+                            dec_suffix_fast | dec_2d_fast | dotdot_fast | lesseq_fast;
+                        let mut special_fixup =
+                            (_mm512_movepi8_mask(wide_kinds) & wide_in_tokens) & !special_handled;
+                        while special_fixup != 0 {
+                            let local_idx = special_fixup.trailing_zeros() as usize;
+                            special_fixup &= special_fixup - 1;
+                            let tok_idx = tok_base + local_idx;
+                            let s = *starts_base.add(tok_idx) as usize;
+                            let e = *ends_base.add(tok_idx) as usize;
+                            let first = *bytes_ptr.add(s);
+                            *kinds_ptr.add(tok_idx) = resolve_special(tok_idx, s, e, first);
+                        }
+
+                        local += 64;
+                        word_idx += 1;
+                    }
+                    tile_tok_start += tile_len;
+                }};
+            }
+
+            for chunk_idx in 0..safe_chunks {
+                let nt_mask = *nt_masks_ptr.add(chunk_idx);
+                if nt_mask == 0 {
+                    offsets = _mm512_add_epi32(offsets, step_64);
+                    continue;
+                }
+
+                let prev_out = starts_out;
+                let m0 = nt_mask as u16;
+                let c0 = _mm512_maskz_compress_epi32(m0, offsets);
+                _mm512_storeu_si512(starts_out.cast(), c0);
+                starts_out = starts_out.add(m0.count_ones() as usize);
+
+                let o1 = _mm512_add_epi32(offsets, step_16);
+                let m1 = (nt_mask >> 16) as u16;
+                let c1 = _mm512_maskz_compress_epi32(m1, o1);
+                _mm512_storeu_si512(starts_out.cast(), c1);
+                starts_out = starts_out.add(m1.count_ones() as usize);
+
+                let o2 = _mm512_add_epi32(o1, step_16);
+                let m2 = (nt_mask >> 32) as u16;
+                let c2 = _mm512_maskz_compress_epi32(m2, o2);
+                _mm512_storeu_si512(starts_out.cast(), c2);
+                starts_out = starts_out.add(m2.count_ones() as usize);
+
+                let o3 = _mm512_add_epi32(o2, step_16);
+                let m3 = (nt_mask >> 48) as u16;
+                let c3 = _mm512_maskz_compress_epi32(m3, o3);
+                _mm512_storeu_si512(starts_out.cast(), c3);
+                starts_out = starts_out.add(m3.count_ones() as usize);
+
+                offsets = _mm512_add_epi32(o3, step_16);
+                let count = starts_out.offset_from(prev_out) as usize;
+
+                // Populate exact exclusive ends right from `s_mask` in registers (same cache line
+                // for >94% of tokens; spills to next chunk only on the last token crossing byte 63).
+                let s_mask = *starts_masks_ptr.add(chunk_idx);
+                let chunk_base = chunk_idx * 64;
+                let mut nt_rem = nt_mask;
+                while nt_rem != 0 {
+                    let bit = nt_rem.trailing_zeros() as usize;
+                    nt_rem &= nt_rem - 1;
+                    let after = (s_mask >> bit) >> 1;
+                    let end = if after != 0 {
+                        chunk_base + bit + 1 + after.trailing_zeros() as usize
+                    } else {
+                        super::next_boundary_offset_unchecked(
+                            starts_masks_ptr,
+                            mask_count,
+                            chunk_base + bit,
+                            source_len,
+                        )
+                    };
+                    *ends_out = end as u32;
+                    ends_out = ends_out.add(1);
+                }
+
+                if tile_len >= TILE_FLUSH_THRESHOLD {
+                    flush_tile_nt!();
+                    tile_len = 0;
+                    *tile_wide_ptr = 0;
+                    *tile_w2_ptr = 0;
+                }
+
+                let chunk_ptr = bytes_ptr.add(chunk_base);
+                let chunk_bytes = _mm512_loadu_si512(chunk_ptr.cast());
+                let chunk_bytes_1 = _mm512_loadu_si512(chunk_ptr.add(1).cast());
+                let first_bytes = _mm512_maskz_compress_epi8(nt_mask, chunk_bytes);
+                let second_bytes = _mm512_maskz_compress_epi8(nt_mask, chunk_bytes_1);
+                _mm512_storeu_si512(tile_first_ptr.add(tile_len).cast(), first_bytes);
+                _mm512_storeu_si512(tile_second_ptr.add(tile_len).cast(), second_bytes);
+
+                let next_s_mask = *starts_masks_ptr.add(chunk_idx + 1);
+                let sm1 = (s_mask >> 1) | ((next_s_mask & 1) << 63);
+                let sm2 = (s_mask >> 2) | ((next_s_mask & 3) << 62);
+                let wide_in_chunk = nt_mask & !sm1;
+                let width2_in_chunk = wide_in_chunk & sm2;
+                let wide_in_tokens = _pext_u64(wide_in_chunk, nt_mask);
+                let width2_in_tokens = _pext_u64(width2_in_chunk, nt_mask);
+
+                let word_idx = tile_len >> 6;
+                let bit_off = tile_len & 63;
+                *tile_wide_ptr.add(word_idx) |= wide_in_tokens << bit_off;
+                *tile_wide_ptr.add(word_idx + 1) = (wide_in_tokens >> 1) >> (63 - bit_off);
+                *tile_w2_ptr.add(word_idx) |= width2_in_tokens << bit_off;
+                *tile_w2_ptr.add(word_idx + 1) = (width2_in_tokens >> 1) >> (63 - bit_off);
+
+                tile_len += count;
+            }
+
+            let tail_written = compact_masks_raw_avx512(
+                &non_trivia_masks[safe_chunks..],
+                (safe_chunks * 64) as u32,
+                starts_out,
+            );
+            for i in 0..tail_written {
+                let s = *starts_out.add(i) as usize;
+                *ends_out = super::next_boundary_offset_unchecked(
+                    starts_masks_ptr,
+                    mask_count,
+                    s,
+                    source_len,
+                ) as u32;
+                ends_out = ends_out.add(1);
+            }
+            let total_written = starts_out.offset_from(starts_base) as usize + tail_written;
+            debug_assert_eq!(total_written, non_trivia_count);
+            *starts_base.add(total_written) = source_len as u32;
+            starts.set_len(total_written + 1);
+            ends.set_len(total_written);
+
+            if tile_len > 0 {
+                flush_tile_nt!();
+            }
+
+            kinds.set_len(tile_tok_start);
+            tile_tok_start
+        }
+    }
+
+    #[target_feature(enable = "avx512bw,avx512vl,avx512vbmi,avx512vbmi2,bmi2,bmi1,popcnt")]
     #[allow(clippy::too_many_arguments)]
     pub(super) unsafe fn compact_and_fill_kinds_avx512_vbmi2(
         bytes: &[u8],
@@ -5170,8 +5898,11 @@ mod x86_64_impl {
         base_offset: u32,
         out: *mut u32,
     ) -> usize {
-        if std::is_x86_feature_detected!("avx512f") {
-            // SAFETY: AVX-512F verified at runtime; caller reserved `token_count + 17` slots.
+        if std::is_x86_feature_detected!("avx512f")
+            && std::is_x86_feature_detected!("bmi1")
+            && std::is_x86_feature_detected!("popcnt")
+        {
+            // SAFETY: AVX-512F, BMI1, and POPCNT verified at runtime; caller reserved `token_count + 17` slots.
             unsafe { compact_masks_raw_avx512(masks, base_offset, out) }
         } else if std::is_x86_feature_detected!("avx2")
             && std::is_x86_feature_detected!("bmi1")
@@ -5184,7 +5915,7 @@ mod x86_64_impl {
         }
     }
 
-    #[target_feature(enable = "avx512f")]
+    #[target_feature(enable = "avx512f,bmi1,popcnt")]
     unsafe fn compact_masks_raw_avx512(
         masks: &[u64],
         base_offset: u32,

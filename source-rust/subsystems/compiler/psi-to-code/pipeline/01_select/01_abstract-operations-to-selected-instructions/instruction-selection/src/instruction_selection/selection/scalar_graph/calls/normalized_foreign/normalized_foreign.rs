@@ -307,6 +307,11 @@ pub(crate) fn emit_invocation(
                 id: saved_controls,
                 byte_size: 8,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::NonInlinedAbiCall(
+                    saved_controls
+                        .operation()
+                        .ok_or_else(SelectedInstructionError::custody)?,
+                ),
             });
         builder.emit(
             SelectedInstructionKind::SaveFloatingControl {

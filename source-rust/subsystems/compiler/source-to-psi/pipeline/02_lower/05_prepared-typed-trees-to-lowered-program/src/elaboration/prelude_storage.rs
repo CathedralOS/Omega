@@ -60,6 +60,7 @@ const MAX_ENTRIES_PER_BUCKET: usize = 16;
 #[derive(Debug)]
 pub struct FinishedPreludeStorageLedger {
     buckets: Vec<RwLock<Vec<StoredFinishedPreludeMachine>>>,
+    module_envs: RwLock<Vec<Arc<NormalizedPreludeModuleEnv>>>,
 }
 
 impl Default for FinishedPreludeStorageLedger {
@@ -74,7 +75,31 @@ impl FinishedPreludeStorageLedger {
         for _ in 0..BUCKET_COUNT {
             buckets.push(RwLock::new(Vec::new()));
         }
-        Self { buckets }
+        Self {
+            buckets,
+            module_envs: RwLock::new(Vec::new()),
+        }
+    }
+
+    fn intern_module_env(
+        &self,
+        env: NormalizedPreludeModuleEnv,
+    ) -> Arc<NormalizedPreludeModuleEnv> {
+        if let Ok(guard) = self.module_envs.read()
+            && let Some(existing) = guard.iter().find(|stored| ***stored == env)
+        {
+            return Arc::clone(existing);
+        }
+        let arc = Arc::new(env);
+        if let Ok(mut guard) = self.module_envs.write() {
+            if let Some(existing) = guard.iter().find(|stored| ***stored == *arc) {
+                return Arc::clone(existing);
+            }
+            if guard.len() < 32 {
+                guard.push(Arc::clone(&arc));
+            }
+        }
+        arc
     }
 
     fn bucket_index(fingerprint: u64) -> usize {
@@ -93,6 +118,7 @@ impl FinishedPreludeStorageLedger {
         sub_machine_ids: &[MachineId],
         referenced_boundary_ids: &[BoundaryMachineId],
         referenced_type_ids: &[StructuralTypeId],
+        verified_envs: &mut Vec<usize>,
     ) -> Option<Arc<FinishedPreludeEntry>> {
         let bucket = self.buckets[Self::bucket_index(fingerprint)].read().ok()?;
         for stored in bucket.iter() {
@@ -106,6 +132,7 @@ impl FinishedPreludeStorageLedger {
                     sub_machine_ids,
                     referenced_boundary_ids,
                     referenced_type_ids,
+                    verified_envs,
                 )
             {
                 return Some(Arc::clone(&stored.entry));
@@ -154,6 +181,7 @@ pub(crate) struct FinishedPreludeEntry {
     pub(crate) tables: MachineTables,
     pub(crate) sources: MachineSources,
     pub(crate) data_requires_origins: Vec<(MachineId, OperationId, u32, u32)>,
+    pub(crate) semantics: Option<terminal_semantics::BorrowedStorageMachineSemantics>,
 }
 
 /// Per-activation Stage 05 finished-storage reuse state carried across
@@ -162,6 +190,7 @@ pub(crate) struct FinishedPreludeSession {
     pub(crate) finished_slots: Vec<bool>,
     pub(crate) spliced_data_requires_origins: Vec<(MachineId, OperationId, u32, u32)>,
     pub(crate) spliced_contract_updates: Vec<((TerminalIdentityIndex, [u8; 32]), [u8; 32])>,
+    pub(crate) seeded_semantics: Vec<(usize, terminal_semantics::BorrowedStorageMachineSemantics)>,
     pending_records: Vec<PendingFinishedRecord>,
 }
 
@@ -247,6 +276,8 @@ impl FinishedPreludeSession {
         let mut candidate_hits: Vec<Option<Arc<FinishedPreludeEntry>>> = vec![None; machine_count];
         let mut sub_slots_by_slot: Vec<Vec<usize>> = vec![Vec::new(); machine_count];
         let mut candidate_misses: Vec<PendingFinishedRecord> = Vec::new();
+        let mut verified_envs: Vec<usize> = Vec::new();
+        let mut captured_env: Option<Arc<NormalizedPreludeModuleEnv>> = None;
 
         for slot in 1..machine_count {
             if !closed_prelude[slot] {
@@ -302,25 +333,33 @@ impl FinishedPreludeSession {
                 &sub_machine_ids,
                 &referenced_boundary_ids,
                 &referenced_type_ids,
+                &mut verified_envs,
             ) {
                 sub_slots_by_slot[slot] = sub_slots;
                 candidate_hits[slot] = Some(entry);
-            } else if let Some(key) = FinishedPreludeKey::capture(
-                fingerprint,
-                machine.id,
-                elaboration,
-                tables,
-                machine_sources,
-                &sub_slots,
-                &sub_machine_ids,
-                &referenced_boundary_ids,
-                &referenced_type_ids,
-            ) {
-                candidate_misses.push(PendingFinishedRecord {
-                    slot,
-                    machine_id: machine.id,
-                    key,
-                });
+            } else {
+                let module_env = Arc::clone(captured_env.get_or_insert_with(|| {
+                    ledger
+                        .intern_module_env(NormalizedPreludeModuleEnv::capture(&elaboration.module))
+                }));
+                if let Some(key) = FinishedPreludeKey::capture(
+                    fingerprint,
+                    machine.id,
+                    module_env,
+                    elaboration,
+                    tables,
+                    machine_sources,
+                    &sub_slots,
+                    &sub_machine_ids,
+                    &referenced_boundary_ids,
+                    &referenced_type_ids,
+                ) {
+                    candidate_misses.push(PendingFinishedRecord {
+                        slot,
+                        machine_id: machine.id,
+                        key,
+                    });
+                }
             }
         }
 
@@ -329,6 +368,7 @@ impl FinishedPreludeSession {
         let mut finished_slots = vec![false; machine_count];
         let mut spliced_data_requires_origins = Vec::new();
         let mut spliced_contract_updates = Vec::new();
+        let mut seeded_semantics = Vec::new();
 
         for slot in 1..machine_count {
             let Some(entry) = candidate_hits[slot].as_ref() else {
@@ -360,6 +400,9 @@ impl FinishedPreludeSession {
                 *live_sources = entry.sources.clone();
             }
             spliced_data_requires_origins.extend_from_slice(&entry.data_requires_origins);
+            if let Some(semantics) = &entry.semantics {
+                seeded_semantics.push((slot, semantics.clone()));
+            }
             finished_slots[slot] = true;
         }
 
@@ -371,13 +414,19 @@ impl FinishedPreludeSession {
             finished_slots,
             spliced_data_requires_origins,
             spliced_contract_updates,
+            seeded_semantics,
             pending_records: candidate_misses,
         })
+    }
+
+    pub(crate) fn has_pending_records(&self) -> bool {
+        !self.pending_records.is_empty()
     }
 
     pub(crate) fn finish_and_record(
         self,
         elaboration: &Elaboration,
+        mut retained_analyses: Option<&mut terminal_semantics::ReusableModuleAnalyses>,
         ledger: &FinishedPreludeStorageLedger,
     ) {
         if self.pending_records.is_empty() {
@@ -421,6 +470,9 @@ impl FinishedPreludeSession {
                 .copied()
                 .filter(|&(machine_id, _, _, _)| machine_id == pending.machine_id)
                 .collect();
+            let semantics = retained_analyses.as_deref_mut().and_then(|analyses| {
+                analyses.take_borrowed_storage_semantics(pending.slot, pending.machine_id)
+            });
             ledger.insert(
                 pending.key,
                 FinishedPreludeEntry {
@@ -428,6 +480,7 @@ impl FinishedPreludeSession {
                     tables: tables.clone(),
                     sources: sources.clone(),
                     data_requires_origins,
+                    semantics,
                 },
             );
         }
@@ -543,11 +596,147 @@ fn compute_prelude_source_mask(elaboration: &Elaboration, files: &SourceMap) -> 
 }
 
 #[derive(Debug, PartialEq, Eq)]
+struct NormalizedPreludeModuleEnv {
+    vocabulary_marker: terminal_psi::VocabularyMarker,
+    root_service_reach: terminal_psi::TerminalRootServiceReach,
+    referenced_services: Vec<NormalizedService>,
+    scalar_qualifications: NormalizedScalarQualifications,
+    scalars: terminal_psi::ScalarDeclarations,
+    access: terminal_psi::AccessDeclarations,
+    proofs: terminal_psi::ProgramProofs,
+    layouts: terminal_psi::LayoutDeclarations,
+}
+
+impl NormalizedPreludeModuleEnv {
+    fn capture(module: &TerminalModule) -> Self {
+        let referenced_services: Vec<NormalizedService> = module
+            .interfaces
+            .services
+            .iter()
+            .map(|service| {
+                let mut cloned = service.clone();
+                let identity_text =
+                    identity_text_at(&module.identities, cloned.identity).map(str::to_owned);
+                cloned.identity = TerminalIdentityIndex::ABSENT;
+                NormalizedService {
+                    declaration: cloned,
+                    identity_text,
+                }
+            })
+            .collect();
+        let mut scalar_qual_catalog = module.types.scalar_qualifications.clone();
+        let mut domain_identity_texts = Vec::with_capacity(scalar_qual_catalog.domains.len());
+        for domain in &mut scalar_qual_catalog.domains {
+            domain_identity_texts
+                .push(identity_text_at(&module.identities, domain.identity).map(str::to_owned));
+            domain.identity = TerminalIdentityIndex::ABSENT;
+        }
+        let scalar_qualifications = NormalizedScalarQualifications {
+            catalog: scalar_qual_catalog,
+            domain_identity_texts,
+        };
+        let mut scalars = module.scalars.clone();
+        if scalars.scalar_applications.is_empty()
+            && scalars.scalar_applications.conditions == Default::default()
+        {
+            scalars.scalar_applications.proof_scope = Default::default();
+        }
+        Self {
+            vocabulary_marker: module.vocabulary_marker,
+            root_service_reach: module.interfaces.root_service_reach.clone(),
+            referenced_services,
+            scalar_qualifications,
+            scalars,
+            access: module.access.clone(),
+            proofs: module.proofs.clone(),
+            layouts: module.layouts.clone(),
+        }
+    }
+
+    fn matches_live(&self, module: &TerminalModule) -> bool {
+        if self.vocabulary_marker != module.vocabulary_marker
+            || self.root_service_reach != module.interfaces.root_service_reach
+            || self.referenced_services.len() != module.interfaces.services.len()
+            || self.access != module.access
+            || self.proofs != module.proofs
+            || self.layouts != module.layouts
+        {
+            return false;
+        }
+        if self.scalars.folded_constants != module.scalars.folded_constants
+            || self.scalars.float_meaning_projections != module.scalars.float_meaning_projections
+            || self.scalars.float_meaning_equalities != module.scalars.float_meaning_equalities
+            || self.scalars.scalar_predicate_definitions
+                != module.scalars.scalar_predicate_definitions
+            || self.scalars.scalar_applications.declarations()
+                != module.scalars.scalar_applications.declarations()
+            || self.scalars.scalar_applications.conditions
+                != module.scalars.scalar_applications.conditions
+        {
+            return false;
+        }
+        if !(module.scalars.scalar_applications.is_empty()
+            && module.scalars.scalar_applications.conditions == Default::default())
+            && self.scalars.scalar_applications.proof_scope
+                != module.scalars.scalar_applications.proof_scope
+        {
+            return false;
+        }
+        let sq_stored = &self.scalar_qualifications.catalog;
+        let sq_live = &module.types.scalar_qualifications;
+        if sq_stored.fields != sq_live.fields
+            || sq_stored.primitives != sq_live.primitives
+            || sq_stored.returns != sq_live.returns
+            || sq_stored.sets != sq_live.sets
+            || sq_stored.coercions != sq_live.coercions
+            || sq_stored.float_entry_ranges != sq_live.float_entry_ranges
+            || sq_stored.integer_entry_ranges != sq_live.integer_entry_ranges
+            || sq_stored.domains.len() != sq_live.domains.len()
+            || self.scalar_qualifications.domain_identity_texts.len() != sq_live.domains.len()
+        {
+            return false;
+        }
+        for ((stored_domain, live_domain), expected_text) in sq_stored
+            .domains
+            .iter()
+            .zip(&sq_live.domains)
+            .zip(&self.scalar_qualifications.domain_identity_texts)
+        {
+            if stored_domain.id != live_domain.id
+                || stored_domain.semantic_domain != live_domain.semantic_domain
+                || stored_domain.carrier != live_domain.carrier
+                || stored_domain.required_memberships != live_domain.required_memberships
+                || stored_domain.predicate != live_domain.predicate
+                || stored_domain.establishment_routes != live_domain.establishment_routes
+                || stored_domain.access_policy != live_domain.access_policy
+                || identity_text_at(&module.identities, live_domain.identity)
+                    != expected_text.as_deref()
+            {
+                return false;
+            }
+        }
+        for (stored, live) in self
+            .referenced_services
+            .iter()
+            .zip(&module.interfaces.services)
+        {
+            if stored.declaration.id != live.id
+                || stored.declaration.parents != live.parents
+                || identity_text_at(&module.identities, live.identity)
+                    != stored.identity_text.as_deref()
+            {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
 struct FinishedPreludeKey {
     fingerprint: u64,
     machine_id: MachineId,
-    vocabulary_marker: terminal_psi::VocabularyMarker,
-    root_service_reach: terminal_psi::TerminalRootServiceReach,
+    module_env: Arc<NormalizedPreludeModuleEnv>,
     sub_machines: Vec<TerminalMachine>,
     machine_envelopes: Vec<Option<terminal_psi::TerminalMachineEnvelope>>,
     boundary_envelopes: Vec<Option<terminal_psi::TerminalBoundaryEnvelope>>,
@@ -555,14 +744,8 @@ struct FinishedPreludeKey {
     referenced_referents: Vec<NormalizedReferent>,
     referenced_domains: Vec<NormalizedStructuralDomain>,
     referenced_boundaries: Vec<NormalizedBoundaryMachine>,
-    referenced_services: Vec<NormalizedService>,
     referenced_opaque_representations: Vec<NormalizedOpaqueRepresentation>,
-    scalar_qualifications: NormalizedScalarQualifications,
     structural_qualification_changes: Vec<terminal_psi::StructuralQualificationChange>,
-    scalars: terminal_psi::ScalarDeclarations,
-    access: terminal_psi::AccessDeclarations,
-    proofs: terminal_psi::ProgramProofs,
-    layouts: terminal_psi::LayoutDeclarations,
     machine_tables: MachineTablesSnapshot,
     machine_sources: MachineSourcesSnapshot,
     nominal_calls: Vec<NormalizedNominalCall>,
@@ -1812,11 +1995,7 @@ fn collect_referenced_ids(
     boundary_ids.dedup();
 
     for &boundary_id in &boundary_ids {
-        let declaration = module
-            .interfaces
-            .boundary_machines
-            .iter()
-            .find(|row| row.id == boundary_id)?;
+        let declaration = module.boundary_machine(boundary_id)?;
         if let Some(attachment) = declaration.attachment {
             type_queue.push(attachment);
         }
@@ -1834,11 +2013,7 @@ fn collect_referenced_ids(
             continue;
         }
         seen_types.push(type_id);
-        let declaration = module
-            .types
-            .structural_types
-            .iter()
-            .find(|row| row.id == type_id)?;
+        let declaration = module.structural_type(type_id)?;
         if let Some(carrier) = declaration.quotient_carrier {
             type_queue.push(carrier);
         }
@@ -1931,6 +2106,7 @@ impl FinishedPreludeKey {
     fn capture(
         fingerprint: u64,
         machine_id: MachineId,
+        module_env: Arc<NormalizedPreludeModuleEnv>,
         elaboration: &Elaboration,
         tables: &MachineTables,
         sources: &MachineSources,
@@ -1957,21 +2133,13 @@ impl FinishedPreludeKey {
 
         let mut referenced_boundaries = Vec::with_capacity(referenced_boundary_ids.len());
         for &boundary_id in referenced_boundary_ids {
-            let declaration = module
-                .interfaces
-                .boundary_machines
-                .iter()
-                .find(|row| row.id == boundary_id)?;
+            let declaration = module.boundary_machine(boundary_id)?;
             referenced_boundaries.push(normalize_boundary(&module.identities, declaration)?);
         }
 
         let mut referenced_types = Vec::with_capacity(referenced_type_ids.len());
         for &type_id in referenced_type_ids {
-            let declaration = module
-                .types
-                .structural_types
-                .iter()
-                .find(|row| row.id == type_id)?;
+            let declaration = module.structural_type(type_id)?;
             referenced_types.push(normalize_structural_type(&module.identities, declaration));
         }
 
@@ -1998,22 +2166,6 @@ impl FinishedPreludeKey {
             .iter()
             .filter(|domain| referenced_type_ids.binary_search(&domain.carrier).is_ok())
             .map(|domain| normalize_domain(&module.identities, domain))
-            .collect();
-
-        let referenced_services: Vec<NormalizedService> = module
-            .interfaces
-            .services
-            .iter()
-            .map(|service| {
-                let mut cloned = service.clone();
-                let identity_text =
-                    identity_text_at(&module.identities, cloned.identity).map(str::to_owned);
-                cloned.identity = TerminalIdentityIndex::ABSENT;
-                NormalizedService {
-                    declaration: cloned,
-                    identity_text,
-                }
-            })
             .collect();
 
         let referenced_opaque_representations: Vec<NormalizedOpaqueRepresentation> = module
@@ -2091,33 +2243,10 @@ impl FinishedPreludeKey {
                 .cloned()
                 .collect();
 
-        let mut scalar_qualifications_catalog = module.types.scalar_qualifications.clone();
-        let mut scalar_domain_identity_texts =
-            Vec::with_capacity(scalar_qualifications_catalog.domains.len());
-        for domain in &mut scalar_qualifications_catalog.domains {
-            take_identity(
-                &module.identities,
-                &mut domain.identity,
-                &mut scalar_domain_identity_texts,
-            );
-        }
-        let scalar_qualifications = NormalizedScalarQualifications {
-            catalog: scalar_qualifications_catalog,
-            domain_identity_texts: scalar_domain_identity_texts,
-        };
-
-        let mut scalars = module.scalars.clone();
-        if scalars.scalar_applications.is_empty()
-            && scalars.scalar_applications.conditions == Default::default()
-        {
-            scalars.scalar_applications.proof_scope = Default::default();
-        }
-
         Some(Self {
             fingerprint,
             machine_id,
-            vocabulary_marker: module.vocabulary_marker,
-            root_service_reach: module.interfaces.root_service_reach.clone(),
+            module_env,
             sub_machines,
             machine_envelopes,
             boundary_envelopes,
@@ -2125,14 +2254,8 @@ impl FinishedPreludeKey {
             referenced_referents,
             referenced_domains,
             referenced_boundaries,
-            referenced_services,
             referenced_opaque_representations,
-            scalar_qualifications,
             structural_qualification_changes,
-            scalars,
-            access: module.access.clone(),
-            proofs: module.proofs.clone(),
-            layouts: module.layouts.clone(),
             machine_tables,
             machine_sources,
             nominal_calls,
@@ -2151,6 +2274,7 @@ impl FinishedPreludeKey {
         sub_machine_ids: &[MachineId],
         referenced_boundary_ids: &[BoundaryMachineId],
         referenced_type_ids: &[StructuralTypeId],
+        verified_envs: &mut Vec<usize>,
     ) -> bool {
         let module = &elaboration.module;
         if !self.machine_sources.matches_live(sources) {
@@ -2183,17 +2307,18 @@ impl FinishedPreludeKey {
         if origin_iter.next().is_some() {
             return false;
         }
-        if self.vocabulary_marker != module.vocabulary_marker
-            || self.root_service_reach != module.interfaces.root_service_reach
-            || self.sub_machines.len() != sub_slots.len()
+        if self.sub_machines.len() != sub_slots.len()
             || self.referenced_boundaries.len() != referenced_boundary_ids.len()
             || self.referenced_types.len() != referenced_type_ids.len()
-            || self.referenced_services.len() != module.interfaces.services.len()
-            || self.access != module.access
-            || self.proofs != module.proofs
-            || self.layouts != module.layouts
         {
             return false;
+        }
+        let env_token = Arc::as_ptr(&self.module_env) as usize;
+        if !verified_envs.contains(&env_token) {
+            if !self.module_env.matches_live(module) {
+                return false;
+            }
+            verified_envs.push(env_token);
         }
 
         if !self
@@ -2206,27 +2331,6 @@ impl FinishedPreludeKey {
         }
 
         if !self.machine_tables.matches_live(tables, sub_machine_ids) {
-            return false;
-        }
-
-        // Compare `scalars` (ignoring `proof_scope` only when `scalar_applications` and `conditions` are empty).
-        if self.scalars.folded_constants != module.scalars.folded_constants
-            || self.scalars.float_meaning_projections != module.scalars.float_meaning_projections
-            || self.scalars.float_meaning_equalities != module.scalars.float_meaning_equalities
-            || self.scalars.scalar_predicate_definitions
-                != module.scalars.scalar_predicate_definitions
-            || self.scalars.scalar_applications.declarations()
-                != module.scalars.scalar_applications.declarations()
-            || self.scalars.scalar_applications.conditions
-                != module.scalars.scalar_applications.conditions
-        {
-            return false;
-        }
-        if !(module.scalars.scalar_applications.is_empty()
-            && module.scalars.scalar_applications.conditions == Default::default())
-            && self.scalars.scalar_applications.proof_scope
-                != module.scalars.scalar_applications.proof_scope
-        {
             return false;
         }
 
@@ -2285,68 +2389,13 @@ impl FinishedPreludeKey {
             return false;
         }
 
-        // Compare `scalar_qualifications`.
-        let sq_stored = &self.scalar_qualifications.catalog;
-        let sq_live = &module.types.scalar_qualifications;
-        if sq_stored.fields != sq_live.fields
-            || sq_stored.primitives != sq_live.primitives
-            || sq_stored.returns != sq_live.returns
-            || sq_stored.sets != sq_live.sets
-            || sq_stored.coercions != sq_live.coercions
-            || sq_stored.float_entry_ranges != sq_live.float_entry_ranges
-            || sq_stored.integer_entry_ranges != sq_live.integer_entry_ranges
-            || sq_stored.domains.len() != sq_live.domains.len()
-            || self.scalar_qualifications.domain_identity_texts.len() != sq_live.domains.len()
-        {
-            return false;
-        }
-        for ((stored_domain, live_domain), expected_text) in sq_stored
-            .domains
-            .iter()
-            .zip(&sq_live.domains)
-            .zip(&self.scalar_qualifications.domain_identity_texts)
-        {
-            if stored_domain.id != live_domain.id
-                || stored_domain.semantic_domain != live_domain.semantic_domain
-                || stored_domain.carrier != live_domain.carrier
-                || stored_domain.required_memberships != live_domain.required_memberships
-                || stored_domain.predicate != live_domain.predicate
-                || stored_domain.establishment_routes != live_domain.establishment_routes
-                || stored_domain.access_policy != live_domain.access_policy
-                || identity_text_at(&module.identities, live_domain.identity)
-                    != expected_text.as_deref()
-            {
-                return false;
-            }
-        }
-
-        // Compare `referenced_services`.
-        for (stored, live) in self
-            .referenced_services
-            .iter()
-            .zip(&module.interfaces.services)
-        {
-            if stored.declaration.id != live.id
-                || stored.declaration.parents != live.parents
-                || identity_text_at(&module.identities, live.identity)
-                    != stored.identity_text.as_deref()
-            {
-                return false;
-            }
-        }
-
         // Compare `referenced_boundaries`.
         for (stored, &boundary_id) in self
             .referenced_boundaries
             .iter()
             .zip(referenced_boundary_ids)
         {
-            let Some(live) = module
-                .interfaces
-                .boundary_machines
-                .iter()
-                .find(|row| row.id == boundary_id)
-            else {
+            let Some(live) = module.boundary_machine(boundary_id) else {
                 return false;
             };
             if !stored.matches_live(&module.identities, live) {
@@ -2356,12 +2405,7 @@ impl FinishedPreludeKey {
 
         // Compare `referenced_types`.
         for (stored, &type_id) in self.referenced_types.iter().zip(referenced_type_ids) {
-            let Some(live) = module
-                .types
-                .structural_types
-                .iter()
-                .find(|row| row.id == type_id)
-            else {
+            let Some(live) = module.structural_type(type_id) else {
                 return false;
             };
             if !stored.matches_live(&module.identities, live) {
@@ -2515,16 +2559,17 @@ mod tests {
         let helper_target = syntax
             .statements
             .insert_transition_target(TransitionTargetNode::Value(helper_lit));
+        let helper_transition = syntax.statements.insert_transition(TableTransition {
+            target: helper_target,
+            guard: TransitionGuardNode::Always,
+            exit: TransitionExit::Ordinary,
+            ends_dispatch: true,
+            source_span: span(prelude_sid, 26, 31),
+            ..Default::default()
+        });
         let helper_ret = syntax
             .statements
-            .insert(StatementNode::Transition(TableTransition {
-                target: helper_target,
-                guard: TransitionGuardNode::Always,
-                exit: TransitionExit::Ordinary,
-                ends_dispatch: true,
-                source_span: span(prelude_sid, 26, 31),
-                ..Default::default()
-            }));
+            .insert(StatementNode::Transition(helper_transition));
         let helper_stmts_slot = syntax.items.append_statement_handle(helper_ret);
         let helper_state = syntax.items.insert_state(&State {
             name: ident("entry", prelude_sid, 8),
@@ -2566,16 +2611,17 @@ mod tests {
         let build_target = syntax
             .statements
             .insert_transition_target(TransitionTargetNode::Value(call_expr));
+        let build_transition = syntax.statements.insert_transition(TableTransition {
+            target: build_target,
+            guard: TransitionGuardNode::Always,
+            exit: TransitionExit::Ordinary,
+            ends_dispatch: true,
+            source_span: span(user_sid, 25, 33),
+            ..Default::default()
+        });
         let build_ret = syntax
             .statements
-            .insert(StatementNode::Transition(TableTransition {
-                target: build_target,
-                guard: TransitionGuardNode::Always,
-                exit: TransitionExit::Ordinary,
-                ends_dispatch: true,
-                source_span: span(user_sid, 25, 33),
-                ..Default::default()
-            }));
+            .insert(StatementNode::Transition(build_transition));
         let build_stmts_slot = syntax.items.append_statement_handle(build_ret);
         let build_state = syntax.items.insert_state(&State {
             name: ident("entry", user_sid, 8),
@@ -2712,7 +2758,7 @@ mod tests {
                 .expect("probe must plan");
         assert_eq!(first_session.finished_slots, vec![false, false]);
         assert_eq!(first_session.pending_records.len(), 1);
-        first_session.finish_and_record(&elab_probe, &probe_ledger);
+        first_session.finish_and_record(&elab_probe, None, &probe_ledger);
 
         let (mut elab_hit, files_hit) = lower_two_machine_program(FileOrigin::Toolchain, 42, None);
         let hit_session =

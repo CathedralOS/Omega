@@ -2,7 +2,7 @@
 // the emitted byte-output instruction and checking its 1-byte frame scratch
 // slot geometry.
 
-use super::{Error, attribution, fragment, host, placed_text_offset, source};
+use super::{Error, attribution, host, placed_text_offset, source};
 use crate::ObjectBoundarySettlement;
 use crate::object_artifact::replay::boundary::runtime_scalar_custody::hosted_i32_argument;
 use crate::object_input::ObjectEmissionInput;
@@ -15,6 +15,7 @@ use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, ScalarType};
 
 pub(super) fn settlement(
     container: &ObjectEmissionInput,
+    fragment: &machine_code::FunctionFragment,
     machine: MachineId,
     frame: &machine_code::FunctionTargetFrameLayout,
     located: &machine_code::boundary_settlements::PhysicalBoundarySettlement,
@@ -28,7 +29,6 @@ pub(super) fn settlement(
     else {
         return Err(Error::Mismatch("selected byte output payload"));
     };
-    let fragment = fragment(container, machine)?;
     let slot = LocalStorageSlotId::Boundary { operation };
     let span = fragment
         .instruction_span(located.anchor)
@@ -99,6 +99,7 @@ pub(super) fn settlement(
 
 pub(super) fn validate(
     container: &ObjectEmissionInput,
+    fragment: &machine_code::FunctionFragment,
     machine: MachineId,
     frame: &machine_code::FunctionTargetFrameLayout,
     located: &machine_code::boundary_settlements::PhysicalBoundarySettlement,
@@ -114,7 +115,6 @@ pub(super) fn validate(
     else {
         return Err(invalid());
     };
-    let fragment = fragment(container, machine)?;
     let slot = LocalStorageSlotId::Boundary { operation };
     let span = fragment
         .instruction_span(located.anchor)

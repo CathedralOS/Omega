@@ -991,6 +991,12 @@ fn decode_cpu_features(
                 walker.push_field(target_field.identity);
             }
             let row_result = (|| {
+                if let Some(walker) = walker.as_deref()
+                    && let Some(unset) = unset_case_id
+                    && walker.uniform_zero_sum_case(array_type, *element) == Some(unset)
+                {
+                    return Ok(Vec::new());
+                }
                 let mut features: Vec<(CpuFeature, CpuFeaturePolicy)> = Vec::new();
                 for element_index in 0..length {
                     let selected = if let Some(walker) = walker.as_deref_mut() {

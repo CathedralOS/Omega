@@ -24,3 +24,88 @@ pub(crate) mod runtime_spill;
 
 #[path = "runtime_split/runtime_split.rs"]
 pub(crate) mod runtime_split;
+
+// Spill and split recovery can put a new instruction between an argument
+// move and its fixed register use. Record only the uses recovery redirected.
+// Apply after register insertion, when both origins are available.
+#[derive(Default)]
+struct ForeignInputs(Vec<ForeignInput>);
+
+struct ForeignInput {
+    ordinal: u32,
+    operand: u16,
+    previous: selected_instructions::VirtualRegisterId,
+    replacement: selected_instructions::VirtualRegisterId,
+}
+
+impl ForeignInputs {
+    fn rebind(
+        &mut self,
+        kind: selected_instructions::SelectedInstructionKind,
+        operand: &mut selected_instructions::SelectedOperand,
+        replacement: selected_instructions::VirtualRegisterId,
+    ) {
+        if let selected_instructions::SelectedInstructionKind::NormalizedForeignCall {
+            ordinal,
+            ..
+        } = kind
+        {
+            self.0.push(ForeignInput {
+                ordinal,
+                operand: operand.operand,
+                previous: operand.virtual_register,
+                replacement,
+            });
+        }
+        operand.virtual_register = replacement;
+    }
+
+    fn apply(self, function: &mut selected_instructions::SelectedFunction) -> Option<()> {
+        use selected_instructions::VirtualRegisterOrigin;
+        use selected_instructions::calls::constraints::foreign_argument_registers;
+        use selected_instructions::calls::normalized_foreign::ScalarArgumentTransport;
+
+        for update in self.0 {
+            let record = function
+                .normalized_foreign_calls
+                .get(update.ordinal as usize)?;
+            let registers = foreign_argument_registers(&record.call);
+            let Some(&(native, _)) = registers.get(usize::from(update.operand)) else {
+                // A result operand carries no input transport.
+                continue;
+            };
+            let Some((slot, argument)) = record
+                .call
+                .scalar_arguments
+                .iter()
+                .enumerate()
+                .find(|(_, argument)| argument.parameter_index as usize == native)
+            else {
+                // A structural argument shares the call operand roster.
+                continue;
+            };
+            let producer = |id| {
+                let register = function.virtual_register(id)?;
+                let VirtualRegisterOrigin::InstructionResult {
+                    instruction,
+                    source_value,
+                } = register.origin
+                else {
+                    return None;
+                };
+                (source_value == argument.source_value()
+                    && register.scalar_type == argument.scalar_type())
+                .then_some(ScalarArgumentTransport::Register(instruction))
+            };
+            let previous = producer(update.previous)?;
+            let replacement = producer(update.replacement)?;
+            if record.transport.scalar_arguments.get(slot)? != &previous {
+                return None;
+            }
+            function.normalized_foreign_calls[update.ordinal as usize]
+                .transport
+                .scalar_arguments[slot] = replacement;
+        }
+        Some(())
+    }
+}

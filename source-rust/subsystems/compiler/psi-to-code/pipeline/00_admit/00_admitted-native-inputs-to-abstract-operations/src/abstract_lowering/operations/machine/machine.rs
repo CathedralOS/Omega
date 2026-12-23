@@ -132,7 +132,7 @@ pub(super) fn lower_machine(
     }
 
     let lowered_blocks = super::assembly_adjacency::physical_blocks(machine, lowered_blocks)?;
-    Ok(AbstractFunction {
+    let mut function = AbstractFunction {
         machine: machine.id,
         attachment: machine.attachment,
         entry: machine.entry,
@@ -158,5 +158,10 @@ pub(super) fn lower_machine(
         block_entry_claims: machine.block_entry_claims.clone(),
         published_service_ceiling: machine.published_service_ceiling.clone(),
         blocks: lowered_blocks,
-    })
+        place_facts: Vec::new(),
+        inlined_origins: abstract_operations::InlinedProvenanceOrigins::default(),
+    };
+    function.place_facts =
+        abstract_operations::compute_function_place_facts(&function, structural_types);
+    Ok(function)
 }

@@ -24,6 +24,7 @@ pub(crate) struct Emission<'state> {
     pub(crate) constraints: &'state SelectedConstraintKeys,
     pub(crate) catalog: &'state PreparedRegisterConstraintCatalog,
     pub(crate) allow_vector128_copy: bool,
+    pub(crate) x86_deployment_features: target::X86FeatureSet,
     pub(crate) allow_vector512_copy: bool, // True only when the function already admitted ZMM loads and has structural bindings.
 }
 

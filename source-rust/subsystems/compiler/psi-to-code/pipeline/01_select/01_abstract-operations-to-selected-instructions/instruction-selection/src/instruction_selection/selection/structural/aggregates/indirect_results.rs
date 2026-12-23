@@ -99,6 +99,7 @@ pub(crate) fn prepare_call(
             id: slot,
             byte_size: placement.shape.byte_size,
             alignment: placement.shape.alignment,
+            reason: selected_instructions::StackSlotReason::NonInlinedAbiCall(row.operation),
         });
     let pointer = local_storage::address(builder, row, slot, 0, placement.shape.byte_size, false)?;
     Ok(Some(pointer))
@@ -125,7 +126,7 @@ pub(crate) fn returned(
     block: &legalized_operations::LegalizedScalarBlock,
     returned: &legalized_operations::LegalizedScalarReturn,
     place: PlaceId,
-    input: VirtualRegisterId,
+    input: Option<VirtualRegisterId>,
     placement: &calling_conventions::ValuePlacement,
     builder: &mut Builder<'_>,
     cleanup_calls: &[(
@@ -143,25 +144,41 @@ pub(crate) fn returned(
     let pointer = builder.transport.result_pointer.ok_or_else(|| invalid())?;
     // Skip the copy when the returned value was already constructed in place
     // inside the caller's indirect result buffer.
-    if input != pointer {
-        super::super::byte_copy::copy(
-            builder,
-            selected_instructions::SelectedMemoryAccessOrigin::Block(block.id),
-            Default::default(),
-            super::super::byte_copy::CopyEnd {
-                place,
-                pointer: input,
-                byte_offset: 0,
-                elements: &[],
-            },
-            super::super::byte_copy::CopyEnd {
-                place: destination,
-                pointer,
-                byte_offset: 0,
-                elements: &[],
-            },
-            placement.shape.byte_size,
-        )?;
+    if let Some(input) = input {
+        if input != pointer {
+            super::super::byte_copy::copy(
+                builder,
+                selected_instructions::SelectedMemoryAccessOrigin::Block(block.id),
+                Default::default(),
+                super::super::byte_copy::CopyEnd {
+                    place,
+                    pointer: input,
+                    byte_offset: 0,
+                    elements: &[],
+                },
+                super::super::byte_copy::CopyEnd {
+                    place: destination,
+                    pointer,
+                    byte_offset: 0,
+                    elements: &[],
+                },
+                placement.shape.byte_size,
+            )?;
+        }
+    } else if !super::super::vector_ssa::emit_store_from_packed_vectors(
+        builder,
+        selected_instructions::SelectedMemoryAccessOrigin::Block(block.id),
+        Default::default(),
+        place,
+        &super::super::byte_copy::CopyEnd {
+            place: destination,
+            pointer,
+            byte_offset: 0,
+            elements: &[],
+        },
+        placement.shape.byte_size,
+    )? {
+        return Err(SelectedInstructionError::custody());
     }
     for (owner, call) in cleanup_calls {
         crate::instruction_selection::selection::construction::scalar_graph::cleanup_call::emit(

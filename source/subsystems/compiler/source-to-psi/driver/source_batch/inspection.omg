@@ -26,10 +26,11 @@ public data InspectionArtifact [copy] {
     optimizations: [u8; 32];
 }
 
-public machine inspection_request(
+public machine bound_request(
+    checked: @CheckedSource,
     target: u8
 ) -> InspectionRequest {
-    let custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+    let custody: |publisher|::CanonicalPublicationCustody = |frontend|::application_custody(@checked.lowered, target);
     InspectionRequest { target: target, package_key: custody.package_key }
 }
 

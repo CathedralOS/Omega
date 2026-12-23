@@ -1,6 +1,7 @@
 // Installation admission, provider admission, provider correspondence,
 // native-binding admission, and target-provider verification.
 
+use {backend_target}/target_profile.omg as native_target;
 use {provider_admission_callback_entries}/callback_entries.omg as ce;
 use {provider_admission_callback_entries}/index.omg as entry_index;
 use {provider_admission_static_interrupts}/static_interrupts.omg as si;
@@ -10,6 +11,7 @@ use {installation_admission}/guards/arrival.omg as inst_arrival;
 use {installation_admission}/resources/cpu.omg as inst_cpu;
 use {native_provider_admission}/admission_and_handles.omg as prov_admission;
 use {native_provider_admission}/installation_and_bindings.omg as prov_install;
+use {provider_admission_installation_and_bindings}/provider_installation_and_bindings.omg as catalog;
 use {provider_correspondence}/boundary.omg as prov_boundary;
 use {provider_correspondence}/callbacks/callbacks.omg as prov_callbacks;
 use {provider_correspondence}/selection/external_providers.omg as prov_external;
@@ -53,6 +55,7 @@ public const BINDING_ERR_REALIZATION: u32 = 704u32;
 public const BINDING_ERR_FOREIGN_REF_SHAPE: u32 = 705u32;
 public const BINDING_ERR_OPAQUE_ROSTER: u32 = 706u32;
 public const BINDING_ERR_RESULT_GEOMETRY: u32 = 707u32;
+public const BINDING_ERR_CAPACITY: u32 = 708u32;
 
 // Target-provider admission domain refusal subcodes.
 public const TARGET_PROV_OK: u32 = 0u32;
@@ -62,6 +65,13 @@ public data AdmissionCheckResult [copy] {
     passed: bool8;
     status_code: u32;
     detail_code: u32;
+}
+
+machine refused(
+    code: u32,
+    detail: u32
+) -> AdmissionCheckResult {
+    AdmissionCheckResult { passed: false, status_code: code, detail_code: detail }
 }
 
 public data InstallationAdmissionInput [copy] {
@@ -87,8 +97,13 @@ public data ProviderCorrespondenceInput [copy] {
 }
 
 public data NativeBindingAdmissionInput [copy] {
+    native_bindings_digest: [u8; 32];
+    target: |native_target|::NativeTarget;
+}
+
+public data NativeBindingEvidence [copy] {
     contract_check: |native_bindings|::BindingContractCheck;
-    calling_check: |native_bindings|::CallingApplicationCheck;
+    calling: |native_bindings|::CallingApplication;
     realization_check: |native_bindings|::BindingRealizationCheck;
     actual_ref_class: u8;
     actual_ref_byte_size: u32;
@@ -142,11 +157,7 @@ public machine verify_installation_admission_gates(
         active_operations
     );
     transition guards_outcome.status != |inst_guards|::GUARD_OK {
-        true -> AdmissionCheckResult {
-                passed: false,
-                status_code: INSTALL_ERR_PLANNED_GUARDS,
-                detail_code: guards_outcome.status
-            },
+        true -> refused(INSTALL_ERR_PLANNED_GUARDS, guards_outcome.status),
         false -> {
             let ram_status: u32 = |inst_ram|::validate_installed_ram(
                 input.ram_scope,
@@ -158,11 +169,7 @@ public machine verify_installation_admission_gates(
                 ram_machines
             );
             transition ram_status != |inst_ram|::RAM_OK {
-                true -> AdmissionCheckResult {
-                        passed: false,
-                        status_code: INSTALL_ERR_RAM_OBLIGATIONS,
-                        detail_code: ram_status
-                    },
+                true -> refused(INSTALL_ERR_RAM_OBLIGATIONS, ram_status),
                 false -> {
                     let arrival_status: u32 = |inst_arrival|::compose_arrival_domains(
                         input.arrival_scope,
@@ -172,11 +179,7 @@ public machine verify_installation_admission_gates(
                         arrival_scratch
                     );
                     transition arrival_status != |inst_arrival|::ARRIVAL_OK {
-                        true -> AdmissionCheckResult {
-                                passed: false,
-                                status_code: INSTALL_ERR_ARRIVAL_DOMAINS,
-                                detail_code: arrival_status
-                            },
+                        true -> refused(INSTALL_ERR_ARRIVAL_DOMAINS, arrival_status),
                         false -> {
                             let footprint: |inst_cpu|::FinishFootprintOutcome = |inst_cpu|::finish_sorted_cpu_footprint(
                                 cpu_model,
@@ -186,31 +189,18 @@ public machine verify_installation_admission_gates(
                                 input.initial_clobbered_states
                             );
                             transition footprint.status != |inst_cpu|::CPU_OK {
-                                true -> AdmissionCheckResult {
-                                        passed: false,
-                                        status_code: INSTALL_ERR_CPU_FOOTPRINT,
-                                        detail_code: footprint.status
-                                    },
+                                true -> refused(INSTALL_ERR_CPU_FOOTPRINT, footprint.status),
                                 false -> {
                                     let float_status: u32 = match input.require_no_floating_state {
                                         true -> |inst_cpu|::require_without_floating_state(footprint.body_effects),
                                         false -> |inst_cpu|::CPU_OK
                                     };
                                     transition float_status != |inst_cpu|::CPU_OK {
-                                        true -> AdmissionCheckResult {
-                                                passed: false,
-                                                status_code: INSTALL_ERR_CPU_FLOATING_STATE,
-                                                detail_code: float_status
-                                            },
+                                        true -> refused(INSTALL_ERR_CPU_FLOATING_STATE, float_status),
                                         false -> {
                                             let mask_status: u32 = |inst_cpu|::check_mask_operation(input.preemption_mode, input.register_operation);
                                             transition mask_status != |inst_cpu|::CPU_OK {
-                                                true ->
-                                                    AdmissionCheckResult {
-                                                        passed: false,
-                                                        status_code: INSTALL_ERR_CPU_PREEMPTION_MASK,
-                                                        detail_code: mask_status
-                                                    },
+                                                true -> refused(INSTALL_ERR_CPU_PREEMPTION_MASK, mask_status),
                                                 false -> AdmissionCheckResult { passed: true, status_code: INSTALL_OK, detail_code: 0u32 }
                                             }
                                         }
@@ -290,19 +280,19 @@ public machine verify_provider_admission_gates(
     interrupt_callback_index_scratch: @mutable [|si|::SiCallbackIndex],
     interrupt_admitted_applications_out: @mutable [|si|::SiKeyIndex],
     interrupt_admitted_placements_out: @mutable [|si|::SiKeyIndex],
-    candidates: @[|prov_install|::CandidateRow],
-    selected_adapters: @[|prov_install|::SelectedAdapterRow],
-    out_selected_machines: @mutable [u64],
+    provider_plan_psi: [u8; 32],
+    provider_artifact_psi: [u8; 32],
+    candidates: @[|catalog|::CandidateRow],
+    selected_adapters: @[|catalog|::SelectedAdapterRow],
+    candidate_scratch: @mutable [|catalog|::CandidateRow],
+    adapter_scratch: @mutable [|catalog|::SelectedAdapterRow],
+    selected_providers: @mutable [|catalog|::CandidateRow],
     exact_plans: @[|prov_install|::ExactPlanRow],
     supplied_imports: @[|prov_install|::SuppliedImportRow]
 ) -> AdmissionCheckResult {
     let review_status: u32 = |prov_admission|::validate_review_context_tables(review_boundaries, mechanism_boundaries, native_binding_boundaries);
     transition review_status != |prov_admission|::CTX_OK {
-        true -> AdmissionCheckResult {
-                passed: false,
-                status_code: PROV_ADM_ERR_REVIEW_CONTEXT,
-                detail_code: review_status
-            },
+        true -> refused(PROV_ADM_ERR_REVIEW_CONTEXT, review_status),
         false -> {
             let count: u64 = interrupt_proposals.length;
             let custody: |ce|::AdmissionResult = match count <= entry_requests.length {
@@ -338,11 +328,7 @@ public machine verify_provider_admission_gates(
                 }
             };
             transition custody.status != |ce|::STATUS_OK || custody.entry_count != count || count > entry_admitted.length {
-                true -> AdmissionCheckResult {
-                        passed: false,
-                        status_code: PROV_ADM_ERR_CALLBACK_ENTRY,
-                        detail_code: custody.status as u32
-                    },
+                true -> refused(PROV_ADM_ERR_CALLBACK_ENTRY, custody.status as u32),
                 false -> {
                     let interrupts: |si|::AdmitSummary = |si|::admit_static_interrupts(
                         program.psi,
@@ -368,33 +354,23 @@ public machine verify_provider_admission_gates(
                         interrupt_admitted_placements_out
                     );
                     transition interrupts.status != |si|::SI_OK {
-                        true -> AdmissionCheckResult {
-                                passed: false,
-                                status_code: PROV_ADM_ERR_STATIC_INTERRUPTS,
-                                detail_code: interrupts.status
-                            },
+                        true -> refused(PROV_ADM_ERR_STATIC_INTERRUPTS, interrupts.status),
                         false -> {
-                            let select_result: |prov_install|::SelectResult = |prov_install|::select_provider_candidates(
+                            let select_result: |catalog|::InstallSummary = |catalog|::select_provider_candidates(
+                                provider_plan_psi,
+                                provider_artifact_psi,
                                 candidates,
                                 selected_adapters,
-                                out_selected_machines
+                                candidate_scratch,
+                                adapter_scratch,
+                                selected_providers
                             );
-                            transition select_result.code != |prov_install|::INST_OK {
-                                true ->
-                                    AdmissionCheckResult {
-                                        passed: false,
-                                        status_code: PROV_ADM_ERR_CANDIDATE_SELECTION,
-                                        detail_code: select_result.code as u32
-                                    },
+                            transition select_result.status != |catalog|::PI_OK {
+                                true -> refused(PROV_ADM_ERR_CANDIDATE_SELECTION, select_result.status),
                                 false -> {
                                     let import_status: u8 = |prov_install|::rejoin_source_evaluated_imports(exact_plans, supplied_imports);
                                     transition import_status != |prov_install|::BIND_OK {
-                                        true ->
-                                            AdmissionCheckResult {
-                                                passed: false,
-                                                status_code: PROV_ADM_ERR_SOURCE_IMPORTS,
-                                                detail_code: import_status as u32
-                                            },
+                                        true -> refused(PROV_ADM_ERR_SOURCE_IMPORTS, import_status as u32),
                                         false -> AdmissionCheckResult { passed: true, status_code: PROV_ADM_OK, detail_code: 0u32 }
                                     }
                                 }
@@ -474,110 +450,110 @@ public machine verify_provider_correspondence_gates(
 // Fail-closed native-binding admission composing `native_binding_admission`.
 public machine verify_native_binding_admission(
     input: NativeBindingAdmissionInput,
-    digest_rows: @[|native_bindings|::RetainedBindingDigestRow],
+    bindings: @[|native_bindings|::RetainedNativeBinding],
+    evidence: @[NativeBindingEvidence],
     suppliers: @[|native_bindings|::EntryTableSupplier],
-    boundary_ids: @[u64],
+    boundary_scratch: @mutable [u64],
+    opaque_scratch: @mutable [|native_bindings|::OpaqueCustodyRow],
+    opaque_seen: @mutable [bool8],
     retained_calling_apps: @[|native_bindings|::RetainedCallingAppEntry],
     expected_opaque_custody: @[|native_bindings|::OpaqueCustodyRow],
     actual_opaque_custody: @[|native_bindings|::OpaqueCustodyRow]
 ) -> AdmissionCheckResult {
-    let digest_result: |native_bindings|::BindingsDigestResult = |native_bindings|::identity_digest(digest_rows, suppliers);
-    transition !digest_result.ok {
-        true -> AdmissionCheckResult {
-                passed: false,
-                status_code: BINDING_ERR_IDENTITY_DIGEST,
-                detail_code: 1u32
-            },
-        false -> {
-            transition !|native_bindings|::check_unique_boundaries(boundary_ids) {
-                true -> AdmissionCheckResult {
-                        passed: false,
-                        status_code: BINDING_ERR_DUPLICATE_BOUNDARY,
-                        detail_code: 1u32
-                    },
-                false -> {
-                    let contract_status: u8 = |native_bindings|::validate_binding_contract(input.contract_check);
-                    transition contract_status != |native_bindings|::ADMIT_OK {
-                        true -> AdmissionCheckResult {
-                                passed: false,
-                                status_code: BINDING_ERR_CONTRACT_INVALID,
-                                detail_code: contract_status as u32
-                            },
-                        false -> {
-                            let calling_status: u8 = |native_bindings|::validate_native_calling_gates(input.calling_check, retained_calling_apps);
-                            transition calling_status != |native_bindings|::CALL_OK {
-                                true -> AdmissionCheckResult {
-                                        passed: false,
-                                        status_code: BINDING_ERR_CALLING_GATES,
-                                        detail_code: calling_status as u32
-                                    },
-                                false -> {
-                                    let realize_status: u8 = |native_bindings|::validate_native_binding_realization(input.realization_check);
-                                    transition realize_status != |native_bindings|::REALIZE_OK {
-                                        true -> AdmissionCheckResult {
-                                                passed: false,
-                                                status_code: BINDING_ERR_REALIZATION,
-                                                detail_code: realize_status as u32
-                                            },
-                                        false -> {
-                                            let ref_shape_ok: bool8 = |native_bindings|::validate_foreign_reference_shape(
-                                                input.actual_ref_class,
-                                                input.actual_ref_byte_size,
-                                                input.actual_ref_alignment,
-                                                input.is_scalar_referent,
-                                                input.native_addr_bytes,
-                                                input.native_addr_align,
-                                                input.canonical_byte_size,
-                                                input.canonical_alignment
-                                            );
-                                            transition !ref_shape_ok {
-                                                true -> AdmissionCheckResult {
-                                                        passed: false,
-                                                        status_code: BINDING_ERR_FOREIGN_REF_SHAPE,
-                                                        detail_code: 1u32
-                                                    },
-                                                false -> {
-                                                    let opaque_status: u8 = |native_bindings|::validate_opaque_applications_roster(
-                                                        expected_opaque_custody,
-                                                        actual_opaque_custody
-                                                    );
-                                                    transition opaque_status != |native_bindings|::OPAQUE_OK {
-                                                        true ->
-                                                            AdmissionCheckResult {
-                                                                passed: false,
-                                                                status_code: BINDING_ERR_OPAQUE_ROSTER,
-                                                                detail_code: opaque_status as u32
-                                                            },
-                                                        false -> {
-                                                            let geom_status: u8 = |native_bindings|::validate_native_geometry_result(
-                                                                input.boundary_result_kind,
-                                                                input.has_signature_result,
-                                                                input.scalar_shape_valid,
-                                                                input.structural_shape_valid,
-                                                                input.erased_by_external,
-                                                                input.proved_empty
-                                                            );
-                                                            transition geom_status != |native_bindings|::RESULT_GEOM_OK {
-                                                                true ->
-                                                                    AdmissionCheckResult {
-                                                                        passed: false,
-                                                                        status_code: BINDING_ERR_RESULT_GEOMETRY,
-                                                                        detail_code: geom_status as u32
-                                                                    },
-                                                                false -> AdmissionCheckResult { passed: true, status_code: BINDING_OK, detail_code: 0u32 }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+    let digest: |native_bindings|::BindingsDigestResult = |native_bindings|::identity_digest(bindings, suppliers);
+    transition {
+        !digest.ok || |native_bindings|::compare_digest(@digest.digest, @input.native_bindings_digest) != 0 -> refused(BINDING_ERR_IDENTITY_DIGEST, 1),
+        _ -> {
+            let unique: u8 = |native_bindings|::check_unique_boundaries(bindings, boundary_scratch);
+            transition {
+                unique == |native_bindings|::BOUNDARY_UNIQUE_CAPACITY -> refused(BINDING_ERR_CAPACITY, unique as u32),
+                unique != |native_bindings|::BOUNDARY_UNIQUE_OK -> refused(BINDING_ERR_DUPLICATE_BOUNDARY, unique as u32),
+                evidence.length != bindings.length -> refused(BINDING_ERR_CONTRACT_INVALID, 0),
+                _ -> {
+                    let checks: AdmissionCheckResult = check_rows(input.target, bindings, evidence, retained_calling_apps, 0);
+                    transition checks.passed {
+                        false -> checks,
+                        true -> {
+                            let opaque: u8 = |native_bindings|::validate_opaque_applications_roster(
+                                expected_opaque_custody,
+                                actual_opaque_custody,
+                                opaque_scratch,
+                                opaque_seen
+                            );
+                            transition {
+                                opaque == |native_bindings|::OPAQUE_ERR_CAPACITY -> refused(BINDING_ERR_CAPACITY, opaque as u32),
+                                opaque != |native_bindings|::OPAQUE_OK -> refused(BINDING_ERR_OPAQUE_ROSTER, opaque as u32),
+                                _ -> checks
                             }
                         }
                     }
                 }
             }
+        }
+    }
+
+    machine check_rows(
+        target: |native_target|::NativeTarget,
+        retained: @[|native_bindings|::RetainedNativeBinding],
+        proofs: @[NativeBindingEvidence],
+        apps: @[|native_bindings|::RetainedCallingAppEntry],
+        index: u64
+    ) -> AdmissionCheckResult
+        requires index <= retained.length && retained.length == proofs.length
+        terminates by retained.length - index {
+        transition index < retained.length {
+            false -> AdmissionCheckResult { passed: true, status_code: BINDING_OK, detail_code: 0 },
+            true -> {
+                let result: AdmissionCheckResult = check_contract(retained[index], target, proofs[index], apps);
+                transition result.passed {
+                    false -> result,
+                    true -> check_rows(target, retained, proofs, apps, index + 1)
+                }
+            }
+        }
+    }
+
+    machine check_contract(
+        binding: |native_bindings|::RetainedNativeBinding,
+        target: |native_target|::NativeTarget,
+        row: NativeBindingEvidence,
+        apps: @[|native_bindings|::RetainedCallingAppEntry]
+    ) -> AdmissionCheckResult {
+        let contract: u8 = |native_bindings|::validate_binding_contract(row.contract_check);
+        transition contract == |native_bindings|::ADMIT_OK {
+            false -> refused(BINDING_ERR_CONTRACT_INVALID, contract as u32),
+            true -> {
+                let calling: |native_bindings|::CallingResult = |native_bindings|::validate_native_calling(binding, target, row.calling, apps);
+                transition calling.status == |native_bindings|::CALL_OK {
+                    false -> refused(BINDING_ERR_CALLING_GATES, calling.status as u32),
+                    true -> {
+                        let realization: u8 = |native_bindings|::validate_native_binding_realization(row.realization_check);
+                        transition {
+                            realization != |native_bindings|::REALIZE_OK -> refused(BINDING_ERR_REALIZATION, realization as u32),
+                            !|native_bindings|::validate_foreign_reference_shape(row.actual_ref_class, row.actual_ref_byte_size, row.actual_ref_alignment, row.is_scalar_referent, row.native_addr_bytes, row.native_addr_align, row.canonical_byte_size, row.canonical_alignment) ->
+                                refused(BINDING_ERR_FOREIGN_REF_SHAPE, 1),
+                            _ -> check_geometry(row)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_geometry(
+        row: NativeBindingEvidence
+    ) -> AdmissionCheckResult {
+        let geometry: u8 = |native_bindings|::validate_native_geometry_result(
+            row.boundary_result_kind,
+            row.has_signature_result,
+            row.scalar_shape_valid,
+            row.structural_shape_valid,
+            row.erased_by_external,
+            row.proved_empty
+        );
+        transition geometry == |native_bindings|::RESULT_GEOM_OK {
+            false -> refused(BINDING_ERR_RESULT_GEOMETRY, geometry as u32),
+            true -> AdmissionCheckResult { passed: true, status_code: BINDING_OK, detail_code: 0 }
         }
     }
 }

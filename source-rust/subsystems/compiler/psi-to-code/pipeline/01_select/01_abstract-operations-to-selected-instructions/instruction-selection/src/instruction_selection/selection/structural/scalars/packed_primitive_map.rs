@@ -845,7 +845,7 @@ pub(super) fn packed_reg_equivalent(
 
 // Reports whether the target can lower this packed operation through the
 // register-form path without needing non-baseline SIMD encodings on x86-64.
-pub(super) fn packed_register_path_supported(
+pub(crate) fn packed_register_path_supported(
     target_env: target::NativeTarget,
     kind: &LegalizedScalarInstructionKind,
 ) -> bool {
@@ -874,7 +874,8 @@ pub(super) fn packed_register_path_supported(
 
 // Checks whether `inst` can consume `target` directly from a 128-bit vector
 // register (shared borrow, empty projection path, and matching byte width).
-pub(super) fn packed_consumer_admits_vector(
+pub(crate) fn packed_consumer_admits_vector(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     inst: &LegalizedScalarInstruction,
     target: semantic_vocabulary::PlaceId,
     target_bytes: u32,
@@ -889,8 +890,13 @@ pub(super) fn packed_consumer_admits_vector(
             return true;
         }
         arg.access == StructuralAccess::SharedBorrow
-            && arg.path.is_empty()
             && expected_bytes == target_bytes
+            && (arg.path.is_empty()
+                || super::super::vector_ssa::argument_projects_whole_zero(
+                    source,
+                    arg,
+                    expected_bytes,
+                ))
     };
     #[allow(
         clippy::wildcard_enum_match_arm,

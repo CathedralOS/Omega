@@ -44,6 +44,7 @@ pub(crate) fn snapshot(
             id: slot,
             byte_size: byte_size.max(1), // Keep snapshot slots non-zero so frame layout assigns a valid address.
             alignment,
+            reason: selected_instructions::StackSlotReason::EdgeTransferScratch(emission.edge),
         });
         let pointer = frame_address(emission, slot, binding.semantic.argument.place)?;
         copy(
@@ -432,11 +433,17 @@ fn copy(emission: &mut Emission<'_>, extent: CopyExtent) -> Result<(), SelectedI
     if extent.byte_size > extent_copy::INLINE_MAX_BYTES {
         return bulk_copy(emission, extent);
     }
-    let use_zmm = extent.byte_size == 64 && emission.allow_vector512_copy;
+    let architecture = emission.environment.target().architecture;
+    // A transfer can run outside any feature-probed block in the function.
+    let use_zmm = extent.byte_size == 64
+        && emission.allow_vector512_copy
+        && extent_copy::allows_x86_vector512_copy(architecture, emission.x86_deployment_features);
+    let use_ymm = !use_zmm
+        && extent_copy::allows_x86_vector256_copy(architecture, emission.x86_deployment_features);
     let vector_bytes = if use_zmm { 64 } else { 32 };
     let vector_keys = (emission.allow_vector128_copy
         && extent.byte_size >= extent_copy::VECTOR128_MIN_BYTES
-        && emission.environment.target().architecture == target::Architecture::X86_64)
+        && (use_zmm || use_ymm))
         .then(|| {
             let keys = emission.constraints;
             if use_zmm {
@@ -449,7 +456,7 @@ fn copy(emission: &mut Emission<'_>, extent: CopyExtent) -> Result<(), SelectedI
     let vector128_keys = (emission.allow_vector128_copy
         && extent.byte_size >= extent_copy::VECTOR128_MIN_BYTES
         && matches!(
-            emission.environment.target().architecture,
+            architecture,
             target::Architecture::Aarch64 | target::Architecture::X86_64
         ))
     .then(|| {

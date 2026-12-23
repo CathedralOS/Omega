@@ -490,8 +490,8 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
         None,
     );
     assert!(
-        directory_has_files(&warm_cache_dir),
-        "expected OMEGA_CACHE_DIR ({}) to hold cached artifacts after initial build",
+        !directory_has_files(&warm_cache_dir),
+        "expected OMEGA_CACHE_DIR ({}) to remain empty without persistent disk stores",
         warm_cache_dir.display()
     );
 

@@ -354,6 +354,18 @@ fn judge_publication_inner<Input: CompilationForPublication>(
             mathematics::publish(&mut closure.elaboration.module, signature)
                 .map_err(|detail| PublicationRejection::non_witness(vec![route_defect(detail)]))?;
         }
+        // Withhold unpublishable guarantees before `pre_encode_module` so Stage 07
+        // reuses the single canonical encoding instead of re-encoding the module.
+        let (withheld, _) = checked_program::withhold_unpublishable_guarantees(
+            &mut closure.elaboration.module,
+            closure.semantic_facts.is_some(),
+        );
+        if !withheld.is_empty()
+            && let Some(existing) = &mut closure.semantic_facts
+        {
+            existing.withheld_guarantees.extend(withheld);
+            existing.sort_by_machine();
+        }
         let encoded_output = terminal_codec::pre_encode_module(&closure.elaboration.module)
             .map_err(optimization_publication_failure)
             .map_err(PublicationRejection::non_witness)?;

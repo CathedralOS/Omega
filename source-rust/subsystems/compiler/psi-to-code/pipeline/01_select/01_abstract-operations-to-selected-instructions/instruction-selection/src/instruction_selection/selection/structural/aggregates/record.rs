@@ -75,6 +75,45 @@ pub(crate) fn establish(
             .extend(row.work.iter().cloned());
         return Ok(());
     }
+    if let Some(vec_spec) = builder.transport.vector_ssa.spec(result.place)
+        && shape.byte_size == vec_spec.total_bytes
+        && let [(offset, field_shape, _)] = fields.as_slice()
+        && *offset == 0
+        && field_shape.byte_size == shape.byte_size
+        && let [initializer] = initializers.as_slice()
+        && let terminal_psi::RecordFieldValue::Structural(arg) = &initializer.value
+        && arg.access == terminal_psi::StructuralAccess::Owned
+        && arg.path.is_empty()
+    {
+        if builder
+            .transport
+            .forward_packed_vectors(arg.place, result.place)
+        {
+            builder.pending_provenance.operations.push(row.operation);
+            builder
+                .pending_provenance
+                .work
+                .extend(row.work.iter().cloned());
+            return Ok(());
+        }
+        let projected = super::leaf_copy::project_operand(source, row, builder, arg, &[])?;
+        if let Some(pointer) = projected.pointer {
+            super::super::vector_ssa::emit_load_into_packed_vectors(
+                builder,
+                crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(row),
+                provenance(row),
+                super::leaf_copy::CopyEnd {
+                    place: arg.place,
+                    pointer,
+                    byte_offset: projected.byte_offset,
+                    elements: projected.indices,
+                },
+                result.place,
+                vec_spec,
+            )?;
+            return Ok(());
+        }
+    }
     // A single-field zero-offset wrapper record whose field covers the entire
     // record with compatible alignment reuses its immutable source pointer
     // directly instead of allocating a new stack slot and copying the bytes.

@@ -179,12 +179,13 @@ fn validate(
     super::code_descriptors::validate_selections(artifact, image_data.selections.as_ref())?;
     super::native_code_layouts::validate_selections(artifact, image_data.selections.as_ref())?;
     let facts_index = source::function_facts_index(source);
+    let rosters = source::FunctionRosters::build(source);
     if artifact.psi != text.psi
         || artifact.target != text.target
         || artifact.compiled_root_entry() != text.semantic_entry
         || artifact.object.target != text.target
         || artifact.relocations.target != text.target
-        || artifact.port_effects != super::port_effects::produce(source)?
+        || artifact.port_effects != super::port_effects::produce(source, &rosters)?
         || artifact.functions.len() != text.functions.len()
         || artifact.functions.len() != sections.functions.len()
     {
@@ -192,7 +193,6 @@ fn validate(
             "shared object root or unsupported effect roster changed",
         ));
     }
-    let fragments = source::fragments(source);
     let temporary_stack_bytes = if text.functions.is_empty() {
         Vec::new()
     } else {
@@ -224,8 +224,8 @@ fn validate(
             "shared function has no unique current source",
         )?;
         let abi = source::function_abi(source, placed.machine)?;
-        let fragment = fragments
-            .function(placed.machine)
+        let fragment = rosters
+            .fragment(placed.machine)
             .ok_or(Error::Mismatch("missing current fragment"))?;
         let attachment = fragment.attachment;
         let provenance = &fragment.provenance;
@@ -289,6 +289,7 @@ fn validate(
             )?);
             let calls = source::stack_calls_indexed(
                 source,
+                &rosters,
                 placed.machine,
                 source::callable_invocations(source)?,
                 &internal_calls,
@@ -312,6 +313,7 @@ fn validate(
             )?;
             let ordinary_rows = super::structural::validate_settlement_attributions(
                 source,
+                &rosters,
                 placed.machine,
                 &rows_scratch,
             )?;
@@ -321,7 +323,7 @@ fn validate(
                 &ordinary_rows,
             )?;
             super::structural::validate_function(
-                source,
+                &rosters,
                 function,
                 &rows_scratch,
                 artifact.fragment_replay.is_some() || cfg!(test),
@@ -333,7 +335,7 @@ fn validate(
             "shared object retains a foreign semantic attribution",
         ));
     }
-    super::structural::validate_settlements(source, &artifact.boundary_settlements)?;
+    super::structural::validate_settlements(source, &rosters, &artifact.boundary_settlements)?;
     if let Some(binding) = artifact.hosted_receiver_binding() {
         crate::entries::hosted_receiver::validate_binding(artifact, binding)
             .map_err(|_| Error::Mismatch("hosted receiver binding differs from replayed object"))?;

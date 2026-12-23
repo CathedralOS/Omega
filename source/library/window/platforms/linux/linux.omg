@@ -283,6 +283,61 @@ machine x_show(
     }
 }
 
+// Return one complete snapshot. The settings selection is per X screen,
+// even when several screens share the same display connection.
+public machine x11_settings(
+    window: @|api|::Window,
+    output: @mutable [u8]
+) -> u64 {
+    transition window.cache {
+        |imports|::Cache::Ready { symbols } -> {
+            transition window.backend == 2 && window.display != 0 && window.x11_bridge != 0 && output.length >= 12 {
+                true -> {
+                    let screen: i32 = window.x11_screen;
+                    transition screen >= 0 && screen <= 255 {
+                        true -> {
+                            let selection: [u8; 32] = settings_selection(screen as u32);
+                            let name: [u8; 32] = "_XSETTINGS_SETTINGS\0\0\0\0\0\0\0\0\0\0\0\0\0";
+                            let manager: u64 = match selection[31] == 0 {
+                                true -> |imports|::Calls::intern_atom(window.display, @selection, 1, @symbols),
+                                false -> 0
+                            };
+                            let property: u64 = |imports|::Calls::intern_atom(window.display, @name, 1, @symbols);
+                            |imports|::read_settings(window.display, window.library, window.x11_bridge, manager, property, output)
+                        },
+                        false -> 0
+                    }
+                },
+                false -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
+machine settings_selection(
+    screen: u32
+) -> [u8; 32] {
+    mutable name: [u8; 32] = "_XSETTINGS_S\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    let ones: u8 = ((screen % 10) + 48) as u8;
+    let tens: u8 = (((screen / 10) % 10) + 48) as u8;
+    match {
+        screen >= 100 -> {
+            name[12] = (((screen / 100) % 10) + 48) as u8;
+            name[13] = tens;
+            name[14] = ones;
+        },
+        screen >= 10 -> {
+            name[12] = tens;
+            name[13] = ones;
+        },
+        _ -> {
+            name[12] = ones;
+        }
+    };
+    name
+}
+
 // Read a resource from the live X11 connection. Both names include a
 // trailing NUL. A missing, empty or oversized value returns zero.
 public machine x11_default(
@@ -391,6 +446,7 @@ machine setup(
                         true -> {}
                     };
                     _ = |imports|::Calls::flush(display, symbols);
+                    window.x11_screen = screen;
                     let screen_width: i32 = |imports|::Calls::display_width(display, screen, symbols);
                     let screen_height: i32 = |imports|::Calls::display_height(display, screen, symbols);
                     let known: bool8 = screen_width > 0 && screen_height > 0;
@@ -448,6 +504,7 @@ machine x_create(
                             transition setup(window, title, bounds, hidden, @symbols) {
                                 true -> {
                                     window.library = library;
+                                    window.x11_bridge = |imports|::load_bridge();
                                     window.cache = |imports|::Cache::Ready { symbols: symbols };
                                     true
                                 },
@@ -475,6 +532,14 @@ machine x_close(
         |imports|::Cache::Ready { symbols } -> {
             _ = |imports|::Calls::close_display(window.display, @symbols);
             window.cache = |imports|::Cache::Empty;
+            match window.x11_bridge != 0 {
+                true -> {
+                    |imports|::unload(window.x11_bridge);
+                    window.x11_bridge = 0;
+                },
+                false -> {}
+            };
+            window.x11_screen = 0;
             |imports|::unload(window.library);
             |events|::finish(window);
             window.display_size.width = 0;

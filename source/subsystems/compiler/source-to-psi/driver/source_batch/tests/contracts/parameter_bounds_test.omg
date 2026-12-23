@@ -681,6 +681,62 @@ public machine test_returned_window_order()
     );
 }
 
+public machine test_projected_result_intervals()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data R [copy] { x: u64; n: u64; } machine read(s: @[u8]) -> R ensures result.n <= s.length { R { x: 9, n: s.length } } machine take(n: u64) requires n <= 4 {} machine run() { mutable bytes: [u8; 4]; let v: R = read(@bytes[..]); take(v.n); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } machine read(s: @[u8]) -> R ensures result.n <= s.length { R { x: 9, n: s.length } } machine take(n: u64) requires n <= 4 {} machine run() { mutable bytes: [u8; 5]; let v: R = read(@bytes[..]); take(v.n); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } machine read(s: @[u8]) -> R ensures result.n <= s.length { R { x: 9, n: s.length } } machine take(n: u64) requires n <= 4 {} machine run() { mutable bytes: [u8; 4]; let v: R = read(@bytes[..]); take(v.x); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } machine read(s: @[u8]) -> R ensures result.n <= s.length { R { x: 9, n: s.length } } machine take(n: u64) requires n <= 4 {} machine run() { mutable bytes: [u8; 4]; mutable b: [u8; 5]; let v: R = read(@bytes[..]); let second: R = read(@b[..]); take(second.n); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } machine read(k: u64) -> R ensures result.n <= k { R { x: 9, n: k } } machine take(n: u64) requires n <= 4 {} machine run() { let v: R = read(4); take(v.n); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } machine read(k: u64) -> R ensures result.n <= k { R { x: 9, n: k } } machine take(n: u64) requires n <= 4 {} machine run() { let v: R = read(5); take(v.n); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } machine read() -> R ensures result.n <= 4 { R { x: 9, n: 4 } } machine take(n: u64) requires n <= 4 {} machine run() { let v: R = read(); take(v.n); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } machine read() -> R ensures result.n <= 5 { R { x: 9, n: 5 } } machine take(n: u64) requires n <= 4 {} machine run() { let v: R = read(); take(v.n); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } machine read() -> R ensures result.n < 5 { R { x: 9, n: 4 } } machine take(n: u64) requires n <= 4 {} machine run() { let v: R = read(); take(v.n); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } machine read() -> R ensures result.n < 6 { R { x: 9, n: 5 } } machine take(n: u64) requires n <= 4 {} machine run() { let v: R = read(); take(v.n); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+}
+
 public machine test_record_field_as_scalar_argument()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
@@ -1915,15 +1971,22 @@ public machine test_parameter_order_on_the_call_edge()
 public machine test_subtraction_uses_its_own_parameter_order()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
     mutable output: |pipeline|::ApplicationPublicationWorkspace;
-    mutable bytes: [u8; 16384];
-    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
-    let source: @[u8] = "machine middle(lower: u64, upper: u64) -> u64 requires lower < upper { upper - lower } machine main() crashes? Trap { transition middle(2, 9) == 7 { true -> {}, false -> { crash Trap; } } }";
-    expect(source, ok, @mutable workspace);
-    let published: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
-    check(published.ok && published.entry_machine_id == 2 && published.written > 0 && published.written <= bytes.length);
-    check(output.publication.input.evidence_seal_count == 1 && output.publication.input.evidence_seals[0].machine_id == 1);
+    exercise(@mutable output);
+
+    machine exercise(
+        output: @mutable |pipeline|::ApplicationPublicationWorkspace
+    )
+        crashes? Trap {
+        mutable workspace: |pipeline|::Stage06Workspace;
+        mutable bytes: [u8; 16384];
+        let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+        let source: @[u8] = "machine middle(lower: u64, upper: u64) -> u64 requires lower < upper { upper - lower } machine main() crashes? Trap { transition middle(2, 9) == 7 { true -> {}, false -> { crash Trap; } } }";
+        expect(source, ok, @mutable workspace);
+        let published: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
+        check(published.ok && published.entry_machine_id == 2 && published.written > 0 && published.written <= bytes.length);
+        check(output.publication.input.evidence_seal_count == 1 && output.publication.input.evidence_seals[0].machine_id == 1);
+    }
 }
 
 public machine test_subtraction_through_an_immutable_parameter_alias()
@@ -2016,117 +2079,131 @@ public machine test_exact_arithmetic_on_copied_fields()
 public machine test_checked_literal_result_publication()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
     mutable output: |pipeline|::ApplicationPublicationWorkspace;
-    mutable bytes: [u8; 16384];
-    let exclusive: @[u8] = "machine pick() -> u64 ensures result < 69u64 { 68u64 } machine main() { let n: u64 = pick(); }";
-    let inclusive: @[u8] = "machine pick() -> u64 ensures result <= 68u64 { 68u64 } machine main() { let n: u64 = pick(); }";
-    let plain: @[u8] = "machine pick() -> u64 { 68u64 } machine main() { let n: u64 = pick(); }";
-    expect(exclusive, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
-    check(workspace.verdict.checked_machine_count == 2 && workspace.verdict.unproved_obligations == 0);
-    check(workspace.lowered.insts[0].op == |ir|::OP_CONST_UINT && workspace.lowered.insts[0].imm_u64 == 68);
-    let first: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
-    check(first.ok && first.entry_machine_id == 2 && first.written > 0 && first.written <= bytes.length);
-    check(
-        match workspace.lowered.guarantees[0] {
-            |ir|::ScalarGuarantee::Relation { strict, upper, equal, literal } -> !equal && strict && upper && literal == 69,
-            _ -> false
-        }
-    );
-    check(workspace.lowered.guarantees[1] in |ir|::ScalarGuarantee::Absent);
+    exercise(@mutable output);
 
-    // Reuse the admission but replace the witness with the first excluded value.
-    workspace.lowered.insts[0].imm_u64 = 69;
-    let stale: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
-    check(!stale.ok && stale.written == 0);
+    machine exercise(
+        output: @mutable |pipeline|::ApplicationPublicationWorkspace
+    )
+        crashes? Trap {
+        mutable workspace: |pipeline|::Stage06Workspace;
+        mutable bytes: [u8; 16384];
+        let exclusive: @[u8] = "machine pick() -> u64 ensures result < 69u64 { 68u64 } machine main() { let n: u64 = pick(); }";
+        let inclusive: @[u8] = "machine pick() -> u64 ensures result <= 68u64 { 68u64 } machine main() { let n: u64 = pick(); }";
+        let plain: @[u8] = "machine pick() -> u64 { 68u64 } machine main() { let n: u64 = pick(); }";
+        expect(exclusive, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+        check(workspace.verdict.checked_machine_count == 2 && workspace.verdict.unproved_obligations == 0);
+        check(workspace.lowered.insts[0].op == |ir|::OP_CONST_UINT && workspace.lowered.insts[0].imm_u64 == 68);
+        let first: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
+        check(first.ok && first.entry_machine_id == 2 && first.written > 0 && first.written <= bytes.length);
+        check(
+            match workspace.lowered.guarantees[0] {
+                |ir|::ScalarGuarantee::Relation { strict, upper, equal, literal } -> !equal && strict && upper && literal == 69,
+                _ -> false
+            }
+        );
+        check(workspace.lowered.guarantees[1] in |ir|::ScalarGuarantee::Absent);
 
-    // The retained comparison must describe the checked result interval.
-    workspace.lowered.insts[0].imm_u64 = 68;
-    workspace.lowered.guarantees[0] = |ir|::ScalarGuarantee::Relation { strict: true, upper: true, equal: false, literal: 70 };
-    let changed: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
-    check(!changed.ok && changed.written == 0);
+        // Reuse the admission but replace the witness with the first excluded value.
+        workspace.lowered.insts[0].imm_u64 = 69;
+        let stale: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
+        check(!stale.ok && stale.written == 0);
 
-    // These bounds give Stage 06 the same interval but make distinct promises.
-    expect(inclusive, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
-    let second: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
-    let first_hash: |blake3|::Hash = |blake3|::Hash { bytes: first.fingerprint };
-    let second_hash: |blake3|::Hash = |blake3|::Hash { bytes: second.fingerprint };
-    check(second.ok && second.written > 0 && !|blake3|::hash_eq(@first_hash, @second_hash));
+        // The retained comparison must describe the checked result interval.
+        workspace.lowered.insts[0].imm_u64 = 68;
+        workspace.lowered.guarantees[0] = |ir|::ScalarGuarantee::Relation { strict: true, upper: true, equal: false, literal: 70 };
+        let changed: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
+        check(!changed.ok && changed.written == 0);
 
-    // Do not discard the premise that made a bound provable.
-    expect(
-        "machine pick(x: u64) -> u64 requires x < 69u64 ensures result < 69u64 { x } machine main() { let n: u64 = pick(68u64); }",
-        |verdict|::CHECK_REFUSAL_NONE,
-        @mutable workspace
-    );
-    let conditional: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
-    check(conditional.ok && conditional.written > 0);
-    |verify|::verify_parameter_result_bound(@output.publication, 68);
+        // These bounds give Stage 06 the same interval but make distinct promises.
+        expect(inclusive, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+        let second: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
+        let first_hash: |blake3|::Hash = |blake3|::Hash { bytes: first.fingerprint };
+        let second_hash: |blake3|::Hash = |blake3|::Hash { bytes: second.fingerprint };
+        check(second.ok && second.written > 0 && !|blake3|::hash_eq(@first_hash, @second_hash));
 
-    // Remove just the premise. The same verdict no longer justifies
-    // returning an unrestricted parameter under this result bound.
-    workspace.lowered.locals[0].entry_range = |ir|::EntryRange::Unrestricted;
-    let unproved: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
-    check(!unproved.ok && unproved.written == 0);
+        // Do not discard the premise that made a bound provable.
+        expect(
+            "machine pick(x: u64) -> u64 requires x < 69u64 ensures result < 69u64 { x } machine main() { let n: u64 = pick(68u64); }",
+            |verdict|::CHECK_REFUSAL_NONE,
+            @mutable workspace
+        );
+        let conditional: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
+        check(conditional.ok && conditional.written > 0);
+        |verify|::verify_parameter_result_bound(@output.publication, 68);
 
-    // Both the lowering and publication workspaces must forget the previous clause.
-    expect(plain, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
-    check(workspace.lowered.guarantees[0] in |ir|::ScalarGuarantee::Absent);
-    let last: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
-    check(last.ok && last.written > 0 && last.written < second.written);
-    check(output.publication.input.contract_require_count == 0 && output.publication.input.contract_ensure_count == 0);
+        // Remove just the premise. The same verdict no longer justifies
+        // returning an unrestricted parameter under this result bound.
+        workspace.lowered.locals[0].entry_range = |ir|::EntryRange::Unrestricted;
+        let unproved: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
+        check(!unproved.ok && unproved.written == 0);
+
+        // Both the lowering and publication workspaces must forget the previous clause.
+        expect(plain, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+        check(workspace.lowered.guarantees[0] in |ir|::ScalarGuarantee::Absent);
+        let last: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
+        check(last.ok && last.written > 0 && last.written < second.written);
+        check(output.publication.input.contract_require_count == 0 && output.publication.input.contract_ensure_count == 0);
+    }
 }
 
 public machine test_joined_literal_result_publication()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
     mutable output: |pipeline|::ApplicationPublicationWorkspace;
-    mutable bytes: [u8; 65536];
-    expect(
-        "machine pick(flag: bool8) -> u64 ensures result < 69u64 { match flag { true -> 7u64, false -> 68u64 } } machine main() { let n: u64 = pick(true); }",
-        |verdict|::CHECK_REFUSAL_NONE,
-        @mutable workspace
-    );
-    let published: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
-    check(published.ok && published.written > 0 && published.written <= bytes.length);
+    exercise(@mutable output);
 
-    check(output.publication.scratch.obligation_owners[0] == 1);
+    machine exercise(
+        output: @mutable |pipeline|::ApplicationPublicationWorkspace
+    )
+        crashes? Trap {
+        mutable workspace: |pipeline|::Stage06Workspace;
+        mutable bytes: [u8; 65536];
+        expect(
+            "machine pick(flag: bool8) -> u64 ensures result < 69u64 { match flag { true -> 7u64, false -> 68u64 } } machine main() { let n: u64 = pick(true); }",
+            |verdict|::CHECK_REFUSAL_NONE,
+            @mutable workspace
+        );
+        let published: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
+        check(published.ok && published.written > 0 && published.written <= bytes.length);
 
-    // The false arm is never selected by this caller. It still belongs to
-    // the callee's promise, even if the original admission is reused.
-    let index: u64 = find_literal(@workspace.lowered, 0);
-    match index < workspace.lowered.insts.length {
-        true -> {
-            workspace.lowered.insts[index].imm_u64 = 69;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
-    let stale: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
-    check(!stale.ok && stale.written == 0);
+        check(output.publication.scratch.obligation_owners[0] == 1);
 
-    // Unlike a caller choosing true, a constant condition in the callee
-    // makes the false arm unreachable for every call.
-    expect(
-        "machine pick(flag: bool8) -> u64 ensures result < 69u64 { transition true { true -> 7u64, false -> 69u64 } } machine main() { let n: u64 = pick(true); }",
-        |verdict|::CHECK_REFUSAL_NONE,
-        @mutable workspace
-    );
-    let fixed: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
-    check(fixed.ok && fixed.written > 0);
+        // The false arm is never selected by this caller. It still belongs to
+        // the callee's promise, even if the original admission is reused.
+        let index: u64 = find_literal(@workspace.lowered, 0);
+        match index < workspace.lowered.insts.length {
+            true -> {
+                workspace.lowered.insts[index].imm_u64 = 69;
+            },
+            false -> {
+                crash Trap;
+            }
+        };
+        let stale: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
+        check(!stale.ok && stale.written == 0);
 
-    machine find_literal(
-        program: @|ir|::LoweredProgram,
-        index: u64
-    ) -> u64
-        requires index <= program.insts.length
-        terminates by program.insts.length - index {
-        transition {
-            index == program.insts.length || index >= (program.inst_count as u64) -> program.insts.length,
-            program.insts[index].op == |ir|::OP_CONST_UINT && program.insts[index].imm_u64 == 68 -> index,
-            _ -> find_literal(program, index + 1)
+        // Unlike a caller choosing true, a constant condition in the callee
+        // makes the false arm unreachable for every call.
+        expect(
+            "machine pick(flag: bool8) -> u64 ensures result < 69u64 { transition true { true -> 7u64, false -> 69u64 } } machine main() { let n: u64 = pick(true); }",
+            |verdict|::CHECK_REFUSAL_NONE,
+            @mutable workspace
+        );
+        let fixed: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
+        check(fixed.ok && fixed.written > 0);
+
+        machine find_literal(
+            program: @|ir|::LoweredProgram,
+            index: u64
+        ) -> u64
+            requires index <= program.insts.length
+            terminates by program.insts.length - index {
+            transition {
+                index == program.insts.length || index >= (program.inst_count as u64) -> program.insts.length,
+                program.insts[index].op == |ir|::OP_CONST_UINT && program.insts[index].imm_u64 == 68 -> index,
+                _ -> find_literal(program, index + 1)
+            }
         }
     }
 }
@@ -2173,80 +2250,94 @@ public machine test_result_bounded_input()
 public machine test_literal_result_equality()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
     mutable output: |pipeline|::ApplicationPublicationWorkspace;
-    mutable bytes: [u8; 16384];
-    expect(
-        "machine pick(x: u8) -> u8 ensures result == 4u8 { 4u8 } machine main() { let n: u8 = pick(7u8); }",
-        |verdict|::CHECK_REFUSAL_NONE,
-        @mutable workspace
-    );
-    check(
-        match workspace.lowered.guarantees[0] {
-            |ir|::ScalarGuarantee::Relation { strict, upper, equal, literal } -> equal && upper && !strict && literal == 4,
-            _ -> false
-        }
-    );
-    let direct: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
-    check(direct.ok && direct.written > 0);
+    exercise(@mutable output);
 
-    // Four would still prove <= 5. A consistent clause and interval
-    // cannot establish equality to five without a matching witness.
-    workspace.lowered.guarantees[0] = |ir|::ScalarGuarantee::Relation { strict: false, upper: true, equal: true, literal: 5 };
-    workspace.lowered.result_ranges[0] = |ir|::EntryRange::Bounded { minimum: 5, maximum: 5 };
-    let stale: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
-    check(!stale.ok && stale.written == 0);
-    expect("machine pick() -> u8 ensures 4u8 == result { 4u8 } machine main() { let n: u8 = pick(); }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
-    let reversed: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
-    check(reversed.ok && reversed.written > 0);
-    // The caller relies on the callee's exact bound. Omitting either
-    // guarantee would leave the corresponding declaration without proof.
-    expect(
-        "machine pick() -> u8 ensures result == 4u8 { 4u8 } machine relay() -> u8 ensures result <= 4u8 { pick() } machine main() { let n: u8 = relay(); }",
-        |verdict|::CHECK_REFUSAL_NONE,
-        @mutable workspace
-    );
-    let relayed: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 3, @workspace, @mutable output, @mutable bytes[..]);
-    check(relayed.ok && relayed.written > 0);
-    check(output.publication.scratch.obligation_owners[0] == 1 && output.publication.scratch.obligation_owners[1] == 1);
-    expect("machine pick() -> u8 ensures result == 4u8 { 3u8 }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+    machine exercise(
+        output: @mutable |pipeline|::ApplicationPublicationWorkspace
+    )
+        crashes? Trap {
+        mutable workspace: |pipeline|::Stage06Workspace;
+        mutable bytes: [u8; 16384];
+        expect(
+            "machine pick(x: u8) -> u8 ensures result == 4u8 { 4u8 } machine main() { let n: u8 = pick(7u8); }",
+            |verdict|::CHECK_REFUSAL_NONE,
+            @mutable workspace
+        );
+        check(
+            match workspace.lowered.guarantees[0] {
+                |ir|::ScalarGuarantee::Relation { strict, upper, equal, literal } -> equal && upper && !strict && literal == 4,
+                _ -> false
+            }
+        );
+        let direct: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
+        check(direct.ok && direct.written > 0);
+
+        // Four would still prove <= 5. A consistent clause and interval
+        // cannot establish equality to five without a matching witness.
+        workspace.lowered.guarantees[0] = |ir|::ScalarGuarantee::Relation { strict: false, upper: true, equal: true, literal: 5 };
+        workspace.lowered.result_ranges[0] = |ir|::EntryRange::Bounded { minimum: 5, maximum: 5 };
+        let stale: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
+        check(!stale.ok && stale.written == 0);
+        expect("machine pick() -> u8 ensures 4u8 == result { 4u8 } machine main() { let n: u8 = pick(); }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+        let reversed: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
+        check(reversed.ok && reversed.written > 0);
+        // The caller relies on the callee's exact bound. Omitting either
+        // guarantee would leave the corresponding declaration without proof.
+        expect(
+            "machine pick() -> u8 ensures result == 4u8 { 4u8 } machine relay() -> u8 ensures result <= 4u8 { pick() } machine main() { let n: u8 = relay(); }",
+            |verdict|::CHECK_REFUSAL_NONE,
+            @mutable workspace
+        );
+        let relayed: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 3, @workspace, output, @mutable bytes[..]);
+        check(relayed.ok && relayed.written > 0);
+        check(output.publication.scratch.obligation_owners[0] == 1 && output.publication.scratch.obligation_owners[1] == 1);
+        expect("machine pick() -> u8 ensures result == 4u8 { 3u8 }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+    }
 }
 
 public machine test_returned_parameter_carrier_bounds()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
-    mutable workspace: |pipeline|::Stage06Workspace;
     mutable output: |pipeline|::ApplicationPublicationWorkspace;
-    mutable bytes: [u8; 16384];
-    expect(
-        "machine pick(a: u32, x: u8) -> u8 ensures result <= 255u8 { x } machine main() { let n: u8 = pick(1u32, 255u8); }",
-        |verdict|::CHECK_REFUSAL_NONE,
-        @mutable workspace
-    );
-    let high: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
-    check(high.ok && high.entry_machine_id == 2 && high.written > 0);
+    exercise(@mutable output);
 
-    // Returning any u8 cannot establish equality to the maximum.
-    workspace.lowered.guarantees[0] = |ir|::ScalarGuarantee::Relation { strict: false, upper: true, equal: true, literal: 255 };
-    workspace.lowered.result_ranges[0] = |ir|::EntryRange::Bounded { minimum: 255, maximum: 255 };
-    let exact: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
-    check(!exact.ok && exact.written == 0);
+    machine exercise(
+        output: @mutable |pipeline|::ApplicationPublicationWorkspace
+    )
+        crashes? Trap {
+        mutable workspace: |pipeline|::Stage06Workspace;
+        mutable bytes: [u8; 16384];
+        expect(
+            "machine pick(a: u32, x: u8) -> u8 ensures result <= 255u8 { x } machine main() { let n: u8 = pick(1u32, 255u8); }",
+            |verdict|::CHECK_REFUSAL_NONE,
+            @mutable workspace
+        );
+        let high: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
+        check(high.ok && high.entry_machine_id == 2 && high.written > 0);
 
-    // Keep the clause and its interval consistent while excluding the
-    // maximum. Publication must independently reject this stronger promise.
-    workspace.lowered.guarantees[0] = |ir|::ScalarGuarantee::Relation { strict: true, upper: true, equal: false, literal: 255 };
-    workspace.lowered.result_ranges[0] = |ir|::EntryRange::Bounded { minimum: 0, maximum: 254 };
-    let stale: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
-    check(!stale.ok && stale.written == 0);
-    expect(
-        "machine pick(x: u64) -> u64 ensures result >= 0u64 { x } machine main() { let n: u64 = pick(0u64); }",
-        |verdict|::CHECK_REFUSAL_NONE,
-        @mutable workspace
-    );
-    let low: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
-    check(low.ok && low.entry_machine_id == 2 && low.written > 0);
-    expect("machine pick(x: u8) -> u8 ensures result < 255u8 { x }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
-    expect("machine pick(x: u8) -> u8 ensures result > 0u8 { x }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+        // Returning any u8 cannot establish equality to the maximum.
+        workspace.lowered.guarantees[0] = |ir|::ScalarGuarantee::Relation { strict: false, upper: true, equal: true, literal: 255 };
+        workspace.lowered.result_ranges[0] = |ir|::EntryRange::Bounded { minimum: 255, maximum: 255 };
+        let exact: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
+        check(!exact.ok && exact.written == 0);
+
+        // Keep the clause and its interval consistent while excluding the
+        // maximum. Publication must independently reject this stronger promise.
+        workspace.lowered.guarantees[0] = |ir|::ScalarGuarantee::Relation { strict: true, upper: true, equal: false, literal: 255 };
+        workspace.lowered.result_ranges[0] = |ir|::EntryRange::Bounded { minimum: 0, maximum: 254 };
+        let stale: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
+        check(!stale.ok && stale.written == 0);
+        expect(
+            "machine pick(x: u64) -> u64 ensures result >= 0u64 { x } machine main() { let n: u64 = pick(0u64); }",
+            |verdict|::CHECK_REFUSAL_NONE,
+            @mutable workspace
+        );
+        let low: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
+        check(low.ok && low.entry_machine_id == 2 && low.written > 0);
+        expect("machine pick(x: u8) -> u8 ensures result < 255u8 { x }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+        expect("machine pick(x: u8) -> u8 ensures result > 0u8 { x }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+    }
 }
 
 public machine test_result_unbounded_input()
@@ -2988,6 +3079,480 @@ public machine test_unproved_linear_arguments()
     expect(
         "machine take(a: u64, b: u64, c: u64) requires a == c - b {} machine use_args(x: u64) { take(x, 0, x); }",
         |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+}
+
+public machine test_guarded_projected_differences()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine run(input: R, r: R) -> u64 { let s: R = input; match s.a <= s.b { true -> s.b - s.a, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine run(input: R, r: R) -> u64 { let s: R = input; match s.a <= s.b { true -> s.a - s.b, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine run(input: R, r: R) -> u64 { let s: R = input; match s.a <= s.b { true -> s.b - r.a, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine run(input: R, r: R) -> u64 { let s: R = input; match s.a <= s.b { true -> s.b - s.c, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine run(input: R, r: R) -> u64 { let s: R = input; match s.a <= s.b && s.b <= s.c { true -> s.c - s.a, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine run(input: R, r: R) -> u64 { let s: R = input; match s.a <= 12 { true -> 12 - s.a, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine run(input: R, r: R) -> u64 { let s: R = input; match s.a <= 12 { true -> 11 - s.a, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data Receive { case End; case Read(count: u64); } machine run(v: Receive, remaining: u64) -> u64 { match v { Receive::Read { count } -> match count > 0 && count <= remaining { true -> remaining - count, false -> 0 }, _ -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Receive { case End; case Read(count: u64); } machine run(v: Receive, remaining: u64) -> u64 { match v { Receive::Read { count } -> match remaining <= count { true -> remaining - count, false -> 0 }, _ -> 0 } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+}
+
+public machine test_immutable_field_window_bounds()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data Span { case Range(start: u64, size: u64, other: u64); case None; } machine take(bytes: @[u8]) {} machine window(xs: @[u8], span: Span) { match span { Span::None -> {}, Span::Range { start, size, other } -> { transition start <= xs.length && size <= xs.length - start { true -> { take(@xs[start..start + size]); }, false -> {} } } } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Span { case Range(start: u64, size: u64, other: u64); case None; } machine take(bytes: @[u8]) {} machine window(xs: @[u8], span: Span) { match span { Span::None -> {}, Span::Range { start, size, other } -> { transition start <= xs.length && size <= xs.length - start { true -> { take(@xs[start..size + start]); }, false -> {} } } } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Span { case Range(start: u64, size: u64, other: u64); case None; } machine take(bytes: @[u8]) {} machine window(xs: @[u8], span: Span) { match span { Span::None -> {}, Span::Range { start, size, other } -> { transition start <= xs.length && size <= xs.length - start { true -> { take(@xs[other..start + size]); }, false -> {} } } } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Span { case Range(start: u64, size: u64, other: u64); case None; } machine take(bytes: @[u8]) {} machine window(xs: @[u8], span: Span) { match span { Span::None -> {}, Span::Range { start, size, other } -> { transition start <= xs.length && size <= xs.length - start { true -> { take(@xs[start..start + other]); }, false -> {} } } } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data Span { case Range(start: u64, size: u64, other: u64); case None; } machine take(bytes: @[u8]) {} machine window(xs: @[u8], ys: @[u8], span: Span) { match span { Span::None -> {}, Span::Range { start, size, other } -> { transition start <= xs.length && size <= xs.length - start { true -> { take(@ys[start..start + size]); }, false -> {} } } } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Span { case Range(start: u64, size: u64, other: u64); case None; } machine take(bytes: @[u8]) {} machine window(xs: @[u8], span: Span) { match span { Span::None -> {}, Span::Range { start, size, other } -> { transition other <= xs.length && size <= xs.length - start { true -> { take(@xs[start..start + size]); }, false -> {} } } } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+}
+
+public machine test_slice_balance_arguments()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine start(s: @[u8]) { take(s, 0, s.length); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine start(s: @[u8], t: @[u8]) { take(s, 0, t.length); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine start(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i { take(s, i, n); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine start(s: @[u8], t: @[u8], i: u64, n: u64) requires i <= s.length && i <= t.length && n == t.length - i { take(s, i, n); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine start(s: @[u8], i: u64, n: u64) requires i <= s.length && s.length - i == n { take(s, i, n); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine start(s: @[u8], i: u64, n: u64) requires i <= s.length && n <= s.length - i { take(s, i, n); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine start(s: @[u8], i: u64, n: u64, k: u64) requires i <= s.length && n == s.length - i { transition k <= n && k <= s.length - i { true -> { let next: u64 = i + k; transition next <= s.length { true -> { take(s, next, n - k); }, false -> {} } }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine start(s: @[u8], i: u64, n: u64, k: u64, j: u64) requires i <= s.length && n == s.length - i { transition j <= n && k <= s.length - i { true -> { let next: u64 = i + k; transition next <= s.length { true -> { take(s, next, n - j); }, false -> {} } }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine start() { mutable s: [u8; 5]; take(@s[..], 2, 3); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine start() { mutable s: [u8; 5]; take(@s[..], 2, 2); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+}
+
+public machine test_unsigned_transfer_preserves_proved_bounds()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "machine take(s: @mutable [u8], i: u64, n: u64) requires i <= s.length && n == s.length - i && s.length == 8 {} machine write(s: @mutable [u8]) { transition s.length > 0 { true -> { s[0] = 1; }, false -> {} } } machine step(s: @mutable [u8], i: u64, n: u64, k: u64) requires i <= s.length && n == s.length - i && s.length == 8 { write(s); transition k <= n && k <= s.length - i { true -> { take(s, i + k, n - k); }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @mutable [u8], i: u64, n: u64) requires i < s.length && n == s.length - i && s.length == 8 {} machine write(s: @mutable [u8]) { transition s.length > 0 { true -> { s[0] = 1; }, false -> {} } } machine step(s: @mutable [u8], i: u64, n: u64, k: u64) requires i <= s.length && n == s.length - i && s.length == 8 { write(s); transition k <= n && k <= s.length - i { true -> { take(s, i + k, n - k); }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @mutable [u8], i: u64, n: u64) requires i <= s.length && n == s.length - i && s.length == 9 {} machine write(s: @mutable [u8]) { transition s.length > 0 { true -> { s[0] = 1; }, false -> {} } } machine step(s: @mutable [u8], i: u64, n: u64, k: u64) requires i <= s.length && n == s.length - i && s.length == 8 { write(s); transition k <= n && k <= s.length - i { true -> { take(s, i + k, n - k); }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data Step { case Read(count: u64, other: u64); case End; } machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine step(s: @[u8], i: u64, n: u64, result_step: Step) requires i <= s.length && n == s.length - i { match result_step { Step::End -> {}, Step::Read { count, other } -> { transition count <= n && count <= s.length - i && other <= n { true -> { take(s, i + count, n - count); }, false -> {} } } } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Step { case Read(count: u64, other: u64); case End; } machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine step(s: @[u8], i: u64, n: u64, result_step: Step) requires i <= s.length && n == s.length - i { match result_step { Step::End -> {}, Step::Read { count, other } -> { transition count <= n && count <= s.length - i && other <= n { true -> { take(s, i + count, n - other); }, false -> {} } } } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine take(a: u64, b: u64, r: u64) requires a <= r && b <= r && a + b <= r {} machine step(a: u64, b: u64, r: u64) requires a + b <= r { take(a, b, r); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine take(a: u64, b: u64, r: u64) requires a <= r && b <= r && a + b <= r + 1 {} machine step(a: u64, b: u64, r: u64) requires a + b <= r + 1 { take(a, b, r); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine take(a: u64, b: u64, r: u64) requires a < r && b <= r && a + b <= r {} machine step(a: u64, b: u64, r: u64) requires a + b <= r { take(a, b, r); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+}
+
+public machine test_repeated_projected_indices()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data Row [copy] { block: u64; other: u64; } machine read(xs: @[u8], r: Row, s: Row) -> u8 { transition r.block / 2 < xs.length { true -> { xs[r.block / 2] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } machine read(xs: @[u8], r: Row, s: Row) -> u8 { transition (r.block +| 1) / 2 < xs.length { true -> { xs[(r.block +| 1) / 2] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } machine read(xs: @[u8], r: Row, s: Row) -> u8 { transition r.block +| 1 < xs.length { true -> { xs[r.block +| 1] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } machine read(xs: @[u8], r: Row, s: Row) -> u8 { transition r.block / 2 < xs.length { true -> { xs[r.block / 3] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } machine read(xs: @[u8], r: Row, s: Row) -> u8 { transition r.block / 2 < xs.length { true -> { xs[r.other / 2] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } machine read(xs: @[u8], r: Row, s: Row) -> u8 { transition r.block / 2 < xs.length { true -> { xs[s.block / 2] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } machine read(xs: @[u8], r: Row, s: Row) -> u8 { transition r.block +| 1 < xs.length { true -> { xs[r.block +% 1] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } machine read(xs: @[u8], r: Row, s: Row) -> u8 { transition r.block / 2 <= xs.length { true -> { xs[r.block / 2] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } machine read(xs: @[u8], r: @mutable Row, s: Row) -> u8 { transition r.block / 2 < xs.length { true -> { r.block = 5; xs[r.block / 2] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } machine read(xs: @[u8], r: @mutable Row, s: Row) -> u8 { transition r.block / 2 < xs.length { true -> { r.other = 5; xs[r.block / 2] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine change(s: @mutable [u8]) { transition s.length > 0 { true -> { s[0] = 1; }, false -> {} } } machine read(xs: @mutable [u8], ys: @mutable [u8]) -> u8 { transition xs.length > 0 { true -> { change(xs); xs[0] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine change(s: @mutable [u8]) { transition s.length > 0 { true -> { s[0] = 1; }, false -> {} } } machine read(xs: @mutable [u8], ys: @mutable [u8]) -> u8 { transition xs.length > 0 { true -> { change(xs); ys[0] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } data Wrap [copy] { inner: Row; } machine change(w: @mutable Wrap) { w.inner.block = 4294967296; } machine read(r: @mutable Wrap, s: @mutable Wrap) -> u32 { transition r.inner.block <= 4294967295 { true -> { change(s); r.inner.block as u32 }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } data Wrap [copy] { inner: Row; } machine change(w: @mutable Wrap) { w.inner.block = 4294967296; } machine read(r: @mutable Wrap, s: @mutable Wrap) -> u32 { transition r.inner.block <= 4294967295 { true -> { change(r); r.inner.block as u32 }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } data Wrap [copy] { inner: Row; } machine change(w: @mutable Wrap) { w.inner.block = 4294967296; } machine read(r: @mutable Wrap, s: @mutable Wrap) -> u32 { transition r.inner.block <= 4294967295 { true -> { s.inner.block = 9; r.inner.block as u32 }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } data Wrap [copy] { inner: Row; } machine change(w: @mutable Wrap) { w.inner.block = 4294967296; } machine read(r: @mutable Wrap, s: @mutable Wrap) -> u32 { transition r.inner.block <= 4294967295 { true -> { r.inner.block = 4294967296; r.inner.block as u32 }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+}
+
+public machine test_nested_cursor_field_paths()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine take(r: Row, i: u32) requires i <= r.left.count {} machine run(r: Row, s: Row, i: u32) requires i <= r.left.count { transition i < r.left.count && i < 4294967295 { true -> { take(r, i + 1); }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine take(r: Row, i: u32) requires i <= r.left.count {} machine run(r: Row, s: Row, i: u32) requires i <= r.left.count { transition i != r.left.count && i < 4294967295 { true -> { take(r, i + 1); }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine take(r: Row, i: u32) requires i <= r.left.count {} machine run(r: Row, s: Row, i: u32) requires i <= r.left.count { transition i < r.right.count && i < 4294967295 { true -> { take(r, i + 1); }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine take(r: Row, i: u32) requires i <= r.left.count {} machine run(r: Row, s: Row, i: u32) requires i <= r.left.count { transition i < r.left.size && i < 4294967295 { true -> { take(r, i + 1); }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine take(r: Row, i: u32) requires i <= r.left.count {} machine run(r: Row, s: Row, i: u32) requires i <= r.left.count { transition i < s.left.count && i < 4294967295 { true -> { take(r, i + 1); }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine take(r: Row, i: u32) requires i <= r.left.count {} machine run(r: Row, s: Row, i: u32) requires i <= r.left.count { transition i < r.left.count && i < 4294967295 { true -> { take(s, i + 1); }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine run(r: Row, i: u32) requires i <= r.left.count terminates by r.left.count - i { transition i < r.left.count { true -> run(r, i + 1), false -> {} } } machine boot(r: Row) { run(r, 0); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine run(r: Row, i: u32) requires i <= r.left.count terminates by r.left.count - i { transition i != r.left.count { true -> run(r, i + 1), false -> {} } } machine boot(r: Row) { run(r, 0); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine run(r: Row, i: u32) -> u32 requires i <= r.left.count { r.left.count - i }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine run(r: Row, i: u32) -> u32 requires i <= r.left.count { r.right.count - i }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } data Catalog [copy] { before: Row; after: Row; } machine run(r: Catalog, i: u32) requires r.after.left.count >= i terminates by r.after.left.count - i { transition i < r.after.left.count { true -> run(r, i + 1), false -> {} } } machine boot(r: Catalog) { run(r, 0); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } data Catalog [copy] { before: Row; after: Row; } machine run(r: Catalog, i: u32) requires i <= r.after.left.count terminates by r.before.left.count - i { transition i < r.after.left.count { true -> run(r, i + 1), false -> {} } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } data Catalog [copy] { before: Row; after: Row; } machine run(r: Catalog, i: u32) -> u32 requires i <= r.after.left.count { r.before.left.count - i }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } data Catalog [copy] { before: Row; after: Row; } machine run(r: Catalog, i: u32) -> u32 requires i <= r.after.left.count { r.after.left.count - i }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u64; size: u64; } data Row [copy] { left: List; right: List; } machine run(r: Row, i: u64) requires i <= r.left.count terminates by r.left.count - i { transition i < r.left.count { true -> run(r, i + 1), false -> {} } } machine boot(r: Row) { run(r, 0); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine run(r: Row, i: u32) requires i <= r.left.count terminates by r.left.count - i { transition i <= r.left.count && i < 4294967295 { true -> run(r, i + 1), false -> {} } } machine boot(r: Row) { run(r, 0); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+}
+
+public machine test_cursor_record_arguments()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data Row [copy] { count: u64; } data Item { case Single(row: Row); case Empty; } machine visit(r: Row, i: u64) requires i <= r.count {} machine run(x: Item) { match x { Item::Single { row } -> visit(row, 0), Item::Empty -> {} } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { count: u64; } data Item { case Single(row: Row); case Empty; } machine visit(r: Row, i: u64) requires i <= r.count {} machine run(x: Item) { match x { Item::Single { row } -> visit(row, 1), Item::Empty -> {} } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { count: u64; } machine visit(r: @Row, i: u64) requires i <= r.count {} machine run(r: @Row) { visit(r, 0); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { count: u64; } machine visit(r: @Row, i: u64) requires i <= r.count {} machine run(r: @mutable Row) { visit(r, 0); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { count: u64; } machine visit(r: @Row, i: u64) requires i <= r.count {} machine run(r: @mutable Row) { visit(r, 1); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { count: u64; } machine visit(r: @Row, i: u64) requires i <= r.count {} machine run(r: @Row) { visit(r, 1); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { count: u64; } machine take(r: @Row, i: u64) requires i <= r.count {} machine visit(r: @Row, s: @Row, i: u64) requires i <= r.count { transition i != r.count { true -> take(r, i + 1), false -> {} } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { count: u64; } machine take(r: @Row, i: u64) requires i <= r.count {} machine visit(r: @Row, s: @Row, i: u64) requires i <= r.count { transition i < r.count { true -> take(r, i + 1), false -> {} } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { count: u64; } machine take(r: @Row, i: u64) requires i <= r.count {} machine visit(r: @Row, s: @Row, i: u64) requires i <= r.count { transition i < r.count { true -> take(s, i + 1), false -> {} } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { count: u64; } machine visit(r: @Row, i: u64) requires i <= r.count terminates by r.count - i { transition i != r.count { true -> visit(r, i + 1), false -> {} } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { count: u64; } machine take(r: @Row, i: u64) requires i <= r.count {} machine visit(r: @mutable Row, i: u64) requires i <= r.count { r.count = 0; take(r, i); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+}
+
+public machine test_immutable_record_paths()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data Range [copy] { start: u64; size: u64; } data File [copy] { path: Range; root: Range; } machine run(s: @[u8], file: File, other: File) { transition file.path.start <= s.length && file.path.size <= s.length - file.path.start { true -> { let span: @[u8] = @s[file.path.start..file.path.start + file.path.size]; }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Range [copy] { start: u64; size: u64; } data File [copy] { path: Range; root: Range; } machine run(s: @[u8], file: File, other: File) { transition file.root.start <= s.length && file.root.size <= s.length - file.root.start { true -> { let span: @[u8] = @s[file.path.start..file.path.start + file.path.size]; }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data Range [copy] { start: u64; size: u64; } data File [copy] { path: Range; root: Range; } machine run(s: @[u8], file: File, other: File) { transition file.path.start <= s.length && file.path.size <= s.length - file.path.start { true -> { let span: @[u8] = @s[file.path.start..file.root.start + file.path.size]; }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data Range [copy] { start: u64; size: u64; } data File [copy] { path: Range; root: Range; } machine run(s: @[u8], file: File, other: File) { transition file.path.start <= s.length && file.path.size <= s.length - file.path.start { true -> { let span: @[u8] = @s[file.path.start..other.path.start + file.path.size]; }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { count: u64; } machine take(r: @Row) requires r.count <= 16 {} machine bump(p: @mutable Row) { p.count = 17; } machine run(a: Row, b: Row, p: @mutable Row, flag: bool8) { transition a.count <= 16 { true -> { match flag { true -> bump(p), false -> {} }; take(@a); }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { count: u64; } machine take(r: @Row) requires r.count <= 16 {} machine bump(p: @mutable Row) { p.count = 17; } machine run(a: Row, b: Row, p: @mutable Row, flag: bool8) { transition a.count <= 16 { true -> { match flag { true -> bump(p), false -> {} }; take(@b); }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+}
+
+public machine test_repeated_record_span_endpoints()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data Range [copy] { start: u64; size: u64; } data File [copy] { path: Range; root: Range; } machine slice(s: @[u8], f: File) { transition { f.path.start > 100 || f.path.size > 100 || f.root.size > 100 -> {}, f.path.start + f.path.size > s.length -> {}, _ -> { let span: @[u8] = @s[f.path.start..f.path.start + f.path.size]; } } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Range [copy] { start: u64; size: u64; } data File [copy] { path: Range; root: Range; } machine slice(s: @[u8], f: File) { transition { f.path.start > 100 || f.path.size > 100 || f.root.size > 100 -> {}, f.path.start + f.path.size > s.length -> {}, _ -> { let span: @[u8] = @s[f.path.start..f.path.start + f.root.size]; } } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
         @mutable workspace
     );
 }

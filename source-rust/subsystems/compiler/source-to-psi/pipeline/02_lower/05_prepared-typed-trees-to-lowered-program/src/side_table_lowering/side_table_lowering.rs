@@ -4613,12 +4613,20 @@ fn lower_from_side_tables_internal(
         // the nominal root unique even when several applications are published.
         let mut nominal = sources
             .map(|sources| {
-                declarations::nominal_source(
-                    sources,
-                    machine.name.source_span().source_id,
-                    name,
-                    plan.machine_id,
-                )
+                if context.sources.is_some() {
+                    context.nominal_source(
+                        machine.name.source_span().source_id,
+                        name,
+                        plan.machine_id,
+                    )
+                } else {
+                    declarations::nominal_source(
+                        sources,
+                        machine.name.source_span().source_id,
+                        name,
+                        plan.machine_id,
+                    )
+                }
             })
             .transpose()?;
         if let (Some(owner), context::MachineSource::Item(item)) = (&mut nominal, plan.source)
@@ -4644,12 +4652,20 @@ fn lower_from_side_tables_internal(
             && let Some(selected) = context.static_machine_source(*argument)
             && let Some(callee) = context.machine_decl(selected)
         {
-            let argument = declarations::nominal_source(
-                files,
-                callee.name.source_span().source_id,
-                callee.name.as_str(context.syntax),
-                plan.machine_id,
-            )?;
+            let argument = if context.sources.is_some() {
+                context.nominal_source(
+                    callee.name.source_span().source_id,
+                    callee.name.as_str(context.syntax),
+                    plan.machine_id,
+                )?
+            } else {
+                declarations::nominal_source(
+                    files,
+                    callee.name.source_span().source_id,
+                    callee.name.as_str(context.syntax),
+                    plan.machine_id,
+                )?
+            };
             owner
                 .path
                 .push_str(&format!("::<{}>", argument.identity(None)));

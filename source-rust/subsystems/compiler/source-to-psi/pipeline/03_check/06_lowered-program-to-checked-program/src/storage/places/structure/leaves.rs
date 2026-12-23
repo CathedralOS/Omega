@@ -8,6 +8,8 @@ struct LeafSearch {
     found: Checked<bool>,
     visited: InlineBitset, // Set on entry so cyclic inline types immediately observe `inline == 0` and terminate.
     inline: InlineBitset,  // Set only after every relevant field of the type proves inline.
+    aggregate_visited: InlineBitset, // Set on entry so cyclic aggregates immediately observe `aggregate_valid == 0`.
+    aggregate_valid: InlineBitset, // Set only after every relevant field proves structurally valid for whole-place checks.
 }
 
 impl LeafSearch {
@@ -16,6 +18,8 @@ impl LeafSearch {
             found: Ok(false),
             visited: InlineBitset::new(),
             inline: InlineBitset::new(),
+            aggregate_visited: InlineBitset::new(),
+            aggregate_valid: InlineBitset::new(),
         }
     }
 
@@ -224,6 +228,96 @@ impl Storage<'_> {
         Ok(inline)
     }
 
+    /// Whether every relevant field of `structural_type` has a valid leaf shape
+    /// (no relevant byte-sequence or erased field types, no inline cycles, and no
+    /// access-view records), allowing a whole-storage initialization proof to
+    /// cover the entire packed record or sum without unrolling every leaf.
+    fn whole_aggregate_valid(
+        &self,
+        structural_type: StructuralTypeId,
+        concerns: Construct,
+        known: &mut LeafSearch,
+    ) -> Checked<bool> {
+        let declaration = self.declaration(structural_type, concerns)?;
+        match &declaration.shape {
+            StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::TypeParameter
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::FixedArray {
+                length:
+                    terminal_psi::ArrayExtent::Parameter { .. }
+                    | terminal_psi::ArrayExtent::Application(_),
+                ..
+            } => return Ok(true),
+            StructuralTypeShape::Record {
+                storage: terminal_psi::StructuralRecordStorage::Packed,
+                ..
+            }
+            | StructuralTypeShape::FixedArray {
+                length: terminal_psi::ArrayExtent::Literal(_),
+                ..
+            }
+            | terminal_psi::sum_or_mixed_shape_pattern!() => {}
+            StructuralTypeShape::Record { .. } => return Ok(false),
+        }
+        let slot = index(structural_type.get());
+        if !known.aggregate_visited.insert(slot) {
+            return Ok(known.aggregate_valid.contains(slot));
+        }
+        let valid = match &declaration.shape {
+            StructuralTypeShape::Record {
+                storage: terminal_psi::StructuralRecordStorage::Packed,
+                ..
+            }
+            | terminal_psi::sum_or_mixed_shape_pattern!() => {
+                for field in declaration.shape.fields() {
+                    if field.relevance.is_erased() {
+                        continue;
+                    }
+                    match &field.field_type {
+                        StructuralFieldType::Scalar(_)
+                        | StructuralFieldType::BoundedInteger(_)
+                        | StructuralFieldType::RefinedScalar(_)
+                        | StructuralFieldType::IeeeFloat(_)
+                        | StructuralFieldType::Atomic(_)
+                        | StructuralFieldType::AtomicBoundedInteger(_) => {}
+                        stored if is_stored_view(stored) => {}
+                        StructuralFieldType::Structural(nested)
+                            if self.whole_aggregate_valid(*nested, concerns, known)? => {}
+                        StructuralFieldType::ByteSequence(_)
+                        | StructuralFieldType::PredicateByteSequence { .. }
+                        | StructuralFieldType::Structural(_)
+                        | StructuralFieldType::Erased { .. } => return Ok(false),
+                    }
+                }
+                true
+            }
+            StructuralTypeShape::FixedArray {
+                element: nested,
+                length: terminal_psi::ArrayExtent::Literal(_),
+            } => self.whole_aggregate_valid(*nested, concerns, known)?,
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => false,
+        };
+        if valid {
+            known.aggregate_valid.insert(slot);
+        }
+        Ok(valid)
+    }
+
     fn array_leaves<S>(
         &self,
         element: StructuralTypeId,
@@ -338,7 +432,7 @@ impl Storage<'_> {
                 )?;
             }
             StructuralTypeShape::Record { fields, .. } => {
-                if self.inline_array_element(structural_type, concerns, known)?
+                if self.whole_aggregate_valid(structural_type, concerns, known)?
                     && (known.finished() || established_array(state, at))
                 {
                     return Ok(());
@@ -350,7 +444,7 @@ impl Storage<'_> {
             // discriminator, and the payload leaves of every case lie under
             // it. A sum with no payload has only that one leaf.
             shape @ terminal_psi::sum_or_mixed_shape_pattern!(cases) => {
-                if self.inline_array_element(structural_type, concerns, known)?
+                if self.whole_aggregate_valid(structural_type, concerns, known)?
                     && (known.finished() || established_array(state, at))
                 {
                     return Ok(());

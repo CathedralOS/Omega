@@ -566,12 +566,8 @@ machine visit_call_record(
                     true -> goal.endpoint,
                     false -> 0
                 };
-                let constant: bool8 = eb.owner == callee_slot && eb.param_local == 0 && eb.prefix_depth == 1 && eb.prefix_offsets[0] == field
-                    && !eb.has_index && eb.suffix_depth == 0 && eb.upper && eb.value_param == 0 && eb.result_peer == 0 && !eb.value_param_is_length
-                    && match eb.strict {
-                    true -> eb.endpoint > 0 && eb.endpoint - 1 <= maximum,
-                    false -> eb.endpoint <= maximum
-                };
+                let cap: |checks|::Interval = |records|::constant_field_upper(callee_slot, field, eb);
+                let constant: bool8 = cap.known && cap.maximum <= (maximum as i128);
                 transition {
                     constant -> visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
                     actual_arg == 0 ->
@@ -775,7 +771,7 @@ machine inherited(
         true -> {
             let guard: |ir|::EntryGuard = program.guards[remaining - 1];
             let same: bool8 = (guard.machine_id as u64) == goal.owner +| 1 && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
-                |ir|::ScalarGuard::Ordered { lower, upper } ->
+                |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } if upper_prefix == 0 ->
                     lower.local == local && lower.field == field && !lower.is_length && upper.local == goal.value_param && upper.field == 0 && upper.is_length == goal.value_param_is_length,
                 _ -> false
             };

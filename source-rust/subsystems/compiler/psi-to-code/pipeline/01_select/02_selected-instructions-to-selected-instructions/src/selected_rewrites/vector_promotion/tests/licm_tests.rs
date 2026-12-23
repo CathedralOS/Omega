@@ -3,6 +3,8 @@
 // field promotion, and entry/edge def accounting across passes.
 
 use super::*;
+use operation_evidence::provenance::ValueDefinitionSite;
+use operation_operands::values::ValueBinding;
 
 #[test]
 fn licm_hoists_packed_load128_from_shared_borrow_parameter_across_unrelated_stores() {
@@ -513,6 +515,7 @@ fn licm_hoists_packed_load128_from_non_escaping_local_slot_and_refuses_when_writ
                 id: slot,
                 byte_size: 32,
                 alignment: 16,
+                reason: selected_instructions::StackSlotReason::for_test_slot(slot),
             }],
             vregs,
             vec![],
@@ -1190,7 +1193,9 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
                     keys.packed_load_256.unwrap(),
                     SelectedInstructionKind::PackedStore256 { byte_offset },
                     keys.packed_store_256.unwrap(),
-                    super::vec256_promotion::packed_vec256_scalar_type(),
+                    ScalarType::Integer(
+                        IntegerType::new(IntegerSign::Unsigned, 256).expect("u256"),
+                    ),
                 ),
             ] {
                 let value = VirtualRegisterId(registers.len() as u32);

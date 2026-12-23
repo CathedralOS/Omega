@@ -925,7 +925,7 @@ impl<T: Default> Arena<T> {
 
     /// Resolves a live row, or the shared default for handle zero. A nonzero
     /// handle that does not resolve here is refused; see `refuse_unresolved`.
-    #[inline]
+    #[inline(always)]
     #[track_caller]
     pub fn get(&self, handle: Handle<T>) -> &T {
         match self.try_get(handle) {
@@ -938,7 +938,7 @@ impl<T: Default> Arena<T> {
     /// Resolves a live row without substituting the shared default. Zero,
     /// retired generations and out-of-range handles return `None`; ownership
     /// by a particular arena still requires its owning context.
-    #[inline]
+    #[inline(always)]
     pub fn try_get(&self, handle: Handle<T>) -> Option<&T> {
         self.items.get(self.index_from_valid_handle(handle))
     }

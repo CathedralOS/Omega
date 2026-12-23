@@ -885,6 +885,11 @@ mod tests {
                     },
                     byte_size: 8,
                     alignment: 8,
+                    reason: selected_instructions::StackSlotReason::for_test_slot(
+                        LocalStorageSlotId::Spill {
+                            register: VirtualRegisterId(0),
+                        },
+                    ),
                 }]
             } else {
                 Vec::new()

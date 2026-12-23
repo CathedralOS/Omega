@@ -75,6 +75,11 @@ fn wide_call_result_requires_the_value_slot_and_exact_internal_shape() {
         },
         byte_size: shape.byte_size,
         alignment: shape.alignment,
+        reason: selected_instructions::StackSlotReason::for_test_slot(
+            LocalStorageSlotId::WideScalar {
+                value: result.value,
+            },
+        ),
     };
     let matches = |slot| super::wide_slot_matches(&[slot], result, shape);
     assert!(matches(slot.clone()));
@@ -82,6 +87,11 @@ fn wide_call_result_requires_the_value_slot_and_exact_internal_shape() {
         id: LocalStorageSlotId::WideScalar {
             value: ValueId::new(20).unwrap()
         },
+        reason: selected_instructions::StackSlotReason::for_test_slot(
+            LocalStorageSlotId::WideScalar {
+                value: ValueId::new(20).unwrap()
+            }
+        ),
         ..slot.clone()
     }));
     assert!(!matches(SelectedLocalStorageSlot {

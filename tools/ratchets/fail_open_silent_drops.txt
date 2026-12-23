@@ -498,7 +498,6 @@
 10 source/subsystems/compiler/psi-to-code/verification/installation-admission/bound-installations/bound_installations.omg
 1 source/subsystems/compiler/psi-to-code/verification/installation-admission/conditions/review.omg
 18 source/subsystems/compiler/psi-to-code/verification/installation-admission/selected_control_and_spills/selected_control_and_spills.omg
-26 source/subsystems/compiler/psi-to-code/verification/native-bindings/bindings.omg
 4 source/subsystems/compiler/psi-to-code/verification/native-bindings/provenance.omg
 1 source/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/admission.omg
 2 source/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/selection.omg
@@ -515,7 +514,7 @@
 19 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/task_activations/task_activations.omg
 18 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/access_lifecycles/access_lifecycles.omg
 41 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/call_validation/call_validation.omg
-49 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/provider_installation_and_bindings/provider_installation_and_bindings.omg
+39 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/provider_installation_and_bindings/provider_installation_and_bindings.omg
 1 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation_and_bindings.omg
 4 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/callbacks/callback_roots.omg
 1 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/direct-boundaries/bindings.omg
@@ -599,9 +598,7 @@
 15 source/subsystems/compiler/psi/artifact/wire/verification/proofs/theorem_citations/theorem_citations.omg
 3 source/subsystems/compiler/psi/artifact/wire/verification/values/identity_formations/identity_formations.omg
 11 source/subsystems/compiler/psi/execution-inputs/entry-memory/entry_memory.omg
-1 source/subsystems/compiler/psi/execution-inputs/providers/bindings/component.omg
 2 source/subsystems/compiler/psi/execution-inputs/providers/bindings/memberships.omg
-4 source/subsystems/compiler/psi/execution-inputs/providers/bindings/provider_model.omg
 14 source/subsystems/compiler/psi/execution-inputs/providers/reach/call_paths.omg
 2 source/subsystems/compiler/psi/execution-inputs/providers/reach/dependency_reach.omg
 1 source/subsystems/compiler/psi/execution-inputs/providers/reach/logical_reach.omg

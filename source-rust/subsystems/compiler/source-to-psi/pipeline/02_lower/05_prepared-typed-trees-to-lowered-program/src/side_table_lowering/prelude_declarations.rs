@@ -13,20 +13,45 @@
 // new `Data`, `Trait`, `Conformance`, `Domain`, `Const`, or `TypeAlias`). Any
 // mismatch falls back immediately to the full un-snapshotted Pass 1/1b/2 path.
 
+use arena::FlatFnvMap;
 use prepared_source::side_table::PreparedSideTable;
 use semantic_vocabulary::{AtomicCellType, MachineId, ScalarType};
+use source_text::SourceId;
 use symbol_resolved_trees::side_table::{IntrinsicDeclaration, ResolvedSideTable, SymbolId};
 use syntax_trees::item::{Item, ItemHandle, StateSignatureHandle, TypeParameter};
 use syntax_trees::types::TypeReferenceHandle;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+use terminal_check_tables::program::BuildRequestOperation;
 use typed_trees::side_table::TypedSideTable;
 
 use super::context::{MachineSource, SideTableContext, TraitDefault, trait_defaults};
 use super::declarations::{
+    collect_prelude_array_extent_machine_symbols, collect_prelude_non_scalar_math_defs,
     data_references_any_symbol, index_item_tree, is_directly_recursive_proof_data,
     positivity_check_prelude, preregister_builtin_atomic_in_type_ref,
 };
 use crate::read::families::FamilyRecord;
+
+/// Pre-indexed metadata for one non-generic method of an immutable prelude boundary trait.
+pub(super) struct PreludeBoundaryTraitMethod {
+    pub(super) sig_handle: StateSignatureHandle,
+    pub(super) member_symbol: Option<SymbolId>,
+    pub(super) is_generic_method: bool,
+    pub(super) mentions_trait_type_params: bool,
+    pub(super) installed_selection: bool,
+    pub(super) installed_protocol: Option<terminal_check_tables::program::BuildProtocolOperation>,
+    pub(super) installed_request: Option<(SymbolId, BuildRequestOperation)>,
+}
+
+/// Pre-indexed metadata for one boundary `Item::Trait` in the immutable Build prelude.
+pub(super) struct PreludeBoundaryTrait {
+    pub(super) handle: ItemHandle,
+    pub(super) owner_symbol: Option<SymbolId>,
+    pub(super) source_id: SourceId,
+    pub(super) has_overloads: bool,
+    pub(super) is_generic_trait: bool,
+    pub(super) methods: Vec<PreludeBoundaryTraitMethod>,
+}
 
 /// Immutable Stage 05 Pass 1 / 1b / 2 declaration snapshot for one `BuildPrelude`.
 pub struct BuildPreludeDeclarations {
@@ -39,10 +64,10 @@ pub struct BuildPreludeDeclarations {
     pub(super) member_parameters: Vec<((usize, usize, usize), arena::HandleSpan<TypeParameter>)>,
     pub(super) local_alias_items: Vec<ItemHandle>,
     pub(super) domain_root_items: Vec<ItemHandle>,
-    pub(super) trait_root_items: Vec<ItemHandle>,
-    pub(super) symbol_item_bindings: Vec<(u32, ItemHandle)>,
-    pub(super) conformance_member_bindings: Vec<(u32, ItemHandle, usize)>,
-    pub(super) enclosing_parameter_bindings: Vec<(usize, arena::HandleSpan<TypeParameter>)>,
+    pub(super) prelude_boundary_traits: Vec<PreludeBoundaryTrait>,
+    pub(super) symbol_item_map: FlatFnvMap<u32, ItemHandle>,
+    pub(super) conformance_member_map: FlatFnvMap<u32, (ItemHandle, usize)>,
+    pub(super) enclosing_parameter_map: FlatFnvMap<usize, arena::HandleSpan<TypeParameter>>,
     pub(super) domain_bindings: Vec<(u32, ItemHandle)>,
     pub(super) const_item_handles: Vec<ItemHandle>,
     pub(super) callable_signature_bindings: Vec<(u32, StateSignatureHandle)>,
@@ -64,6 +89,13 @@ pub struct BuildPreludeDeclarations {
     pub(super) resident_generic_candidates: Vec<(ScalarType, TypeReferenceHandle)>,
     pub(super) resident_data_field_candidates: Vec<(ScalarType, TypeReferenceHandle)>,
     pub(super) resident_mutable_candidates: Vec<(ScalarType, TypeReferenceHandle)>,
+    pub(super) prefix_math_def_count: usize,
+    pub(super) prefix_non_scalar_math_defs: Vec<u32>,
+    pub(super) prefix_array_extent_symbols: Vec<SymbolId>,
+    pub(super) prefix_auto_cleanup_symbols: Vec<u32>,
+    pub(super) prefix_public_operator_sources: Vec<MachineSource>,
+    pub(super) prefix_private_operator_sources: Vec<(SourceId, MachineSource)>,
+    pub(super) prelude_source_ids: Vec<SourceId>,
 }
 
 impl BuildPreludeDeclarations {
@@ -267,9 +299,156 @@ impl BuildPreludeDeclarations {
             resident_mutable_candidates,
         ) = context.collect_resident_generic_scalar_candidates(0, 0, 0);
 
-        let symbol_item_bindings = context.export_symbol_item_bindings();
-        let conformance_member_bindings = context.export_conformance_member_bindings();
-        let enclosing_parameter_bindings = context.export_enclosing_parameter_bindings();
+        // Pre-sort `local_alias_items` by `(source_id, name)` so `from_prelude_snapshot`
+        // builds `local_aliases` already sorted without re-sorting on every activation.
+        local_alias_items.sort_by_key(|&handle| match syntax.items.item(handle) {
+            Item::TypeAlias(alias) => (
+                alias.name.source_span().source_id.0,
+                alias.name.as_str(syntax),
+            ),
+            _ => (0, ""),
+        });
+
+        // Pre-index all prelude boundary traits and their installed Build protocol /
+        // BuildRequestOperations descriptors once so Pass 3c never linearly scans
+        // `resolved.call_routes` or `resolved.build_prelude_members` per dep build.
+        let mut prelude_boundary_traits = Vec::new();
+        for &item_handle in &trait_root_items {
+            let Item::Trait(trait_def) = syntax.items.item(item_handle) else {
+                continue;
+            };
+            if !trait_def.is_boundary {
+                continue;
+            }
+            let trait_name = trait_def.name.as_str(syntax);
+            let owner_symbol = resolved.item_symbol(dense_index, item_handle);
+            let source_id = trait_def.name.source_span().source_id;
+            let trait_params = syntax.items.type_parameters(trait_def.type_parameters);
+            let is_generic_trait = !trait_params.is_empty();
+            let sig_handles = syntax.items.state_signatures(trait_def.machines);
+            let has_overloads = sig_handles.len() > 1 && {
+                let mut names: Vec<&str> = sig_handles
+                    .iter()
+                    .map(|&handle| syntax.items.state_signature(handle).name.as_str(syntax))
+                    .collect();
+                names.sort_unstable();
+                names.windows(2).any(|pair| pair[0] == pair[1])
+            };
+            let mut methods = Vec::with_capacity(sig_handles.len());
+            for &sig_handle in sig_handles {
+                let state_sig = syntax.items.state_signature(sig_handle);
+                let is_generic_method = !state_sig.type_parameters.is_empty();
+                let mentions_trait_type_params = is_generic_trait
+                    && super::declarations::state_signature_mentions_type_params_prelude(
+                        syntax,
+                        state_sig,
+                        trait_params,
+                    );
+                let method_name = state_sig.name.as_str(syntax);
+                let member_symbol = resolved.boundary_member(sig_handle);
+                let installed_selection = trait_name
+                    == language_core::build_protocol::SELECTION_PROTOCOL
+                    && resolved
+                        .build_prelude_members
+                        .iter()
+                        .any(|&(signature, _)| signature == sig_handle);
+                let is_build_prelude_member = resolved
+                    .build_prelude_members
+                    .iter()
+                    .any(|&(signature, _)| signature == sig_handle);
+                let installed_protocol = if is_build_prelude_member {
+                    terminal_check_tables::program::BuildProtocolOperation::installed(
+                        trait_name,
+                        method_name,
+                    )
+                } else {
+                    None
+                };
+                let installed_request = if trait_name == "BuildRequestOperations"
+                    && let Some(&(_, symbol)) = resolved
+                        .build_prelude_members
+                        .iter()
+                        .find(|(signature, _)| *signature == sig_handle)
+                {
+                    let operation = super::build_ops::request_operation(method_name)?;
+                    Some((symbol, operation))
+                } else {
+                    None
+                };
+                methods.push(PreludeBoundaryTraitMethod {
+                    sig_handle,
+                    member_symbol,
+                    is_generic_method,
+                    mentions_trait_type_params,
+                    installed_selection,
+                    installed_protocol,
+                    installed_request,
+                });
+            }
+            prelude_boundary_traits.push(PreludeBoundaryTrait {
+                handle: item_handle,
+                owner_symbol,
+                source_id,
+                has_overloads,
+                is_generic_trait,
+                methods,
+            });
+        }
+
+        // Pre-index reachability prelude facts (auto-cleanup symbols, monomorphic
+        // operator machines, and distinct prelude SourceIds).
+        let mut prefix_auto_cleanup_symbols = Vec::new();
+        for &item_handle in &prefix_root_handles {
+            let Item::Data(definition) = syntax.items.item(item_handle) else {
+                continue;
+            };
+            let Some(policy) = definition.access_policy.as_deref() else {
+                continue;
+            };
+            let Some(plan) = super::access::policy_plan(&context, policy) else {
+                continue;
+            };
+            let Some(cleanup) = plan.auto_cleanup else {
+                continue;
+            };
+            if let Some((sym, _)) = super::access::callable_symbol(&context, cleanup) {
+                prefix_auto_cleanup_symbols.push(sym.raw());
+            }
+        }
+        let mut prefix_public_operator_sources = Vec::new();
+        let mut prefix_private_operator_sources = Vec::new();
+        let mut prelude_source_ids: Vec<SourceId> = Vec::new();
+        for &(_, candidate) in prefix_root_machine_sources
+            .iter()
+            .chain(default_machine_sources.iter())
+        {
+            if let Some(decl) = context.machine_decl(candidate) {
+                prelude_source_ids.push(decl.name.source_span().source_id);
+                if decl.type_parameters.is_empty() && decl.spelling.is_some() {
+                    if decl.is_public {
+                        prefix_public_operator_sources.push(candidate);
+                    } else {
+                        prefix_private_operator_sources
+                            .push((decl.name.source_span().source_id, candidate));
+                    }
+                }
+            }
+        }
+        for &item_handle in &prefix_root_handles {
+            let sid = match syntax.items.item(item_handle) {
+                Item::Data(d) => Some(d.name.source_span().source_id),
+                Item::Trait(t) => Some(t.name.source_span().source_id),
+                Item::Machine(m) => Some(m.name.source_span().source_id),
+                Item::Domain(d) => Some(d.name.source_span().source_id),
+                _ => None,
+            };
+            if let Some(sid) = sid {
+                prelude_source_ids.push(sid);
+            }
+        }
+        prelude_source_ids.sort_unstable_by_key(|sid| sid.0);
+        prelude_source_ids.dedup();
+
         let domain_bindings = context
             .domain_items
             .iter()
@@ -280,12 +459,18 @@ impl BuildPreludeDeclarations {
             collect_const_items_in_tree(syntax, item_handle, &mut const_item_handles);
         }
         let callable_signature_bindings = context.export_callable_signature_bindings();
-        let member_parameters = context.member_parameters.clone();
+        let member_parameters = context.member_parameters.to_vec();
         let builtin_atomic_generic_symbols = context.export_builtin_atomic_generic_symbols();
         let builtin_unsigned_width_symbols = context.export_builtin_unsigned_width_symbols();
         let builtin_signed_width_symbols = context.export_builtin_signed_width_symbols();
         let indexed_records = context.indexed.records.clone();
         let indexed_names = context.indexed.names.clone();
+        let prefix_math_def_count = resolved.mathematical_definitions.len();
+        let prefix_non_scalar_math_defs = collect_prelude_non_scalar_math_defs(&context);
+        let prefix_array_extent_symbols = collect_prelude_array_extent_machine_symbols(&context);
+        let symbol_item_map = context.take_symbol_item_map();
+        let conformance_member_map = context.take_conformance_member_map();
+        let enclosing_parameter_map = context.take_enclosing_parameter_map();
 
         drop(context);
 
@@ -299,10 +484,10 @@ impl BuildPreludeDeclarations {
             member_parameters,
             local_alias_items,
             domain_root_items,
-            trait_root_items,
-            symbol_item_bindings,
-            conformance_member_bindings,
-            enclosing_parameter_bindings,
+            prelude_boundary_traits,
+            symbol_item_map,
+            conformance_member_map,
+            enclosing_parameter_map,
             domain_bindings,
             const_item_handles,
             callable_signature_bindings,
@@ -324,6 +509,13 @@ impl BuildPreludeDeclarations {
             resident_generic_candidates,
             resident_data_field_candidates,
             resident_mutable_candidates,
+            prefix_math_def_count,
+            prefix_non_scalar_math_defs,
+            prefix_array_extent_symbols,
+            prefix_auto_cleanup_symbols,
+            prefix_public_operator_sources,
+            prefix_private_operator_sources,
+            prelude_source_ids,
         })
     }
 

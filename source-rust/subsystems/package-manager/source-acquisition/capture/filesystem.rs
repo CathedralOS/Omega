@@ -554,6 +554,25 @@ impl SourceFileSystem {
         })
     }
 
+    /// Mount `root` with `tree`, or succeed in place when `root` is already
+    /// mounted with an identical capture tree (failing closed on disagreement).
+    pub fn mount_or_verify_capture(
+        &mut self,
+        root: PathBuf,
+        tree: Arc<CapturedSourceTree>,
+    ) -> io::Result<()> {
+        if let Ok(slot) = find_capture_slot(&self.inner.captures, root.as_path()) {
+            if self.inner.captures[slot].1 == tree {
+                return Ok(());
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("source captures disagree at {}", root.display()),
+            ));
+        }
+        self.add_capture(root, tree)
+    }
+
     pub fn add_capture(&mut self, root: PathBuf, tree: Arc<CapturedSourceTree>) -> io::Result<()> {
         if !is_canonical_absolute_capture_root(&root) {
             return Err(io::Error::new(
@@ -651,7 +670,8 @@ impl SourceFileSystem {
     pub fn check_file_bytes(&self, path: &Path, expected: &[u8]) -> io::Result<bool> {
         match self.route(path)? {
             SourcePath::Captured { tree, relative, .. } => {
-                Ok(tree.file_bytes(&relative)? == expected)
+                let actual = tree.file_bytes(&relative)?;
+                Ok(std::ptr::eq(actual, expected) || actual == expected)
             }
             SourcePath::Physical(path) => {
                 use std::io::Read;

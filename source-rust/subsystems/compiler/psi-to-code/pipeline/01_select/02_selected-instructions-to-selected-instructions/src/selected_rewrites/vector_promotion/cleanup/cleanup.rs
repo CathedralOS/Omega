@@ -15,8 +15,6 @@
 // a surviving instruction or the block terminator, and `memory_accesses` are reconciled
 // against surviving instruction IDs after every deletion pass.
 
-#[cfg(test)]
-pub(super) use super::cleanup_passes::eliminate_redundant_sign_extends;
 pub(crate) use super::cleanup_passes::fold_constant_branches;
 pub(super) use super::cleanup_passes::{
     elide_x86_mul_high_round_scale_clamp, eliminate_redundant_extensions,
@@ -3934,100 +3932,6 @@ pub(super) fn integer_value_to_u64(v: IntegerValue) -> Option<u64> {
     }
 }
 
-pub(super) fn const_bytes_u64(v: u64) -> [SymByte; 8] {
-    v.to_le_bytes().map(SymByte::Const)
-}
-
-pub(super) fn extract_const_pair(slice: &[SymByte]) -> Option<(u64, u64)> {
-    let mut lo = [0u8; 8];
-    let mut hi = [0u8; 8];
-    for (idx, b) in slice.iter().enumerate() {
-        let SymByte::Const(val) = *b else {
-            return None;
-        };
-        if idx < 8 {
-            lo[idx] = val;
-        } else {
-            hi[idx - 8] = val;
-        }
-    }
-    Some((u64::from_le_bytes(lo), u64::from_le_bytes(hi)))
-}
-
-pub(super) fn match_vec_lanes(slice: &[SymByte], start_byte: u8) -> Option<VirtualRegisterId> {
-    let SymByte::VecLaneByte { vreg, byte_index } = slice.first().copied()? else {
-        return None;
-    };
-    if byte_index != start_byte {
-        return None;
-    }
-    for (offset, &b) in slice.iter().enumerate() {
-        let SymByte::VecLaneByte {
-            vreg: cand,
-            byte_index: idx,
-        } = b
-        else {
-            return None;
-        };
-        if cand != vreg || usize::from(idx) != usize::from(start_byte) + offset {
-            return None;
-        }
-    }
-    Some(vreg)
-}
-
-pub(super) fn match_gpr_bytes(slice: &[SymByte]) -> Option<VirtualRegisterId> {
-    let SymByte::GprByte {
-        vreg,
-        byte_index: 0,
-    } = slice.first().copied()?
-    else {
-        return None;
-    };
-    for (offset, &b) in slice.iter().enumerate() {
-        let SymByte::GprByte {
-            vreg: cand,
-            byte_index,
-        } = b
-        else {
-            return None;
-        };
-        if cand != vreg || byte_index as usize != offset {
-            return None;
-        }
-    }
-    Some(vreg)
-}
-
-/// Match an 8-byte slice that represents either the low half (`0..8`, returning `false`)
-/// or the high half (`8..16`, returning `true`) of a single `VECTOR128` register.
-pub(super) fn match_vec_half_bytes(slice: &[SymByte]) -> Option<(VirtualRegisterId, bool)> {
-    if slice.len() != 8 {
-        return None;
-    }
-    let SymByte::VecLaneByte { vreg, byte_index } = slice[0] else {
-        return None;
-    };
-    let (base, is_high) = match byte_index {
-        0 => (0usize, false),
-        8 => (8usize, true),
-        _ => return None,
-    };
-    for (offset, &b) in slice.iter().enumerate() {
-        let SymByte::VecLaneByte {
-            vreg: cand,
-            byte_index,
-        } = b
-        else {
-            return None;
-        };
-        if cand != vreg || byte_index as usize != base + offset {
-            return None;
-        }
-    }
-    Some((vreg, is_high))
-}
-
 fn build_predecessor_csr(
     block_count: usize,
     succ_offsets: &[usize],
@@ -4284,23 +4188,6 @@ mod pointer_load_tests {
         assert!(!disjoint_frame_range(8, 0, 16, 8));
         assert!(!disjoint_frame_range(8, 8, 16, 0));
     }
-
-    #[test]
-    fn match_vec_lanes_handles_high_start_byte_without_overflow() {
-        let v = VirtualRegisterId(5);
-        let slice = [
-            SymByte::VecLaneByte {
-                vreg: v,
-                byte_index: 255,
-            },
-            SymByte::VecLaneByte {
-                vreg: v,
-                byte_index: 0,
-            },
-        ];
-        assert_eq!(match_vec_lanes(&slice, 255), None);
-        assert_eq!(match_vec_lanes(&slice[..1], 255), Some(v));
-    }
 }
 
 #[cfg(test)]
@@ -4506,6 +4393,7 @@ mod liveness_worklist_tests {
                         id: slot,
                         byte_size: 8,
                         alignment: 8,
+                        reason: selected_instructions::StackSlotReason::for_test_slot(slot),
                     }],
                     outgoing_arguments: vec![],
                     calls: vec![],
@@ -4702,6 +4590,7 @@ mod liveness_worklist_tests {
                     id: slot,
                     byte_size: 8,
                     alignment: 8,
+                    reason: selected_instructions::StackSlotReason::for_test_slot(slot),
                 }],
                 outgoing_arguments: vec![],
                 calls: vec![],
@@ -4804,6 +4693,11 @@ mod liveness_worklist_tests {
                     },
                     byte_size: 8,
                     alignment: 8,
+                    reason: selected_instructions::StackSlotReason::for_test_slot(
+                        LocalStorageSlotId::Spill {
+                            register: VirtualRegisterId(1),
+                        },
+                    ),
                 }],
                 outgoing_arguments: vec![],
                 calls: vec![],
@@ -5824,6 +5718,7 @@ mod liveness_worklist_tests {
                     id: slot,
                     byte_size: 8,
                     alignment: 8,
+                    reason: selected_instructions::StackSlotReason::for_test_slot(slot),
                 }],
                 outgoing_arguments: Vec::new(),
                 calls: Vec::new(),
@@ -5962,6 +5857,7 @@ mod liveness_worklist_tests {
                     id: slot,
                     byte_size: 8,
                     alignment: 8,
+                    reason: selected_instructions::StackSlotReason::for_test_slot(slot),
                 }],
                 outgoing_arguments: Vec::new(),
                 calls: Vec::new(),

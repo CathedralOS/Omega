@@ -326,6 +326,58 @@ impl PackageCompilationInputs {
         }
     }
 
+    /// Zero-allocation exact check that `expected` equals `self.dependency_closure_for(root)`.
+    pub(crate) fn matches_dependency_closure(
+        &self,
+        root: PackageKeyIdentity,
+        expected: &PackageDependencyClosure,
+    ) -> bool {
+        let role = if root == self.source.root {
+            self.source.root_role
+        } else {
+            BuildDeclarationKind::Package
+        };
+        if expected.root != root || expected.root_role != role {
+            return false;
+        }
+        let visited = self.reachable_product_indices(root);
+        let visited_count = visited.iter().filter(|&&is_visited| is_visited).count();
+        if expected.packages.len() != visited_count {
+            return false;
+        }
+        let mut expected_packages = expected.packages.iter();
+        let mut expected_dependencies = expected.dependencies.iter();
+        for (package_index, (requester, record)) in self.source.packages.iter().enumerate() {
+            if !visited[package_index] {
+                continue;
+            }
+            let requester = *requester;
+            if expected_packages.next() != Some(&requester) {
+                return false;
+            }
+            for (alias, edge) in &record.dependencies {
+                if self
+                    .source
+                    .package_index(edge.target)
+                    .is_some_and(|target_index| visited[target_index])
+                {
+                    let Some(expected_edge) = expected_dependencies.next() else {
+                        return false;
+                    };
+                    if expected_edge.requester != requester
+                        || expected_edge.alias != *alias
+                        || expected_edge.target != edge.target
+                        || expected_edge.purpose != DependencyPurpose::Product
+                        || expected_edge.max_reach != edge.max_reach
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        expected_packages.next().is_none() && expected_dependencies.next().is_none()
+    }
+
     #[doc(hidden)]
     pub(crate) fn dependency_closure_for(
         &self,

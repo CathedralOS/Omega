@@ -349,9 +349,7 @@ impl<'input> SideTableTyper<'input> {
                         | TypeReferenceNode::SomeOpening(_)
                         | TypeReferenceNode::Unit => return None,
                     };
-                let data_item = self.ast.roots.items.iter().copied().find(|&item| {
-                    self.resolved.item_symbol(self.dense_index, item) == Some(owner_sym)
-                })?;
+                let data_item = self.root_handle(owner_sym)?;
                 let Item::Data(data_def) = self.ast.items.item(data_item) else {
                     return None;
                 };
@@ -866,10 +864,8 @@ impl<'input> SideTableTyper<'input> {
                 if let (Some(left), Some(right)) = (left_name, right_name) {
                     if let Some(param_index) = self
                         .generic_params
-                        .iter()
-                        .find(|entry| {
-                            entry.owner_symbol == owner_symbol && entry.param_name == left
-                        })
+                        .for_owner(owner_symbol)
+                        .find(|entry| entry.param_name == left)
                         .map(|entry| entry.param_index)
                         && let Some(concrete) =
                             builtin_type_from_name(&mut self.typed.type_pool, right)
@@ -877,10 +873,8 @@ impl<'input> SideTableTyper<'input> {
                         equations.push((param_index, concrete));
                     } else if let Some(param_index) = self
                         .generic_params
-                        .iter()
-                        .find(|entry| {
-                            entry.owner_symbol == owner_symbol && entry.param_name == right
-                        })
+                        .for_owner(owner_symbol)
+                        .find(|entry| entry.param_name == right)
                         .map(|entry| entry.param_index)
                         && let Some(concrete) =
                             builtin_type_from_name(&mut self.typed.type_pool, left)

@@ -227,7 +227,15 @@ impl TerminalExecution<'_> {
         // Each element delivered the declared domains. Keep the same
         // family on the aggregate so a checked index can project it.
         value.projected_qualifications = result.projected_qualifications.clone();
-        staged.publish_construction(self, result, value, &claim_operands, frontier, &consumed)?;
+        staged.publish_construction(
+            self,
+            result,
+            value,
+            &claim_operands,
+            Some(frontier),
+            &consumed,
+            None,
+        )?;
         self.local_structural_identities.commit_cursor(cursor);
         Ok(crate::engine::execution::OperationFlow::Advance)
     }

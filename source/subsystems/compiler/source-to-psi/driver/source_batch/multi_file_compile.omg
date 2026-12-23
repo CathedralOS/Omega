@@ -91,21 +91,9 @@ machine failed_result(
     }
 }
 
-machine make_package_identity(
-    package_index: u32
-) -> |provenance|::PackageKeyIdentity
-    reaches none {
-    mutable digest: [u8; 32];
-    digest[0u64] = (package_index & 255u32) as u8;
-    digest[1u64] = ((package_index >> 8u32) & 255u32) as u8;
-    digest[2u64] = ((package_index >> 16u32) & 255u32) as u8;
-    digest[3u64] = ((package_index >> 24u32) & 255u32) as u8;
-    digest[31u64] = 1u8;
-    |provenance|::PackageKeyIdentity { digest: digest }
-}
-
 machine make_source_file(
     entry: MultiFileEntry,
+    key: [u8; 32],
     source_id: u64
 ) -> |custody|::SourceFile
     reaches none {
@@ -114,7 +102,7 @@ machine make_source_file(
         path: |custody|::TextSpan { start: entry.path_start, len: entry.path_len },
         package_root: |custody|::TextSpan { start: 0u64, len: 0u64 },
         has_package_identity: true,
-        package_identity: make_package_identity(entry.package_index),
+        package_identity: |provenance|::PackageKeyIdentity { digest: key },
         dependency_scope: |provenance|::DEP_SCOPE_PRODUCT,
         origin: |custody|::SOURCE_ORIGIN_USER,
         resolution_stratum: |custody|::STRATUM_BASE,
@@ -316,6 +304,7 @@ machine parse_page(
 machine load_pages(
     bytes: @[u8],
     files: @[MultiFileEntry],
+    keys: @[[u8; 32]],
     edges: @[MultiFileProductEdge],
     queue: @mutable ImportQueue,
     slot: u64,
@@ -332,14 +321,21 @@ machine load_pages(
         queue.catalog[slot] >= files.length -> MULTI_FILE_ERR_IMPORT,
         _ -> {
             let file: MultiFileEntry = files[queue.catalog[slot]];
-            let status: u8 = match slot == 0 {
-                true -> parse_page(bytes, files, edges, slot, file, entry, queue),
-                false -> parse_page(bytes, files, edges, slot, file, scratch, queue)
-            };
-            transition {
-                status != MULTI_FILE_OK -> status,
-                slot > 0 && !|packed|::append(additional, slot - 1, make_source_file(file, slot), scratch) -> MULTI_FILE_ERR_CAPACITY,
-                _ -> load_pages(bytes, files, edges, queue, slot + 1, entry, additional, scratch)
+            let owner: u64 = file.package_index as u64;
+            transition owner < keys.length {
+                false -> MULTI_FILE_ERR_IMPORT,
+                true -> {
+                    let key: [u8; 32] = keys[owner];
+                    let status: u8 = match slot == 0 {
+                        true -> parse_page(bytes, files, edges, slot, file, entry, queue),
+                        false -> parse_page(bytes, files, edges, slot, file, scratch, queue)
+                    };
+                    transition {
+                        status != MULTI_FILE_OK -> status,
+                        slot > 0 && !|packed|::append(additional, slot - 1, make_source_file(file, key, slot), scratch) -> MULTI_FILE_ERR_CAPACITY,
+                        _ -> load_pages(bytes, files, keys, edges, queue, slot + 1, entry, additional, scratch)
+                    }
+                }
             }
         }
     }
@@ -430,6 +426,7 @@ machine resolve_import_from_page(
 public machine compile_multi_file(
     bytes: @[u8],
     files: @[MultiFileEntry],
+    keys: @[[u8; 32]],
     edges: @[MultiFileProductEdge],
     entry_index: u64,
     workspace: @mutable MultiFileCompileWorkspace,
@@ -443,6 +440,7 @@ public machine compile_multi_file(
     let status: u8 = load_pages(
         bytes,
         files,
+        keys,
         edges,
         @mutable workspace.queue,
         0,
@@ -460,9 +458,19 @@ public machine compile_multi_file(
         _ -> {
             let entry: MultiFileEntry = files[entry_index];
             let end: u64 = entry.source_start +| entry.source_len;
-            transition entry.source_start <= end && end <= bytes.length {
+            transition entry.source_start <= end && end <= bytes.length && (entry.package_index as u64) < keys.length {
                 false -> failed_result(MULTI_FILE_ERR_IMPORT),
-                true -> compile_loaded(bytes, @bytes[entry.source_start..end], make_source_file(entry, 0), count - 1, blocks, imports, workspace, output)
+                true ->
+                    compile_loaded(
+                        bytes,
+                        @bytes[entry.source_start..end],
+                        make_source_file(entry, keys[entry.package_index as u64], 0),
+                        count - 1,
+                        blocks,
+                        imports,
+                        workspace,
+                        output
+                    )
             }
         }
     }
@@ -515,7 +523,8 @@ machine compile_loaded(
             transition {
                 !|checking|::is_admitted(@checked) || selected == 0 || selected > lowered.machines.length -> failed_result(MULTI_FILE_ERR_CHECK),
                 _ -> {
-                    let custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
+                    mutable custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
+                    custody.package_key = lowered.types.publication.product_package.digest;
                     let published: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_checked_callable(
                         @lowered,
                         @checked,

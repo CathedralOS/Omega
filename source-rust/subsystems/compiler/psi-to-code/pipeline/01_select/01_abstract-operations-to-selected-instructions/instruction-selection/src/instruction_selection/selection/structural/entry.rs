@@ -180,12 +180,16 @@ pub(crate) fn entry(
                         &[input, output],
                         SelectedInstructionProvenance::default(),
                     )?;
-                    builder.transport.fragments.push(super::TransportFragment {
-                        place,
-                        byte_offset: 0,
-                        byte_size: 16,
-                        register: output,
-                    });
+                    if builder.transport.vector_ssa.spec(place).is_some() {
+                        builder.transport.push_packed_vector(place, 0, 16, output);
+                    } else {
+                        builder.transport.fragments.push(super::TransportFragment {
+                            place,
+                            byte_offset: 0,
+                            byte_size: 16,
+                            register: output,
+                        });
+                    }
                     continue;
                 }
                 let fixed = environment
@@ -220,7 +224,7 @@ pub(crate) fn entry(
                     .direct_slices
                     .push((place, [data.register, length.register]));
                 builder.transport.fragments.truncate(fragment_start);
-            } else {
+            } else if builder.transport.vector_ssa.spec(place).is_none() {
                 retain_parameter_home(source, parameter, builder)?;
             }
             continue;
@@ -371,6 +375,7 @@ fn retain_parameter_home(
             id: slot,
             byte_size: shape.byte_size.max(1),
             alignment: shape.alignment,
+            reason: selected_instructions::StackSlotReason::StructuralParameterHome(place),
         });
     let pointer = transport_register(builder, place, 0)?;
     crate::instruction_selection::selection::construction::scalar_graph::structural_case::memory(

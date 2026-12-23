@@ -690,6 +690,44 @@ struct AttachedMethodEntry {
     generic_owner_symbol: Option<u32>,
 }
 
+#[derive(Debug, Default, Clone)]
+struct AttachedMethods {
+    entries: Vec<AttachedMethodEntry>,
+    by_owner: FlatFnvMap<u32, Vec<usize>>,
+}
+
+impl AttachedMethods {
+    fn push(&mut self, entry: AttachedMethodEntry) {
+        let index = self.entries.len();
+        if let Some(indices) = self.by_owner.get_mut(entry.owner_symbol) {
+            indices.push(index);
+        } else {
+            self.by_owner.insert(entry.owner_symbol, vec![index]);
+        }
+        self.entries.push(entry);
+    }
+
+    #[inline]
+    fn find_by_owner_and_name(
+        &self,
+        owner_symbol: u32,
+        method_name: &str,
+    ) -> Option<&AttachedMethodEntry> {
+        let indices = self.by_owner.get(owner_symbol)?;
+        indices
+            .iter()
+            .map(|&index| &self.entries[index])
+            .find(|entry| entry.method_name == method_name)
+    }
+}
+
+impl std::ops::Deref for AttachedMethods {
+    type Target = [AttachedMethodEntry];
+    fn deref(&self) -> &Self::Target {
+        &self.entries
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct TypeAliasEntry {
     symbol_id: u32,
@@ -941,7 +979,7 @@ struct SideTableTyper<'input> {
 
     // Traits, conformances, domains, and methods.
     conformance_owners: DeclarationTable<'input, Vec<u32>>,
-    attached_methods: DeclarationTable<'input, Vec<AttachedMethodEntry>>,
+    attached_methods: DeclarationTable<'input, AttachedMethods>,
     active_machine_states: Vec<(&'input str, TypeId)>,
     local_bindings: Vec<LocalBindingEntry<'input>>,
     local_borrow_bindings: Vec<(usize, String)>,
@@ -1042,13 +1080,14 @@ impl<'input> SideTableTyper<'input> {
             return false;
         }
         self.active_generic_params.iter().any(|active| {
-            self.generic_params.iter().any(|entry| {
-                entry.owner_symbol == active.owner_symbol
-                    && entry.param_index == active.param_index
-                    && entry
-                        .param_symbol
-                        .is_some_and(|sym| sym.raw() == row.data_first)
-            })
+            self.generic_params
+                .for_owner(active.owner_symbol)
+                .any(|entry| {
+                    entry.param_index == active.param_index
+                        && entry
+                            .param_symbol
+                            .is_some_and(|sym| sym.raw() == row.data_first)
+                })
         })
     }
 

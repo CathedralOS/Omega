@@ -1,0 +1,210 @@
+// Keep the anonymous root's complete snapshot while the request decoder
+// walks it. Catalog filtering and later demand loading cannot change ownership.
+use {build_input_trees}/staged_output_tree.omg as tree;
+use {compiler_alpha}/alpha.omg as compiler;
+use {compiler_build_inputs_anonymous_owner}/anonymous_owner.omg as owner;
+use {package_manager_source_acquisition_identity}/immutable_resolution.omg as acquired;
+use {standalone_request}/standalone_request.omg as request;
+use {wire}/hashes/digest_encoder.omg as digest;
+use {wire}/record_views.omg as views;
+use alpha_entry.omg as entry;
+use installed_core.omg as installed;
+
+public data Snapshot {
+    start: u64;
+    end: u64;
+    rows: [|tree|::TreeEntryRef; |entry|::ALPHA_MAX_BUILD_MEMBERS];
+    count: u64;
+}
+
+public machine retain(
+    snapshot: @mutable Snapshot,
+    row: |request|::SnapshotRow
+) -> bool8
+    reaches none {
+    transition {
+        snapshot.start == snapshot.end || row.path_start == row.path_end -> true,
+        row.path_start > row.path_end || row.payload_start > row.next || snapshot.count >= snapshot.rows.length -> false,
+        _ -> {
+            let kind: u8 = match row.kind {
+                |request|::SNAPSHOT_DIRECTORY -> |tree|::ENTRY_DIRECTORY,
+                |request|::SNAPSHOT_REGULAR_FILE -> |tree|::ENTRY_FILE,
+                |request|::SNAPSHOT_SYMBOLIC_LINK -> |tree|::ENTRY_SYMLINK,
+                _ -> 255
+            };
+            transition kind == 255 {
+                true -> false,
+                false -> {
+                    snapshot.rows[snapshot.count] = |tree|::TreeEntryRef {
+                        path_start: row.path_start,
+                        path_len: row.path_end - row.path_start,
+                        kind: kind,
+                        executable: row.executable != 0,
+                        payload_start: row.payload_start,
+                        payload_len: row.next - row.payload_start
+                    };
+                    snapshot.count = snapshot.count + 1;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine resolution(
+    bytes: @[u8],
+    target: |entry|::BuildRange
+) -> |acquired|::ResolutionIdentity {
+    let invalid: |acquired|::ResolutionIdentity = |acquired|::ResolutionIdentity::InvalidObject;
+    transition target.resolution {
+        |request|::Resolution::Absent -> invalid,
+        |request|::Resolution::Named { revision, tree as object, content,.. } -> {
+            mutable payload: [u8; 32];
+            transition {
+                content.start > content.end || content.end > bytes.length || content.end - content.start != 32 -> invalid,
+                revision.start > revision.end || revision.end > bytes.length || object.start > object.end || object.end > bytes.length -> invalid,
+                !|views|::view_copy_slice(bytes, |views|::FieldSpan { offset: content.start, length: 32 }, @mutable payload[..]).ok -> invalid,
+                _ -> {
+                    transition target.origin {
+                        |request|::PackageOrigin::Anonymous -> invalid,
+                        |request|::PackageOrigin::Named { location,.. } ->
+                            match location {
+                                |request|::PackageLocation::Repository -> {
+                                    let result: |acquired|::ResolutionIdentity = |acquired|::identity(|acquired|::ImmutableResolution::Git {
+                                        commit: |acquired|::parse_git_object_id(@bytes[revision.start..revision.end]),
+                                        tree: |acquired|::parse_git_object_id(@bytes[object.start..object.end])
+                                    });
+                                    match result {
+                                        |acquired|::ResolutionIdentity::Resolved { content as derived,.. } ->
+                                            match |entry|::equal_bytes(@payload[..], @derived[..]) {
+                                                true -> result,
+                                                false -> invalid
+                                            },
+                                        _ -> result
+                                    }
+                                },
+                                |request|::PackageLocation::Directory { family,.. } ->
+                                    match family {
+                                        |request|::LINEAGE_WORKSPACE -> |acquired|::identity(|acquired|::ImmutableResolution::Workspace { content: payload }),
+                                        |request|::LINEAGE_BUNDLED -> |acquired|::identity(|acquired|::ImmutableResolution::Bundled { content: payload }),
+                                        |request|::LINEAGE_EXTERNAL_LOCAL ->
+                                            |acquired|::identity(|acquired|::ImmutableResolution::ExternalLocal { content: payload }),
+                                        _ -> invalid
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// OCREQ groups edges by alias first. Each validated scope is already
+// sorted by alias, so concatenate Product then Build for the owner record.
+machine resolve_edges(
+    bytes: @[u8],
+    owners: @[|entry|::BuildRange],
+    edges: @[|compiler|::ProductEdge],
+    purpose: u8,
+    rows: @mutable [|owner|::ResolvedDependencyEdgeRow],
+    index: u64
+) -> bool8
+    requires index <= edges.length && rows.length == edges.length
+    terminates by edges.length - index {
+    transition index == edges.length {
+        true -> true,
+        false -> {
+            let edge: |compiler|::Supplier = |compiler|::supplier(edges[index]);
+            let target: u64 = edge.target_package as u64;
+            transition target < owners.length {
+                false -> false,
+                true ->
+                    match resolution(bytes, owners[target]) {
+                        |acquired|::ResolutionIdentity::Resolved { identity,.. } -> {
+                            rows[index] = |owner|::ResolvedDependencyEdgeRow {
+                                purpose: purpose,
+                                alias_start: edge.alias_start,
+                                alias_len: edge.alias_len,
+                                owner_digest: owners[target].key,
+                                resolution_digest: identity
+                            };
+                            resolve_edges(bytes, owners, edges, purpose, rows, index + 1)
+                        },
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
+machine seal(
+    bytes: @[u8],
+    snapshot: @Snapshot,
+    owners: @[|entry|::BuildRange],
+    product: @[|compiler|::ProductEdge],
+    build: @[|compiler|::ProductEdge],
+    key: @mutable [u8; 32]
+) -> bool8 {
+    mutable rows: [|owner|::ResolvedDependencyEdgeRow; |entry|::ALPHA_MAX_PRODUCT_EDGES * 2u64];
+    let split: u64 = product.length;
+    let count: u64 = split +| build.length;
+    transition {
+        snapshot.start >= snapshot.end || snapshot.end > bytes.length || snapshot.count > snapshot.rows.length -> false,
+        split > count || count > rows.length || count - split != build.length -> false,
+        !resolve_edges(bytes, owners, product, |owner|::DEP_PURPOSE_PRODUCT, @mutable rows[..split], 0) -> false,
+        !resolve_edges(bytes, owners, build, |owner|::DEP_PURPOSE_BUILD, @mutable rows[split..count], 0) -> false,
+        _ -> {
+            mutable encoder: |digest|::DomainDigestEncoder;
+            let named: [[u8; 32]; 0] = [];
+            let result: |owner|::OwnerDigestResult = |owner|::request_owner(
+                @mutable encoder,
+                @bytes[snapshot.start..snapshot.end],
+                |owner|::BuildProvenance {
+                    core: |installed|::snapshot(),
+                    default_revision: |installed|::default_build(),
+                    selected_root: true
+                },
+                @named[..],
+                bytes,
+                @snapshot.rows[..snapshot.count],
+                @rows[..count]
+            );
+            transition result.status == |owner|::ANON_OWNER_OK {
+                false -> false,
+                true -> {
+                    $key = result.digest;
+                    true
+                }
+            }
+        }
+    }
+}
+
+// All named rows were sealed in Phase 3. Only the final anonymous root
+// depends on the now validated graph and captured source.
+public machine bind(
+    bytes: @[u8],
+    snapshot: @Snapshot,
+    sources: @mutable |entry|::BuildSources,
+    keys: @mutable [[u8; 32]],
+    root: u64
+) -> bool8 {
+    transition {
+        root >= sources.owners.length || root >= keys.length -> false,
+        sources.owners[root].origin in |request|::PackageOrigin::Named -> true,
+        _ -> {
+            let product: |entry|::EdgeRange = sources.owners[root].product;
+            let build: |entry|::EdgeRange = sources.owners[root].build;
+            transition {
+                product.first > product.end || product.end > sources.product_edges.length -> false,
+                build.first > build.end || build.end > sources.build_edges.length -> false,
+                !seal(bytes, snapshot, @sources.owners[..root], @sources.product_edges[product.first..product.end], @sources.build_edges[build.first..build.end], @mutable keys[root]) ->
+                    false,
+                _ -> {
+                    sources.owners[root].key = keys[root];
+                    true
+                }
+            }
+        }
+    }
+}

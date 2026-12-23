@@ -1,6 +1,7 @@
+use {slot_analysis}/slot_analysis.omg as sa;
 // Self-host Omega port of 32-byte (AVX2 / VECTOR256) stack-slot promotion:
 // O(1) overlap masks, escape analysis,
-// and per-block symbolic PackedStore256 / PackedLoad256 / qword forwarding.
+// and canonical chunk lookups. See block.omg for instruction rewriting.
 
 public const OP_LOCAL_ADDR: u8 = 0u8;
 public const OP_COPY: u8 = 1u8;
@@ -15,21 +16,13 @@ public const OP_PACKED_COPY128: u8 = 9u8;
 public const OP_PACKED_LOAD128: u8 = 10u8;
 public const OP_PACKED_STORE128: u8 = 11u8;
 
-public const ACTION_KEEP: u8 = 0u8;
-public const ACTION_FORWARD_COPY256: u8 = 1u8;
-public const ACTION_DELETE_DEAD_STORE: u8 = 2u8;
-public const ACTION_FLUSH_AND_KEEP: u8 = 3u8;
-public const ACTION_REASSEMBLE_QWORDS: u8 = 4u8;
-
-public const MAX_VEC256_SLOTS: u32 = 32u32;
-public const NO_SLOT: u32 = 4294967295u32;
 public const NO_VREG: u32 = 4294967295u32;
 
 public data SlotSpec [copy] {
     slot_id: u32;
     size_bytes: u32;
     is_foreign_result_home: bool8;
-    is_dedicated_local: bool8;
+    kind: |sa|::SlotKind;
 }
 
 public data InstOp [copy] {
@@ -42,45 +35,38 @@ public data InstOp [copy] {
     access_bytes: u32;
 }
 
+public machine is_load(
+    kind: u8
+) -> bool8 {
+    kind == OP_LOAD64 || kind == OP_PACKED_LOAD128 || kind == OP_PACKED_LOAD256
+}
+
+public machine is_store(
+    kind: u8
+) -> bool8 {
+    kind == OP_STORE64 || kind == OP_PACKED_STORE128 || kind == OP_PACKED_STORE256
+}
+
+public machine valid_width(
+    op: InstOp
+) -> bool8 {
+    transition {
+        op.kind == OP_LOAD64 || op.kind == OP_STORE64 -> op.access_bytes == 8,
+        op.kind == OP_PACKED_LOAD128 || op.kind == OP_PACKED_STORE128 -> op.access_bytes == 16,
+        op.kind == OP_PACKED_LOAD256 || op.kind == OP_PACKED_STORE256 -> op.access_bytes == 32,
+        op.kind == OP_SCALAR_CLOBBER -> op.access_bytes != 0,
+        _ -> op.access_bytes == 0
+    }
+}
+
 public data BlockSpan [copy] {
     inst_start: u32;
     inst_count: u32;
-    escape_mask: u32;
 }
 
 public data ChunkDesc [copy] {
     slot_id: u32;
     chunk_offset: u32;
-}
-
-public data EscapeResult [copy] {
-    eligible_mask: u32;
-    escaped_mask: u32;
-    promotable_mask: u32;
-}
-
-public data RewriteOutcome [copy] {
-    action: u8;
-    forwarded_vreg: u32;
-    flushed_before: bool8;
-}
-
-public data BlockPromoSummary [copy] {
-    forwarded_loads: u32;
-    reassembled_loads: u32;
-    flushes_emitted: u32;
-    dead_stores_removed: u32;
-    pending_flush_mask: u64;
-}
-
-machine safe_add_u32(
-    a: u32,
-    b: u32
-) -> u32 {
-    match a <= 1000000000u32 && b <= 1000000000u32 {
-        true -> a + b,
-        false -> 4294967295u32
-    }
 }
 
 machine low_bits_u64(
@@ -131,1464 +117,163 @@ public machine overlap_mask_32(
     }
 }
 
-machine bit_u32(
-    idx: u32
-) -> u32 {
-    match idx < 32u32 {
-        true -> 1u32 << idx,
-        false -> 0u32
-    }
-}
-
-machine bit_u64(
-    idx: u32
-) -> u64 {
-    match idx < 64u32 {
-        true -> 1u64 << idx,
-        false -> 0u64
-    }
-}
-
-machine is_eligible_slot(
-    spec: SlotSpec
-) -> bool8 {
-    spec.slot_id < MAX_VEC256_SLOTS && spec.size_bytes >= 32u32 && spec.size_bytes <= 512u32 && !spec.is_foreign_result_home && !spec.is_dedicated_local
-}
-
-machine collect_eligible_mask(
-    slots: @[SlotSpec],
-    idx: u64,
-    acc: u32
-) -> u32
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition (idx < slots.length) {
-        false -> acc,
-        true -> {
-            let spec: SlotSpec = slots[idx];
-            let next_acc: u32 = match is_eligible_slot(spec) {
-                true -> acc | bit_u32(spec.slot_id),
-                false -> acc
-            };
-            collect_eligible_mask(slots, idx + 1u64, next_acc)
-        }
-    }
-}
-
-machine escape_vreg_slot(
-    vreg: u32,
-    vreg_slot: @[u32],
-    escaped_mask: u32
-) -> u32 {
-    match (vreg as u64) < vreg_slot.length {
-        true -> {
-            let s: u32 = vreg_slot[vreg as u64];
-            match s < MAX_VEC256_SLOTS {
-                true -> escaped_mask | bit_u32(s),
-                false -> escaped_mask
-            }
-        },
-        false -> escaped_mask
-    }
-}
-
-machine escape_slot_id(
-    slot_id: u32,
-    escaped_mask: u32
-) -> u32 {
-    match slot_id < MAX_VEC256_SLOTS {
-        true -> escaped_mask | bit_u32(slot_id),
-        false -> escaped_mask
-    }
-}
-
-data WideRelaxResult [copy] {
-    tail: u64;
-    escaped: u32;
-}
-
-machine collect_block_escapes(
-    blocks: @[BlockSpan],
-    idx: u64,
-    acc: u32
-) -> u32
-    requires idx <=
-    blocks.length
-    terminates by
-    blocks.length - idx {
-    transition (idx < blocks.length) {
-        false -> acc,
-        true -> {
-            let b: BlockSpan = blocks[idx];
-            collect_block_escapes(blocks, idx + 1u64, acc | b.escape_mask)
-        }
-    }
-}
-
-machine init_u32_slice(
-    buf: @mutable [u32],
-    idx: u64,
-    val: u32
+machine prepare_slots(
+    specs: @[SlotSpec],
+    slots: @mutable [|sa|::Slot],
+    i: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition (idx < buf.length) {
+    requires i <= specs.length && specs.length <= slots.length
+    terminates by specs.length - i {
+    transition i < specs.length {
         false -> {},
         true -> {
-            buf[idx] = val;
-            init_u32_slice(buf, idx + 1u64, val)
+            let spec: SlotSpec = specs[i];
+            let size: u64 = spec.size_bytes as u64;
+            slots[i] = |sa|::Slot {
+                slot_id: spec.slot_id as u64,
+                size_bytes: size,
+                escaped: spec.is_foreign_result_home || !|sa|::is_candidate_local_slot(spec.kind, size, true),
+                ..
+            };
+            prepare_slots(specs, slots, i + 1)
         }
+    }
+}
+
+machine reset_origins(
+    origins: @mutable [|sa|::PtrOriginEntry],
+    i: u64
+)
+    requires i <= origins.length
+    terminates by origins.length - i {
+    transition i < origins.length {
+        false -> {},
+        true -> {
+            origins[i] = |sa|::PtrOriginEntry { slot: |sa|::NO_SLOT, offset: 0 };
+            reset_origins(origins, i + 1)
+        }
+    }
+}
+
+machine pointer_edges(
+    insts: @[InstOp],
+    slots: @mutable [|sa|::Slot],
+    origins: @mutable [|sa|::PtrOriginEntry],
+    multi: @[bool8],
+    edges: @mutable [|sa|::PtrDeriveInst],
+    i: u64,
+    n: u64
+) -> u64
+    requires i <= insts.length && n <= i
+    terminates by insts.length - i {
+    transition i < insts.length {
+        false -> n,
+        true -> {
+            let op: InstOp = insts[i];
+            transition {
+                op.kind == OP_LOCAL_ADDR -> {
+                    let root: |sa|::PtrOriginEntry = |sa|::PtrOriginEntry { slot: op.slot_id as u64, offset: op.offset as u64 };
+                    _ = |sa|::record_origin(slots, origins, multi, op.dst as u64, root);
+                    pointer_edges(insts, slots, origins, multi, edges, i + 1, n)
+                },
+                op.kind != OP_COPY && op.kind != OP_ADDR_OFFSET -> pointer_edges(insts, slots, origins, multi, edges, i + 1, n),
+                n >= edges.length -> n + 1,
+                _ -> {
+                    let offset: u64 = match op.kind == OP_ADDR_OFFSET {
+                        true -> op.offset as u64,
+                        false -> 0
+                    };
+                    edges[n] = |sa|::PtrDeriveInst {
+                        src_vreg: op.src0 as u64,
+                        dst_vreg: op.dst as u64,
+                        add_offset: offset
+                    };
+                    pointer_edges(insts, slots, origins, multi, edges, i + 1, n + 1)
+                }
+            }
+        }
+    }
+}
+
+machine escape_register(
+    slots: @mutable [|sa|::Slot],
+    origins: @[|sa|::PtrOriginEntry],
+    reg: u32
+) {
+    let index: u64 = reg as u64;
+    transition index < origins.length {
+        true -> |sa|::escape_slot(slots, origins[index].slot),
+        false -> {}
     }
 }
 
 machine collect_escape_uses(
     insts: @[InstOp],
-    idx: u64,
-    vreg_slot: @[u32],
-    escaped_mask: u32
-) -> u32
-    requires idx <= insts.length
-    terminates by insts.length - idx {
-    transition idx < insts.length {
-        false -> escaped_mask,
-        true -> {
-            let op: InstOp = insts[idx];
-            mutable next_escaped: u32 = escaped_mask;
-            match op.kind == OP_ESCAPE_USE {
-                true -> {
-                    next_escaped = escape_vreg_slot(op.src0, vreg_slot, next_escaped);
-                },
-                false -> {
-                    match op.kind == OP_STORE64 || op.kind == OP_PACKED_STORE256 || op.kind == OP_PACKED_STORE128 {
-                        true -> {
-                            next_escaped = escape_vreg_slot(op.src1, vreg_slot, next_escaped);
-                        },
-                        false -> {
-                            match (op.kind == OP_COPY || op.kind == OP_ADDR_OFFSET) && (op.dst as u64) >= vreg_slot.length {
-                                true -> {
-                                    next_escaped = escape_vreg_slot(op.src0, vreg_slot, next_escaped);
-                                },
-                                false -> {
-                                    match op.kind > OP_PACKED_STORE128 {
-                                        true -> {
-                                            next_escaped = escape_vreg_slot(op.src0, vreg_slot, next_escaped);
-                                            next_escaped = escape_vreg_slot(op.src1, vreg_slot, next_escaped);
-                                        },
-                                        false -> {}
-                                    };
-                                }
-                            };
-                        }
-                    };
-                }
-            };
-            collect_escape_uses(insts, idx + 1u64, vreg_slot, next_escaped)
-        }
-    }
-}
-
-machine min_u64(
-    a: u64,
-    b: u64
-) -> u64
-    ensures result <= a && result <= b {
-    match a <= b {
-        true -> a,
-        false -> b
-    }
-}
-
-machine clear_u64_prefix(
-    buf: @mutable [u64],
-    idx: u64,
-    count: u64
+    slots: @mutable [|sa|::Slot],
+    origins: @[|sa|::PtrOriginEntry],
+    i: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires i <= insts.length
+    terminates by insts.length - i {
+    transition i < insts.length {
         false -> {},
         true -> {
-            buf[idx] = 0u64;
-            clear_u64_prefix(buf, idx + 1u64, count)
-        }
-    }
-}
-
-// 1:1 CSR BFS worklist propagation of `OP_LOCAL_ADDR -> OP_COPY / OP_ADDR_OFFSET` chains,
-// mirroring `vec256_promotion.rs::propagate_wide_ptr_copies_worklist`.
-machine propagate_wide_ptr_origins_bfs_with_scratch(
-    insts: @[InstOp],
-    vreg_slot: @mutable [u32],
-    vreg_offset: @mutable [u32],
-    worklist: @mutable [u64],
-    edge_counts: @mutable [u64],
-    edge_offsets: @mutable [u64],
-    write_cursors: @mutable [u64],
-    edge_dsts: @mutable [u64],
-    edge_deltas: @mutable [u32]
-) -> u32 {
-    let vreg_limit: u64 = min_u64(vreg_slot.length, vreg_offset.length);
-    let edge_cap: u64 = min_u64(edge_dsts.length, edge_deltas.length);
-    let scratch_ok: bool8 = vreg_limit <= worklist.length && vreg_limit <= edge_counts.length && vreg_limit < edge_offsets.length && vreg_limit <= write_cursors.length
-        && insts.length <= edge_cap;
-    match scratch_ok {
-        false -> 4294967295u32,
-        true -> {
-            let seeded: WideRelaxResult = seed_wide_roots(insts, 0u64, vreg_limit, vreg_slot, vreg_offset, worklist, 0u64, 0u32);
-            let bfs_escapes: u32 = match seeded.tail > 0u64 {
-                false -> seeded.escaped,
-                true -> {
-                    clear_u64_prefix(edge_counts, 0u64, vreg_limit);
-                    count_wide_edges(insts, 0u64, vreg_limit, edge_cap, edge_counts);
-                    prefix_sum_wide_edges(edge_counts, vreg_limit, edge_cap, 0u64, 0u64, edge_offsets, write_cursors);
-                    fill_wide_edges(insts, 0u64, vreg_limit, edge_cap, write_cursors, edge_dsts, edge_deltas);
-                    bfs_wide_edges(
-                        edge_offsets,
-                        edge_dsts,
-                        edge_deltas,
-                        vreg_limit,
-                        edge_cap,
-                        vreg_slot,
-                        vreg_offset,
-                        worklist,
-                        0u64,
-                        seeded.tail,
-                        vreg_limit,
-                        seeded.escaped
-                    )
-                }
+            let op: InstOp = insts[i];
+            let src: u64 = op.src0 as u64;
+            let load: bool8 = is_load(op.kind);
+            let store: bool8 = is_store(op.kind);
+            match (load || store || op.kind == OP_SCALAR_CLOBBER) && src < origins.length {
+                true -> |sa|::observe_access(slots, origins[src], op.slot_id as u64, op.offset as u64, op.access_bytes as u64),
+                false -> {}
             };
-            bfs_escapes | collect_escape_uses(insts, 0u64, @vreg_slot[..], 0u32)
-        }
-    }
-
-    machine seed_wide_roots(
-        rows: @[InstOp],
-        idx: u64,
-        vreg_limit: u64,
-        slots: @mutable [u32],
-        offs: @mutable [u32],
-        wl: @mutable [u64],
-        root_count: u64,
-        escaped_mask: u32
-    ) -> WideRelaxResult
-        requires idx <= rows.length && vreg_limit <= slots.length && vreg_limit <= offs.length && vreg_limit <= wl.length && root_count <= wl.length
-        ensures result.tail <= wl.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
-            false -> WideRelaxResult { tail: root_count, escaped: escaped_mask },
-            true -> {
-                let op: InstOp = rows[idx];
-                let dst_idx: u64 = op.dst as u64;
-                let step: WideRelaxResult = match op.kind == OP_LOCAL_ADDR {
-                    false -> WideRelaxResult { tail: root_count, escaped: escaped_mask },
-                    true ->
-                        match dst_idx < vreg_limit {
-                            false -> WideRelaxResult {
-                                    tail: root_count,
-                                    escaped: escape_slot_id(op.slot_id, escaped_mask)
-                                },
-                            true ->
-                                match slots[dst_idx] == NO_SLOT {
-                                    true ->
-                                        match root_count < wl.length {
-                                            true -> {
-                                                slots[dst_idx] = op.slot_id;
-                                                offs[dst_idx] = op.offset;
-                                                wl[root_count] = dst_idx;
-                                                WideRelaxResult { tail: root_count + 1u64, escaped: escaped_mask }
-                                            },
-                                            false -> WideRelaxResult {
-                                                    tail: root_count,
-                                                    escaped: escape_slot_id(op.slot_id, escaped_mask)
-                                                }
-                                        },
-                                    false ->
-                                        match slots[dst_idx] == op.slot_id && offs[dst_idx] == op.offset {
-                                            true -> WideRelaxResult { tail: root_count, escaped: escaped_mask },
-                                            false -> {
-                                                let e1: u32 = escape_slot_id(slots[dst_idx], escaped_mask);
-                                                let e2: u32 = escape_slot_id(op.slot_id, e1);
-                                                WideRelaxResult { tail: root_count, escaped: e2 }
-                                            }
-                                        }
-                                }
-                        }
-                };
-                seed_wide_roots(rows, idx + 1u64, vreg_limit, slots, offs, wl, step.tail, step.escaped)
-            }
-        }
-    }
-
-    machine count_wide_edges(
-        rows: @[InstOp],
-        idx: u64,
-        vreg_limit: u64,
-        edge_cap: u64,
-        ec: @mutable [u64]
-    )
-        requires idx <= rows.length && vreg_limit <= ec.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
-            false -> {},
-            true -> {
-                let op: InstOp = rows[idx];
-                let src_idx: u64 = op.src0 as u64;
-                let dst_idx: u64 = op.dst as u64;
-                match (op.kind == OP_COPY || op.kind == OP_ADDR_OFFSET) && src_idx < vreg_limit && dst_idx < vreg_limit {
-                    true -> {
-                        let cur_count: u64 = ec[src_idx];
-                        match cur_count < edge_cap {
-                            true -> {
-                                ec[src_idx] = cur_count + 1u64;
-                            },
-                            false -> {}
-                        };
-                    },
-                    false -> {}
-                };
-                count_wide_edges(rows, idx + 1u64, vreg_limit, edge_cap, ec)
-            }
-        }
-    }
-
-    machine prefix_sum_wide_edges(
-        ec: @[u64],
-        vreg_limit: u64,
-        edge_cap: u64,
-        vreg_index: u64,
-        running_offset: u64,
-        eo: @mutable [u64],
-        wc: @mutable [u64]
-    )
-        requires vreg_limit <= ec.length && vreg_limit < eo.length && vreg_limit <= wc.length
-        requires vreg_index <= vreg_limit && running_offset <= edge_cap
-        terminates by vreg_limit - vreg_index {
-        transition vreg_index < vreg_limit {
-            false -> {
-                eo[vreg_index] = running_offset;
-            },
-            true -> {
-                eo[vreg_index] = running_offset;
-                wc[vreg_index] = running_offset;
-                let count: u64 = ec[vreg_index];
-                let next_offset: u64 = match count <= edge_cap - running_offset {
-                    true -> running_offset + count,
-                    false -> edge_cap
-                };
-                prefix_sum_wide_edges(ec, vreg_limit, edge_cap, vreg_index + 1u64, next_offset, eo, wc)
-            }
-        }
-    }
-
-    machine fill_wide_edges(
-        rows: @[InstOp],
-        idx: u64,
-        vreg_limit: u64,
-        edge_cap: u64,
-        wc: @mutable [u64],
-        dsts: @mutable [u64],
-        deltas: @mutable [u32]
-    )
-        requires idx <= rows.length && vreg_limit <= wc.length && edge_cap <= dsts.length && edge_cap <= deltas.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
-            false -> {},
-            true -> {
-                let op: InstOp = rows[idx];
-                let src_idx: u64 = op.src0 as u64;
-                let dst_idx: u64 = op.dst as u64;
-                match (op.kind == OP_COPY || op.kind == OP_ADDR_OFFSET) && src_idx < vreg_limit && dst_idx < vreg_limit {
-                    true -> {
-                        let cursor: u64 = wc[src_idx];
-                        match cursor < edge_cap {
-                            true -> {
-                                dsts[cursor] = dst_idx;
-                                deltas[cursor] = match op.kind == OP_ADDR_OFFSET {
-                                    true -> op.offset,
-                                    false -> 0u32
-                                };
-                                wc[src_idx] = cursor + 1u64;
-                            },
-                            false -> {}
-                        };
-                    },
-                    false -> {}
-                };
-                fill_wide_edges(rows, idx + 1u64, vreg_limit, edge_cap, wc, dsts, deltas)
-            }
-        }
-    }
-
-    machine relax_wide_edges(
-        dsts: @[u64],
-        deltas: @[u32],
-        edge_index: u64,
-        edge_end: u64,
-        base_slot: u32,
-        base_off: u32,
-        slots: @mutable [u32],
-        offs: @mutable [u32],
-        wl: @mutable [u64],
-        tail_index: u64,
-        escaped_mask: u32
-    ) -> WideRelaxResult
-        requires edge_end <= dsts.length && edge_end <= deltas.length && edge_index <= edge_end && tail_index <= wl.length
-        ensures result.tail <= wl.length
-        terminates by edge_end - edge_index {
-        transition edge_index < edge_end {
-            false -> WideRelaxResult { tail: tail_index, escaped: escaped_mask },
-            true -> {
-                let dst_idx: u64 = dsts[edge_index];
-                let delta: u32 = deltas[edge_index];
-                let sum64: u64 = (base_off as u64) + (delta as u64);
-                let step: WideRelaxResult = match dst_idx < slots.length && dst_idx < offs.length {
-                    false -> WideRelaxResult {
-                            tail: tail_index,
-                            escaped: escape_slot_id(base_slot, escaped_mask)
-                        },
-                    true ->
-                        match slots[dst_idx] == NO_SLOT {
-                            false ->
-                                match sum64 <= 4294967295u64 && slots[dst_idx] == base_slot && offs[dst_idx] == (sum64 as u32) {
-                                    true -> WideRelaxResult { tail: tail_index, escaped: escaped_mask },
-                                    false -> {
-                                        let e1: u32 = escape_slot_id(base_slot, escaped_mask);
-                                        let e2: u32 = escape_slot_id(slots[dst_idx], e1);
-                                        WideRelaxResult { tail: tail_index, escaped: e2 }
-                                    }
-                                },
-                            true ->
-                                match sum64 <= 4294967295u64 && tail_index < wl.length {
-                                    true -> {
-                                        slots[dst_idx] = base_slot;
-                                        offs[dst_idx] = sum64 as u32;
-                                        wl[tail_index] = dst_idx;
-                                        WideRelaxResult { tail: tail_index + 1u64, escaped: escaped_mask }
-                                    },
-                                    false -> WideRelaxResult {
-                                            tail: tail_index,
-                                            escaped: escape_slot_id(base_slot, escaped_mask)
-                                        }
-                                }
-                        }
-                };
-                relax_wide_edges(dsts, deltas, edge_index + 1u64, edge_end, base_slot, base_off, slots, offs, wl, step.tail, step.escaped)
-            }
-        }
-    }
-
-    machine bfs_wide_edges(
-        eo: @[u64],
-        dsts: @[u64],
-        deltas: @[u32],
-        vreg_limit: u64,
-        edge_cap: u64,
-        slots: @mutable [u32],
-        offs: @mutable [u32],
-        wl: @mutable [u64],
-        head_index: u64,
-        tail_index: u64,
-        remaining_steps: u64,
-        escaped_mask: u32
-    ) -> u32
-        requires vreg_limit < eo.length && vreg_limit <= slots.length && vreg_limit <= offs.length
-        requires edge_cap <= dsts.length && edge_cap <= deltas.length
-        requires head_index <= wl.length && tail_index <= wl.length
-        terminates by remaining_steps {
-        transition head_index < tail_index {
-            false -> escaped_mask,
-            true -> {
-                transition remaining_steps > 0u64 && head_index < wl.length {
-                    false -> 4294967295u32,
-                    true -> {
-                        let src_idx: u64 = wl[head_index];
-                        let step: WideRelaxResult = match src_idx < vreg_limit {
-                            false -> WideRelaxResult { tail: tail_index, escaped: 4294967295u32 },
-                            true -> {
-                                let base_slot: u32 = slots[src_idx];
-                                let edge_start: u64 = eo[src_idx];
-                                let edge_end: u64 = eo[src_idx + 1u64];
-                                match base_slot != NO_SLOT && edge_start <= edge_end && edge_end <= edge_cap && edge_end <= dsts.length && edge_end <= deltas.length {
-                                    true ->
-                                        relax_wide_edges(
-                                            dsts,
-                                            deltas,
-                                            edge_start,
-                                            edge_end,
-                                            base_slot,
-                                            offs[src_idx],
-                                            slots,
-                                            offs,
-                                            wl,
-                                            tail_index,
-                                            escaped_mask
-                                        ),
-                                    false -> WideRelaxResult { tail: tail_index, escaped: escaped_mask }
-                                }
-                            }
-                        };
-                        bfs_wide_edges(
-                            eo,
-                            dsts,
-                            deltas,
-                            vreg_limit,
-                            edge_cap,
-                            slots,
-                            offs,
-                            wl,
-                            head_index + 1u64,
-                            step.tail,
-                            remaining_steps - 1u64,
-                            step.escaped
-                        )
-                    }
-                }
-            }
+            let unknown: bool8 = op.kind > OP_PACKED_STORE128;
+            match unknown || op.kind == OP_ESCAPE_USE {
+                true -> escape_register(slots, origins, op.src0),
+                false -> {}
+            };
+            match unknown || store {
+                true -> escape_register(slots, origins, op.src1),
+                false -> {}
+            };
+            collect_escape_uses(insts, slots, origins, i + 1)
         }
     }
 }
 
-public machine analyze_vec256_slots_with_scratch(
-    slots: @[SlotSpec],
-    blocks: @[BlockSpan],
-    insts: @[InstOp],
-    vreg_slot_scratch: @mutable [u32],
-    vreg_offset_scratch: @mutable [u32],
-    worklist: @mutable [u64],
-    edge_counts: @mutable [u64],
-    edge_offsets: @mutable [u64],
-    write_cursors: @mutable [u64],
-    edge_dsts: @mutable [u64],
-    edge_deltas: @mutable [u32]
-) -> EscapeResult {
-    let eligible: u32 = collect_eligible_mask(slots, 0u64, 0u32);
-    init_u32_slice(vreg_slot_scratch, 0u64, NO_SLOT);
-    init_u32_slice(vreg_offset_scratch, 0u64, 0u32);
-    let inst_escapes: u32 = propagate_wide_ptr_origins_bfs_with_scratch(
-        insts,
-        vreg_slot_scratch,
-        vreg_offset_scratch,
-        worklist,
-        edge_counts,
-        edge_offsets,
-        write_cursors,
-        edge_dsts,
-        edge_deltas
-    );
-    let block_escapes: u32 = collect_block_escapes(blocks, 0u64, inst_escapes);
-    let escaped: u32 = block_escapes & eligible;
-    let promotable: u32 = eligible & (4294967295u32 ^ escaped);
-    EscapeResult {
-        eligible_mask: eligible,
-        escaped_mask: escaped,
-        promotable_mask: promotable
-    }
-}
-
+// Consume the same origin graph as ordinary promotion. Edge escapes are
+// explicit register uses, so block numbering does not constrain slot ids.
 public machine analyze_vec256_slots(
-    slots: @[SlotSpec],
-    blocks: @[BlockSpan],
+    specs: @[SlotSpec],
     insts: @[InstOp],
-    vreg_slot_scratch: @mutable [u32],
-    vreg_offset_scratch: @mutable [u32]
-) -> EscapeResult {
-    let eligible: u32 = collect_eligible_mask(slots, 0u64, 0u32);
-    init_u32_slice(vreg_slot_scratch, 0u64, NO_SLOT);
-    init_u32_slice(vreg_offset_scratch, 0u64, 0u32);
-    let vreg_limit: u64 = min_u64(vreg_slot_scratch.length, vreg_offset_scratch.length);
-    let inst_escapes: u32 = match insts.length <= 64u64 && vreg_limit <= 64u64 {
-        true -> {
-            mutable worklist: [u64; 64];
-            mutable edge_counts: [u64; 64];
-            mutable edge_offsets: [u64; 65];
-            mutable write_cursors: [u64; 64];
-            mutable edge_dsts: [u64; 64];
-            mutable edge_deltas: [u32; 64];
-            propagate_wide_ptr_origins_bfs_with_scratch(
-                insts,
-                vreg_slot_scratch,
-                vreg_offset_scratch,
-                @mutable worklist[..],
-                @mutable edge_counts[..],
-                @mutable edge_offsets[..],
-                @mutable write_cursors[..],
-                @mutable edge_dsts[..],
-                @mutable edge_deltas[..]
-            )
-        },
-        false -> 4294967295u32
-    };
-    let block_escapes: u32 = collect_block_escapes(blocks, 0u64, inst_escapes);
-    let escaped: u32 = block_escapes & eligible;
-    let promotable: u32 = eligible & (4294967295u32 ^ escaped);
-    EscapeResult {
-        eligible_mask: eligible,
-        escaped_mask: escaped,
-        promotable_mask: promotable
-    }
-}
-
-machine find_chunk(
-    chunks: @[ChunkDesc],
-    slot_id: u32,
-    chunk_offset: u32,
-    idx: u64
-) -> u64
-    requires idx <= chunks.length
-    terminates by chunks.length - idx {
-    transition (idx < chunks.length) {
-        false -> chunks.length,
-        true -> {
-            let ch: ChunkDesc = chunks[idx];
-            match ch.slot_id == slot_id && ch.chunk_offset == chunk_offset {
-                true -> idx,
-                false -> find_chunk(chunks, slot_id, chunk_offset, idx + 1u64)
-            }
-        }
-    }
-}
-
-machine clear_chunk_qword_vecs(
-    qword_vecs: @mutable [u32],
-    c_idx: u64
-) {
-    match c_idx < 64u64 {
-        true -> {
-            let base: u64 = c_idx * 4u64;
-            let b1: u64 = base + 1u64;
-            let b2: u64 = base + 2u64;
-            let b3: u64 = base + 3u64;
-            match base < qword_vecs.length && b1 < qword_vecs.length && b2 < qword_vecs.length && b3 < qword_vecs.length {
-                true -> {
-                    qword_vecs[base] = NO_VREG;
-                    qword_vecs[b1] = NO_VREG;
-                    qword_vecs[b2] = NO_VREG;
-                    qword_vecs[b3] = NO_VREG;
-                },
-                false -> {}
-            }
-        },
-        false -> {}
-    }
-}
-
-machine set_chunk_qword_vecs(
-    qword_vecs: @mutable [u32],
-    c_idx: u64,
-    vec_vreg: u32
-) {
-    match c_idx < 64u64 {
-        true -> {
-            let base: u64 = c_idx * 4u64;
-            let b1: u64 = base + 1u64;
-            let b2: u64 = base + 2u64;
-            let b3: u64 = base + 3u64;
-            match base < qword_vecs.length && b1 < qword_vecs.length && b2 < qword_vecs.length && b3 < qword_vecs.length {
-                true -> {
-                    qword_vecs[base] = vec_vreg;
-                    qword_vecs[b1] = vec_vreg;
-                    qword_vecs[b2] = vec_vreg;
-                    qword_vecs[b3] = vec_vreg;
-                },
-                false -> {}
-            }
-        },
-        false -> {}
-    }
-}
-
-machine chunk_qword_vecs_all_match(
-    qword_vecs: @[u32],
-    c_idx: u64,
-    vec_vreg: u32
+    multi: @[bool8],
+    slots: @mutable [|sa|::Slot],
+    origins: @mutable [|sa|::PtrOriginEntry],
+    edges: @mutable [|sa|::PtrDeriveInst],
+    queue: @mutable [u64],
+    heads: @mutable [u64],
+    links: @mutable [u64]
 ) -> bool8 {
-    match vec_vreg != NO_VREG && c_idx < 64u64 {
-        true -> {
-            let base: u64 = c_idx * 4u64;
-            let b1: u64 = base + 1u64;
-            let b2: u64 = base + 2u64;
-            let b3: u64 = base + 3u64;
-            match base < qword_vecs.length && b1 < qword_vecs.length && b2 < qword_vecs.length && b3 < qword_vecs.length {
-                true -> qword_vecs[base] == vec_vreg && qword_vecs[b1] == vec_vreg && qword_vecs[b2] == vec_vreg && qword_vecs[b3] == vec_vreg,
-                false -> false
-            }
-        },
-        false -> false
-    }
-}
-
-machine init_u8_slice(
-    buf: @mutable [u8],
-    idx: u64,
-    val: u8
-)
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition (idx < buf.length) {
-        false -> {},
-        true -> {
-            buf[idx] = val;
-            init_u8_slice(buf, idx + 1u64, val)
-        }
-    }
-}
-
-machine invalidate_vreg_half_refs(
-    vreg: u32,
-    half_vec: @mutable [u32],
-    half_q0: @mutable [u8],
-    idx: u64
-)
-    requires idx <= half_vec.length
-    terminates by half_vec.length - idx {
-    transition idx < half_vec.length {
-        false -> {},
-        true -> {
-            match idx == (vreg as u64) || half_vec[idx] == vreg {
+    transition {
+        slots.length != specs.length || multi.length != origins.length -> false,
+        _ -> {
+            prepare_slots(specs, slots, 0);
+            reset_origins(origins, 0);
+            transition |sa|::slots_ordered(slots) {
+                false -> false,
                 true -> {
-                    half_vec[idx] = NO_VREG;
-                    match idx < half_q0.length {
-                        true -> {
-                            half_q0[idx] = 0u8;
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-            invalidate_vreg_half_refs(vreg, half_vec, half_q0, idx + 1u64)
-        }
-    }
-}
-
-machine clear_overlapping_pending(
-    chunks: @[ChunkDesc],
-    slot_id: u32,
-    access_offset: u32,
-    access_bytes: u32,
-    c_idx: u64,
-    pending_flush_mask: u64
-) -> u64
-    requires c_idx <= chunks.length
-    terminates by chunks.length - c_idx {
-    transition (c_idx < chunks.length) {
-        false -> pending_flush_mask,
-        true -> {
-            let ch: ChunkDesc = chunks[c_idx];
-            let next_pending: u64 = match ch.slot_id == slot_id && c_idx < 64u64 && overlap_mask_32(ch.chunk_offset, access_offset, access_bytes) != 0u32 {
-                true -> pending_flush_mask & (18446744073709551615u64 ^ bit_u64(c_idx as u32)),
-                false -> pending_flush_mask
-            };
-            clear_overlapping_pending(chunks, slot_id, access_offset, access_bytes, c_idx + 1u64, next_pending)
-        }
-    }
-}
-
-machine find_cached_half_for_load128(
-    chunks: @[ChunkDesc],
-    cached_vec: @[u32],
-    slot_id: u32,
-    offset: u32,
-    c_idx: u64
-) -> CoveringVectorQwordMatch
-    requires c_idx <= chunks.length
-    terminates by chunks.length - c_idx {
-    transition c_idx < chunks.length {
-        false -> CoveringVectorQwordMatch { matched: false, vector_vreg: NO_VREG, qword_index: 0u8 },
-        true -> {
-            let ch: ChunkDesc = chunks[c_idx];
-            match ch.slot_id == slot_id && c_idx < cached_vec.length && cached_vec[c_idx] != NO_VREG && ch.chunk_offset <= offset {
-                true -> {
-                    let delta: u32 = offset - ch.chunk_offset;
-                    match delta <= 16u32 && (delta % 8u32) == 0u32 {
-                        true -> CoveringVectorQwordMatch {
-                                matched: true,
-                                vector_vreg: cached_vec[c_idx],
-                                qword_index: (delta / 8u32) as u8
-                            },
-                        false -> find_cached_half_for_load128(chunks, cached_vec, slot_id, offset, c_idx + 1u64)
-                    }
-                },
-                false -> find_cached_half_for_load128(chunks, cached_vec, slot_id, offset, c_idx + 1u64)
-            }
-        }
-    }
-}
-
-machine invalidate_overlapping_chunks_except(
-    chunks: @[ChunkDesc],
-    slot_id: u32,
-    access_offset: u32,
-    access_bytes: u32,
-    skip_qword_c_idx: u64,
-    c_idx: u64,
-    cached_vec: @mutable [u32],
-    qword_valid_mask: @mutable [u32],
-    qword_vecs: @mutable [u32],
-    pending_flush_mask: u64
-) -> u64
-    requires c_idx <= chunks.length
-    terminates by chunks.length - c_idx {
-    transition (c_idx < chunks.length) {
-        false -> pending_flush_mask,
-        true -> {
-            let ch: ChunkDesc = chunks[c_idx];
-            mutable next_pending: u64 = pending_flush_mask;
-            match ch.slot_id == slot_id && c_idx < 64u64 && c_idx < cached_vec.length && c_idx < qword_valid_mask.length {
-                true -> {
-                    let ov: u32 = overlap_mask_32(ch.chunk_offset, access_offset, access_bytes);
-                    match ov != 0u32 {
-                        true -> {
-                            let c_bit: u64 = bit_u64(c_idx as u32);
-                            next_pending = next_pending & (18446744073709551615u64 ^ c_bit);
-                            cached_vec[c_idx] = NO_VREG;
-                            qword_valid_mask[c_idx] = 0u32;
-                            match c_idx != skip_qword_c_idx {
-                                true -> {
-                                    clear_chunk_qword_vecs(qword_vecs, c_idx);
-                                },
-                                false -> {}
-                            };
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-            invalidate_overlapping_chunks_except(
-                chunks,
-                slot_id,
-                access_offset,
-                access_bytes,
-                skip_qword_c_idx,
-                c_idx + 1u64,
-                cached_vec,
-                qword_valid_mask,
-                qword_vecs,
-                next_pending
-            )
-        }
-    }
-}
-
-machine invalidate_overlapping_chunks(
-    chunks: @[ChunkDesc],
-    slot_id: u32,
-    access_offset: u32,
-    access_bytes: u32,
-    c_idx: u64,
-    cached_vec: @mutable [u32],
-    qword_valid_mask: @mutable [u32],
-    qword_vecs: @mutable [u32],
-    pending_flush_mask: u64,
-    flushes_count: u32
-) -> u64
-    requires c_idx <= chunks.length {
-    let _unused: u32 = flushes_count;
-    invalidate_overlapping_chunks_except(
-        chunks,
-        slot_id,
-        access_offset,
-        access_bytes,
-        chunks.length,
-        c_idx,
-        cached_vec,
-        qword_valid_mask,
-        qword_vecs,
-        pending_flush_mask
-    )
-}
-
-machine count_overlapping_pending(
-    chunks: @[ChunkDesc],
-    slot_id: u32,
-    access_offset: u32,
-    access_bytes: u32,
-    c_idx: u64,
-    pending_flush_mask: u64,
-    acc: u32
-) -> u32
-    requires c_idx <= chunks.length
-    terminates by chunks.length - c_idx {
-    transition (c_idx < chunks.length) {
-        false -> acc,
-        true -> {
-            let ch: ChunkDesc = chunks[c_idx];
-            mutable next_acc: u32 = acc;
-            match ch.slot_id == slot_id && c_idx < 64u64 {
-                true -> {
-                    let ov: u32 = overlap_mask_32(ch.chunk_offset, access_offset, access_bytes);
-                    let c_bit: u64 = bit_u64(c_idx as u32);
-                    match ov != 0u32 && (pending_flush_mask & c_bit) != 0u64 {
-                        true -> {
-                            next_acc = safe_add_u32(next_acc, 1u32);
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-            count_overlapping_pending(chunks, slot_id, access_offset, access_bytes, c_idx + 1u64, pending_flush_mask, next_acc)
-        }
-    }
-}
-
-machine count_all_pending(
-    chunks: @[ChunkDesc],
-    c_idx: u64,
-    pending_flush_mask: u64,
-    acc: u32
-) -> u32
-    requires c_idx <= chunks.length
-    terminates by chunks.length - c_idx {
-    transition (c_idx < chunks.length) {
-        false -> acc,
-        true -> {
-            let next_acc: u32 = match c_idx < 64u64 && (pending_flush_mask & bit_u64(c_idx as u32)) != 0u64 {
-                true -> safe_add_u32(acc, 1u32),
-                false -> acc
-            };
-            count_all_pending(chunks, c_idx + 1u64, pending_flush_mask, next_acc)
-        }
-    }
-}
-
-machine invalidate_all_chunks(
-    chunks: @[ChunkDesc],
-    c_idx: u64,
-    cached_vec: @mutable [u32],
-    qword_valid_mask: @mutable [u32],
-    qword_vecs: @mutable [u32]
-)
-    requires c_idx <= chunks.length
-    terminates by chunks.length - c_idx {
-    transition (c_idx < chunks.length) {
-        false -> {},
-        true -> {
-            match c_idx < cached_vec.length && c_idx < qword_valid_mask.length {
-                true -> {
-                    cached_vec[c_idx] = NO_VREG;
-                    qword_valid_mask[c_idx] = 0u32;
-                    clear_chunk_qword_vecs(qword_vecs, c_idx);
-                },
-                false -> {}
-            };
-            invalidate_all_chunks(chunks, c_idx + 1u64, cached_vec, qword_valid_mask, qword_vecs)
-        }
-    }
-}
-
-machine apply_packed_store128(
-    op: InstOp,
-    chunks: @[ChunkDesc],
-    cached_vec: @mutable [u32],
-    qword_valid_mask: @mutable [u32],
-    qword_vecs: @mutable [u32],
-    half_vec: @[u32],
-    half_q0: @[u8],
-    pending_flush_mask: u64
-) -> u64 {
-    let store_bytes: u32 = match op.access_bytes > 0u32 {
-        true -> op.access_bytes,
-        false -> 16u32
-    };
-    let val_idx: u64 = op.src1 as u64;
-    let has_half: bool8 = val_idx < half_vec.length && val_idx < half_q0.length && half_vec[val_idx] != NO_VREG;
-    match has_half {
-        false ->
-            invalidate_overlapping_chunks(chunks, op.slot_id, op.offset, store_bytes, 0u64, cached_vec, qword_valid_mask, qword_vecs, pending_flush_mask, 0u32),
-        true -> {
-            let src_vec: u32 = half_vec[val_idx];
-            let q0: u8 = half_q0[val_idx];
-            let q0_u32: u32 = q0 as u32;
-            let q0_bytes: u32 = q0_u32 * 8u32;
-            match q0 <= 2u8 && op.offset >= q0_bytes && store_bytes == 16u32 {
-                false ->
-                    invalidate_overlapping_chunks(
-                        chunks,
-                        op.slot_id,
-                        op.offset,
-                        store_bytes,
-                        0u64,
-                        cached_vec,
-                        qword_valid_mask,
-                        qword_vecs,
-                        pending_flush_mask,
-                        0u32
-                    ),
-                true -> {
-                    let chunk_off: u32 = op.offset - q0_bytes;
-                    let c_idx: u64 = find_chunk(chunks, op.slot_id, chunk_off, 0u64);
-                    match c_idx < chunks.length && c_idx < 64u64 && c_idx < cached_vec.length && c_idx < qword_valid_mask.length && c_idx * 4u64 + 3u64 < qword_vecs.length {
-                        false ->
-                            invalidate_overlapping_chunks(
-                                chunks,
-                                op.slot_id,
-                                op.offset,
-                                store_bytes,
-                                0u64,
-                                cached_vec,
-                                qword_valid_mask,
-                                qword_vecs,
-                                pending_flush_mask,
-                                0u32
-                            ),
-                        true -> {
-                            let next_pending: u64 = invalidate_overlapping_chunks_except(
-                                chunks,
-                                op.slot_id,
-                                op.offset,
-                                16u32,
-                                c_idx,
-                                0u64,
-                                cached_vec,
-                                qword_valid_mask,
-                                qword_vecs,
-                                pending_flush_mask
-                            );
-                            let base: u64 = c_idx * 4u64;
-                            let q0_idx: u64 = q0 as u64;
-                            let slot0: u64 = base + q0_idx;
-                            let slot1: u64 = slot0 + 1u64;
-                            match slot0 < qword_vecs.length && slot1 < qword_vecs.length {
-                                true -> {
-                                    qword_vecs[slot0] = src_vec;
-                                    qword_vecs[slot1] = src_vec;
-                                },
-                                false -> {}
-                            };
-                            match chunk_qword_vecs_all_match(@qword_vecs[..], c_idx, src_vec) {
-                                true -> {
-                                    cached_vec[c_idx] = src_vec;
-                                },
-                                false -> {}
-                            };
-                            next_pending
+                    let n: u64 = pointer_edges(insts, slots, origins, multi, edges, 0, 0);
+                    transition {
+                        n > edges.length -> false,
+                        !|sa|::propagate_local_ptrs(@edges[0..n], slots, multi, origins, queue, heads, links) -> false,
+                        _ -> {
+                            collect_escape_uses(insts, slots, origins, 0);
+                            true
                         }
                     }
                 }
             }
         }
     }
-}
-
-machine step_block_promo(
-    insts: @[InstOp],
-    idx: u64,
-    chunks: @[ChunkDesc],
-    live_out_mask: u64,
-    cached_vec: @mutable [u32],
-    qword_valid_mask: @mutable [u32],
-    qword_vecs: @mutable [u32],
-    half_vec: @mutable [u32],
-    half_q0: @mutable [u8],
-    outcomes: @mutable [RewriteOutcome],
-    pending_flush_mask: u64,
-    forwarded_loads: u32,
-    reassembled_loads: u32,
-    flushes_emitted: u32,
-    dead_stores_removed: u32
-) -> BlockPromoSummary
-    requires idx <= insts.length
-    terminates by insts.length - idx {
-    transition (idx < insts.length) {
-        false ->
-            BlockPromoSummary {
-                forwarded_loads: forwarded_loads,
-                reassembled_loads: reassembled_loads,
-                flushes_emitted: flushes_emitted,
-                dead_stores_removed: dead_stores_removed,
-                pending_flush_mask: pending_flush_mask
-            },
-        true -> {
-            let op: InstOp = insts[idx];
-            mutable next_pending: u64 = pending_flush_mask;
-            mutable next_fwd: u32 = forwarded_loads;
-            mutable next_reasm: u32 = reassembled_loads;
-            mutable next_flushes: u32 = flushes_emitted;
-            mutable next_dead: u32 = dead_stores_removed;
-            mutable outcome: RewriteOutcome = RewriteOutcome {
-                action: ACTION_KEEP,
-                forwarded_vreg: NO_VREG,
-                flushed_before: false
-            };
-
-            match {
-                op.kind == OP_PACKED_STORE256 -> {
-                    let c_idx: u64 = find_chunk(chunks, op.slot_id, op.offset, 0u64);
-                    match c_idx < chunks.length && c_idx < 64u64 && c_idx < cached_vec.length && c_idx < qword_valid_mask.length {
-                        true -> {
-                            let c_bit: u64 = bit_u64(c_idx as u32);
-                            let was_pending: bool8 = (next_pending & c_bit) != 0u64;
-                            cached_vec[c_idx] = op.src1;
-                            qword_valid_mask[c_idx] = 15u32;
-                            set_chunk_qword_vecs(qword_vecs, c_idx, op.src1);
-                            // Defer store if chunk is live-out; mark dead if overwritten or not live-out.
-                            match (live_out_mask & c_bit) != 0u64 {
-                                true -> {
-                                    next_pending = next_pending | c_bit;
-                                },
-                                false -> {
-                                    next_pending = next_pending & (18446744073709551615u64 ^ c_bit);
-                                }
-                            };
-                            match was_pending || (live_out_mask & c_bit) == 0u64 {
-                                true -> {
-                                    next_dead = safe_add_u32(next_dead, 1u32);
-                                    outcome = RewriteOutcome {
-                                        action: ACTION_DELETE_DEAD_STORE,
-                                        forwarded_vreg: op.src1,
-                                        flushed_before: false
-                                    };
-                                },
-                                false -> {}
-                            };
-                        },
-                        false -> {
-                            let store_bytes: u32 = match op.access_bytes > 0u32 {
-                                true -> op.access_bytes,
-                                false -> 32u32
-                            };
-                            let needed: u32 = count_overlapping_pending(chunks, op.slot_id, op.offset, store_bytes, 0u64, next_pending, 0u32);
-                            next_flushes = safe_add_u32(next_flushes, needed);
-                            next_pending = invalidate_overlapping_chunks(
-                                chunks,
-                                op.slot_id,
-                                op.offset,
-                                store_bytes,
-                                0u64,
-                                cached_vec,
-                                qword_valid_mask,
-                                qword_vecs,
-                                next_pending,
-                                needed
-                            );
-                            match needed > 0u32 {
-                                true -> {
-                                    outcome = RewriteOutcome {
-                                        action: ACTION_FLUSH_AND_KEEP,
-                                        forwarded_vreg: NO_VREG,
-                                        flushed_before: true
-                                    };
-                                },
-                                false -> {}
-                            };
-                        }
-                    };
-                },
-                op.kind == OP_PACKED_LOAD256 -> {
-                    invalidate_vreg_half_refs(op.dst, half_vec, half_q0, 0u64);
-                    let c_idx: u64 = find_chunk(chunks, op.slot_id, op.offset, 0u64);
-                    match c_idx < chunks.length && c_idx < cached_vec.length && c_idx < qword_valid_mask.length {
-                        true -> {
-                            let cv: u32 = cached_vec[c_idx];
-                            match cv != NO_VREG {
-                                true -> {
-                                    next_fwd = safe_add_u32(next_fwd, 1u32);
-                                    outcome = RewriteOutcome {
-                                        action: ACTION_FORWARD_COPY256,
-                                        forwarded_vreg: cv,
-                                        flushed_before: false
-                                    };
-                                },
-                                false -> {
-                                    match qword_valid_mask[c_idx] == 15u32 {
-                                        true -> {
-                                            next_reasm = safe_add_u32(next_reasm, 1u32);
-                                            cached_vec[c_idx] = op.dst;
-                                            set_chunk_qword_vecs(qword_vecs, c_idx, op.dst);
-                                            outcome = RewriteOutcome {
-                                                action: ACTION_REASSEMBLE_QWORDS,
-                                                forwarded_vreg: op.dst,
-                                                flushed_before: false
-                                            };
-                                        },
-                                        false -> {
-                                            cached_vec[c_idx] = op.dst;
-                                            set_chunk_qword_vecs(qword_vecs, c_idx, op.dst);
-                                        }
-                                    };
-                                }
-                            };
-                        },
-                        false -> {
-                            let load_bytes: u32 = match op.access_bytes > 0u32 {
-                                true -> op.access_bytes,
-                                false -> 32u32
-                            };
-                            let needed: u32 = count_overlapping_pending(chunks, op.slot_id, op.offset, load_bytes, 0u64, next_pending, 0u32);
-                            next_flushes = safe_add_u32(next_flushes, needed);
-                            next_pending = invalidate_overlapping_chunks(
-                                chunks,
-                                op.slot_id,
-                                op.offset,
-                                load_bytes,
-                                0u64,
-                                cached_vec,
-                                qword_valid_mask,
-                                qword_vecs,
-                                next_pending,
-                                needed
-                            );
-                            match needed > 0u32 {
-                                true -> {
-                                    outcome = RewriteOutcome {
-                                        action: ACTION_FLUSH_AND_KEEP,
-                                        forwarded_vreg: NO_VREG,
-                                        flushed_before: true
-                                    };
-                                },
-                                false -> {}
-                            };
-                        }
-                    };
-                },
-                op.kind == OP_STORE64 -> {
-                    // Aligned 8-byte store inside a 32-byte chunk updates its qword lane.
-                    let rem: u32 = op.offset % 32u32;
-                    let chunk_off: u32 = match op.offset >= rem {
-                        true -> op.offset - rem,
-                        false -> 0u32
-                    };
-                    let lane: u32 = rem / 8u32;
-                    let is_aligned_qword: bool8 = (op.offset % 8u32) == 0u32 && op.access_bytes == 8u32 && lane < 4u32;
-                    let c_idx: u64 = find_chunk(chunks, op.slot_id, chunk_off, 0u64);
-                    match is_aligned_qword && c_idx < chunks.length && c_idx < 64u64 && c_idx < cached_vec.length && c_idx < qword_valid_mask.length {
-                        true -> {
-                            let c_bit: u64 = bit_u64(c_idx as u32);
-                            let had_pending: bool8 = (next_pending & c_bit) != 0u64;
-                            match had_pending {
-                                true -> {
-                                    next_flushes = safe_add_u32(next_flushes, 1u32);
-                                    next_pending = next_pending & (18446744073709551615u64 ^ c_bit);
-                                    outcome = RewriteOutcome {
-                                        action: ACTION_FLUSH_AND_KEEP,
-                                        forwarded_vreg: NO_VREG,
-                                        flushed_before: true
-                                    };
-                                },
-                                false -> {}
-                            };
-                            cached_vec[c_idx] = NO_VREG;
-                            qword_valid_mask[c_idx] = qword_valid_mask[c_idx] | bit_u32(lane);
-                            let lane_idx: u64 = c_idx * 4u64 + (lane as u64);
-                            match lane_idx < qword_vecs.length {
-                                true -> {
-                                    qword_vecs[lane_idx] = NO_VREG;
-                                },
-                                false -> {}
-                            };
-                        },
-                        false -> {
-                            let needed: u32 = count_overlapping_pending(chunks, op.slot_id, op.offset, op.access_bytes, 0u64, next_pending, 0u32);
-                            next_flushes = safe_add_u32(next_flushes, needed);
-                            next_pending = invalidate_overlapping_chunks(
-                                chunks,
-                                op.slot_id,
-                                op.offset,
-                                op.access_bytes,
-                                0u64,
-                                cached_vec,
-                                qword_valid_mask,
-                                qword_vecs,
-                                next_pending,
-                                needed
-                            );
-                            match needed > 0u32 {
-                                true -> {
-                                    outcome = RewriteOutcome {
-                                        action: ACTION_FLUSH_AND_KEEP,
-                                        forwarded_vreg: NO_VREG,
-                                        flushed_before: true
-                                    };
-                                },
-                                false -> {}
-                            };
-                        }
-                    };
-                },
-                op.kind == OP_PACKED_COPY128 -> {
-                    let dst_idx: u64 = op.dst as u64;
-                    let src_idx: u64 = op.src0 as u64;
-                    invalidate_vreg_half_refs(op.dst, half_vec, half_q0, 0u64);
-                    match dst_idx < half_vec.length && dst_idx < half_q0.length && src_idx < half_vec.length && src_idx < half_q0.length && half_vec[src_idx] != NO_VREG {
-                        true -> {
-                            half_vec[dst_idx] = half_vec[src_idx];
-                            half_q0[dst_idx] = half_q0[src_idx];
-                        },
-                        false -> {}
-                    };
-                },
-                op.kind == OP_PACKED_LOAD128 -> {
-                    let dst_idx: u64 = op.dst as u64;
-                    invalidate_vreg_half_refs(op.dst, half_vec, half_q0, 0u64);
-                    let hit: CoveringVectorQwordMatch = find_cached_half_for_load128(chunks, @cached_vec[..], op.slot_id, op.offset, 0u64);
-                    match hit.matched && dst_idx < half_vec.length && dst_idx < half_q0.length {
-                        true -> {
-                            half_vec[dst_idx] = hit.vector_vreg;
-                            half_q0[dst_idx] = hit.qword_index;
-                        },
-                        false -> {}
-                    };
-                    let load_bytes: u32 = match op.access_bytes > 0u32 {
-                        true -> op.access_bytes,
-                        false -> 16u32
-                    };
-                    let needed: u32 = count_overlapping_pending(chunks, op.slot_id, op.offset, load_bytes, 0u64, next_pending, 0u32);
-                    next_flushes = safe_add_u32(next_flushes, needed);
-                    next_pending = clear_overlapping_pending(chunks, op.slot_id, op.offset, load_bytes, 0u64, next_pending);
-                    match needed > 0u32 {
-                        true -> {
-                            outcome = RewriteOutcome {
-                                action: ACTION_FLUSH_AND_KEEP,
-                                forwarded_vreg: NO_VREG,
-                                flushed_before: true
-                            };
-                        },
-                        false -> {}
-                    };
-                },
-                op.kind == OP_PACKED_STORE128 -> {
-                    let store_bytes: u32 = match op.access_bytes > 0u32 {
-                        true -> op.access_bytes,
-                        false -> 16u32
-                    };
-                    let needed: u32 = count_overlapping_pending(chunks, op.slot_id, op.offset, store_bytes, 0u64, next_pending, 0u32);
-                    next_flushes = safe_add_u32(next_flushes, needed);
-                    next_pending = apply_packed_store128(op, chunks, cached_vec, qword_valid_mask, qword_vecs, @half_vec[..], @half_q0[..], next_pending);
-                    match needed > 0u32 {
-                        true -> {
-                            outcome = RewriteOutcome {
-                                action: ACTION_FLUSH_AND_KEEP,
-                                forwarded_vreg: NO_VREG,
-                                flushed_before: true
-                            };
-                        },
-                        false -> {}
-                    };
-                },
-                op.kind == OP_LOAD64 || op.kind == OP_SCALAR_CLOBBER -> {
-                    match op.kind == OP_LOAD64 {
-                        true -> {
-                            invalidate_vreg_half_refs(op.dst, half_vec, half_q0, 0u64);
-                        },
-                        false -> {}
-                    };
-                    let needed: u32 = count_overlapping_pending(chunks, op.slot_id, op.offset, op.access_bytes, 0u64, next_pending, 0u32);
-                    next_flushes = safe_add_u32(next_flushes, needed);
-                    next_pending = invalidate_overlapping_chunks(
-                        chunks,
-                        op.slot_id,
-                        op.offset,
-                        op.access_bytes,
-                        0u64,
-                        cached_vec,
-                        qword_valid_mask,
-                        qword_vecs,
-                        next_pending,
-                        needed
-                    );
-                    match needed > 0u32 {
-                        true -> {
-                            outcome = RewriteOutcome {
-                                action: ACTION_FLUSH_AND_KEEP,
-                                forwarded_vreg: NO_VREG,
-                                flushed_before: true
-                            };
-                        },
-                        false -> {}
-                    };
-                },
-                op.kind > OP_PACKED_STORE128 -> {
-                    let needed: u32 = count_all_pending(chunks, 0u64, next_pending, 0u32);
-                    next_flushes = safe_add_u32(next_flushes, needed);
-                    invalidate_all_chunks(chunks, 0u64, cached_vec, qword_valid_mask, qword_vecs);
-                    init_u32_slice(half_vec, 0u64, NO_VREG);
-                    init_u8_slice(half_q0, 0u64, 0u8);
-                    next_pending = 0u64;
-                    match needed > 0u32 {
-                        true -> {
-                            outcome = RewriteOutcome {
-                                action: ACTION_FLUSH_AND_KEEP,
-                                forwarded_vreg: NO_VREG,
-                                flushed_before: true
-                            };
-                        },
-                        false -> {}
-                    };
-                },
-                _ -> {
-                    match op.kind == OP_LOCAL_ADDR || op.kind == OP_COPY || op.kind == OP_ADDR_OFFSET {
-                        true -> {
-                            invalidate_vreg_half_refs(op.dst, half_vec, half_q0, 0u64);
-                        },
-                        false -> {}
-                    };
-                }
-            };
-
-            match idx < outcomes.length {
-                true -> {
-                    outcomes[idx] = outcome;
-                },
-                false -> {}
-            };
-
-            step_block_promo(
-                insts,
-                idx + 1u64,
-                chunks,
-                live_out_mask,
-                cached_vec,
-                qword_valid_mask,
-                qword_vecs,
-                half_vec,
-                half_q0,
-                outcomes,
-                next_pending,
-                next_fwd,
-                next_reasm,
-                next_flushes,
-                next_dead
-            )
-        }
-    }
-}
-
-public machine promote_vec256_block(
-    insts: @[InstOp],
-    chunks: @[ChunkDesc],
-    live_out_mask: u64,
-    cached_vec_scratch: @mutable [u32],
-    qword_valid_scratch: @mutable [u32],
-    outcomes: @mutable [RewriteOutcome]
-) -> BlockPromoSummary {
-    init_u32_slice(cached_vec_scratch, 0u64, NO_VREG);
-    init_u32_slice(qword_valid_scratch, 0u64, 0u32);
-    mutable qword_vecs: [u32; 256];
-    mutable half_vec: [u32; 64];
-    mutable half_q0: [u8; 64];
-    init_u32_slice(@mutable qword_vecs[..], 0u64, NO_VREG);
-    init_u32_slice(@mutable half_vec[..], 0u64, NO_VREG);
-    init_u8_slice(@mutable half_q0[..], 0u64, 0u8);
-    step_block_promo(
-        insts,
-        0u64,
-        chunks,
-        live_out_mask,
-        cached_vec_scratch,
-        qword_valid_scratch,
-        @mutable qword_vecs[..],
-        @mutable half_vec[..],
-        @mutable half_q0[..],
-        outcomes,
-        0u64,
-        0u32,
-        0u32,
-        0u32,
-        0u32
-    )
 }
 
 public data SortedSlotVectorEntry [copy] {

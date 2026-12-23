@@ -5,6 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_to_native_verification" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../pipeline/03_emit/04_bound-framed-machine-to-image/image" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "installation-admission/selected_control_and_spills" }));
@@ -20,6 +21,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "native-bindings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "numeric-intrinsics" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-admission" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-admission/installation/provider_installation_and_bindings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-correspondence" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "published-objects" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "runtime-publication" }));

@@ -1,3 +1,4 @@
+use proofs/bounds/branch_bounds.omg as bounds;
 use value_storage.omg;
 use field_restoration.omg;
 use {lowered_program_names}/lowered_types.omg;
@@ -8,6 +9,7 @@ use check_workspace.omg;
 use instruction_shapes.omg;
 
 data Projection [copy] {
+    value: u32;
     root: u32;
     field: bool8;
     offset: u64;
@@ -25,6 +27,7 @@ machine origin(
 ) -> Projection
     requires slot < |lpir|::MAX_LOWERED_INSTS {
     Projection {
+        value: (slot + 1) as u32,
         root: workspace.val_origin_local[slot],
         field: workspace.val_origin_has_field[slot],
         offset: workspace.val_origin_field_offset[slot]
@@ -47,9 +50,59 @@ machine region(
     }
 }
 
+// Direct field reads form a parent chain ending at the root binding.
+// Align the chains before comparing. A prefix overlaps its descendants.
+// A case payload, index, or indirect step cannot prove separation here.
+machine field_depth(
+    program: @|lpir|::LoweredProgram,
+    root: u32,
+    value: u32,
+    count: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining {
+    transition {
+        remaining == 0 || value == 0 || value > program.inst_count || value > program.insts.length -> 0,
+        |bounds|::loaded_local(program, value) == root && root != 0 -> count,
+        _ -> {
+            let row: |lpir|::LoweredInst = program.insts[value - 1];
+            let kind: u8 = |lowered_types|::type_kind(@program.types.pool, row.type_id);
+            transition {
+                row.op != |lpir|::OP_FIELD_READ || row.imm_u64 != 0 || row.arg_a == 0 || row.arg_a >= value -> 0,
+                count > 0 && kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE -> 0,
+                _ -> field_depth(program, root, row.arg_a, count +| 1, remaining - 1)
+            }
+        }
+    }
+}
+
+machine different_fields(
+    program: @|lpir|::LoweredProgram,
+    left: u32,
+    a: u64,
+    right: u32,
+    b: u64
+) -> bool8
+    terminates by (a, b) {
+    transition {
+        a == 0 || b == 0 || left == 0 || left > program.insts.length || right == 0 || right > program.insts.length -> false,
+        _ -> {
+            let x: |lpir|::LoweredInst = program.insts[left - 1];
+            let y: |lpir|::LoweredInst = program.insts[right - 1];
+            transition {
+                a > b -> different_fields(program, x.arg_a, a - 1, right, b),
+                b > a -> different_fields(program, left, a, y.arg_a, b - 1),
+                x.arg_b != y.arg_b -> true,
+                _ -> different_fields(program, x.arg_a, a - 1, y.arg_a, b - 1)
+            }
+        }
+    }
+}
+
 // Only the current pair needs encoded paths. The conflict rules still own
 // the distinction between competing borrows and an overlapping write.
 machine matches_loan(
+    program: @|lpir|::LoweredProgram,
     existing: Projection,
     access: u64,
     requested: Projection,
@@ -62,15 +115,27 @@ machine matches_loan(
             index_or_field: requested.offset
         }
     ];
+    let nested: bool8 = existing.field && requested.field && existing.offset == requested.offset && existing.value != 0 && requested.value != 0;
+    let a: u64 = match nested {
+        true -> field_depth(program, existing.root, existing.value, 0, program.insts.length),
+        false -> 0
+    };
+    let b: u64 = match nested {
+        true -> field_depth(program, requested.root, requested.value, 0, program.insts.length),
+        false -> 0
+    };
+    let separate: bool8 = a > 1 && b > 1 && different_fields(program, existing.value, a, requested.value, b);
     match query {
-        LoanQuery::Inherited { incoming } -> access == incoming && existing.field == requested.field && (!existing.field || existing.offset == requested.offset),
+        LoanQuery::Inherited { incoming } ->
+            !separate && a == b && access == incoming && existing.field == requested.field && (!existing.field || existing.offset == requested.offset),
         LoanQuery::Write -> |s6_loans|::storage_regions_overlap(region(existing, 0), region(requested, 1), @segments[..]),
         LoanQuery::Borrow { incoming } ->
-            |s6_loans|::competing_borrows(access, region(existing, 0), incoming, region(requested, 1), @segments[..]) != |s6_loans|::CONFLICT_NONE
+            !separate && |s6_loans|::competing_borrows(access, region(existing, 0), incoming, region(requested, 1), @segments[..]) != |s6_loans|::CONFLICT_NONE
     }
 }
 
 machine active_match(
+    program: @|lpir|::LoweredProgram,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     requested: Projection,
     query: LoanQuery,
@@ -92,14 +157,15 @@ machine active_match(
             transition {
                 target == 0 || target > workspace.val_origin_local.length || previous >= handle -> invalid,
                 workspace.val_origin_local[target -1] != requested.root -> invalid,
-                matches_loan(origin(workspace, target -1), |instruction_shapes|::reference_access(loan.access), requested, query) -> true,
-                _ -> active_match(workspace, requested, query, previous)
+                matches_loan(program, origin(workspace, target -1), |instruction_shapes|::reference_access(loan.access), requested, query) -> true,
+                _ -> active_match(program, workspace, requested, query, previous)
             }
         }
     }
 }
 
 machine already_inherited(
+    program: @|lpir|::LoweredProgram,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     target: u32,
     access: u32
@@ -113,6 +179,7 @@ machine already_inherited(
             match root > 0 && root <= workspace.local_loan_head.length {
                 true ->
                     active_match(
+                        program,
                         workspace,
                         place,
                         LoanQuery::Inherited { incoming: |instruction_shapes|::reference_access(access) },
@@ -125,6 +192,7 @@ machine already_inherited(
 }
 
 machine check_write_against_active_loans(
+    program: @|lpir|::LoweredProgram,
     root_local: u32,
     has_field: bool8,
     field_offset: u64,
@@ -134,11 +202,12 @@ machine check_write_against_active_loans(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) {
-    let place: Projection = Projection { root: root_local, field: has_field, offset: field_offset };
-    check_access_against_active_loans(place, LoanQuery::Write, machine_idx, block_idx, inst_id, workspace, verdict);
+    let place: Projection = Projection { root: root_local, field: has_field, offset: field_offset, .. };
+    check_access_against_active_loans(program, place, LoanQuery::Write, machine_idx, block_idx, inst_id, workspace, verdict);
 }
 
 machine check_access_against_active_loans(
+    program: @|lpir|::LoweredProgram,
     place: Projection,
     query: LoanQuery,
     machine_idx: u32,
@@ -154,7 +223,7 @@ machine check_access_against_active_loans(
         root == 0 || root > workspace.local_loan_head.length ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, root_local),
         _ -> {
-            match active_match(workspace, place, query, workspace.local_loan_head[root - 1] as u64) {
+            match active_match(program, workspace, place, query, workspace.local_loan_head[root - 1] as u64) {
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, inst_id, root_local),
                 false -> {}
             }
@@ -192,7 +261,7 @@ machine register_and_check_borrow(
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, place.root),
                 exclusive && !program.locals[root - 1].is_mutable && !workspace.val_projection_writable[target -1] ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE, machine_idx, block_idx, inst_id, place.root),
-                active_match(workspace, place, LoanQuery::Borrow { incoming: access }, workspace.local_loan_head[root - 1] as u64) ->
+                active_match(program, workspace, place, LoanQuery::Borrow { incoming: access }, workspace.local_loan_head[root - 1] as u64) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, inst_id, place.root),
                 count >= workspace.loans.length ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, place.root),
@@ -482,6 +551,200 @@ machine forget_scalar(
 data TemporaryLoansResult {
     released: u64;
     peeled_count: u64;
+    peeled_local_count: u64;
+}
+
+data LocalCallOrigin {
+    ok: bool8;
+    local_id: u32;
+    call_id: u32;
+}
+
+data LocalUseScan {
+    ok: bool8;
+    store_id: u32;
+    store_block: u32;
+    load_count: u64;
+    store_count: u64;
+}
+
+machine find_local_owner_machine(
+    program: @|lpir|::LoweredProgram,
+    local_slot: u64,
+    machine_idx: u64,
+    machine_count: u64
+) -> u64
+    requires machine_count <= program.machines.length
+    terminates by machine_count -| machine_idx {
+    transition machine_idx >= machine_count {
+        true -> machine_count,
+        false -> {
+            let m: |lpir|::LoweredMachine = program.machines[machine_idx];
+            let start: u64 = m.local_start as u64;
+            let end: u64 = start +| (m.local_count as u64);
+            transition local_slot >= start && local_slot < end {
+                true -> machine_idx,
+                false -> find_local_owner_machine(program, local_slot, machine_idx + 1u64, machine_count)
+            }
+        }
+    }
+}
+
+machine scan_local_uses_in_block(
+    program: @|lpir|::LoweredProgram,
+    block_id: u32,
+    inst_start: u64,
+    offset: u64,
+    inst_count: u64,
+    local_id: u32,
+    expected_load_id: u32,
+    state: LocalUseScan
+) -> LocalUseScan
+    terminates by inst_count -| offset {
+    transition !state.ok || offset >= inst_count {
+        true -> state,
+        false -> {
+            let slot: u64 = inst_start +| offset;
+            transition slot >= program.insts.length || slot >= (program.inst_count as u64) {
+                true -> LocalUseScan { ok: false, .. },
+                false -> {
+                    let inst: |lpir|::LoweredInst = program.insts[slot];
+                    let cur_id: u32 = (slot + 1u64) as u32;
+                    let next_state: LocalUseScan = match {
+                        inst.op == |lpir|::OP_LOAD_LOCAL && inst.arg_a == local_id ->
+                            LocalUseScan {
+                                ok: state.load_count == 0u64 && cur_id == expected_load_id,
+                                store_id: state.store_id,
+                                store_block: state.store_block,
+                                load_count: state.load_count +| 1u64,
+                                store_count: state.store_count
+                            },
+                        inst.op == |lpir|::OP_STORE_LOCAL && inst.arg_a == local_id ->
+                            LocalUseScan {
+                                ok: state.store_count == 0u64,
+                                store_id: cur_id,
+                                store_block: block_id,
+                                load_count: state.load_count,
+                                store_count: state.store_count +| 1u64
+                            },
+                        _ -> state
+                    };
+                    scan_local_uses_in_block(program, block_id, inst_start, offset + 1u64, inst_count, local_id, expected_load_id, next_state)
+                }
+            }
+        }
+    }
+}
+
+machine scan_local_uses_in_machine(
+    program: @|lpir|::LoweredProgram,
+    block_start: u64,
+    offset: u64,
+    block_count: u64,
+    local_id: u32,
+    expected_load_id: u32,
+    state: LocalUseScan
+) -> LocalUseScan
+    terminates by block_count -| offset {
+    transition !state.ok || offset >= block_count {
+        true -> state,
+        false -> {
+            let b_slot: u64 = block_start +| offset;
+            transition b_slot >= program.blocks.length || b_slot >= (program.block_count as u64) {
+                true -> LocalUseScan { ok: false, .. },
+                false -> {
+                    let blk: |lpir|::LoweredBlock = program.blocks[b_slot];
+                    let next_state: LocalUseScan = scan_local_uses_in_block(
+                        program,
+                        (b_slot + 1u64) as u32,
+                        blk.inst_start as u64,
+                        0u64,
+                        blk.inst_count as u64,
+                        local_id,
+                        expected_load_id,
+                        state
+                    );
+                    scan_local_uses_in_machine(program, block_start, offset + 1u64, block_count, local_id, expected_load_id, next_state)
+                }
+            }
+        }
+    }
+}
+
+machine resolve_single_use_local_call(
+    program: @|lpir|::LoweredProgram,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    argument: |lpir|::LoweredInst,
+    load_id: u32,
+    call_id: u32,
+    block_idx: u32
+) -> LocalCallOrigin {
+    let local_id: u32 = argument.arg_a;
+    let local_slot: u64 = (local_id as u64) -| 1u64;
+    let load_slot: u64 = (load_id as u64) -| 1u64;
+    let machine_count: u64 = match (program.machine_count as u64) <= program.machines.length {
+        true -> program.machine_count as u64,
+        false -> program.machines.length
+    };
+    transition {
+        argument.op != |lpir|::OP_LOAD_LOCAL || local_id == 0u32 || local_slot >= program.locals.length || local_slot >= (program.local_count as u64) ->
+            LocalCallOrigin { .. },
+        load_slot >= workspace.first_use.length || workspace.first_use[load_slot] != call_id -> LocalCallOrigin { .. },
+        program.locals[local_slot].is_mutable || program.locals[local_slot].is_param -> LocalCallOrigin { .. },
+        _ -> {
+            let owner: u64 = find_local_owner_machine(program, local_slot, 0u64, machine_count);
+            transition owner >= machine_count {
+                true -> LocalCallOrigin { .. },
+                false -> {
+                    let m: |lpir|::LoweredMachine = program.machines[owner];
+                    let scan: LocalUseScan = scan_local_uses_in_machine(
+                        program,
+                        m.block_start as u64,
+                        0u64,
+                        m.block_count as u64,
+                        local_id,
+                        load_id,
+                        LocalUseScan { ok: true, .. }
+                    );
+                    transition {
+                        !scan.ok || scan.load_count != 1u64 || scan.store_count != 1u64 || scan.store_block != block_idx || scan.store_id == 0u32 || scan.store_id >= load_id || (scan.store_id as u64) > program.insts.length ->
+                            LocalCallOrigin { .. },
+                        _ -> {
+                            let store_inst: |lpir|::LoweredInst = program.insts[(scan.store_id - 1u32) as u64];
+                            let rhs_id: u32 = store_inst.arg_b;
+                            let rhs_slot: u64 = (rhs_id as u64) -| 1u64;
+                            match rhs_id > 0u32 && rhs_id < scan.store_id && rhs_slot < program.insts.length && rhs_slot < workspace.first_use.length
+                                    && program.insts[rhs_slot].op == |lpir|::OP_CALL && program.insts[rhs_slot].imm_u64 > 0u64 && workspace.first_use[rhs_slot] == scan.store_id {
+                                true -> LocalCallOrigin { ok: true, local_id: local_id, call_id: rhs_id },
+                                false -> LocalCallOrigin { .. }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine retire_peeled_locals(
+    states: @mutable |check_workspace|::LocalStateTable,
+    peeled_locals: @[u32],
+    remaining: u64
+)
+    terminates by remaining {
+    transition {
+        remaining == 0 || remaining > peeled_locals.length -> {},
+        _ -> {
+            let local_id: u64 = peeled_locals[remaining - 1] as u64;
+            match local_id > 0 && local_id <= states.initialized.length {
+                true -> {
+                    states.initialized[local_id - 1] = false;
+                },
+                false -> {}
+            };
+            retire_peeled_locals(states, peeled_locals, remaining - 1)
+        }
+    }
 }
 
 data PeelCallStep {
@@ -685,17 +948,23 @@ machine finish_call_temporaries(
     isolated: bool8,
     has_other_ref: bool8,
     peeled_values: @mutable [u32],
-    peeled_count: u64
+    peeled_count: u64,
+    peeled_locals: @mutable [u32],
+    peeled_local_count: u64
 ) -> TemporaryLoansResult
     terminates by remaining {
     let offset: u64 = remaining -| 1;
     let at: u64 = (call.arg_b as u64) +| offset;
     let released: u64 = workspace.loan_count -| active;
-    let none: TemporaryLoansResult = TemporaryLoansResult { released: 0, peeled_count: 0 };
+    let none: TemporaryLoansResult = TemporaryLoansResult { released: 0, peeled_count: 0, peeled_local_count: 0 };
     transition {
         remaining == 0 ->
             match (released <= 1 && !has_other_ref) || isolated {
-                true -> TemporaryLoansResult { released: released, peeled_count: peeled_count },
+                true -> TemporaryLoansResult {
+                        released: released,
+                        peeled_count: peeled_count,
+                        peeled_local_count: peeled_local_count
+                    },
                 false -> none
             },
         at >= program.args.length || at >= program.arg_count -> none,
@@ -740,7 +1009,9 @@ machine finish_call_temporaries(
                                         isolated,
                                         has_other_ref,
                                         peeled_values,
-                                        peeled_count
+                                        peeled_count,
+                                        peeled_locals,
+                                        peeled_local_count
                                     ),
                                 !has_loan || active == 0 || active > workspace.loans.length || workspace.first_use[slot] != call_id || workspace.loans[active - 1].access != access ->
                                     none,
@@ -788,7 +1059,9 @@ machine finish_call_temporaries(
                                                 isolated && safe && base_peel.isolated,
                                                 has_other_ref,
                                                 peeled_values,
-                                                next_peeled
+                                                next_peeled,
+                                                peeled_locals,
+                                                peeled_local_count
                                             )
                                     }
                                 }
@@ -809,20 +1082,39 @@ machine finish_call_temporaries(
                                 isolated,
                                 has_other_ref,
                                 peeled_values,
-                                peeled_count
+                                peeled_count,
+                                peeled_locals,
+                                peeled_local_count
                             ),
                         |lowered_types|::type_kind(@facts.pool, formal) == |lowered_types|::TY_KIND_REFERENCE -> {
                             let formal_access: u32 = |lowered_types|::type_data_b(@facts.pool, formal);
                             let ref_safe: bool8 = formal_access == |lowered_types|::REF_ACCESS_SHARED || (formal_access == |lowered_types|::REF_ACCESS_MUTABLE
                                 && referent_is_value_storage(program, facts, |lowered_types|::type_data_a(@facts.pool, formal)));
-                            let can_peel: bool8 = argument.op == |lpir|::OP_CALL && argument.imm_u64 > 0 && slot < workspace.first_use.length
+                            let direct_call: bool8 = argument.op == |lpir|::OP_CALL && argument.imm_u64 > 0 && slot < workspace.first_use.length
                                 && workspace.first_use[slot] == call_id;
-                            let peeled: PeelCallLoans = match can_peel {
-                                true -> peel_call_loans(program, facts, workspace, argument, id, block_idx, argument.imm_u64, active, active, true),
-                                false -> PeelCallLoans { ok: false, next_active: active, isolated: false }
+                            let local_origin: LocalCallOrigin = match !direct_call && argument.op == |lpir|::OP_LOAD_LOCAL {
+                                true -> resolve_single_use_local_call(program, workspace, argument, id, call_id, block_idx),
+                                false -> LocalCallOrigin { .. }
+                            };
+                            let peeled: PeelCallLoans = match {
+                                direct_call -> peel_call_loans(program, facts, workspace, argument, id, block_idx, argument.imm_u64, active, active, true),
+                                local_origin.ok && local_origin.call_id > 0u32 && (local_origin.call_id as u64) <= program.insts.length ->
+                                    peel_call_loans(
+                                        program,
+                                        facts,
+                                        workspace,
+                                        program.insts[(local_origin.call_id - 1u32) as u64],
+                                        local_origin.call_id,
+                                        block_idx,
+                                        program.insts[(local_origin.call_id - 1u32) as u64].imm_u64,
+                                        active,
+                                        active,
+                                        true
+                                    ),
+                                _ -> PeelCallLoans { ok: false, next_active: active, isolated: false }
                             };
                             transition {
-                                peeled.ok && peeled.next_active < active && peeled_count < peeled_values.length -> {
+                                peeled.ok && peeled.next_active < active && direct_call && peeled_count < peeled_values.length -> {
                                     peeled_values[peeled_count] = id;
                                     finish_call_temporaries(
                                         program,
@@ -837,7 +1129,31 @@ machine finish_call_temporaries(
                                         isolated && ref_safe && peeled.isolated,
                                         has_other_ref,
                                         peeled_values,
-                                        peeled_count + 1
+                                        peeled_count + 1,
+                                        peeled_locals,
+                                        peeled_local_count
+                                    )
+                                },
+                                peeled.ok && peeled.next_active < active && local_origin.ok && peeled_values.length >= 2u64 && peeled_count <= peeled_values.length - 2u64 && peeled_local_count < peeled_locals.length -> {
+                                    peeled_values[peeled_count] = id;
+                                    peeled_values[peeled_count + 1] = local_origin.call_id;
+                                    peeled_locals[peeled_local_count] = local_origin.local_id;
+                                    finish_call_temporaries(
+                                        program,
+                                        facts,
+                                        workspace,
+                                        call,
+                                        call_id,
+                                        block_idx,
+                                        first,
+                                        remaining - 1,
+                                        peeled.next_active,
+                                        isolated && ref_safe && peeled.isolated,
+                                        has_other_ref,
+                                        peeled_values,
+                                        peeled_count + 2,
+                                        peeled_locals,
+                                        peeled_local_count + 1
                                     )
                                 },
                                 peeled.ok && peeled.next_active < active -> none,
@@ -855,7 +1171,9 @@ machine finish_call_temporaries(
                                         isolated,
                                         true,
                                         peeled_values,
-                                        peeled_count
+                                        peeled_count,
+                                        peeled_locals,
+                                        peeled_local_count
                                     ),
                                 _ -> none
                             }
@@ -887,6 +1205,7 @@ machine finish_call_borrows(
         call.type_id != |lowered_types|::TYPE_UNIT && !|value_storage|::reference_free(program, facts, call.type_id) -> {},
         _ -> {
             mutable peeled_values: [u32; 32];
+            mutable peeled_locals: [u32; 32];
             let result: TemporaryLoansResult = finish_call_temporaries(
                 program,
                 facts,
@@ -900,12 +1219,15 @@ machine finish_call_borrows(
                 true,
                 false,
                 @mutable peeled_values[..],
+                0,
+                @mutable peeled_locals[..],
                 0
             );
             match result.released > 0 && result.released <= count {
                 true -> {
                     retire_temporary_loans(workspace, states, true, result.released);
                     retire_peeled_values(workspace, @peeled_values[..], result.peeled_count);
+                    retire_peeled_locals(states, @peeled_locals[..], result.peeled_local_count);
                 },
                 false -> {}
             }
@@ -1004,6 +1326,7 @@ machine record_projection(
 }
 
 machine check_projected_write(
+    program: @|lpir|::LoweredProgram,
     instruction: |lpir|::LoweredInst,
     machine_index: u32,
     block_index: u32,
@@ -1040,13 +1363,13 @@ machine check_projected_write(
                         instruction.arg_b
                     ),
                 _ -> {
-                    // The loan table stores one segment, so retain the outermost field.
+                    // A write without a complete path covers the outermost field.
                     let nested: bool8 = workspace.val_origin_has_field[slot];
                     let offset: u64 = match nested {
                         true -> workspace.val_origin_field_offset[slot],
                         false -> instruction.imm_u64
                     };
-                    check_write_against_active_loans(root, field || nested, offset, machine_index, block_index, instruction_id, workspace, verdict);
+                    check_write_against_active_loans(program, root, field || nested, offset, machine_index, block_index, instruction_id, workspace, verdict);
                 }
             }
         }

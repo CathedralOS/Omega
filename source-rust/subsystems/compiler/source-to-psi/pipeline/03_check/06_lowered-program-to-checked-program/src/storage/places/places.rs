@@ -627,12 +627,12 @@ fn machine_has_type_clauses_or_domains(
             | StructuralPlaceKind::Result => {}
         }
     }
-    let mut visited: Vec<StructuralTypeId> = Vec::with_capacity(worklist.len());
+    let mut visited = InlineBitset::new();
     while let Some(type_id) = worklist.pop() {
-        if visited.contains(&type_id) {
+        let type_slot = usize::try_from(type_id.get() - 1).unwrap_or(usize::MAX);
+        if !visited.insert(type_slot) {
             continue;
         }
-        visited.push(type_id);
         let Some(declaration) = type_index.find(type_id) else {
             return true;
         };

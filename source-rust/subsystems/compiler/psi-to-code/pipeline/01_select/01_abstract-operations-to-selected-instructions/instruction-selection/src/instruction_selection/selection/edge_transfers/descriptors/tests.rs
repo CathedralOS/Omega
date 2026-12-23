@@ -4,13 +4,14 @@
 use super::*;
 use selected_instructions::{SelectedStructuralTransport, VirtualRegister, VirtualRegisterOrigin};
 use semantic_vocabulary::{BlockId, EdgeId};
-use target::NativeTarget;
+use target::{NativeTarget, X86FeatureSet, X86TargetFeature};
 
 fn emitted_with_vector_policy(
     target: NativeTarget,
     byte_size: u32,
     source_offset: u32,
     allow_vector128_copy: bool,
+    x86_deployment_features: X86FeatureSet,
 ) -> (
     Vec<selected_instructions::SelectedInstruction>,
     Vec<SelectedMemoryAccess>,
@@ -78,6 +79,7 @@ fn emitted_with_vector_policy(
         constraints: &constraints,
         catalog,
         allow_vector128_copy,
+        x86_deployment_features,
         allow_vector512_copy: false,
     };
     let snapshots = snapshot(&mut emission, &mut slots, std::slice::from_ref(&binding)).unwrap();
@@ -123,14 +125,20 @@ fn emitted(
     Vec<VirtualRegister>,
     Vec<SelectedLocalStorageSlot>,
 ) {
-    emitted_with_vector_policy(target, byte_size, source_offset, true)
+    emitted_with_vector_policy(target, byte_size, source_offset, true, X86FeatureSet::EMPTY)
 }
 
 #[test]
 fn edge_copy_forbidding_vector128_falls_back_to_scalar_chunks() {
     for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
         for (size, scalar_chunks) in [(32, 4), (40, 5), (64, 8)] {
-            let (instructions, memory, _, _) = emitted_with_vector_policy(target, size, 0, false);
+            let (instructions, memory, _, _) = emitted_with_vector_policy(
+                target,
+                size,
+                0,
+                false,
+                X86FeatureSet::from_feature(X86TargetFeature::Avx),
+            );
             assert_eq!(instructions.len(), 2 + 4 * scalar_chunks);
             assert!(!instructions.iter().any(|instruction| matches!(
                 instruction.kind,
@@ -154,17 +162,26 @@ fn edge_copy_forbidding_vector128_falls_back_to_scalar_chunks() {
 
 #[test]
 fn edge_copy_zero_small_tail_and_bulk_boundary_emit_exact_extents() {
-    for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
-        let cases: &[(u32, usize)] = if target.architecture == target::Architecture::X86_64 {
+    for (target, features, expect_ymm) in [
+        (NativeTarget::linux_x64(), X86FeatureSet::EMPTY, false),
+        (
+            NativeTarget::linux_x64(),
+            X86FeatureSet::from_feature(X86TargetFeature::Avx),
+            true,
+        ),
+        (NativeTarget::linux_arm64(), X86FeatureSet::EMPTY, false),
+    ] {
+        let cases: &[(u32, usize)] = if expect_ymm {
             &[(0, 0), (1, 1), (15, 4), (16, 2), (32, 1), (48, 2), (64, 2)]
         } else {
             &[(0, 0), (1, 1), (15, 4), (16, 2), (32, 2), (48, 3), (64, 4)]
         };
         for &(size, chunks) in cases {
-            let (instructions, memory, _, _) = emitted(target, size, 0);
+            let (instructions, memory, _, _) =
+                emitted_with_vector_policy(target, size, 0, true, features);
             assert_eq!(instructions.len(), 2 + 4 * chunks);
             if size >= 32 {
-                if target.architecture == target::Architecture::X86_64 {
+                if expect_ymm {
                     assert!(instructions.iter().any(|instruction| matches!(
                         instruction.kind,
                         SelectedInstructionKind::PackedLoad256 { .. }
@@ -184,6 +201,13 @@ fn edge_copy_zero_small_tail_and_bulk_boundary_emit_exact_extents() {
                         )));
                     }
                 } else {
+                    assert!(!instructions.iter().any(|instruction| matches!(
+                        instruction.kind,
+                        SelectedInstructionKind::PackedLoad256 { .. }
+                            | SelectedInstructionKind::PackedStore256 { .. }
+                            | SelectedInstructionKind::PackedLoad512 { .. }
+                            | SelectedInstructionKind::PackedStore512 { .. }
+                    )));
                     assert!(instructions.iter().any(|instruction| matches!(
                         instruction.kind,
                         SelectedInstructionKind::PackedLoad128 { .. }

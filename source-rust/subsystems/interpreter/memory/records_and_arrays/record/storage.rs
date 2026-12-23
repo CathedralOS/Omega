@@ -223,6 +223,7 @@ impl<'execution> ConstructorValue<'execution> {
 // Mirror of all identity-keyed tables in `TerminalExecution`, used to stage
 // and pre-validate row reservations before appending into live execution state.
 pub(crate) struct ConstructorStorage {
+    account: Option<build_model::accounting::EvaluationInvocationAccount>,
     original_roots: RuntimeRows<
         StructuralRuntimePlace,
         crate::boundary::effects::original_storage::OriginalStorageAllocation,
@@ -264,7 +265,7 @@ pub(crate) struct ConstructorStorage {
         crate::storage::byte_sequences::binding::ByteOwnerHome,
         ByteSequenceView,
     )>,
-    pub(super) package_owner_storage: RuntimeRows<StructuralRuntimePlace, StructuralTypeId>,
+    package_owner_storage: RuntimeRows<StructuralRuntimePlace, StructuralTypeId>,
     cases: RuntimeRows<
         StructuralRuntimePlace,
         crate::boundary::structural_inputs::case_membership::StructuralCaseContents,
@@ -419,40 +420,48 @@ impl ConstructorStorage {
             &terminal_psi::StructuralArgument,
             Vec<StructuralPathSegment>,
         )],
-        mut frontier: crate::SortedIdSet<terminal_psi::StructuralAffineDiscard>,
+        mut frontier: Option<crate::SortedIdSet<terminal_psi::StructuralAffineDiscard>>,
         consumed: &[terminal_psi::StructuralArgument],
+        constructor_fields: Option<(
+            Option<semantic_vocabulary::StructuralCaseId>,
+            &[terminal_psi::RecordFieldInitializer],
+        )>,
     ) -> Result<(), TerminalInterpretError> {
         self.bind_overlay_subtree(execution, &value)?;
-        let claims = execution.stage_constructor_claims(
-            super::ResultClaimOrigin::Construction,
-            result,
-            operands,
-            &mut frontier,
-            &|current| self.case_at_projection(execution, &value, &current.path),
-        )?;
-        if result.multiplicity == terminal_psi::StructuralMultiplicity::Affine
-            && let Some(constructor) = execution
-                .program
-                .machine(execution.current_machine)?
-                .producing_operation(result.place)
-                .ok_or(malformed())?
-                .0
-                .kind
-                .constructor_fields()
+        let claims = if result.claims.is_empty()
+            && execution.live_claims.is_empty()
+            && result.multiplicity != terminal_psi::StructuralMultiplicity::Affine
         {
-            crate::engine::custody::exclude_uninitialized_fields(
-                &execution.structural_types(),
-                &mut frontier,
-                &terminal_psi::StructuralAffineDiscard {
-                    place: result.place,
-                    path: vec![],
-                    structural_type: result.structural_type,
-                },
-                constructor,
+            None
+        } else {
+            let frontier_mut =
+                frontier.get_or_insert_with(|| execution.live_affine_frontier.clone());
+            let staged_claims = execution.stage_constructor_claims(
+                super::ResultClaimOrigin::Construction,
+                result,
+                operands,
+                frontier_mut,
                 &|current| self.case_at_projection(execution, &value, &current.path),
             )?;
-        }
-        let retirement = execution.prepare_constructor_operands(frontier, consumed, claims)?;
+            if result.multiplicity == terminal_psi::StructuralMultiplicity::Affine
+                && let Some(constructor) = constructor_fields
+            {
+                crate::engine::custody::exclude_uninitialized_fields(
+                    &execution.structural_types(),
+                    frontier_mut,
+                    &terminal_psi::StructuralAffineDiscard {
+                        place: result.place,
+                        path: vec![],
+                        structural_type: result.structural_type,
+                    },
+                    constructor,
+                    &|current| self.case_at_projection(execution, &value, &current.path),
+                )?;
+            }
+            Some(staged_claims)
+        };
+        let retirement =
+            execution.prepare_constructor_operands_optional(frontier, consumed, claims)?;
         self.publish(execution)?;
         execution.structural_values.insert(result.place, value)?;
         retirement.commit(execution)
@@ -482,24 +491,38 @@ impl ConstructorStorage {
         account: Option<&build_model::accounting::EvaluationInvocationAccount>,
     ) -> Self {
         Self {
-            original_roots: RuntimeRows::new(account),
-            completed_profiles: RuntimeRows::new(account),
-            provider_descriptors: RuntimeRows::new(account),
-            activation_descriptors: RuntimeRows::new(account),
-            host_atoms: RuntimeRows::new(account),
-            scalars: crate::storage::scalar_storage::ScalarStorageRows::new(account),
-            bytes: RuntimeRows::new(account),
-            views: RuntimeRows::new(account),
-            byte_descriptors: RuntimeRows::new(account),
-            references: RuntimeRows::new(account),
-            primitives: crate::storage::scalar_storage::ScalarStorageRows::new(account),
-            byte_arrays: RuntimeRows::new(account),
+            account: account.cloned(),
+            original_roots: RuntimeRows::new_detached(),
+            completed_profiles: RuntimeRows::new_detached(),
+            provider_descriptors: RuntimeRows::new_detached(),
+            activation_descriptors: RuntimeRows::new_detached(),
+            host_atoms: RuntimeRows::new_detached(),
+            scalars: crate::storage::scalar_storage::ScalarStorageRows::new_detached(),
+            bytes: RuntimeRows::new_detached(),
+            views: RuntimeRows::new_detached(),
+            byte_descriptors: RuntimeRows::new_detached(),
+            references: RuntimeRows::new_detached(),
+            primitives: crate::storage::scalar_storage::ScalarStorageRows::new_detached(),
+            byte_arrays: RuntimeRows::new_detached(),
             array_initialization:
-                crate::storage::scalar_array::initialization::ArrayInitialization::new(account),
+                crate::storage::scalar_array::initialization::ArrayInitialization::new_detached(),
             owner_writes: Vec::new(),
-            cases: RuntimeRows::new(account),
-            package_owner_storage: RuntimeRows::new(account),
+            cases: RuntimeRows::new_detached(),
+            package_owner_storage: RuntimeRows::new_detached(),
         }
+    }
+
+    pub(super) fn stage_package_owner(
+        &mut self,
+        home: StructuralRuntimePlace,
+        structural_type: StructuralTypeId,
+    ) -> Result<(), TerminalInterpretError> {
+        if !self.package_owner_storage.contains_key(&home) {
+            self.package_owner_storage
+                .attach_account(self.account.as_ref());
+            self.package_owner_storage.insert(home, structural_type)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn into_detached(
@@ -580,6 +603,7 @@ impl ConstructorStorage {
         destination: StructuralByteSequenceRuntimeField,
         bytes: crate::storage::byte_sequences::binding::ByteSequenceBinding,
     ) -> Result<(), TerminalInterpretError> {
+        self.bytes.attach_account(self.account.as_ref());
         self.bytes.insert(destination, bytes)?;
         Ok(())
     }
@@ -590,6 +614,7 @@ impl ConstructorStorage {
         home: StructuralRuntimePlace,
         token: u64,
     ) -> Result<(), TerminalInterpretError> {
+        self.host_atoms.attach_account(self.account.as_ref());
         insert_unique(
             &mut self.host_atoms,
             home,
@@ -602,6 +627,7 @@ impl ConstructorStorage {
         destination: StructuralRuntimePlace,
         bytes: crate::storage::byte_sequences::binding::ByteSequenceBinding,
     ) -> Result<(), TerminalInterpretError> {
+        self.byte_descriptors.attach_account(self.account.as_ref());
         insert_unique(&mut self.byte_descriptors, destination, bytes)
     }
 
@@ -610,6 +636,7 @@ impl ConstructorStorage {
         destination: StructuralRuntimePlace,
         view: crate::storage::element_views::ElementView,
     ) -> Result<(), TerminalInterpretError> {
+        self.views.attach_account(self.account.as_ref());
         insert_unique(&mut self.views, destination, view)
     }
 
@@ -618,6 +645,7 @@ impl ConstructorStorage {
         destination: StructuralRuntimePlace,
         referent: crate::storage::reference::ReferenceReferent,
     ) -> Result<(), TerminalInterpretError> {
+        self.references.attach_account(self.account.as_ref());
         insert_unique(&mut self.references, destination, referent)
     }
 
@@ -632,6 +660,7 @@ impl ConstructorStorage {
                 || !home.path.starts_with(&destination.path)
         });
         let account = bytes.account().cloned();
+        self.byte_arrays.attach_account(self.account.as_ref());
         self.byte_arrays.insert(
     destination,
     crate::boundary::structural_inputs::byte_arrays::storage::StructuralByteArrayStorage::new(
@@ -663,6 +692,7 @@ impl ConstructorStorage {
             field,
         };
         let bytes = execution.structural_byte_sequence_fields.require(&cell)?;
+        self.bytes.attach_account(self.account.as_ref());
         self.bytes.insert(cell, bytes.clone())?;
         Ok(())
     }
@@ -673,6 +703,7 @@ impl ConstructorStorage {
         structural_type: StructuralTypeId,
         case: semantic_vocabulary::StructuralCaseId,
     ) -> Result<(), TerminalInterpretError> {
+        self.cases.attach_account(self.account.as_ref());
         self.cases.insert(
             destination,
             crate::boundary::structural_inputs::case_membership::StructuralCaseContents {
@@ -731,9 +762,11 @@ impl ConstructorStorage {
     ) -> Result<(), TerminalInterpretError> {
         match destination {
             crate::storage::primitive_storage::PrimitiveStorageEndpoint::Scalar(home) => {
+                self.primitives.attach_account(self.account.as_ref());
                 self.primitives.insert(home.clone(), value)?;
             }
             crate::storage::primitive_storage::PrimitiveStorageEndpoint::ScalarField(field) => {
+                self.scalars.attach_account(self.account.as_ref());
                 self.scalars.insert(field.clone(), value)?;
             }
             crate::storage::primitive_storage::PrimitiveStorageEndpoint::CaseTagByte { .. }
@@ -767,9 +800,18 @@ impl ConstructorStorage {
             crate::boundary::structural_inputs::case_membership::StructuralCaseContents,
         )>,
     ) -> Result<(), TerminalInterpretError> {
-        self.scalars.extend_cells_batch(scalars)?;
-        self.primitives.extend_cells_batch(primitives)?;
-        self.cases.extend_batch(cases)?;
+        if !scalars.is_empty() {
+            self.scalars.attach_account(self.account.as_ref());
+            self.scalars.extend_cells_batch(scalars)?;
+        }
+        if !primitives.is_empty() {
+            self.primitives.attach_account(self.account.as_ref());
+            self.primitives.extend_cells_batch(primitives)?;
+        }
+        if !cases.is_empty() {
+            self.cases.attach_account(self.account.as_ref());
+            self.cases.extend_batch(cases)?;
+        }
         Ok(())
     }
     pub(crate) fn stage_atomic_field(
@@ -875,6 +917,7 @@ impl ConstructorStorage {
                 if value.scalar_type() != scalar_type || !terminal_scalar_belongs_to_type(value) {
                     return Err(malformed());
                 }
+                self.primitives.attach_account(self.account.as_ref());
                 self.primitives.insert(destination.clone(), value.clone())?;
             }
             StructuralTypeShape::FixedArray {
@@ -889,6 +932,8 @@ impl ConstructorStorage {
                     return Err(malformed());
                 }
                 if leaf_count == 0 {
+                    self.array_initialization
+                        .attach_account(self.account.as_ref());
                     self.array_initialization.establish(
                         &types,
                         destination.clone(),
@@ -924,6 +969,7 @@ impl ConstructorStorage {
                         values,
                         execution.account.as_ref(),
                     )?;
+                    self.byte_arrays.attach_account(self.account.as_ref());
                     self.byte_arrays
                 .insert(destination.clone(), crate::boundary::structural_inputs::byte_arrays::storage::StructuralByteArrayStorage::new(structural_type, ByteSequenceView::new(bytes), execution.account.as_ref()))?;
                 } else {
@@ -993,6 +1039,8 @@ impl ConstructorStorage {
             if !transfers_custody || !execution.is_live_activation_descriptor(&binding, child) {
                 return Err(malformed());
             }
+            self.activation_descriptors
+                .attach_account(self.account.as_ref());
             self.activation_descriptors.insert(
                 destination.clone(),
                 binding.with_descriptor_home(relocate_descriptor_home(child, destination)),
@@ -1012,6 +1060,7 @@ impl ConstructorStorage {
             } else {
                 execution.byte_descriptor_binding(argument, child)?
             };
+            self.byte_descriptors.attach_account(self.account.as_ref());
             self.byte_descriptors.insert(
                 destination.clone(),
                 binding.with_descriptor_home(relocate_descriptor_home(child, destination)),
@@ -1031,6 +1080,7 @@ impl ConstructorStorage {
                 .structural_element_view_fields
                 .contains_key(&child_place)
             {
+                self.views.attach_account(self.account.as_ref());
                 self.views.insert(
                     destination.clone(),
                     view.relocated_descriptor(&child_place, destination)?,
@@ -1050,6 +1100,7 @@ impl ConstructorStorage {
                         ..
                     },
                 ) => {
+                    self.bytes.attach_account(self.account.as_ref());
                     self.bytes.insert(
                         field.clone(),
                         crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
@@ -1069,6 +1120,7 @@ impl ConstructorStorage {
                 }
                 Some(_) => return Err(malformed()),
                 None => {
+                    self.byte_arrays.attach_account(self.account.as_ref());
                     self.byte_arrays.insert(
                         destination.clone(),
                         crate::boundary::structural_inputs::byte_arrays::storage::StructuralByteArrayStorage::new(
@@ -1114,11 +1166,14 @@ impl ConstructorStorage {
         }
         if transfers_custody {
             relocate_cells!(execution.original_storage_roots, |_h, original, target| {
+                self.original_roots.attach_account(self.account.as_ref());
                 self.original_roots.insert(target, *original)?;
             });
             relocate_cells!(
                 execution.provider_storage.completed_profiles,
                 |_h, profile, target| {
+                    self.completed_profiles
+                        .attach_account(self.account.as_ref());
                     self.completed_profiles.insert(target, profile.clone())?;
                 }
             );
@@ -1133,6 +1188,8 @@ impl ConstructorStorage {
                     ),
                 );
                 }
+                self.provider_descriptors
+                    .attach_account(self.account.as_ref());
                 self.provider_descriptors.insert(target, *binding)?;
             }
         );
@@ -1144,6 +1201,8 @@ impl ConstructorStorage {
                     return Err(malformed());
                 }
                 let descriptor = relocate_descriptor_home(old, &target);
+                self.activation_descriptors
+                    .attach_account(self.account.as_ref());
                 self.activation_descriptors
                     .insert(target, binding.clone().with_descriptor_home(descriptor))?;
             }
@@ -1157,6 +1216,7 @@ impl ConstructorStorage {
                 if !transfers_custody && target.path.is_empty() {
                     continue;
                 }
+                self.byte_descriptors.attach_account(self.account.as_ref());
                 self.byte_descriptors
                     .insert(target.clone(), binding.relocated_descriptor(home, &target)?)?;
             }
@@ -1164,6 +1224,7 @@ impl ConstructorStorage {
         relocate_cells!(
             execution.structural_element_view_fields,
             |home, descriptor, target| {
+                self.views.attach_account(self.account.as_ref());
                 self.views.insert(
                     target.clone(),
                     descriptor.relocated_descriptor(home, &target)?,
@@ -1189,6 +1250,7 @@ impl ConstructorStorage {
                     return Err(malformed());
                 }
             }
+            self.references.attach_account(self.account.as_ref());
             self.references.insert(target, referent.clone())?;
         });
         let mut copied_groups = Vec::new();
@@ -1219,7 +1281,10 @@ impl ConstructorStorage {
                     staged_scalars.push((cell, scalar.relocated(transfers_custody)?));
                 }
             }
-            self.scalars.extend_cells_batch(staged_scalars)?;
+            if !staged_scalars.is_empty() {
+                self.scalars.attach_account(self.account.as_ref());
+                self.scalars.extend_cells_batch(staged_scalars)?;
+            }
         }
         for (cell, group) in copied_groups {
             self.scalars.bind_overlay_group(&cell, group)?;
@@ -1228,6 +1293,7 @@ impl ConstructorStorage {
             if !transfers_custody && !is_immutable_byte_binding(bytes) {
                 return Err(malformed());
             }
+            self.bytes.attach_account(self.account.as_ref());
             self.bytes.insert(field.relocated(parent), bytes.clone())?;
         });
         if !execution.structural_primitive_storage.is_empty() {
@@ -1240,13 +1306,19 @@ impl ConstructorStorage {
                     staged_primitives.push((target, value.relocated(transfers_custody)?));
                 }
             }
-            self.primitives.extend_cells_batch(staged_primitives)?;
+            if !staged_primitives.is_empty() {
+                self.primitives.attach_account(self.account.as_ref());
+                self.primitives.extend_cells_batch(staged_primitives)?;
+            }
         }
         relocate_cells!(execution.structural_byte_storage, |_h, bytes, target| {
+            self.byte_arrays.attach_account(self.account.as_ref());
             self.byte_arrays
                 .insert(target, bytes.relocated(transfers_custody)?)?;
         });
         if !execution.array_initialization.rows.is_empty() {
+            self.array_initialization
+                .attach_account(self.account.as_ref());
             self.array_initialization.stage_subtree(
                 &execution.structural_types(),
                 &execution.array_initialization,
@@ -1263,9 +1335,12 @@ impl ConstructorStorage {
             {
                 return Err(TerminalInterpretError::ClaimTransferMismatch);
             }
+            self.host_atoms.attach_account(self.account.as_ref());
             self.host_atoms.insert(target, *atom)?;
         });
         relocate_cells!(execution.package_owner_storage, |_h, ty, target| {
+            self.package_owner_storage
+                .attach_account(self.account.as_ref());
             self.package_owner_storage.insert(target, *ty)?;
         });
         if !execution.structural_cases.is_empty() {
@@ -1277,7 +1352,10 @@ impl ConstructorStorage {
                     staged_cases.push((target, *case));
                 }
             }
-            self.cases.extend_batch(staged_cases)?;
+            if !staged_cases.is_empty() {
+                self.cases.attach_account(self.account.as_ref());
+                self.cases.extend_batch(staged_cases)?;
+            }
         }
         Ok(())
     }
@@ -1324,6 +1402,7 @@ impl ConstructorStorage {
                     ),
                 ));
             }
+            self.original_roots.attach_account(self.account.as_ref());
             self.original_roots.insert(home.clone(), *original)?;
         }
         Ok(())
@@ -1349,6 +1428,7 @@ impl ConstructorStorage {
                         self.array_initialization
                             .zero_element_field(&types, &self.cases, field)?
                 {
+                    self.scalars.attach_account(self.account.as_ref());
                     self.scalars.insert(
                         field.clone(),
                         TerminalScalarValue::zero(scalar).ok_or(malformed())?,
@@ -1365,6 +1445,7 @@ impl ConstructorStorage {
                 ) && !self.primitives.contains_key(home)
                     && let Some(zero) = self.array_initialization.zero_primitive(&types, home)?
                 {
+                    self.primitives.attach_account(self.account.as_ref());
                     self.primitives.insert(home.clone(), zero)?;
                 }
             }
@@ -1382,6 +1463,7 @@ impl ConstructorStorage {
                             execution.account.as_ref(),
                         )?,
                     );
+                    self.byte_arrays.attach_account(self.account.as_ref());
                     self.byte_arrays.insert(
                         home.clone(),
                         crate::boundary::structural_inputs::byte_arrays::storage::StructuralByteArrayStorage::new(

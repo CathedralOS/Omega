@@ -8,7 +8,6 @@ use {stage01_nested_data_and_bodies}/machine_bodies.omg as bodies;
 use {stage01_machines_and_math_bindings}/machines.omg;
 use {stage01_machines_and_math_bindings}/clauses/clauses.omg as contracts;
 use {syntax_trees_text}/syntax_trees.omg as trees;
-use {stage01_types_and_cast_entries}/references.omg as refs;
 use {stage01_statements_and_transitions}/sequence.omg as body;
 use {syntax_trees_text}/names/machine_declarations.omg as declarations;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -36,8 +35,8 @@ public machine parse(
     clauses: @mutable |declarations|::ClausePage,
     parameters: @mutable |declarations|::ParameterPage,
     tables: @mutable |trees|::SyntaxTreeTables,
-    ref_stack: @mutable |refs|::Stack,
     seq_stack: @mutable |body|::SequenceStack,
+    mitem_stack: @mutable Stack,
     pending: @mutable |qualifiers|::Pending
 ) -> Result
     crashes? Trap {
@@ -55,7 +54,6 @@ public machine parse(
         clauses,
         parameters,
         tables,
-        ref_stack,
         seq_stack,
         pending
     );
@@ -79,8 +77,7 @@ public machine parse(
                     }
                 },
                 _ -> {
-                    mutable stack: Stack;
-                    stack.frames[0] = Frame { item: declaration, parent: 0, site: head };
+                    mitem_stack.frames[0] = Frame { item: declaration, parent: 0, site: head };
                     parse_children(
                         source,
                         stream,
@@ -91,10 +88,9 @@ public machine parse(
                         clauses,
                         parameters,
                         tables,
-                        ref_stack,
                         seq_stack,
                         pending,
-                        @mutable stack,
+                        mitem_stack,
                         0,
                         1,
                         |tokens|::COMPACT_MAX_TOKENS
@@ -122,18 +118,16 @@ machine parse_prefix(
     clauses: @mutable |declarations|::ClausePage,
     parameters: @mutable |declarations|::ParameterPage,
     tables: @mutable |trees|::SyntaxTreeTables,
-    ref_stack: @mutable |refs|::Stack,
     seq_stack: @mutable |body|::SequenceStack,
     pending: @mutable |qualifiers|::Pending
 ) -> Result
     crashes? Trap {
     let first: |qualifiers|::Start = |qualifiers|::begin_declaration(tables);
-    transition |machines|::parse_machine_prefix(
+    transition |machines|::parse_machine_prefix_reusing(
             source,
             clauses,
             parameters,
             tables,
-            ref_stack,
             seq_stack,
             stream,
             head,
@@ -246,7 +240,6 @@ machine parse_children(
     clauses: @mutable |declarations|::ClausePage,
     parameters: @mutable |declarations|::ParameterPage,
     tables: @mutable |trees|::SyntaxTreeTables,
-    ref_stack: @mutable |refs|::Stack,
     seq_stack: @mutable |body|::SequenceStack,
     pending: @mutable |qualifiers|::Pending,
     stack: @mutable Stack,
@@ -281,7 +274,6 @@ machine parse_children(
                         clauses,
                         parameters,
                         tables,
-                        ref_stack,
                         seq_stack,
                         pending,
                         stack,
@@ -343,7 +335,6 @@ machine parse_children(
                                 clauses,
                                 parameters,
                                 tables,
-                                ref_stack,
                                 seq_stack,
                                 pending
                             );
@@ -369,7 +360,6 @@ machine parse_children(
                                                 clauses,
                                                 parameters,
                                                 tables,
-                                                ref_stack,
                                                 seq_stack,
                                                 pending,
                                                 stack,

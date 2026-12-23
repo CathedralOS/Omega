@@ -4,7 +4,7 @@
 use super::*;
 use crate::source_inputs::SourceMap;
 use crate::source_symbols::SourceScopedTopLevelBinding;
-use syntax_trees::{DenseSentinelTable, SyntaxTrees};
+use syntax_trees::SyntaxTrees;
 
 pub struct BuildPreludeSymbols(SideTableSymbolIndex);
 
@@ -33,7 +33,8 @@ impl BuildPreludeSymbols {
             &mut symbols,
             Some(sources),
             bindings,
-            |source| sources.source_is_selected(source),
+            true,
+            |_| true,
         );
         declarations::index_all_declarations(ast, &mut sink, &mut symbols, Some(sources));
         bodies::resolve_all_bodies(ast, &mut sink, &mut symbols, &[]);
@@ -54,19 +55,10 @@ impl BuildPreludeSymbols {
         let mut symbols = self.0.clone();
         let dense_index = ast.dense_index();
         let counts = dense_index.table_counts();
-        let extend = |table: &mut DenseSentinelTable, size| {
-            if table.len() == size {
-                return;
-            }
-            let mut extended = DenseSentinelTable::new(size);
-            let retained = size.min(table.len());
-            extended.as_mut_slice()[..retained].copy_from_slice(&table.as_slice()[..retained]);
-            *table = extended;
-        };
-        extend(&mut side_table.expr_syms, counts.expression_count);
-        extend(&mut side_table.type_syms, counts.type_reference_count);
-        extend(&mut side_table.item_syms, counts.item_count);
-        extend(&mut side_table.local_syms, counts.statement_count);
+        side_table.expr_syms.resize(counts.expression_count);
+        side_table.type_syms.resize(counts.type_reference_count);
+        side_table.item_syms.resize(counts.item_count);
+        side_table.local_syms.resize(counts.statement_count);
         let mut sink = ResolveSink {
             dense_index: &dense_index,
             side_table: &mut side_table,
@@ -87,12 +79,8 @@ impl BuildPreludeSymbols {
             &mut symbols,
             Some(sources),
             bindings,
-            |id| {
-                sources.source_is_selected(id)
-                    && sources.get(id).is_some_and(|file| {
-                        file.origin != source_admission::SourceOrigin::Toolchain
-                    })
-            },
+            true,
+            |file| file.origin != source_admission::SourceOrigin::Toolchain,
         );
         declarations::index_all_declarations(&ast, &mut sink, &mut symbols, Some(sources));
         previous.items.append(&mut ast.roots.items);

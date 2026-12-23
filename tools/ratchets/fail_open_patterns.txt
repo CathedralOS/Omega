@@ -37,8 +37,6 @@
 4 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/bytes/byte_replay/correspondence/binary.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/bytes/byte_replay/correspondence/groups.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/bytes/byte_replay/identity.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/call_inlining/call_inlining.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/call_inlining/cfg_cleanup.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/structural_rewrites/structural_rewrites.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/addressing/pair_memory.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/cleanup/cleanup_passes.rs
@@ -292,7 +290,6 @@
 7 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/control_flow/if-convert/if_convert.omg
 2 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/scalar/encoded-scalar-specialization/encoded_scalar_specialization.omg
 2 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/scalar/scalar-float-promotion/scalar_float_promotion.omg
-1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/slot-analysis/slot_analysis.omg
 2 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/cold-call-split/cold_call_split.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/fixed-view-copy-recovery/fixed_view_copy.omg
 2 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment/constraints/consecutive_tuples.omg
@@ -432,7 +429,6 @@
 1 source/subsystems/compiler/psi-to-code/verification/installation-admission/conditions/review.omg
 3 source/subsystems/compiler/psi-to-code/verification/installation-admission/selected_control_and_spills/selected_control_and_spills.omg
 1 source/subsystems/compiler/psi-to-code/verification/installation-admission/selected_expressions/selected_expressions.omg
-9 source/subsystems/compiler/psi-to-code/verification/native-bindings/bindings.omg
 1 source/subsystems/compiler/psi-to-code/verification/native-bindings/function_field.omg
 2 source/subsystems/compiler/psi-to-code/verification/native-bindings/provenance.omg
 2 source/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/admission.omg
@@ -498,7 +494,6 @@
 4 source/subsystems/compiler/psi/artifact/wire/verification/proofs/theorem_citations/theorem_citations.omg
 4 source/subsystems/compiler/psi/artifact/wire/verification/values/identity_formations/identity_formations.omg
 6 source/subsystems/compiler/psi/execution-inputs/providers/bindings/memberships.omg
-7 source/subsystems/compiler/psi/execution-inputs/providers/bindings/provider_model.omg
 2 source/subsystems/compiler/psi/execution-inputs/providers/reach/dependency_reach.omg
 3 source/subsystems/compiler/psi/execution-inputs/providers/reach/logical_reach.omg
 3 source/subsystems/compiler/psi/execution-inputs/scalar-applications/checks/completion.omg

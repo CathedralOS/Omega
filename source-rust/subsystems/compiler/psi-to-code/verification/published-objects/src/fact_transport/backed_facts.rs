@@ -153,12 +153,14 @@ pub(super) fn verify_backed_non_exact_token(
 pub(super) fn collect_backed_non_exact_facts(
     legalized_plan: &LegalizedOperationPlan,
     lowered_machines: &[MachineId],
-) -> Vec<BackedNonExactFact> {
+) -> (Vec<BackedNonExactFact>, Vec<(MachineId, ObligationId)>) {
     let mut backed = Vec::new();
+    let mut origin_obligations = Vec::new();
     for function in &legalized_plan.scalar_functions {
         if lowered_machines.binary_search(&function.machine).is_err() {
             continue;
         }
+        let inlined_origins = legalized_plan.inlined_origins_for(function.machine);
         for instruction in function.instructions() {
             let backed_entry = match &instruction.kind {
                 LegalizedScalarInstructionKind::WrappingDivide {
@@ -371,6 +373,12 @@ pub(super) fn collect_backed_non_exact_facts(
                 | LegalizedScalarInstructionKind::Compare { .. } => None,
             };
             if let Some((obligation, accepted_fact, kind)) = backed_entry {
+                let (origin_machine, _) = inlined_origins
+                    .map(|origins| {
+                        origins.resolve_operation(function.machine, instruction.operation)
+                    })
+                    .unwrap_or((function.machine, instruction.operation));
+                origin_obligations.push((origin_machine, obligation));
                 backed.push(BackedNonExactFact {
                     machine: function.machine,
                     obligation,
@@ -382,5 +390,5 @@ pub(super) fn collect_backed_non_exact_facts(
     }
     sort_if_needed(&mut backed);
     backed.dedup();
-    backed
+    (backed, origin_obligations)
 }

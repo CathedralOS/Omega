@@ -60,17 +60,51 @@ pub(super) fn check_affine(
     // goes on with the next machine, and the first such refusal becomes the
     // verdict with the rest beside it.
     let mut unsupported = Unsupported::default();
-    let unverified_machines: Option<Vec<MachineId>> =
-        prelude_plan.filter(|plan| plan.has_any_hits()).map(|plan| {
+    let affected_by_cfg_change = pass_one_reuse.map(|reuse| {
+        crate::discharge::compute_affected_by_cfg_change(
+            &elaboration.module,
+            &elaboration.tables,
+            &reuse.changed_cfg_or_non_scalar,
+        )
+    });
+    let has_prelude_hits = prelude_plan.is_some_and(|plan| plan.has_any_hits());
+    let unverified_machines: Option<Vec<MachineId>> = if has_prelude_hits
+        || pass_one_reuse.is_some()
+    {
+        Some(
             elaboration
                 .module
                 .machines
                 .iter()
                 .enumerate()
-                .filter(|(slot, _)| plan.hit_for_slot(*slot).is_none())
+                .filter(|(slot, _)| {
+                    if prelude_plan
+                        .and_then(|plan| plan.hit_for_slot(*slot))
+                        .is_some()
+                    {
+                        return false;
+                    }
+                    if let (Some(reuse), Some(affected)) =
+                        (pass_one_reuse, affected_by_cfg_change.as_deref())
+                        && (reuse.changed_machines.get(*slot).copied() == Some(false)
+                            || (reuse.changed_cfg_or_non_scalar.get(*slot).copied() == Some(false)
+                                && reuse.has_runtime_index.get(*slot).copied() == Some(false)))
+                        && affected.get(*slot).copied() == Some(false)
+                        && reuse
+                            .affine_entries
+                            .get(*slot)
+                            .is_some_and(|cell| cell.lock().is_ok_and(|guard| guard.is_some()))
+                    {
+                        return false;
+                    }
+                    true
+                })
                 .map(|(_, machine)| machine.id)
-                .collect()
-        });
+                .collect(),
+        )
+    } else {
+        None
+    };
     let reference_ends = {
         let _sub = monitor.phase("check_affine/reference_ends");
         terminal_semantics::reference_ends::candidates_for_machines_in(
@@ -127,13 +161,6 @@ pub(super) fn check_affine(
     } else {
         Vec::new()
     };
-    let affected_by_cfg_change = pass_one_reuse.map(|reuse| {
-        crate::discharge::compute_affected_by_cfg_change(
-            &elaboration.module,
-            &elaboration.tables,
-            &reuse.changed_cfg_or_non_scalar,
-        )
-    });
     let plans = plan_affine_machines(
         analyses,
         &reference_ends,

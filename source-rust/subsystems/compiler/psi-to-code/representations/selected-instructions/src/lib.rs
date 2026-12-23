@@ -60,7 +60,7 @@ pub use calls::ordinary::{
     FrameStorageSlotId, LocalStorageSlotId, OutgoingArgumentSlotId, OutgoingArgumentSlotRole,
     SelectedBoundarySettlement, SelectedBoundarySettlementPayload, SelectedCallContract,
     SelectedLocalStorageSlot, SelectedMemoryAccess, SelectedMemoryAccessOrigin,
-    SelectedMemoryAccessRole, SelectedOutgoingArgumentSlot,
+    SelectedMemoryAccessRole, SelectedOutgoingArgumentSlot, StackSlotReason,
 };
 pub use constraints::SelectedConstraintKeys;
 pub use control_flow::{

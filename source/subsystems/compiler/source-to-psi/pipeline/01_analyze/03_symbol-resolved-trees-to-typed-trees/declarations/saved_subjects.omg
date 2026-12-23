@@ -205,13 +205,12 @@ public machine predicate_field(
     owner: u32,
     name: u32
 ) -> u32 {
-    let limit: u64 = resolved.symbol_count as u64;
     let index: u64 = slot(member.receiver, 0);
     transition {
         predicate.arena_index == 0 || predicate.generation == 0 || member.receiver.generation != predicate.generation || read.generation != predicate.generation ->
             0,
         member.selector.tag != |semantics|::PATTERN_SELECTOR_NAME || name == 0 || member.qualifier.end != 0 || member.file_qualifier.end != 0 -> 0,
-        owner == 0 || owner > resolved.symbol_count || limit > |symbols|::MAX_SYMBOLS -> 0,
+        owner == 0 || owner > resolved.symbol_count || (resolved.symbol_count as u64) > |symbols|::MAX_SYMBOLS -> 0,
         index >= table.count || index >= table.nodes.length || index >= resolved.expr_syms.length -> 0,
         !(table.nodes[index] in |exprs|::ExpressionNode::Name) -> 0,
         _ -> {
@@ -235,10 +234,24 @@ public machine predicate_field(
                 false -> 0,
                 true -> {
                     let active_subject: u32 = expr_sym;
-                    let field: u32 = sole_payload_field(resolved, owner, name, 0, limit, 0);
+                    let first: u32 = next_payload_field(resolved, owner, name, |symbols|::SYMBOL_NONE);
+                    let field: u32 = sole_payload_field(resolved, owner, name, first);
                     let id: u64 = field as u64;
                     transition id > 0 && id <= resolved.symbol_parent.length {
-                        false -> guarded_variant_field(table, resolved, typed, predicate, read, owner, active_subject, name, 0, limit, 0),
+                        false ->
+                            guarded_variant_field(
+                                table,
+                                resolved,
+                                typed,
+                                predicate,
+                                read,
+                                owner,
+                                active_subject,
+                                name,
+                                first,
+                                resolved.symbol_count,
+                                |symbols|::SYMBOL_NONE
+                            ),
                         true -> {
                             let variant: u32 = resolved.symbol_parent[id - 1];
                             match guarded_read(table, resolved, typed, predicate, read, active_subject, variant) {
@@ -247,6 +260,52 @@ public machine predicate_field(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// Return the next field with this name after `previous` among the payloads of
+// the owner's cases. SYMBOL_NONE starts with the first case. Only the owner's
+// declarations are visited.
+machine next_payload_field(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    name: u32,
+    previous: u32
+) -> u32 {
+    let previous_slot: u64 = (previous as u64) -| 1;
+    transition previous != |symbols|::SYMBOL_NONE && previous_slot < |symbols|::MAX_SYMBOLS {
+        true -> search(resolved, owner, name, resolved.symbol_parent[previous_slot], previous, resolved.symbol_count),
+        false ->
+            search(resolved, owner, name, |symbols|::next_child_symbol(resolved, owner, |symbols|::SYMBOL_NONE), |symbols|::SYMBOL_NONE, resolved.symbol_count)
+    }
+
+    // Each step moves past one member of the owner or one field of a case.
+    machine search(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        owner: u32,
+        name: u32,
+        member: u32,
+        after: u32,
+        remaining: u32
+    ) -> u32
+        terminates by remaining {
+        let member_slot: u64 = (member as u64) -| 1;
+        transition {
+            member == |symbols|::SYMBOL_NONE || member_slot >= |symbols|::MAX_SYMBOLS || remaining == 0 -> |symbols|::SYMBOL_NONE,
+            _ -> {
+                let field: u32 = match resolved.symbol_kind[member_slot] == |symbols|::KIND_VARIANT {
+                    true -> |symbols|::next_child_symbol(resolved, member, after),
+                    false -> |symbols|::SYMBOL_NONE
+                };
+                let field_slot: u64 = (field as u64) -| 1;
+                transition {
+                    field == |symbols|::SYMBOL_NONE || field_slot >= |symbols|::MAX_SYMBOLS ->
+                        search(resolved, owner, name, |symbols|::next_child_symbol(resolved, owner, member), |symbols|::SYMBOL_NONE, remaining - 1),
+                    resolved.symbol_kind[field_slot] == |symbols|::KIND_FIELD && resolved.symbol_name[field_slot] == name -> field,
+                    _ -> search(resolved, owner, name, member, field, remaining - 1)
                 }
             }
         }
@@ -262,31 +321,37 @@ machine guarded_variant_field(
     owner: u32,
     subject: u32,
     name: u32,
-    index: u64,
-    limit: u64,
+    candidate: u32,
+    remaining: u32,
     found: u32
 ) -> u32
-    requires index <= limit && limit <= |symbols|::MAX_SYMBOLS
-    terminates by limit - index {
-    transition index < limit {
-        false -> found,
-        true -> {
-            let parent: u64 = resolved.symbol_parent[index] as u64;
-            let matches_field: bool8 = resolved.symbol_kind[index] == |symbols|::KIND_FIELD && resolved.symbol_name[index] == name && parent > 0
-                && parent <= limit && resolved.symbol_kind[parent - 1] == |symbols|::KIND_VARIANT && resolved.symbol_parent[parent - 1] == owner;
-            transition matches_field {
-                false -> guarded_variant_field(table, resolved, typed, predicate, read, owner, subject, name, index + 1, limit, found),
-                true -> {
-                    transition guarded_read(table, resolved, typed, predicate, read, subject, parent as u32) {
-                        false -> guarded_variant_field(table, resolved, typed, predicate, read, owner, subject, name, index + 1, limit, found),
-                        true -> {
-                            transition found != 0 {
-                                true -> 0,
-                                false ->
-                                    guarded_variant_field(table, resolved, typed, predicate, read, owner, subject, name, index + 1, limit, (index + 1) as u32)
-                            }
-                        }
-                    }
+    terminates by remaining {
+    let candidate_slot: u64 = (candidate as u64) -| 1;
+    transition {
+        candidate == |symbols|::SYMBOL_NONE -> found,
+        remaining == 0 || candidate_slot >= |symbols|::MAX_SYMBOLS -> |symbols|::SYMBOL_NONE,
+        _ -> {
+            let guarded: bool8 = guarded_read(table, resolved, typed, predicate, read, subject, resolved.symbol_parent[candidate_slot]);
+            transition guarded && found != |symbols|::SYMBOL_NONE {
+                true -> |symbols|::SYMBOL_NONE,
+                false -> {
+                    let selected: u32 = match guarded {
+                        true -> candidate,
+                        false -> found
+                    };
+                    guarded_variant_field(
+                        table,
+                        resolved,
+                        typed,
+                        predicate,
+                        read,
+                        owner,
+                        subject,
+                        name,
+                        next_payload_field(resolved, owner, name, candidate),
+                        remaining - 1,
+                        selected
+                    )
                 }
             }
         }
@@ -298,35 +363,22 @@ public machine unique_payload_field(
     owner: u32,
     name: u32
 ) -> u32 {
-    let limit: u64 = resolved.symbol_count as u64;
-    transition owner == 0 || owner > resolved.symbol_count || limit > |symbols|::MAX_SYMBOLS || name == 0 {
+    transition owner == 0 || owner > resolved.symbol_count || (resolved.symbol_count as u64) > |symbols|::MAX_SYMBOLS || name == 0 {
         true -> 0,
-        false -> sole_payload_field(resolved, owner, name, 0, limit, 0)
+        false -> sole_payload_field(resolved, owner, name, next_payload_field(resolved, owner, name, |symbols|::SYMBOL_NONE))
     }
 }
 
+// A second declaration makes the unqualified name ambiguous.
 machine sole_payload_field(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32,
     name: u32,
-    index: u64,
-    limit: u64,
-    found: u32
-) -> u32
-    requires index <= limit && limit <= |symbols|::MAX_SYMBOLS
-    terminates by limit - index {
-    transition index < limit {
-        false -> found,
-        true -> {
-            let parent: u64 = resolved.symbol_parent[index] as u64;
-            let field: bool8 = resolved.symbol_kind[index] == |symbols|::KIND_FIELD && resolved.symbol_name[index] == name && parent > 0 && parent <= limit
-                && resolved.symbol_kind[parent - 1] == |symbols|::KIND_VARIANT && resolved.symbol_parent[parent - 1] == owner;
-            transition {
-                field && found != 0 -> 0,
-                field -> sole_payload_field(resolved, owner, name, index + 1, limit, (index + 1) as u32),
-                _ -> sole_payload_field(resolved, owner, name, index + 1, limit, found)
-            }
-        }
+    first: u32
+) -> u32 {
+    transition first != |symbols|::SYMBOL_NONE && next_payload_field(resolved, owner, name, first) == |symbols|::SYMBOL_NONE {
+        true -> first,
+        false -> |symbols|::SYMBOL_NONE
     }
 }
 

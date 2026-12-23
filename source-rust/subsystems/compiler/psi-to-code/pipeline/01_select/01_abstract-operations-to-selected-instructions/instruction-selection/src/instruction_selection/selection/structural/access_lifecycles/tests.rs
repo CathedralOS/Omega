@@ -40,6 +40,8 @@ pub(crate) fn with_builder(
         invariant_scalar_parameters: Default::default(),
         installation_operations: Vec::new(),
         function_abis: std::sync::Arc::from([]),
+        place_facts: Vec::new(),
+        inlined_origins: Vec::new(),
     };
     // This single-instruction fixture has no functions or call occurrences.
     assert!(program.scalar_functions.is_empty());
@@ -77,6 +79,7 @@ pub(crate) fn with_builder(
         backings: &backings,
         environment: &environment,
         pending_provenance: SelectedInstructionProvenance::default(),
+        current_inlined_machine: None,
         required_values: Default::default(),
         transport: Default::default(),
         class: materialize.operands[0].class,

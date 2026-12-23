@@ -248,6 +248,7 @@ pub(crate) fn apply_runtime_spills_batch(
     let mut reused_reloads: Vec<
         SlotEntryTable<(usize, selected_instructions::SelectedInstructionId)>,
     > = (0..batch.len()).map(|_| SlotEntryTable::new()).collect();
+    let mut foreign_inputs = super::super::ForeignInputs::default();
     transformed.functions.function_parts_mut(
         function_index,
         |local_storage_slots,
@@ -262,6 +263,25 @@ pub(crate) fn apply_runtime_spills_batch(
                         id: admitted.assignment.private,
                         byte_size,
                         alignment,
+                        reason: match admitted.assignment.private {
+                            LocalStorageSlotId::Spill { register } => {
+                                selected_instructions::StackSlotReason::RegisterSpill(register)
+                            }
+                            LocalStorageSlotId::InvocationResult { .. }
+                            | LocalStorageSlotId::InvocationArgument { .. }
+                            | LocalStorageSlotId::StructuralParameter { .. }
+                            | LocalStorageSlotId::StructuralBlockParameter { .. }
+                            | LocalStorageSlotId::Structural { .. }
+                            | LocalStorageSlotId::StructuralCallArgument { .. }
+                            | LocalStorageSlotId::EdgeSnapshot { .. }
+                            | LocalStorageSlotId::Boundary { .. }
+                            | LocalStorageSlotId::BoundaryResult { .. }
+                            | LocalStorageSlotId::WideScalar { .. }
+                            | LocalStorageSlotId::WideScratch { .. }
+                            | LocalStorageSlotId::Inlined { .. } => {
+                                return Err(RuntimeSpillError::UnsupportedValue);
+                            }
+                        },
                     });
                 }
             }
@@ -370,7 +390,7 @@ pub(crate) fn apply_runtime_spills_batch(
                                 },
                             )
                         {
-                            operand.virtual_register = existing;
+                            foreign_inputs.rebind(rewritten.kind, operand, existing);
                             continue;
                         }
                         let block_dedicated_ties =
@@ -406,7 +426,7 @@ pub(crate) fn apply_runtime_spills_batch(
                         if let Some(view) = operand.fixed_view {
                             fixed_view_reuses.push((s_idx, view, reloaded));
                         }
-                        operand.virtual_register = reloaded;
+                        foreign_inputs.rebind(rewritten.kind, operand, reloaded);
                     }
                     let emitted_pos = instructions.len();
                     push_position(&mut positions, has_settlements, emitted_pos)
@@ -587,6 +607,9 @@ pub(crate) fn apply_runtime_spills_batch(
             Ok(())
         },
     )?;
+    foreign_inputs
+        .apply(&mut transformed.functions[function_index])
+        .ok_or(RuntimeSpillError::SourceMismatch)?;
     // Verify every reload from a shared (non-private) spill slot against that
     // spill's own write boundaries before returning the batch-rewritten plan.
     let verifier = crate::allocation::invariants::SpillReloadVerifier::new(
@@ -900,6 +923,7 @@ pub(crate) fn apply_runtime_spill(
     let mut reused_block_start_boundaries: SlotEntryTable<usize> = SlotEntryTable::new();
     let mut reused_reloads: SlotEntryTable<(usize, selected_instructions::SelectedInstructionId)> =
         SlotEntryTable::new();
+    let mut foreign_inputs = super::super::ForeignInputs::default();
     transformed
         .functions
         .function_parts_mut(
@@ -911,6 +935,25 @@ pub(crate) fn apply_runtime_spill(
                         id: admitted.assignment.private,
                         byte_size,
                         alignment,
+                        reason: match admitted.assignment.private {
+                            LocalStorageSlotId::Spill { register } => {
+                                selected_instructions::StackSlotReason::RegisterSpill(register)
+                            }
+                            LocalStorageSlotId::InvocationResult { .. }
+                            | LocalStorageSlotId::InvocationArgument { .. }
+                            | LocalStorageSlotId::StructuralParameter { .. }
+                            | LocalStorageSlotId::StructuralBlockParameter { .. }
+                            | LocalStorageSlotId::Structural { .. }
+                            | LocalStorageSlotId::StructuralCallArgument { .. }
+                            | LocalStorageSlotId::EdgeSnapshot { .. }
+                            | LocalStorageSlotId::Boundary { .. }
+                            | LocalStorageSlotId::BoundaryResult { .. }
+                            | LocalStorageSlotId::WideScalar { .. }
+                            | LocalStorageSlotId::WideScratch { .. }
+                            | LocalStorageSlotId::Inlined { .. } => {
+                                return Err(RuntimeSpillError::UnsupportedValue);
+                            }
+                        },
                     });
                 }
                 let mut next_instruction = admitted.first_instruction;
@@ -1272,7 +1315,7 @@ pub(crate) fn apply_runtime_spill(
                                             .iter()
                                             .find(|&&(existing_view, _)| existing_view == view)
                                     {
-                                        operand.virtual_register = existing;
+                                        foreign_inputs.rebind(rewritten.kind, operand, existing);
                                         continue;
                                     }
                                     let dedicated = has_dedicated_ties
@@ -1284,7 +1327,7 @@ pub(crate) fn apply_runtime_spill(
                                         && !dedicated
                                         && operand.access == RegisterOperandAccess::Use
                                     {
-                                        operand.virtual_register = hoisted_vreg;
+                                        foreign_inputs.rebind(rewritten.kind, operand, hoisted_vreg);
                                         continue;
                                     }
                                     let load_slot = admitted
@@ -1314,7 +1357,7 @@ pub(crate) fn apply_runtime_spill(
                                     if let Some(view) = operand.fixed_view {
                                         fixed_view_reuses.push((view, reloaded));
                                     }
-                                    operand.virtual_register = reloaded;
+                                    foreign_inputs.rebind(rewritten.kind, operand, reloaded);
                                 }
                                 push_position(&mut positions, has_settlements, instructions.len())
                                     .ok_or(RuntimeSpillError::IdentityOverflow)?;
@@ -1725,6 +1768,9 @@ pub(crate) fn apply_runtime_spill(
                 Ok(())
             },
         )?;
+    foreign_inputs
+        .apply(&mut transformed.functions[function_index])
+        .ok_or(RuntimeSpillError::SourceMismatch)?;
     // Every reload from a shared (non-private) spill slot must be verified not
     // to cross a clobbering write to that slot before we return the plan.
     let verifier = crate::allocation::invariants::SpillReloadVerifier::new(

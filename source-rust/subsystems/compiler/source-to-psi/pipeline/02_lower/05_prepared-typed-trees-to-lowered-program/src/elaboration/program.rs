@@ -356,11 +356,24 @@ pub(super) fn lower_program_with_parallel(
     );
     qualifications.declare_applications(diagnostic, domains)?;
     for entry in record_declarations {
-        if let Some(declaration) = module
-            .types
-            .structural_types
-            .iter_mut()
-            .find(|ty| ty.id == entry.record_id)
+        let target_slot = usize::try_from(entry.record_id.get() - 1)
+            .ok()
+            .filter(|&slot| {
+                module
+                    .types
+                    .structural_types
+                    .get(slot)
+                    .is_some_and(|ty| ty.id == entry.record_id)
+            })
+            .or_else(|| {
+                module
+                    .types
+                    .structural_types
+                    .iter()
+                    .position(|ty| ty.id == entry.record_id)
+            });
+        if let Some(declaration) =
+            target_slot.and_then(|slot| module.types.structural_types.get_mut(slot))
         {
             declaration.declaration_identity = qualifications.identities.intern(&entry.declaration);
             match &mut declaration.shape {
@@ -442,15 +455,16 @@ pub(super) fn lower_program_with_parallel(
             .fields
             .sort_unstable_by_key(|field| field.field);
     }
+    let mut fixed_array_elements = IdSet::<StructuralTypeId>::new();
+    for (_, record) in records.iter() {
+        if let crate::StorageShape::FixedArray { element, .. } = record.shape {
+            fixed_array_elements.insert(element);
+        }
+    }
     for (value_type, structural_type) in declared.records.primitive_types() {
         if let ValueType::Scalar(scalar_type, qualifier) = value_type {
             let set = qualifications.scalar(diagnostic, scalar_type, qualifier)?;
-            let is_fixed_array_element = records.iter().any(|(_, record)| {
-                matches!(
-                    record.shape,
-                    crate::StorageShape::FixedArray { element, .. } if element == structural_type
-                )
-            });
+            let is_fixed_array_element = fixed_array_elements.contains(structural_type);
             if !set.is_empty() && !is_fixed_array_element {
                 qualifications.catalog.primitives.push(
                     terminal_psi::ScalarPrimitiveQualification {
@@ -829,7 +843,6 @@ pub(super) fn lower_program_with_parallel(
         }
     }
     module.identities = std::mem::take(&mut qualifications.identities).build();
-    module.types.scalar_qualifications = qualifications.catalog.clone();
     boundaries.publish(
         diagnostic,
         signatures.machines,
@@ -1134,17 +1147,28 @@ pub(crate) fn finish_side_table_storage_with_prelude(
     let empty_finished: &[bool] = &[];
     let empty_origins: &[(MachineId, semantic_vocabulary::OperationId, u32, u32)] = &[];
     let empty_updates: &[((terminal_psi::TerminalIdentityIndex, [u8; 32]), [u8; 32])] = &[];
-    let (finished_slots, spliced_origins, spliced_updates) = match prelude_session.as_ref() {
-        Some(session) => (
-            session.finished_slots.as_slice(),
-            session.spliced_data_requires_origins.as_slice(),
-            session.spliced_contract_updates.as_slice(),
-        ),
-        None => (empty_finished, empty_origins, empty_updates),
-    };
+    let empty_semantics: &[(usize, terminal_semantics::BorrowedStorageMachineSemantics)] = &[];
+    let (finished_slots, spliced_origins, spliced_updates, seeded_semantics, keep_retained) =
+        match prelude_session.as_ref() {
+            Some(session) => (
+                session.finished_slots.as_slice(),
+                session.spliced_data_requires_origins.as_slice(),
+                session.spliced_contract_updates.as_slice(),
+                session.seeded_semantics.as_slice(),
+                session.has_pending_records(),
+            ),
+            None => (
+                empty_finished,
+                empty_origins,
+                empty_updates,
+                empty_semantics,
+                false,
+            ),
+        };
     let parallel = worker_budget::current_workers() > 1 && program.module.machines.len() >= 32;
-    let carried = references::results::publish(program, &[], finished_slots, parallel)?;
-    finish_storage(
+    let carried =
+        references::results::publish(program, &[], finished_slots, seeded_semantics, parallel)?;
+    let mut retained_analyses = finish_storage(
         diagnostic,
         program,
         &mut Vec::new(),
@@ -1152,6 +1176,7 @@ pub(crate) fn finish_side_table_storage_with_prelude(
         finished_slots,
         spliced_origins,
         spliced_updates,
+        keep_retained,
         parallel,
     )?;
     // Use the same local alternatives as the checker. Receivers recompute
@@ -1160,7 +1185,7 @@ pub(crate) fn finish_side_table_storage_with_prelude(
         publish_frame_demands(diagnostic, program)
     })?;
     if let (Some(session), Some(ledger)) = (prelude_session, prelude_ledger) {
-        session.finish_and_record(program, ledger);
+        session.finish_and_record(program, retained_analyses.as_mut(), ledger);
     }
     Ok(())
 }

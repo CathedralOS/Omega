@@ -135,6 +135,42 @@ impl<'instance, 'artifact> TerminalStorageWalker<'instance, 'artifact> {
         Ok(contents.case)
     }
 
+    /// Returns `Some(zero_case)` when the current array place is completely
+    /// covered by an unmutated `ZeroedElements` initialization with no written
+    /// case overrides anywhere inside the subtree, proving every element
+    /// observes `zero_case`.
+    pub fn uniform_zero_sum_case(
+        &self,
+        array_type: StructuralTypeId,
+        element_type: StructuralTypeId,
+    ) -> Option<StructuralCaseId> {
+        if crate::storage::structural_storage::cells(&self.execution.structural_cases, &self.place)
+            .next()
+            .is_some()
+        {
+            return None;
+        }
+        if !self
+            .execution
+            .array_initialization
+            .is_uniform_zeroed_subtree(&self.place)
+        {
+            return None;
+        }
+        let types = self.execution.structural_types();
+        if self
+            .execution
+            .array_initialization
+            .zero_element_type(&types, &self.place)
+            .ok()?
+            != Some(array_type)
+        {
+            return None;
+        }
+        let (selected, _) = types.get(&element_type)?.shape.zero_case()?;
+        Some(selected.id)
+    }
+
     pub fn observe_scalar_field(
         &self,
         fields: &[StructuralFieldDeclaration],

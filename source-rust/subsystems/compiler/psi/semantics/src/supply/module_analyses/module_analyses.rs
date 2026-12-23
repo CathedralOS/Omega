@@ -27,8 +27,8 @@
 // Provenance: unit tests and the pre-bundle oracle live in `tests.rs` and
 // `tests/affine.rs`.
 
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use semantic_vocabulary::{MachineId, StructuralTypeId};
 #[cfg(test)]
@@ -360,10 +360,62 @@ impl RowFamilyIdentity {
     }
 }
 
+enum SharedDescriptorMachine {
+    Inline(DescriptorMachine),
+    Seeded(Arc<DescriptorMachine>),
+}
+
+impl SharedDescriptorMachine {
+    #[inline]
+    fn as_ref(&self) -> &DescriptorMachine {
+        match self {
+            Self::Inline(machine) => machine,
+            Self::Seeded(machine) => machine.as_ref(),
+        }
+    }
+}
+
+enum SharedCallees {
+    Inline(Box<[MachineId]>),
+    Seeded(Arc<[MachineId]>),
+}
+
+impl SharedCallees {
+    #[inline]
+    fn as_slice(&self) -> &[MachineId] {
+        match self {
+            Self::Inline(callees) => callees.as_ref(),
+            Self::Seeded(callees) => callees.as_ref(),
+        }
+    }
+}
+
 struct SharedRow {
-    machine: DescriptorMachine,
-    callees: Box<[MachineId]>,
+    machine: SharedDescriptorMachine,
+    callees: SharedCallees,
     entry_state: OnceLock<Option<crate::descriptors::dataflow::engine::State>>,
+}
+
+/// Immutable, lifetime-free borrowed-storage descriptor row and optional
+/// dataflow summary for one closed prelude machine.
+#[derive(Clone)]
+pub struct BorrowedStorageMachineSemantics {
+    tracks_native_addresses: bool,
+    machine_id: MachineId,
+    row: Arc<DescriptorMachine>,
+    callees: Arc<[MachineId]>,
+    summary: Option<crate::descriptors::dataflow::module_summaries::PublishedSummary>,
+}
+
+impl std::fmt::Debug for BorrowedStorageMachineSemantics {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("BorrowedStorageMachineSemantics")
+            .field("machine_id", &self.machine_id)
+            .field("tracks_native_addresses", &self.tracks_native_addresses)
+            .field("has_summary", &self.summary.is_some())
+            .finish()
+    }
 }
 
 // Reverse calls are needed only during a reference-end invalidation walk.
@@ -422,7 +474,7 @@ impl DescriptorRowFamily {
             .get()?
             .as_ref()
             .ok()
-            .map(|row| &row.machine)
+            .map(|row| row.machine.as_ref())
     }
 
     fn invalidate_slots(&mut self, slots: &[usize]) {
@@ -632,7 +684,7 @@ impl<'a> DescriptorRowView<'a> {
             return None;
         }
         let row = family.by_slot.get(slot)?.get()?.as_ref().ok()?;
-        std::ptr::eq(&row.machine, machine).then_some(&row.entry_state)
+        std::ptr::eq(row.machine.as_ref(), machine).then_some(&row.entry_state)
     }
 
     fn shared_member(self, machine: MachineId) -> Option<&'a DescriptorMachine> {
@@ -791,6 +843,59 @@ pub struct ReusableModuleAnalyses {
     layout_properties: OnceLock<crate::StructuralLayoutProperties>,
 }
 
+impl ReusableModuleAnalyses {
+    /// Extracts the adapted borrowed-storage descriptor row and optional
+    /// dataflow summary for `slot` when the detached bundle had no dynamic calls
+    /// and the slot's machine identity matches `machine_id`.
+    /// Takes the adapted borrowed-storage descriptor row (promoting inline rows
+    /// to `Arc` once without cloning) and optional dataflow summary for `slot`
+    /// when the detached bundle had no dynamic calls and matches `machine_id`.
+    pub fn take_borrowed_storage_semantics(
+        &mut self,
+        slot: usize,
+        machine_id: MachineId,
+    ) -> Option<BorrowedStorageMachineSemantics> {
+        if self
+            .dynamic_slots
+            .get()
+            .is_some_and(|slots| !slots.is_empty())
+        {
+            return None;
+        }
+        let family = self.rows[kind_index(DescriptorSlotKind::BorrowedStorage)].get_mut()?;
+        let cell = family.by_slot.get_mut(slot)?;
+        let matches = cell
+            .get()
+            .and_then(|res| res.as_ref().ok())
+            .is_some_and(|shared| shared.machine.as_ref().id == machine_id);
+        if !matches {
+            return None;
+        }
+        let Ok(shared) = std::mem::replace(cell, OnceLock::new()).into_inner()? else {
+            return None;
+        };
+        let row = match shared.machine {
+            SharedDescriptorMachine::Inline(machine) => Arc::new(machine),
+            SharedDescriptorMachine::Seeded(arc) => arc,
+        };
+        let callees: Arc<[MachineId]> = match shared.callees {
+            SharedCallees::Inline(boxed) => Arc::from(boxed),
+            SharedCallees::Seeded(arc) => arc,
+        };
+        let summary = self
+            .descriptor_summaries
+            .as_ref()
+            .and_then(|summaries| summaries.extract_published(machine_id));
+        Some(BorrowedStorageMachineSemantics {
+            tracks_native_addresses: self.tracks_native_addresses,
+            machine_id,
+            row,
+            callees,
+            summary,
+        })
+    }
+}
+
 impl<'m> ModuleAnalyses<'m> {
     pub fn type_index(&self) -> &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'m> {
         self.zeroed_cases.types()
@@ -841,6 +946,65 @@ impl<'m> ModuleAnalyses<'m> {
     ) -> Self {
         self.nominal_calls = rows;
         self
+    }
+
+    /// Seeds pre-verified closed-prelude borrowed-storage descriptor rows and
+    /// dataflow summaries into this bundle before any closure query runs.
+    ///
+    /// Caller guarantees that every seeded slot belongs to a closed sub-DAG
+    /// whose bodies, referenced declarations, and module environment matched
+    /// the recording activation bit-for-bit. Fails closed (skips seeding) if
+    /// nominal calls, dynamic calls, native-address tracking, or dense machine
+    /// identities differ.
+    pub fn seed_borrowed_storage_semantics(
+        &self,
+        entries: &[(usize, BorrowedStorageMachineSemantics)],
+    ) {
+        if entries.is_empty() || !self.nominal_calls.is_empty() || !self.has_no_dynamic_calls() {
+            return;
+        }
+        let family = self.family(DescriptorSlotKind::BorrowedStorage);
+        let mut has_any_summary = false;
+        for (slot, entry) in entries {
+            if entry.tracks_native_addresses != self.tracks_native_addresses {
+                continue;
+            }
+            let Some(live_machine) = self.module.machines.get(*slot) else {
+                continue;
+            };
+            if live_machine.id != entry.machine_id {
+                continue;
+            }
+            if let Some(cell) = family.by_slot.get(*slot) {
+                let _ = cell.set(Ok(SharedRow {
+                    machine: SharedDescriptorMachine::Seeded(Arc::clone(&entry.row)),
+                    callees: SharedCallees::Seeded(Arc::clone(&entry.callees)),
+                    entry_state: OnceLock::new(),
+                }));
+                if entry.summary.is_some() {
+                    has_any_summary = true;
+                }
+            }
+        }
+        if has_any_summary {
+            let descriptor_summaries = self
+                .descriptor_summaries
+                .get_or_init(|| ModuleSummaries::for_family(self.module, family.identity));
+            for (slot, entry) in entries {
+                if entry.tracks_native_addresses != self.tracks_native_addresses {
+                    continue;
+                }
+                if self
+                    .module
+                    .machines
+                    .get(*slot)
+                    .is_some_and(|machine| machine.id == entry.machine_id)
+                    && let Some(summary) = &entry.summary
+                {
+                    descriptor_summaries.seed_published(entry.machine_id, summary.clone());
+                }
+            }
+        }
     }
 
     /// Detach the lifetime-free caches before mutating specific machine bodies.
@@ -1071,7 +1235,7 @@ impl<'m> ModuleAnalyses<'m> {
         } else {
             self.reach(roots.iter().copied(), |slot, pending| {
                 if let Ok(row) = self.shared_row(kind, family, slot) {
-                    pending.extend_from_slice(&row.callees);
+                    pending.extend_from_slice(row.callees.as_slice());
                 }
             })
         };
@@ -1187,8 +1351,8 @@ impl<'m> ModuleAnalyses<'m> {
             } else {
                 continue;
             };
-            slots[slot].has_callees = !row.callees.is_empty();
-            link_count = link_count.checked_add(row.callees.len())?;
+            slots[slot].has_callees = !row.callees.as_slice().is_empty();
+            link_count = link_count.checked_add(row.callees.as_slice().len())?;
         }
 
         // Shared rows already contain distinct callees. Each call pair needs
@@ -1200,7 +1364,7 @@ impl<'m> ModuleAnalyses<'m> {
                 continue;
             }
             let row = cell.get()?.as_ref().ok()?;
-            for &callee in &row.callees {
+            for &callee in row.callees.as_slice() {
                 let target = &mut slots[self.machine_slots.slot(callee)?];
                 links.push(CallerLink {
                     caller_slot: caller_slot as u32,
@@ -1381,8 +1545,8 @@ impl<'m> ModuleAnalyses<'m> {
                 callees.dedup();
             }
             Ok(SharedRow {
-                machine,
-                callees: callees.into_boxed_slice(),
+                machine: SharedDescriptorMachine::Inline(machine),
+                callees: SharedCallees::Inline(callees.into_boxed_slice()),
                 entry_state: OnceLock::new(),
             })
         })
@@ -1426,7 +1590,7 @@ impl<'m> ModuleAnalyses<'m> {
         for slot in 0..machine_count {
             match self.shared_row(kind, family, slot) {
                 Ok(shared) => {
-                    for (_, call) in shared.machine.known_invocations() {
+                    for (_, call) in shared.machine.as_ref().known_invocations() {
                         match &call.target {
                             DescriptorInvocationTarget::Machine(id) => {
                                 if id.get() > max_id {
@@ -1467,6 +1631,96 @@ impl<'m> ModuleAnalyses<'m> {
                 machine: Some(id),
                 detail: "write frame has no unique machine",
             });
+        }
+        Ok(DescriptorRows::Shared {
+            family,
+            machine_slots: &self.machine_slots,
+            members,
+        })
+    }
+
+    /// Borrowed-storage write-frame rows scoped strictly to the transitive call
+    /// closure of `included_slots`. Uncalled excluded machines (such as already
+    /// finished closed prelude helpers) are never adapted.
+    pub(crate) fn borrowed_storage_write_frame_rows_for(
+        &self,
+        included_slots: &[usize],
+        unreadable: &dyn Fn(
+            DescriptorGraphError,
+        ) -> Result<(), crate::borrowed_storage::WriteFrameError>,
+    ) -> Result<DescriptorRows<'_>, crate::borrowed_storage::WriteFrameError> {
+        let kind = DescriptorSlotKind::BorrowedStorage;
+        let family = self.family(kind);
+        let machine_count = self.module.machines.len();
+        let max_id = machine_count as u64;
+        let mut visited = vec![false; machine_count];
+        let mut worklist = Vec::with_capacity(included_slots.len());
+        for &slot in included_slots {
+            if slot < machine_count && !visited[slot] {
+                visited[slot] = true;
+                worklist.push(slot);
+            }
+        }
+        let mut members = Vec::with_capacity(worklist.len());
+        let mut missing: Option<MachineId> = None;
+        let mut cursor = 0usize;
+        while cursor < worklist.len() {
+            let slot = worklist[cursor];
+            cursor += 1;
+            match self.shared_row(kind, family, slot) {
+                Ok(shared) => {
+                    for (_, call) in shared.machine.as_ref().known_invocations() {
+                        let mut enqueue_target = |id: MachineId| {
+                            if id.get() > max_id {
+                                missing = Some(missing.map_or(id, |old| old.min(id)));
+                                return;
+                            }
+                            if let Some(callee_slot) = self.machine_slots.slot(id)
+                                && !visited[callee_slot]
+                            {
+                                visited[callee_slot] = true;
+                                worklist.push(callee_slot);
+                            }
+                        };
+                        match &call.target {
+                            DescriptorInvocationTarget::Machine(id) => enqueue_target(*id),
+                            DescriptorInvocationTarget::PrepareWorker { worker, .. } => {
+                                enqueue_target(*worker)
+                            }
+                            DescriptorInvocationTarget::Public {
+                                effects_machine,
+                                realizations,
+                                ..
+                            } => {
+                                for &id in effects_machine.iter().chain(realizations) {
+                                    enqueue_target(id);
+                                }
+                            }
+                            DescriptorInvocationTarget::Provider { .. } => {}
+                        }
+                    }
+                    members.push(slot);
+                }
+                Err(
+                    error @ (DescriptorGraphError::IncompleteMachine { .. }
+                    | DescriptorGraphError::InexactReferenceBacking { .. }),
+                ) => unreadable(*error)?,
+                Err(DescriptorGraphError::MissingOrAmbiguousMachine(machine)) => {
+                    return Err(crate::borrowed_storage::WriteFrameError {
+                        machine: Some(*machine),
+                        detail: "write frame has no unique machine",
+                    });
+                }
+            }
+        }
+        if let Some(id) = missing {
+            return Err(crate::borrowed_storage::WriteFrameError {
+                machine: Some(id),
+                detail: "write frame has no unique machine",
+            });
+        }
+        if members.len() > 1 && !members.is_sorted() {
+            members.sort_unstable();
         }
         Ok(DescriptorRows::Shared {
             family,
@@ -1596,7 +1850,7 @@ impl<'m> ModuleAnalyses<'m> {
             }
             for &slot in &batch_slots {
                 if let Ok(row) = self.shared_row(kind, family, slot) {
-                    frontier.extend_from_slice(&row.callees);
+                    frontier.extend_from_slice(row.callees.as_slice());
                 }
             }
         }

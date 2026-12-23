@@ -517,4 +517,75 @@ mod tests {
             whole_seq_ms / pull_par_ms,
         );
     }
+
+    #[test]
+    fn non_trivia_ends_parsing_matches_whole_stream_on_boundary_cases() {
+        let cases = [
+            "use process_list/platforms/darwin/bindings.omg as darwin_process_list;\n",
+            "data Pair { left: i32; right: i32; }\n\
+             machine shift(a: i32, b: i32) -> i32 { (a >> b) + (a +% b) }\n",
+            "machine spaced_gt(a: i32) -> bool { a > > 0 }\n",
+            "machine op_demo() -> i32 { 1 + 2 }\n",
+            "machine str_demo() -> str { \"hello\\nworld\" }\n",
+        ];
+        let mut token_scratch = TokenScratch::default();
+        let mut non_trivia_scratch = source_lexer::NonTriviaBitmaskScratch::default();
+        let mut ends = Vec::new();
+        for pad in [0usize, 1, 31, 62, 63, 64, 65] {
+            let prefix = " ".repeat(pad);
+            for case in cases {
+                let source: Arc<str> = format!("{prefix}{case}").into();
+                let whole_tokens = lex_unit_reusing(&source, &mut token_scratch).unwrap();
+                let mut whole_trees = SyntaxTrees::new(SourceId(1));
+                let whole_res = parse_with_shared_source(
+                    &mut whole_trees,
+                    SourceId(1),
+                    Arc::clone(&source),
+                    &whole_tokens,
+                );
+                whole_tokens.recycle(&mut token_scratch);
+
+                let index = source_lexer::index_unit_non_trivia_bitmask_reusing(
+                    &source,
+                    &mut non_trivia_scratch,
+                )
+                .unwrap();
+                let non_trivia_tokens =
+                    source_lexer::materialize_non_trivia_stream_with_ends_reusing(
+                        &index,
+                        &mut token_scratch,
+                        &mut ends,
+                    );
+                let mut non_trivia_trees = SyntaxTrees::new(SourceId(1));
+                let non_trivia_res = crate::parse_non_trivia_with_shared_source(
+                    &mut non_trivia_trees,
+                    SourceId(1),
+                    Arc::clone(&source),
+                    &non_trivia_tokens,
+                    &ends,
+                );
+                non_trivia_tokens.recycle(&mut token_scratch);
+                index.recycle(&mut non_trivia_scratch);
+
+                match (whole_res, non_trivia_res) {
+                    (Ok(w_roots), Ok(nt_roots)) => {
+                        assert_eq!(
+                            w_roots.items.len(),
+                            nt_roots.items.len(),
+                            "pad={pad} {case:?}"
+                        );
+                        assert_eq!(
+                            whole_trees.table_counts(),
+                            non_trivia_trees.table_counts(),
+                            "pad={pad} {case:?}"
+                        );
+                    }
+                    (Err(w_err), Err(nt_err)) => {
+                        assert_eq!(w_err.source_span, nt_err.source_span, "pad={pad} {case:?}");
+                    }
+                    (w, nt) => panic!("Ok/Err mismatch pad={pad} {case:?}: whole={w:?} nt={nt:?}"),
+                }
+            }
+        }
+    }
 }

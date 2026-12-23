@@ -29,7 +29,7 @@ mod result;
 pub mod wasm;
 
 use super::super::ProductStage;
-use compiler::{Artifact, CompileRequest, Program, TestSelection};
+use compiler::{Program, TestSelection};
 use diagnostics::Diagnostic;
 use installation_conditions::InstallationEnvironmentAssumption;
 use source_compiler::registered_tests::{
@@ -150,21 +150,18 @@ impl ProductStage<'_> {
                 .cloned()
                 .collect();
             let mut cohorts: Vec<(plan::CohortKey, Vec<(usize, _)>)> = Vec::new();
-            let mut singles = Vec::new();
-            if profile.is_wasm() {
-                singles.extend(roots.into_iter().enumerate());
-            } else {
-                for (roster_index, root) in roots.into_iter().enumerate() {
-                    let engines = plan::PlannedTest::engines_for(&root, profile, execution);
-                    if let Some((_, items)) = cohorts
+            for (roster_index, root) in roots.into_iter().enumerate() {
+                let engines = plan::PlannedTest::engines_for(&root, profile, execution);
+                // Wasm images have no multi-entry dispatcher.
+                if !profile.is_wasm()
+                    && let Some((_, items)) = cohorts
                         .iter_mut()
-                        .find(|(existing, _)| existing.matches_root(&root, profile, engines))
-                    {
-                        items.push((roster_index, root));
-                    } else {
-                        let key = plan::PlannedTest::cohort_key(&root, profile, engines);
-                        cohorts.push((key, vec![(roster_index, root)]));
-                    }
+                        .find(|(key, _)| key.matches_root(&root, profile, engines))
+                {
+                    items.push((roster_index, root));
+                } else {
+                    let key = plan::PlannedTest::cohort_key(&root, profile, engines);
+                    cohorts.push((key, vec![(roster_index, root)]));
                 }
             }
             let mut preparation = TestPreparation {
@@ -173,33 +170,14 @@ impl ProductStage<'_> {
                 timings,
             };
             for (cohort, items) in cohorts {
-                if items.len() >= 2 {
-                    let planned = plan::PlannedTest::prepare_cohort(
-                        self,
-                        items,
-                        cohort,
-                        &assumptions,
-                        execution,
-                        &mut preparation,
-                    );
-                    plan.batches.extend(planned);
-                } else {
-                    singles.extend(items);
-                }
-            }
-            if !singles.is_empty() {
-                preparation.stats.single_tests += singles.len();
-                for (roster_index, root) in singles {
-                    plan.batches.push(plan::PlannedTest::prepare_single(
-                        self,
-                        roster_index,
-                        root,
-                        profile,
-                        &assumptions,
-                        execution,
-                        &mut preparation,
-                    ));
-                }
+                plan.batches.extend(plan::PlannedTest::prepare_cohort(
+                    self,
+                    items,
+                    &cohort,
+                    &assumptions,
+                    execution,
+                    &mut preparation,
+                ));
             }
             plan.batches
                 .sort_by_key(|batch| batch.tests[0].roster_index);

@@ -1,12 +1,18 @@
+use {psi_interfaces_provider_contracts}/providers.omg as contracts;
+use {psi_semantics_logical_providers}/conservation.omg as cons;
+use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg as fw;
+
 // Parity and behavioral tests for `psi_provider_selections`.
 // Ports `provider_admission_enforces_boundary_termination_guarantee` from
 // `source-rust/subsystems/compiler/psi/execution-inputs/providers/providers.rs`
 // plus duplicate/unknown/subset, component admission/progress-scope, and call-path tests.
 
-use bindings/provider_model.omg as prov;
+use providers.omg as prov;
+use {psi_semantics_sync_linear}/linear.omg;
+use {psi_semantics_sync_linear}/verdict.omg;
+use {sync_model}/token_wait.omg as token;
 use bindings/component.omg as comp;
 use reach/call_paths.omg as cp;
-use providers.omg as pe;
 use reach/logical_reach.omg as lr;
 use reach/dependency_reach.omg as dr;
 use bindings/memberships.omg as mem;
@@ -25,11 +31,34 @@ const UNRELATED_TEXT: [u8; 21] = "unrelated declaration";
 const ROUTE_OWNER_TEXT: [u8; 12] = "test::Issuer";
 const ROUTE_ISSUE_TEXT: [u8; 19] = "test::Issuer::issue";
 
+public data TestModule {
+    parameters: [|cons|::ParamSlot; 2];
+    positions: [|contracts|::ProviderParameterRefinement; 1];
+    laws: [|fw|::ContentLaw; 2];
+    claims: [|fw|::EntryClaimRow; 1];
+    operations: [|fw|::ForwardingOp; 1];
+    returns: [|fw|::ForwardingBlockTerm; 2];
+    identities: |prov|::IdentityTable;
+    boundaries: [|prov|::BoundaryMachineDecl; 2];
+    boundary_count: u64;
+    machines: [|prov|::MachineDecl; 2];
+    machine_count: u64;
+    candidates: [|contracts|::ProviderCandidateConformance; 2];
+    candidate_count: u64;
+    region_args: [u32; 4];
+    region_arg_count: u64;
+}
+public data TestInstallation {
+    providers: [|prov|::AdmittedProviderSelection; 2];
+    region_args: [u32; 4];
+    installation: |prov|::AdmittedProviderSelections;
+}
+
 public data ProviderTestBufs {
-    recv_mod: |prov|::ProviderModule;
-    prov_mod: |prov|::ProviderModule;
-    admitted_a: |prov|::AdmittedProviderSelections;
-    admitted_b: |prov|::AdmittedProviderSelections;
+    recv_mod: TestModule;
+    prov_mod: TestModule;
+    admitted_a: TestInstallation;
+    admitted_b: TestInstallation;
     component: |comp|::AdmittedComponentProvider;
     graph: |cp|::FlatCallGraph;
     paths: |cp|::PathTable;
@@ -87,7 +116,7 @@ machine make_exec_id(
 }
 
 machine setup_fixture(
-    m: @mutable |prov|::ProviderModule,
+    m: @mutable TestModule,
     boundary_terminates: bool8,
     candidate_terminates: bool8
 ) -> |prov|::ProviderInstallationSelection {
@@ -109,14 +138,16 @@ machine setup_fixture(
         completion: 0u8,
         contract_hash: 42u64,
         memberships_ok: true,
-        lifetimes_ok: true
+        lifetimes_ok: true,
+        ..
     };
 
     m.machine_count = 1u64;
     m.machines[0u64] = |prov|::MachineDecl {
         id: 1u32,
         terminates: candidate_terminates,
-        has_callable_formal: false
+        has_callable_formal: false,
+        ..
     };
 
     m.region_arg_count = 2u64;
@@ -124,21 +155,81 @@ machine setup_fixture(
     m.region_args[1u64] = 200u32;
 
     m.candidate_count = 1u64;
-    m.candidates[0u64] = |prov|::ProviderCandidateConformance {
+    m.candidates[0u64] = |contracts|::ProviderCandidateConformance {
         boundary: 1u32,
         requirement_identity: req_id,
         source_requirement_identity: req_id,
         declaration_application: 7u32,
         receiving_application: 9u32,
-        region_arg_start: 0u32,
-        region_arg_len: 2u32,
+        receiving_region_args_start: 0u64,
+        receiving_region_args_len: 2u64,
         provider_identity: prov_id,
         provider_declaration: prov_decl,
-        candidate: 1u32,
-        conservation_ok: true
+        candidate_machine: 1u32,
+        ..
     };
 
-    |prov|::make_selection(1u32, @PROV_IMPL_RUN[..], @PROV_IMPL_DECL[..], 1u32)
+    |prov|::ProviderInstallationSelection {
+        boundary: 1u32,
+        provider_identity: prov_id,
+        provider_declaration: prov_decl,
+        candidate: 1u32
+    }
+}
+
+machine install_fixture(
+    m: @TestModule,
+    selected: @[|prov|::ProviderInstallationSelection],
+    out: @mutable TestInstallation
+) -> |prov|::AdmitProvidersResult {
+    mutable mappings: [|cons|::FormalMapping; 2];
+    |prov|::admit_provider_selections(
+        make_exec_id(3u8),
+        @m.identities.bytes[..],
+        @m.identities.spans[..],
+        m.identities.count,
+        @m.boundaries[..],
+        m.boundary_count,
+        @m.machines[..],
+        m.machine_count,
+        @m.candidates[..],
+        m.candidate_count,
+        @m.region_args[..],
+        m.region_arg_count,
+        @m.parameters[..],
+        @m.positions[..],
+        @m.laws[..],
+        @m.claims[..],
+        @m.operations[..],
+        @m.returns[..],
+        @mutable mappings[..],
+        selected,
+        @mutable out.providers[..],
+        @mutable out.region_args[..],
+        @mutable out.installation
+    )
+}
+
+machine subset(
+    sub: @TestInstallation,
+    all: @TestInstallation
+) -> bool8 {
+    |prov|::admitted_is_subset_of_slice(
+        @sub.installation.code_identity,
+        false,
+        @EMPTY_TEXT[..],
+        @sub.providers[..],
+        sub.installation.provider_count,
+        @sub.region_args[..],
+        sub.installation.region_arg_count,
+        @all.installation.code_identity,
+        false,
+        @EMPTY_TEXT[..],
+        @all.providers[..],
+        all.installation.provider_count,
+        @all.region_args[..],
+        all.installation.region_arg_count
+    )
 }
 
 public machine test_provider_admission_enforces_boundary_termination_guarantee(
@@ -146,23 +237,22 @@ public machine test_provider_admission_enforces_boundary_termination_guarantee(
 )
     satisfies ProviderSelectionsTests::run
     crashes? Trap {
-    let id: |prov|::TerminalExecutionIdentity = make_exec_id(1u8);
     mutable sels: [|prov|::ProviderInstallationSelection; 1];
 
     // Terminating candidate satisfies terminating boundary.
     sels[0u64] = setup_fixture(@mutable bufs.prov_mod, true, true);
-    let r1: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections(@bufs.prov_mod, id, @sels[..], 1u64, @mutable bufs.admitted_a);
+    let r1: |prov|::AdmitProvidersResult = install_fixture(@bufs.prov_mod, @sels[..], @mutable bufs.admitted_a);
     require_true(r1.error == |prov|::PROV_OK);
-    require_true(|prov|::admitted_receiving_application(@bufs.admitted_a, 1u32) == 9u32);
+    require_true(bufs.admitted_a.providers[0].receiving_application == 9u32);
 
     // Non-terminating candidate is refused for terminating boundary.
     sels[0u64] = setup_fixture(@mutable bufs.prov_mod, true, false);
-    let r2: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections(@bufs.prov_mod, id, @sels[..], 1u64, @mutable bufs.admitted_a);
+    let r2: |prov|::AdmitProvidersResult = install_fixture(@bufs.prov_mod, @sels[..], @mutable bufs.admitted_a);
     require_true(r2.error == |prov|::PROV_ERR_TERMINATION_GUARANTEE);
 
     // Terminating candidate satisfies a terminates? boundary.
     sels[0u64] = setup_fixture(@mutable bufs.prov_mod, false, true);
-    let r3: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections(@bufs.prov_mod, id, @sels[..], 1u64, @mutable bufs.admitted_a);
+    let r3: |prov|::AdmitProvidersResult = install_fixture(@bufs.prov_mod, @sels[..], @mutable bufs.admitted_a);
     require_true(r3.error == |prov|::PROV_OK);
 }
 
@@ -171,7 +261,6 @@ public machine test_admit_provider_selections_duplicate_unknown_and_subset(
 )
     satisfies ProviderSelectionsTests::run
     crashes? Trap {
-    let id: |prov|::TerminalExecutionIdentity = make_exec_id(3u8);
     let sel1: |prov|::ProviderInstallationSelection = setup_fixture(@mutable bufs.prov_mod, true, true);
 
     // Add a second boundary (id 5) and candidate (machine 5) so we can test sorted install & subset.
@@ -188,57 +277,70 @@ public machine test_admit_provider_selections_duplicate_unknown_and_subset(
         completion: 0u8,
         contract_hash: 42u64,
         memberships_ok: true,
-        lifetimes_ok: true
+        lifetimes_ok: true,
+        ..
     };
     bufs.prov_mod.machine_count = 2u64;
-    bufs.prov_mod.machines[1u64] = |prov|::MachineDecl { id: 5u32, terminates: true, has_callable_formal: false };
+    bufs.prov_mod.machines[1u64] = |prov|::MachineDecl { id: 5u32, terminates: true, has_callable_formal: false, .. };
     bufs.prov_mod.candidate_count = 2u64;
-    bufs.prov_mod.candidates[1u64] = |prov|::ProviderCandidateConformance {
+    bufs.prov_mod.candidates[1u64] = |contracts|::ProviderCandidateConformance {
         boundary: 5u32,
         requirement_identity: 0u32,
         source_requirement_identity: 0u32,
         declaration_application: 11u32,
         receiving_application: 12u32,
-        region_arg_start: 0u32,
-        region_arg_len: 0u32,
+        receiving_region_args_start: 0u64,
+        receiving_region_args_len: 0u64,
         provider_identity: other_prov,
         provider_declaration: other_decl,
-        candidate: 5u32,
-        conservation_ok: true
+        candidate_machine: 5u32,
+        ..
     };
-    let sel5: |prov|::ProviderInstallationSelection = |prov|::make_selection(5u32, @OTHER_IMPL_RUN[..], @OTHER_IMPL_DECL[..], 5u32);
+    let sel5: |prov|::ProviderInstallationSelection = |prov|::ProviderInstallationSelection {
+        boundary: 5u32,
+        provider_identity: other_prov,
+        provider_declaration: other_decl,
+        candidate: 5u32
+    };
 
     // Sorted candidate catalog takes the binary-search path.
-    require_true(|prov|::candidates_sorted_by_boundary(@bufs.prov_mod, bufs.prov_mod.candidate_count));
+    require_true(|prov|::candidates_sorted_by_boundary_slice(@bufs.prov_mod.candidates[..], 2));
 
     // Install in reverse order (5 then 1) to verify sorted insertion.
     mutable pair: [|prov|::ProviderInstallationSelection; 2];
     pair[0u64] = sel5;
     pair[1u64] = sel1;
-    let res_pair: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections(@bufs.prov_mod, id, @pair[..], 2u64, @mutable bufs.admitted_b);
+    let res_pair: |prov|::AdmitProvidersResult = install_fixture(@bufs.prov_mod, @pair[..], @mutable bufs.admitted_b);
     require_true(res_pair.error == |prov|::PROV_OK);
-    require_true(bufs.admitted_b.provider_count == 2u64);
+    require_true(bufs.admitted_b.installation.provider_count == 2u64);
     require_true(bufs.admitted_b.providers[0u64].boundary == 1u32);
     require_true(bufs.admitted_b.providers[1u64].boundary == 5u32);
-    require_true(|prov|::admitted_contains_candidate(@bufs.admitted_b, @bufs.prov_mod.candidates[0u64], @bufs.prov_mod.region_args[..]));
-    let e1: |prov|::OptProviderSelection = |prov|::admitted_provider_entry(@bufs.admitted_b, 1u32);
-    let e5: |prov|::OptProviderSelection = |prov|::admitted_provider_entry(@bufs.admitted_b, 5u32);
-    let e3: |prov|::OptProviderSelection = |prov|::admitted_provider_entry(@bufs.admitted_b, 3u32);
-    let e0: |prov|::OptProviderSelection = |prov|::admitted_provider_entry(@bufs.admitted_b, 0u32);
-    let e9: |prov|::OptProviderSelection = |prov|::admitted_provider_entry(@bufs.admitted_b, 9u32);
+    require_true(bufs.admitted_b.installation.region_arg_count <= bufs.admitted_b.region_args.length && |prov|::admitted_contains_candidate_slice(
+        @bufs.admitted_b.providers[..],
+        2,
+        @bufs.admitted_b.region_args[..],
+        bufs.admitted_b.installation.region_arg_count,
+        @bufs.prov_mod.candidates[0u64],
+        @bufs.prov_mod.region_args[..]
+    ));
+    let e1: |prov|::OptProviderSelection = |prov|::admitted_provider_entry_slice(@bufs.admitted_b.providers[..], 2, 1u32);
+    let e5: |prov|::OptProviderSelection = |prov|::admitted_provider_entry_slice(@bufs.admitted_b.providers[..], 2, 5u32);
+    let e3: |prov|::OptProviderSelection = |prov|::admitted_provider_entry_slice(@bufs.admitted_b.providers[..], 2, 3u32);
+    let e0: |prov|::OptProviderSelection = |prov|::admitted_provider_entry_slice(@bufs.admitted_b.providers[..], 2, 0u32);
+    let e9: |prov|::OptProviderSelection = |prov|::admitted_provider_entry_slice(@bufs.admitted_b.providers[..], 2, 9u32);
     require_true(e1.found && e1.index == 0u64 && e5.found && e5.index == 1u64 && !e3.found && e3.index == 1u64 && !e0.found && e0.index == 0u64
         && !e9.found && e9.index == 2u64);
     // Equal-length self-subset fast path.
-    require_true(|prov|::admitted_is_subset_of(@bufs.admitted_b, @bufs.admitted_b));
+    require_true(subset(@bufs.admitted_b, @bufs.admitted_b));
 
     // Unsorted candidate catalog falls back to linear scan with identical results.
-    let first_candidate: |prov|::ProviderCandidateConformance = bufs.prov_mod.candidates[0u64];
+    let first_candidate: |contracts|::ProviderCandidateConformance = bufs.prov_mod.candidates[0u64];
     bufs.prov_mod.candidates[0u64] = bufs.prov_mod.candidates[1u64];
     bufs.prov_mod.candidates[1u64] = first_candidate;
-    require_true(!|prov|::candidates_sorted_by_boundary(@bufs.prov_mod, bufs.prov_mod.candidate_count));
-    let res_unsorted: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections(@bufs.prov_mod, id, @pair[..], 2u64, @mutable bufs.admitted_b);
+    require_true(!|prov|::candidates_sorted_by_boundary_slice(@bufs.prov_mod.candidates[..], 2));
+    let res_unsorted: |prov|::AdmitProvidersResult = install_fixture(@bufs.prov_mod, @pair[..], @mutable bufs.admitted_b);
     require_true(res_unsorted.error == |prov|::PROV_OK);
-    require_true(bufs.admitted_b.provider_count == 2u64);
+    require_true(bufs.admitted_b.installation.provider_count == 2u64);
     require_true(bufs.admitted_b.providers[0u64].boundary == 1u32);
     require_true(bufs.admitted_b.providers[1u64].boundary == 5u32);
     bufs.prov_mod.candidates[1u64] = bufs.prov_mod.candidates[0u64];
@@ -247,21 +349,95 @@ public machine test_admit_provider_selections_duplicate_unknown_and_subset(
     // Install single selection and verify subset relation is asymmetric.
     mutable single: [|prov|::ProviderInstallationSelection; 1];
     single[0u64] = sel1;
-    let res_single: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections(@bufs.prov_mod, id, @single[..], 1u64, @mutable bufs.admitted_a);
+    let res_single: |prov|::AdmitProvidersResult = install_fixture(@bufs.prov_mod, @single[..], @mutable bufs.admitted_a);
     require_true(res_single.error == |prov|::PROV_OK);
-    require_true(|prov|::admitted_is_subset_of(@bufs.admitted_a, @bufs.admitted_b));
-    require_true(!|prov|::admitted_is_subset_of(@bufs.admitted_b, @bufs.admitted_a));
+    require_true(subset(@bufs.admitted_a, @bufs.admitted_b));
+    require_true(!subset(@bufs.admitted_b, @bufs.admitted_a));
+
+    bufs.admitted_b.installation.code_identity = make_exec_id(4u8);
+    require_true(!subset(@bufs.admitted_a, @bufs.admitted_b));
 
     // Duplicate selection for boundary 1 is rejected.
     pair[0u64] = sel1;
     pair[1u64] = sel1;
-    let res_dup: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections(@bufs.prov_mod, id, @pair[..], 2u64, @mutable bufs.admitted_a);
-    require_true(res_dup.error == |prov|::PROV_ERR_UNKNOWN_OR_DUPLICATE);
+    let res_dup: |prov|::AdmitProvidersResult = install_fixture(@bufs.prov_mod, @pair[..], @mutable bufs.admitted_a);
+    require_true(res_dup.error == |prov|::PROV_ERR_UNKNOWN_OR_DUPLICATE && bufs.admitted_a.installation.provider_count == 0 && bufs.admitted_a.installation.region_arg_count == 0);
 
     // Empty provider identity is rejected.
-    single[0u64] = |prov|::make_selection(1u32, @EMPTY_TEXT[..], @PROV_IMPL_DECL[..], 1u32);
-    let res_empty: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections(@bufs.prov_mod, id, @single[..], 1u64, @mutable bufs.admitted_a);
+    single[0u64] = sel1;
+    single[0u64].provider_identity = |prov|::intern_identity(@mutable bufs.prov_mod.identities, @EMPTY_TEXT[..]);
+    let res_empty: |prov|::AdmitProvidersResult = install_fixture(@bufs.prov_mod, @single[..], @mutable bufs.admitted_a);
     require_true(res_empty.error == |prov|::PROV_ERR_UNKNOWN_OR_DUPLICATE);
+}
+
+public machine test_complete_provider_names(
+    bufs: @mutable ProviderTestBufs
+)
+    satisfies ProviderSelectionsTests::run
+    crashes? Trap {
+    let first: [u8; 65] = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA";
+    let other: [u8; 65] = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxB";
+    mutable selected: [|prov|::ProviderInstallationSelection; 1];
+    selected[0] = setup_fixture(@mutable bufs.prov_mod, true, true);
+    let provider: u32 = |prov|::intern_identity(@mutable bufs.prov_mod.identities, @first[..]);
+    let different: u32 = |prov|::intern_identity(@mutable bufs.prov_mod.identities, @other[..]);
+    let equivalent: u32 = |prov|::intern_identity(@mutable bufs.prov_mod.identities, @first[..]);
+    bufs.prov_mod.candidates[0].provider_identity = provider;
+    selected[0].provider_identity = equivalent;
+    require_true(install_fixture(@bufs.prov_mod, @selected[..], @mutable bufs.admitted_a).error == |prov|::PROV_OK);
+    selected[0].provider_identity = different;
+    require_true(install_fixture(@bufs.prov_mod, @selected[..], @mutable bufs.admitted_a).error == |prov|::PROV_ERR_UNKNOWN_OR_DUPLICATE);
+    selected[0].provider_identity = equivalent;
+    bufs.prov_mod.candidates[0].provider_declaration = different;
+    selected[0].provider_declaration = equivalent;
+    require_true(install_fixture(@bufs.prov_mod, @selected[..], @mutable bufs.admitted_a).error == |prov|::PROV_ERR_UNKNOWN_OR_DUPLICATE);
+    selected[0].provider_declaration = different;
+    require_true(install_fixture(@bufs.prov_mod, @selected[..], @mutable bufs.admitted_a).error == |prov|::PROV_OK);
+    selected[0].provider_declaration = 99u32;
+    require_true(install_fixture(@bufs.prov_mod, @selected[..], @mutable bufs.admitted_a).error == |prov|::PROV_ERR_UNKNOWN_OR_DUPLICATE);
+}
+
+machine install_component(
+    bufs: @mutable ProviderTestBufs,
+    sel: |prov|::ProviderInstallationSelection,
+    tokens: @[|token|::LiveToken],
+    sites: @[|linear|::TokenSiteMeta]
+) -> u8 {
+    mutable mappings: [|cons|::FormalMapping; 2];
+    |comp|::admit_component_provider(
+        make_exec_id(10u8),
+        make_exec_id(20u8),
+        tokens,
+        sites,
+        @mutable bufs.component,
+        @bufs.recv_mod.identities.bytes[..],
+        @bufs.recv_mod.identities.spans[..],
+        bufs.recv_mod.identities.count,
+        @bufs.recv_mod.boundaries[..],
+        bufs.recv_mod.boundary_count,
+        1u32,
+        @bufs.prov_mod.identities.bytes[..],
+        @bufs.prov_mod.identities.spans[..],
+        bufs.prov_mod.identities.count,
+        @bufs.prov_mod.boundaries[..],
+        bufs.prov_mod.boundary_count,
+        @bufs.prov_mod.machines[..],
+        bufs.prov_mod.machine_count,
+        @bufs.prov_mod.candidates[..],
+        bufs.prov_mod.candidate_count,
+        @bufs.prov_mod.region_args[..],
+        bufs.prov_mod.region_arg_count,
+        @bufs.prov_mod.parameters[..],
+        @bufs.prov_mod.positions[..],
+        @bufs.prov_mod.laws[..],
+        @bufs.prov_mod.claims[..],
+        @bufs.prov_mod.operations[..],
+        @bufs.prov_mod.returns[..],
+        @mutable mappings[..],
+        sel,
+        @mutable bufs.admitted_a.providers[..],
+        @mutable bufs.admitted_a.region_args[..]
+    )
 }
 
 public machine test_component_provider_admission_and_invocation_scope(
@@ -269,36 +445,24 @@ public machine test_component_provider_admission_and_invocation_scope(
 )
     satisfies ProviderSelectionsTests::run
     crashes? Trap {
-    let recv_id: |prov|::TerminalExecutionIdentity = make_exec_id(10u8);
-    let prov_id: |prov|::TerminalExecutionIdentity = make_exec_id(20u8);
     _ = setup_fixture(@mutable bufs.recv_mod, true, true);
     let sel: |prov|::ProviderInstallationSelection = setup_fixture(@mutable bufs.prov_mod, true, true);
 
-    let ok_code: u8 = |comp|::admit_component_provider(@bufs.recv_mod, recv_id, 1u32, @bufs.prov_mod, prov_id, sel, @mutable bufs.component);
-    require_true(ok_code == |comp|::COMP_OK);
-    require_true(|comp|::component_invocation_scope(@bufs.component) == |comp|::SCOPE_EXECUTABLE);
-
-    // Token summary with an internal wait or callback escalates to OpenInterface.
-    bufs.component.progress_is_open_interface = true;
-    require_true(|comp|::component_invocation_scope(@bufs.component) == |comp|::SCOPE_OPEN_INTERFACE);
-
-    bufs.component.progress_is_open_interface = false;
-    require_true(|comp|::component_invocation_scope(@bufs.component) == |comp|::SCOPE_EXECUTABLE);
-
-    // Input and result membership lookup.
-    bufs.component.input_membership_count = 1u64;
-    bufs.component.input_memberships[0u64] = |comp|::MembershipMapEntry {
-        input_index: 0u32,
-        source_domain: 11u32,
-        target_domain: 22u32
-    };
-    let im: |comp|::OptDomainId = |comp|::component_input_membership(@bufs.component, 0u32, 11u32);
-    require_true(im.found && im.domain == 22u32);
-
-    // Contract mismatch is refused.
-    bufs.prov_mod.boundaries[0u64].contract_hash = 999u64;
-    let bad_code: u8 = |comp|::admit_component_provider(@bufs.recv_mod, recv_id, 1u32, @bufs.prov_mod, prov_id, sel, @mutable bufs.component);
-    require_true(bad_code == |comp|::COMP_ERR_CONTRACT_MISMATCH);
+    mutable tokens: [|token|::LiveToken; 1];
+    mutable sites: [|linear|::TokenSiteMeta; 1];
+    require_true(install_component(bufs, sel, @tokens[..], @sites[..]) == |comp|::COMP_OK);
+    require_true(bufs.component.invocation_scope == |verdict|::SCOPE_EXECUTABLE && bufs.component.candidate == sel.candidate);
+    tokens[0].internal_wait = true;
+    require_true(install_component(bufs, sel, @tokens[..], @sites[..]) == |comp|::COMP_OK);
+    require_true(bufs.component.invocation_scope == |verdict|::SCOPE_OPEN_INTERFACE);
+    tokens[0].internal_wait = false;
+    sites[0].is_callback = true;
+    require_true(install_component(bufs, sel, @tokens[..], @sites[..]) == |comp|::COMP_OK);
+    require_true(bufs.component.invocation_scope == |verdict|::SCOPE_OPEN_INTERFACE);
+    require_true(install_component(bufs, sel, @tokens[..0], @sites[..]) == |comp|::COMP_ERR_PROVIDER_ADMISSION);
+    require_true(bufs.component.installation.provider_count == 0 && bufs.component.installation.region_arg_count == 0);
+    bufs.prov_mod.boundaries[0].contract_hash = 999u64;
+    require_true(install_component(bufs, sel, @tokens[..], @sites[..]) == |comp|::COMP_ERR_CONTRACT_MISMATCH);
 }
 
 public machine test_dependency_reach_complete_paths_and_call_path(
@@ -987,28 +1151,6 @@ public machine test_dependency_reach_lookup_and_accessor_fast_paths(
     require_true(|cp|::callable_eq(raw_edges[4u64].callee, target_b1) && !raw_edges[4u64].has_origin);
 }
 
-public machine test_wired_providers_entrypoints(
-    bufs: @mutable ProviderTestBufs
-)
-    satisfies ProviderSelectionsTests::run
-    crashes? Trap {
-    let exec_a: |prov|::TerminalExecutionIdentity = zero_value::<|prov|::TerminalExecutionIdentity>();
-    require_true(|pe|::ps_exec_identity_eq(@exec_a, @exec_a));
-    let cprov: |comp|::AdmittedComponentProvider = zero_value::<|comp|::AdmittedComponentProvider>();
-    require_true(|pe|::ps_component_invocation_scope(@cprov) == 0u8);
-    let c1: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 1u32 };
-    let c2: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 2u32 };
-    require_true(|pe|::ps_callable_eq(c1, c1) && !|pe|::ps_callable_eq(c1, c2));
-    let bp1: |lr|::BindingPair = |lr|::BindingPair { boundary: 1u32, machine_id: 2u32 };
-    let bp2: |lr|::BindingPair = |lr|::BindingPair { boundary: 2u32, machine_id: 1u32 };
-    require_true(|pe|::ps_binding_pair_lt(bp1, bp2) && !|pe|::ps_binding_pair_lt(bp2, bp1));
-    let accs: [u32; 2] = [10u32, 20u32];
-    require_true(|pe|::ps_is_generated_accessor_boundary_sorted(@accs[..], 20u32));
-    require_true(!|pe|::ps_is_generated_accessor_boundary_sorted(@accs[..], 15u32));
-    bufs.recv_dom = zero_value::<|mem|::DomainModuleView>();
-    require_true(!|pe|::ps_has_valid_required_closure(@bufs.recv_dom, 0u64));
-}
-
 machine fill_unbounded_csr_chain(
     edge_offsets: @mutable [u64],
     edge_callees: @mutable [|cp|::CallableId],
@@ -1092,7 +1234,7 @@ public machine test_unbounded_call_paths_csr_and_slices(
     mutable root_via: [u8; 160];
     mutable root_pred: [|cp|::CallableId; 160];
     mutable root_pop: u64 = 0u64;
-    |pe|::ps_dense_path_init_slice(@mutable root_via[..], @mutable root_pop);
+    |cp|::dense_path_init_slice(@mutable root_via[..], @mutable root_pop);
 
     let m0: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 0u32 };
     let m69: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 69u32 };
@@ -1100,13 +1242,13 @@ public machine test_unbounded_call_paths_csr_and_slices(
     let b71: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 71u32 };
     let b72: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 72u32 };
 
-    require_true(|pe|::ps_dense_path_upsert_slice(@mutable root_via[..], @mutable root_pred[..], @mutable root_pop, 80u64, m0, |cp|::VIA_IMPORT_ROOT, m0));
+    require_true(|cp|::dense_path_upsert_slice(@mutable root_via[..], @mutable root_pred[..], @mutable root_pop, 80u64, m0, |cp|::VIA_IMPORT_ROOT, m0));
     mutable q_items: [|cp|::CallableId; 80];
     mutable q_head: u64 = 0u64;
     mutable q_tail: u64 = 0u64;
     mutable reached: [|cp|::CallableId; 80];
-    require_true(|pe|::ps_queue_push_slice(@mutable q_items[..], @mutable q_tail, m0));
-    let root_reached: u64 = |pe|::ps_dense_complete_paths_csr(
+    require_true(|cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, m0));
+    let root_reached: u64 = |cp|::dense_complete_paths_csr(
         @edge_offsets[..],
         @edge_callees[..],
         @mutable root_via[..],
@@ -1123,8 +1265,8 @@ public machine test_unbounded_call_paths_csr_and_slices(
     mutable dep_via: [u8; 160];
     mutable dep_pred: [|cp|::CallableId; 160];
     mutable dep_pop: u64 = 0u64;
-    |pe|::ps_dense_path_init_slice(@mutable dep_via[..], @mutable dep_pop);
-    require_true(|pe|::ps_dense_path_insert_if_vacant_slice(
+    |cp|::dense_path_init_slice(@mutable dep_via[..], @mutable dep_pop);
+    require_true(|cp|::dense_path_insert_if_vacant_slice(
         @mutable dep_via[..],
         @mutable dep_pred[..],
         @mutable dep_pop,
@@ -1135,8 +1277,8 @@ public machine test_unbounded_call_paths_csr_and_slices(
     ));
     q_head = 0u64;
     q_tail = 0u64;
-    require_true(|pe|::ps_queue_push_slice(@mutable q_items[..], @mutable q_tail, b70));
-    let dep_reached: u64 = |pe|::ps_dense_complete_paths_csr(
+    require_true(|cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, b70));
+    let dep_reached: u64 = |cp|::dense_complete_paths_csr(
         @edge_offsets[..],
         @edge_callees[..],
         @mutable dep_via[..],
@@ -1152,7 +1294,7 @@ public machine test_unbounded_call_paths_csr_and_slices(
 
     // Full path spans 73 callables (> MAX_NODES = 64): m0 -> ... -> m69 -> b70 -> b71 -> b72.
     mutable out_path: [|cp|::CallableId; 80];
-    let plen: u64 = |pe|::ps_dense_call_path_slice(@dep_via[..], @dep_pred[..], @root_via[..], @root_pred[..], root_pop, 80u64, b72, @mutable out_path[..]);
+    let plen: u64 = |cp|::dense_call_path_slice(@dep_via[..], @dep_pred[..], @root_via[..], @root_pred[..], root_pop, 80u64, b72, @mutable out_path[..]);
     require_true(plen == 73u64);
     require_true(|cp|::callable_eq(out_path[0u64], m0));
     require_true(|cp|::callable_eq(out_path[69u64], m69));
@@ -1166,11 +1308,11 @@ public machine test_unbounded_call_paths_csr_and_slices(
     mutable entries: [|cp|::PathEntry; 80];
     mutable entry_count: u64 = 0u64;
     mutable empty_roots: [|cp|::PathEntry; 1];
-    require_true(|pe|::ps_path_table_insert_if_vacant_slice(@mutable entries[..], @mutable entry_count, m0, |cp|::VIA_IMPORT_ROOT, m0));
+    require_true(|cp|::path_table_insert_if_vacant_slice(@mutable entries[..], @mutable entry_count, m0, |cp|::VIA_IMPORT_ROOT, m0));
     q_head = 0u64;
     q_tail = 0u64;
-    require_true(|pe|::ps_queue_push_slice(@mutable q_items[..], @mutable q_tail, m0));
-    let flat_reached: u64 = |pe|::ps_complete_paths_slice(
+    require_true(|cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, m0));
+    let flat_reached: u64 = |cp|::complete_paths_slice(
         @flat_edges[..],
         69u64,
         @mutable entries[..],
@@ -1181,17 +1323,17 @@ public machine test_unbounded_call_paths_csr_and_slices(
         @mutable reached[..]
     );
     require_true(flat_reached == 70u64 && entry_count == 70u64);
-    require_true(|pe|::ps_path_table_find_slice(@entries[..], 70u64, m69) < 70u64);
-    let flat_plen: u64 = |pe|::ps_call_path_slice(@entries[..], 70u64, @empty_roots[..], 0u64, m69, @mutable out_path[..]);
+    require_true(|cp|::path_table_find_slice(@entries[..], 70u64, m69) < 70u64);
+    let flat_plen: u64 = |cp|::call_path_slice(@entries[..], 70u64, @empty_roots[..], 0u64, m69, @mutable out_path[..]);
     require_true(flat_plen == 70u64 && |cp|::callable_eq(out_path[0u64], m0) && |cp|::callable_eq(out_path[69u64], m69));
 
     // Direct facade coverage for dense_complete_paths_slice over flat_edges.
-    |pe|::ps_dense_path_init_slice(@mutable dep_via[..], @mutable dep_pop);
-    require_true(|pe|::ps_dense_path_upsert_slice(@mutable dep_via[..], @mutable dep_pred[..], @mutable dep_pop, 80u64, m0, |cp|::VIA_IMPORT_ROOT, m0));
+    |cp|::dense_path_init_slice(@mutable dep_via[..], @mutable dep_pop);
+    require_true(|cp|::dense_path_upsert_slice(@mutable dep_via[..], @mutable dep_pred[..], @mutable dep_pop, 80u64, m0, |cp|::VIA_IMPORT_ROOT, m0));
     q_head = 0u64;
     q_tail = 0u64;
-    require_true(|pe|::ps_queue_push_slice(@mutable q_items[..], @mutable q_tail, m0));
-    let dense_flat_reached: u64 = |pe|::ps_dense_complete_paths_slice(
+    require_true(|cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, m0));
+    let dense_flat_reached: u64 = |cp|::dense_complete_paths_slice(
         @flat_edges[..],
         69u64,
         @mutable dep_via[..],
@@ -1208,27 +1350,19 @@ public machine test_unbounded_call_paths_csr_and_slices(
     // 3. Fail-closed negative twins: out-of-range node ID (>= half_cap) and malformed CSR span.
     let oob_node: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 80u32 };
     let pop_before: u64 = dep_pop;
-    require_true(!|pe|::ps_dense_path_insert_if_vacant_slice(
-        @mutable dep_via[..],
-        @mutable dep_pred[..],
-        @mutable dep_pop,
-        80u64,
-        oob_node,
-        |cp|::VIA_CALL,
-        b72
-    ));
-    require_true(!|pe|::ps_dense_path_upsert_slice(@mutable dep_via[..], @mutable dep_pred[..], @mutable dep_pop, 80u64, oob_node, |cp|::VIA_CALL, b72));
+    require_true(!|cp|::dense_path_insert_if_vacant_slice(@mutable dep_via[..], @mutable dep_pred[..], @mutable dep_pop, 80u64, oob_node, |cp|::VIA_CALL, b72));
+    require_true(!|cp|::dense_path_upsert_slice(@mutable dep_via[..], @mutable dep_pred[..], @mutable dep_pop, 80u64, oob_node, |cp|::VIA_CALL, b72));
     require_true(dep_pop == pop_before);
 
     mutable bad_offsets: [u64; 161];
     bad_offsets[0u64] = 999u64;
     bad_offsets[1u64] = 5u64;
-    |pe|::ps_dense_path_init_slice(@mutable dep_via[..], @mutable dep_pop);
-    require_true(|pe|::ps_dense_path_upsert_slice(@mutable dep_via[..], @mutable dep_pred[..], @mutable dep_pop, 80u64, m0, |cp|::VIA_IMPORT_ROOT, m0));
+    |cp|::dense_path_init_slice(@mutable dep_via[..], @mutable dep_pop);
+    require_true(|cp|::dense_path_upsert_slice(@mutable dep_via[..], @mutable dep_pred[..], @mutable dep_pop, 80u64, m0, |cp|::VIA_IMPORT_ROOT, m0));
     q_head = 0u64;
     q_tail = 0u64;
-    require_true(|pe|::ps_queue_push_slice(@mutable q_items[..], @mutable q_tail, m0));
-    let bad_reached: u64 = |pe|::ps_dense_complete_paths_csr(
+    require_true(|cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, m0));
+    let bad_reached: u64 = |cp|::dense_complete_paths_csr(
         @bad_offsets[..],
         @edge_callees[..],
         @mutable dep_via[..],
@@ -1331,7 +1465,7 @@ public machine test_unbounded_dependency_gate_slice(
     mutable queue_tail: u64 = 0u64;
     mutable reached: [|cp|::CallableId; 80];
 
-    let r_ok: |dr|::EdgeCheckResult = |pe|::ps_check_dependency_gate_slice(
+    let r_ok: |dr|::EdgeCheckResult = |dr|::check_dependency_gate_slice(
         @edges[..],
         70u64,
         @owners[..],
@@ -1353,7 +1487,7 @@ public machine test_unbounded_dependency_gate_slice(
     require_true(r_ok.status == |dr|::DEP_OK);
 
     // Negative twin: unsafe edge refusal pinpoints node 69 (> 64) and bit 3.
-    let r_unsafe_edge: |dr|::EdgeCheckResult = |pe|::ps_check_dependency_gate_slice(
+    let r_unsafe_edge: |dr|::EdgeCheckResult = |dr|::check_dependency_gate_slice(
         @edges[..],
         70u64,
         @owners[..],
@@ -1375,7 +1509,7 @@ public machine test_unbounded_dependency_gate_slice(
     require_true(r_unsafe_edge.status == |dr|::DEP_ERR_UNSAFE_EDGE && |cp|::callable_eq(r_unsafe_edge.offending_node, m69) && r_unsafe_edge.offending_service_bit == 3u64);
 
     // Negative twin: unsafe product refusal pinpoints node 69 (> 64) and bit 3.
-    let r_unsafe_prod: |dr|::EdgeCheckResult = |pe|::ps_check_dependency_gate_slice(
+    let r_unsafe_prod: |dr|::EdgeCheckResult = |dr|::check_dependency_gate_slice(
         @edges[..],
         70u64,
         @owners[..],
@@ -1397,7 +1531,7 @@ public machine test_unbounded_dependency_gate_slice(
     require_true(r_unsafe_prod.status == |dr|::DEP_ERR_UNSAFE_PRODUCT && |cp|::callable_eq(r_unsafe_prod.offending_node, m69) && r_unsafe_prod.offending_service_bit == 3u64);
 
     // Negative twin: safe reach ceiling refusal pinpoints node 69 (> 64) and bit 1.
-    let r_ceiling: |dr|::EdgeCheckResult = |pe|::ps_check_dependency_gate_slice(
+    let r_ceiling: |dr|::EdgeCheckResult = |dr|::check_dependency_gate_slice(
         @edges[..],
         70u64,
         @owners[..],
@@ -1445,9 +1579,9 @@ public machine test_unbounded_dependency_gate_slice(
     };
 
     // With 259 edges only `other_caller` (pkg 9) calls `tc_bnd` -> requester pkg 1 returns false.
-    require_true(!|pe|::ps_toolchain_boundary_invoked_by_requester_slice(@wide_edges[..], 259u64, @wide_owners[..], tc_bnd, true, 1u64));
+    require_true(!|dr|::toolchain_boundary_invoked_by_requester_slice(@wide_edges[..], 259u64, @wide_owners[..], tc_bnd, true, 1u64));
     // With 260 edges `req_root` (pkg 1) at index 259 calls `tc_bnd` -> returns true.
-    require_true(|pe|::ps_toolchain_boundary_invoked_by_requester_slice(@wide_edges[..], 260u64, @wide_owners[..], tc_bnd, true, 1u64));
+    require_true(|dr|::toolchain_boundary_invoked_by_requester_slice(@wide_edges[..], 260u64, @wide_owners[..], tc_bnd, true, 1u64));
 }
 
 machine fill_unbounded_domains(
@@ -1537,7 +1671,7 @@ public machine test_unbounded_memberships_slice(
     mutable out_entries: [|comp|::MembershipMapEntry; 24];
 
     // 1. 20-deep closure succeeds and detects cycle past 16.
-    require_true(|pe|::ps_has_valid_required_closure_slice(
+    require_true(|mem|::has_valid_required_closure_slice(
         @src_domains[..],
         20u64,
         19u64,
@@ -1546,8 +1680,8 @@ public machine test_unbounded_memberships_slice(
         @mutable stack_child[..],
         256u64
     ));
-    require_true(|pe|::ps_same_domain_definition_slice(@bufs.recv_dom.identities, src_domains[0u64], @bufs.recv_dom.identities, src_domains[0u64]));
-    require_true(|pe|::ps_same_domain_slice(
+    require_true(|mem|::same_domain_definition_slice(@bufs.recv_dom.identities, src_domains[0u64], @bufs.recv_dom.identities, src_domains[0u64]));
+    require_true(|mem|::same_domain_slice(
         @bufs.recv_dom.identities,
         @src_domains[..],
         20u64,
@@ -1566,7 +1700,7 @@ public machine test_unbounded_memberships_slice(
     mutable cyclic_domains: [|mem|::StructuralDomainEntry; 20] = src_domains;
     cyclic_domains[0u64].required_count = 1u64;
     cyclic_domains[0u64].required_semantic_domains[0u64] = 20u32;
-    require_true(!|pe|::ps_has_valid_required_closure_slice(
+    require_true(!|mem|::has_valid_required_closure_slice(
         @cyclic_domains[..],
         20u64,
         19u64,
@@ -1602,7 +1736,7 @@ public machine test_unbounded_memberships_slice(
         120u32
     ];
 
-    let r_ok: |mem|::AdmitMembershipsResult = |pe|::ps_admit_memberships_slice(
+    let r_ok: |mem|::AdmitMembershipsResult = |mem|::admit_memberships_slice(
         @bufs.recv_dom.identities,
         @src_domains[..],
         20u64,
@@ -1630,7 +1764,7 @@ public machine test_unbounded_memberships_slice(
 
     // 3. Fail-closed negative twins beyond 16/8.
     mutable small_mapped: [u32; 9];
-    let r_small_map: |mem|::AdmitMembershipsResult = |pe|::ps_admit_memberships_slice(
+    let r_small_map: |mem|::AdmitMembershipsResult = |mem|::admit_memberships_slice(
         @bufs.recv_dom.identities,
         @src_domains[..],
         20u64,
@@ -1655,7 +1789,7 @@ public machine test_unbounded_memberships_slice(
     require_true(r_small_map.status == |mem|::MEM_ERR_CAPACITY_EXCEEDED && r_small_map.binding_count == 0u64);
 
     mutable small_visited: [u8; 19];
-    let r_small_vis: |mem|::AdmitMembershipsResult = |pe|::ps_admit_memberships_slice(
+    let r_small_vis: |mem|::AdmitMembershipsResult = |mem|::admit_memberships_slice(
         @bufs.recv_dom.identities,
         @src_domains[..],
         20u64,
@@ -1681,7 +1815,7 @@ public machine test_unbounded_memberships_slice(
 
     mutable bad_dst_req: [u32; 10] = dst_req;
     bad_dst_req[9u64] = 999u32;
-    let r_mismatch: |mem|::AdmitMembershipsResult = |pe|::ps_admit_memberships_slice(
+    let r_mismatch: |mem|::AdmitMembershipsResult = |mem|::admit_memberships_slice(
         @bufs.recv_dom.identities,
         @src_domains[..],
         20u64,
@@ -1709,7 +1843,7 @@ public machine test_unbounded_memberships_slice(
 machine fill_unbounded_provider_fixture(
     boundaries: @mutable [|prov|::BoundaryMachineDecl],
     machines: @mutable [|prov|::MachineDecl],
-    candidates: @mutable [|prov|::ProviderCandidateConformance],
+    candidates: @mutable [|contracts|::ProviderCandidateConformance],
     region_args: @mutable [u32],
     selections: @mutable [|prov|::ProviderInstallationSelection],
     req_id: u32,
@@ -1739,9 +1873,10 @@ machine fill_unbounded_provider_fixture(
                 completion: 1u8,
                 contract_hash: 5000u64 + i,
                 memberships_ok: true,
-                lifetimes_ok: true
+                lifetimes_ok: true,
+                ..
             };
-            machines[i] = |prov|::MachineDecl { id: m_id, terminates: true, has_callable_formal: false };
+            machines[i] = |prov|::MachineDecl { id: m_id, terminates: true, has_callable_formal: false, .. };
             let r_base: u64 = i * 4u64;
             region_args[r_base] = b_id;
             region_args[r_base + 1u64] = b_id + 100u32;
@@ -1753,53 +1888,58 @@ machine fill_unbounded_provider_fixture(
             match i < 60u64 {
                 true -> {
                     let c_idx: u64 = i * 2u64;
-                    candidates[c_idx] = |prov|::ProviderCandidateConformance {
+                    candidates[c_idx] = |contracts|::ProviderCandidateConformance {
                         boundary: b_id,
                         requirement_identity: req_id,
                         source_requirement_identity: req_id,
                         declaration_application: b_id,
                         receiving_application: b_id + 1000u32,
-                        region_arg_start: r_base as u32,
-                        region_arg_len: 4u32,
+                        receiving_region_args_start: r_base,
+                        receiving_region_args_len: 4u64,
                         provider_identity: prov_id,
                         provider_declaration: decl_id,
-                        candidate: m_id,
-                        conservation_ok: true
+                        candidate_machine: m_id,
+                        ..
                     };
-                    candidates[c_idx + 1u64] = |prov|::ProviderCandidateConformance {
+                    candidates[c_idx + 1u64] = |contracts|::ProviderCandidateConformance {
                         boundary: b_id,
                         requirement_identity: req_id,
                         source_requirement_identity: req_id,
                         declaration_application: b_id,
                         receiving_application: b_id + 2000u32,
-                        region_arg_start: r_base as u32,
-                        region_arg_len: 4u32,
+                        receiving_region_args_start: r_base,
+                        receiving_region_args_len: 4u64,
                         provider_identity: prov_id,
                         provider_declaration: decl_id,
-                        candidate: m_id + 500u32,
-                        conservation_ok: true
+                        candidate_machine: m_id + 500u32,
+                        ..
                     };
                 },
                 _ -> {
                     let c_idx: u64 = 120u64 + (i - 60u64);
-                    candidates[c_idx] = |prov|::ProviderCandidateConformance {
+                    candidates[c_idx] = |contracts|::ProviderCandidateConformance {
                         boundary: b_id,
                         requirement_identity: req_id,
                         source_requirement_identity: req_id,
                         declaration_application: b_id,
                         receiving_application: b_id + 1000u32,
-                        region_arg_start: r_base as u32,
-                        region_arg_len: 4u32,
+                        receiving_region_args_start: r_base,
+                        receiving_region_args_len: 4u64,
                         provider_identity: prov_id,
                         provider_declaration: decl_id,
-                        candidate: m_id,
-                        conservation_ok: true
+                        candidate_machine: m_id,
+                        ..
                     };
                 }
             };
             // Reverse selection order to exercise sorted insertion past 64.
             let sel_slot: u64 = 69u64 - i;
-            selections[sel_slot] = |prov|::make_selection(b_id, @CELL_CTRL_TEXT[..], @ROUTE_ISSUE_TEXT[..], m_id);
+            selections[sel_slot] = |prov|::ProviderInstallationSelection {
+                boundary: b_id,
+                provider_identity: prov_id,
+                provider_declaration: decl_id,
+                candidate: m_id
+            };
             fill_unbounded_provider_fixture(boundaries, machines, candidates, region_args, selections, req_id, owner_id, prov_id, decl_id, i + 1u64)
         },
         _ -> {}
@@ -1835,28 +1975,28 @@ public machine test_unbounded_provider_and_component_admission(
     mutable ident_spans: [|prov|::TextSpan; 8];
     mutable ident_count: u64 = 0u64;
 
-    let req_id: u32 = |pe|::ps_intern_identity_slice(
+    let req_id: u32 = |prov|::intern_identity_slice(
         @mutable ident_bytes[..],
         @mutable ident_byte_len,
         @mutable ident_spans[..],
         @mutable ident_count,
         @CELL_BASE_TEXT[..]
     );
-    let owner_id: u32 = |pe|::ps_intern_identity_slice(
+    let owner_id: u32 = |prov|::intern_identity_slice(
         @mutable ident_bytes[..],
         @mutable ident_byte_len,
         @mutable ident_spans[..],
         @mutable ident_count,
         @ROUTE_OWNER_TEXT[..]
     );
-    let prov_id: u32 = |pe|::ps_intern_identity_slice(
+    let prov_id: u32 = |prov|::intern_identity_slice(
         @mutable ident_bytes[..],
         @mutable ident_byte_len,
         @mutable ident_spans[..],
         @mutable ident_count,
         @CELL_CTRL_TEXT[..]
     );
-    let decl_id: u32 = |pe|::ps_intern_identity_slice(
+    let decl_id: u32 = |prov|::intern_identity_slice(
         @mutable ident_bytes[..],
         @mutable ident_byte_len,
         @mutable ident_spans[..],
@@ -1864,22 +2004,12 @@ public machine test_unbounded_provider_and_component_admission(
         @ROUTE_ISSUE_TEXT[..]
     );
     require_true(ident_count == 4u64);
-    require_true(|pe|::ps_bytes_eq_slice(@CELL_BASE_TEXT[..], 0u64, CELL_BASE_TEXT.length, @CELL_BASE_TEXT[..], 0u64, CELL_BASE_TEXT.length));
-    require_true(|pe|::ps_identity_matches_text_slice(@ident_bytes[..], @ident_spans[..], 4u64, req_id, @CELL_BASE_TEXT[..], CELL_BASE_TEXT.length));
-    require_true(|pe|::ps_identity_tables_same_nonempty_slice(
-        @ident_bytes[..],
-        @ident_spans[..],
-        4u64,
-        req_id,
-        @ident_bytes[..],
-        @ident_spans[..],
-        4u64,
-        req_id
-    ));
+    require_true(|prov|::bytes_eq_slice(@CELL_BASE_TEXT[..], 0u64, CELL_BASE_TEXT.length, @CELL_BASE_TEXT[..], 0u64, CELL_BASE_TEXT.length));
+    require_true(|prov|::identity_tables_same_nonempty_slice(@ident_bytes[..], @ident_spans[..], 4u64, req_id, @ident_bytes[..], @ident_spans[..], 4u64, req_id));
 
     mutable boundaries: [|prov|::BoundaryMachineDecl; 70];
     mutable machines: [|prov|::MachineDecl; 70];
-    mutable candidates: [|prov|::ProviderCandidateConformance; 130];
+    mutable candidates: [|contracts|::ProviderCandidateConformance; 130];
     mutable region_args: [u32; 280];
     mutable selections: [|prov|::ProviderInstallationSelection; 70];
     fill_unbounded_provider_fixture(
@@ -1896,15 +2026,17 @@ public machine test_unbounded_provider_and_component_admission(
     );
 
     mutable out_providers: [|prov|::AdmittedProviderSelection; 70];
-    mutable out_provider_count: u64 = 0u64;
+    let code_id: |prov|::TerminalExecutionIdentity = make_exec_id(91u8);
+    mutable published: |prov|::AdmittedProviderSelections;
     mutable out_region_args: [u32; 280];
-    mutable out_region_arg_count: u64 = 0u64;
 
     // 1. Admit 70 selections (>64) across 130 candidates (>128) and 280 region args (>256).
-    require_true(|pe|::ps_find_boundary_in_slice(@boundaries[..], 70u64, boundaries[69u64].id) == 69u64);
-    require_true(|pe|::ps_find_machine_in_slice(@machines[..], 70u64, machines[69u64].id) == 69u64);
-    require_true(|pe|::ps_candidates_sorted_by_boundary_slice(@candidates[..], 130u64));
-    let r_ok: |prov|::AdmitProvidersResult = |pe|::ps_admit_provider_selections_slice(
+    require_true(|prov|::find_boundary_in_slice(@boundaries[..], 70u64, boundaries[69u64].id) == 69u64);
+    require_true(|prov|::find_machine_in_slice(@machines[..], 70u64, machines[69u64].id) == 69u64);
+    require_true(|prov|::candidates_sorted_by_boundary_slice(@candidates[..], 130u64));
+    mutable mappings: [|cons|::FormalMapping; 0];
+    let r_ok: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections(
+        code_id,
         @ident_bytes[..],
         @ident_spans[..],
         ident_count,
@@ -1916,23 +2048,28 @@ public machine test_unbounded_provider_and_component_admission(
         130u64,
         @region_args[..],
         280u64,
+        @_bufs.prov_mod.parameters[..],
+        @_bufs.prov_mod.positions[..],
+        @_bufs.prov_mod.laws[..],
+        @_bufs.prov_mod.claims[..],
+        @_bufs.prov_mod.operations[..],
+        @_bufs.prov_mod.returns[..],
+        @mutable mappings[..],
         @selections[..],
-        70u64,
         @mutable out_providers[..],
-        @mutable out_provider_count,
         @mutable out_region_args[..],
-        @mutable out_region_arg_count
+        @mutable published
     );
-    require_true(r_ok.error == |prov|::PROV_OK && out_provider_count == 70u64 && out_region_arg_count == 280u64);
+    require_true(r_ok.error == |prov|::PROV_OK && |prov|::exec_identity_eq(@published.code_identity, @code_id) && published.provider_count == 70u64
+        && published.region_arg_count == 280u64);
 
-    let hit70: |prov|::OptProviderSelection = |pe|::ps_admitted_provider_entry_slice(@out_providers[..], 70u64, 70u32);
+    let hit70: |prov|::OptProviderSelection = |prov|::admitted_provider_entry_slice(@out_providers[..], 70u64, 70u32);
     require_true(hit70.found && hit70.index == 69u64 && hit70.selection.candidate == 70u32 && hit70.selection.receiving_application == 1070u32);
-    require_true(|pe|::ps_admitted_contains_candidate_slice(@out_providers[..], 70u64, @out_region_args[..], 280u64, @candidates[129u64], @region_args[..]));
+    require_true(|prov|::admitted_contains_candidate_slice(@out_providers[..], 70u64, @out_region_args[..], 280u64, @candidates[129u64], @region_args[..]));
 
     // Subset check beyond 64 selections (equal count and strict subset).
-    let code_id: |prov|::TerminalExecutionIdentity = zero_value::<|prov|::TerminalExecutionIdentity>();
     let no_folded: [u8; 1] = [0u8];
-    require_true(|pe|::ps_admitted_is_subset_of_slice(
+    require_true(|prov|::admitted_is_subset_of_slice(
         @code_id,
         false,
         @no_folded[0u64..0u64],
@@ -1948,7 +2085,7 @@ public machine test_unbounded_provider_and_component_admission(
         @out_region_args[..],
         280u64
     ));
-    require_true(|pe|::ps_admitted_is_subset_of_slice(
+    require_true(|prov|::admitted_is_subset_of_slice(
         @code_id,
         false,
         @no_folded[0u64..0u64],
@@ -1967,10 +2104,16 @@ public machine test_unbounded_provider_and_component_admission(
 
     // 2. Component admission and membership lookup beyond 64.
     mutable comp_out_providers: [|prov|::AdmittedProviderSelection; 1];
-    mutable comp_out_provider_count: u64 = 0u64;
     mutable comp_out_regions: [u32; 4];
-    mutable comp_out_region_count: u64 = 0u64;
-    let c_ok: u8 = |pe|::ps_admit_component_provider_slice(
+    mutable tokens: [|token|::LiveToken; 0];
+    mutable sites: [|linear|::TokenSiteMeta; 0];
+    mutable component: |comp|::AdmittedComponentProvider;
+    let c_ok: u8 = |comp|::admit_component_provider(
+        code_id,
+        code_id,
+        @tokens[..],
+        @sites[..],
+        @mutable component,
         @ident_bytes[..],
         @ident_spans[..],
         ident_count,
@@ -1988,23 +2131,29 @@ public machine test_unbounded_provider_and_component_admission(
         130u64,
         @region_args[..],
         280u64,
+        @_bufs.prov_mod.parameters[..],
+        @_bufs.prov_mod.positions[..],
+        @_bufs.prov_mod.laws[..],
+        @_bufs.prov_mod.claims[..],
+        @_bufs.prov_mod.operations[..],
+        @_bufs.prov_mod.returns[..],
+        @mutable mappings[..],
         selections[0u64],
         @mutable comp_out_providers[..],
-        @mutable comp_out_provider_count,
-        @mutable comp_out_regions[..],
-        @mutable comp_out_region_count
+        @mutable comp_out_regions[..]
     );
-    require_true(c_ok == |comp|::COMP_OK && comp_out_provider_count == 1u64 && comp_out_region_count == 4u64);
+    require_true(c_ok == |comp|::COMP_OK && component.installation.provider_count == 1u64 && component.installation.region_arg_count == 4u64);
 
     mutable mem_entries: [|comp|::MembershipMapEntry; 70];
     fill_unbounded_membership_map(@mutable mem_entries[..], 0u64);
-    let in_hit: |comp|::OptDomainId = |pe|::ps_component_input_membership_slice(@mem_entries[..], 70u64, 2u32, 70u32);
-    let res_hit: |comp|::OptDomainId = |pe|::ps_component_result_membership_slice(@mem_entries[..], 70u64, 70u32);
+    let in_hit: |comp|::OptDomainId = |comp|::component_input_membership_slice(@mem_entries[..], 70u64, 2u32, 70u32);
+    let res_hit: |comp|::OptDomainId = |comp|::component_result_membership_slice(@mem_entries[..], 70u64, 70u32);
     require_true(in_hit.found && in_hit.domain == 270u32 && res_hit.found && res_hit.domain == 270u32);
 
     // 3. Fail-closed negative twins beyond 64/128/256.
     mutable small_out_providers: [|prov|::AdmittedProviderSelection; 69];
-    let r_small_p: |prov|::AdmitProvidersResult = |pe|::ps_admit_provider_selections_slice(
+    let r_small_p: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections(
+        code_id,
         @ident_bytes[..],
         @ident_spans[..],
         ident_count,
@@ -2016,17 +2165,23 @@ public machine test_unbounded_provider_and_component_admission(
         130u64,
         @region_args[..],
         280u64,
+        @_bufs.prov_mod.parameters[..],
+        @_bufs.prov_mod.positions[..],
+        @_bufs.prov_mod.laws[..],
+        @_bufs.prov_mod.claims[..],
+        @_bufs.prov_mod.operations[..],
+        @_bufs.prov_mod.returns[..],
+        @mutable mappings[..],
         @selections[..],
-        70u64,
         @mutable small_out_providers[..],
-        @mutable out_provider_count,
         @mutable out_region_args[..],
-        @mutable out_region_arg_count
+        @mutable published
     );
-    require_true(r_small_p.error == |prov|::PROV_ERR_CAPACITY);
+    require_true(r_small_p.error == |prov|::PROV_ERR_CAPACITY && published.provider_count == 0 && published.region_arg_count == 0);
 
     mutable small_out_regions: [u32; 279];
-    let r_small_r: |prov|::AdmitProvidersResult = |pe|::ps_admit_provider_selections_slice(
+    let r_small_r: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections(
+        code_id,
         @ident_bytes[..],
         @ident_spans[..],
         ident_count,
@@ -2038,18 +2193,28 @@ public machine test_unbounded_provider_and_component_admission(
         130u64,
         @region_args[..],
         280u64,
+        @_bufs.prov_mod.parameters[..],
+        @_bufs.prov_mod.positions[..],
+        @_bufs.prov_mod.laws[..],
+        @_bufs.prov_mod.claims[..],
+        @_bufs.prov_mod.operations[..],
+        @_bufs.prov_mod.returns[..],
+        @mutable mappings[..],
         @selections[..],
-        70u64,
         @mutable out_providers[..],
-        @mutable out_provider_count,
         @mutable small_out_regions[..],
-        @mutable out_region_arg_count
+        @mutable published
     );
-    require_true(r_small_r.error == |prov|::PROV_ERR_CAPACITY);
+    require_true(r_small_r.error == |prov|::PROV_ERR_CAPACITY && published.provider_count == 0 && published.region_arg_count == 0);
 
     mutable bad_recv_boundaries: [|prov|::BoundaryMachineDecl; 70] = boundaries;
     bad_recv_boundaries[69u64].contract_hash = 99999u64;
-    let c_mismatch: u8 = |pe|::ps_admit_component_provider_slice(
+    let c_mismatch: u8 = |comp|::admit_component_provider(
+        code_id,
+        code_id,
+        @tokens[..],
+        @sites[..],
+        @mutable component,
         @ident_bytes[..],
         @ident_spans[..],
         ident_count,
@@ -2067,11 +2232,99 @@ public machine test_unbounded_provider_and_component_admission(
         130u64,
         @region_args[..],
         280u64,
+        @_bufs.prov_mod.parameters[..],
+        @_bufs.prov_mod.positions[..],
+        @_bufs.prov_mod.laws[..],
+        @_bufs.prov_mod.claims[..],
+        @_bufs.prov_mod.operations[..],
+        @_bufs.prov_mod.returns[..],
+        @mutable mappings[..],
         selections[0u64],
         @mutable comp_out_providers[..],
-        @mutable comp_out_provider_count,
-        @mutable comp_out_regions[..],
-        @mutable comp_out_region_count
+        @mutable comp_out_regions[..]
     );
-    require_true(c_mismatch == |comp|::COMP_ERR_CONTRACT_MISMATCH);
+    require_true(c_mismatch == |comp|::COMP_ERR_CONTRACT_MISMATCH && component.installation.provider_count == 0 && component.installation.region_arg_count == 0);
+}
+
+public machine test_installation_checks_every_return(
+    bufs: @mutable ProviderTestBufs
+)
+    satisfies ProviderSelectionsTests::run
+    crashes? Trap {
+    _ = setup_fixture(@mutable bufs.recv_mod, true, true);
+    mutable selected: [|prov|::ProviderInstallationSelection; 1];
+    selected[0] = setup_fixture(@mutable bufs.prov_mod, true, true);
+    bufs.prov_mod.boundaries[0].content = |cons|::ContentContract {
+        parameters: |cons|::Range { start: 0, end: 1 },
+        laws: |cons|::Range { start: 0, end: 1 },
+        has_structural_result: true,
+        result_place: 30u32,
+        result_type: 16u32
+    };
+    bufs.prov_mod.machines[0].content = |cons|::ContentBody {
+        contract: |cons|::ContentContract {
+            parameters: |cons|::Range { start: 1, end: 2 },
+            laws: |cons|::Range { start: 1, end: 2 },
+            has_structural_result: true,
+            result_place: 300u32,
+            result_type: 16u32
+        },
+        claims: |cons|::Range { start: 0, end: 1 },
+        operations: |cons|::Range { start: 0, end: 1 },
+        returns: |cons|::Range { start: 0, end: 2 }
+    };
+    bufs.prov_mod.parameters[0] = |cons|::ParamSlot { place_id: 20u32, type_id: 15u32, position: 0u32, owned: true };
+    bufs.prov_mod.parameters[1] = |cons|::ParamSlot {
+        place_id: 200u32,
+        type_id: 15u32,
+        position: 0u32,
+        owned: true
+    };
+    bufs.prov_mod.candidates[0].refinement.positional_params_len = 1;
+    bufs.prov_mod.laws[0] = |fw|::ContentLaw {
+        algebra: 12,
+        left: |fw|::ContentLawSide {
+            is_projection: true,
+            projection: 2,
+            root_place: 20,
+            version: 0,
+            path_tag: 3,
+            ..
+        },
+        right: |fw|::ContentLawSide {
+            is_projection: true,
+            projection: 2,
+            root_place: 30,
+            version: 1,
+            path_tag: 5,
+            ..
+        }
+    };
+    bufs.prov_mod.laws[1] = bufs.prov_mod.laws[0];
+    bufs.prov_mod.laws[1].left.root_place = 200;
+    bufs.prov_mod.laws[1].right.root_place = 300;
+    bufs.prov_mod.claims[0] = |fw|::EntryClaimRow {
+        claim: 9,
+        input_place: 200,
+        path_tag: 3,
+        projection: 2,
+        algebra: 12,
+        owned_entry_matches: true
+    };
+    bufs.prov_mod.returns[0] = |fw|::ForwardingBlockTerm {
+        kind: 1,
+        has_unique_returned_claim_at_path: true,
+        returned_single_root_claim: 9,
+        ..
+    };
+    bufs.prov_mod.returns[1] = bufs.prov_mod.returns[0];
+    mutable tokens: [|token|::LiveToken; 1];
+    mutable sites: [|linear|::TokenSiteMeta; 1];
+    require_true(install_component(bufs, selected[0], @tokens[..], @sites[..]) == |comp|::COMP_OK);
+    require_true(install_fixture(@bufs.prov_mod, @selected[..], @mutable bufs.admitted_a).error == |prov|::PROV_OK);
+    require_true(bufs.admitted_a.installation.provider_count == 1 && bufs.admitted_a.installation.region_arg_count == 2);
+    bufs.prov_mod.returns[1].returned_single_root_claim = 10;
+    require_true(install_fixture(@bufs.prov_mod, @selected[..], @mutable bufs.admitted_a).error == |prov|::PROV_ERR_CONSERVATION);
+    require_true(bufs.admitted_a.installation.provider_count == 0 && bufs.admitted_a.installation.region_arg_count == 0);
+    require_true(install_component(bufs, selected[0], @tokens[..], @sites[..]) == |comp|::COMP_ERR_PROVIDER_ADMISSION);
 }

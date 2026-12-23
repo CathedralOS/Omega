@@ -80,6 +80,7 @@ pub(crate) fn build(
                     .find(|(owner, _)| *owner == place)
                     .map(|(_, pointer)| *pointer);
                 if resolved_pointer.is_none()
+                    && !builder.transport.has_packed_vector(place)
                     && !builder
                         .transport
                         .fragments
@@ -114,7 +115,7 @@ pub(crate) fn build(
             block,
             returned,
             place,
-            pointer.ok_or_else(|| SelectedInstructionError::custody())?,
+            pointer,
             placement,
             builder,
             cleanup_calls,
@@ -267,7 +268,7 @@ pub(crate) fn build(
             };
             let offset = *value_byte_offset;
             let expect_vector128 = is_vector128 && *byte_size == 16;
-            let input = builder
+            let direct_input = builder
                 .transport
                 .fragments
                 .iter()
@@ -280,28 +281,66 @@ pub(crate) fn build(
                         && fragment_is_vector128 == expect_vector128
                 })
                 .map(|fragment| fragment.register)
-                .ok_or_else(|| SelectedInstructionError::custody())?;
-            if expect_vector128 {
-                let copy_key = builder
-                    .constraints
-                    .packed_copy_128_reg
-                    .ok_or_else(|| SelectedInstructionError::custody())?;
-                let output =
-                    super::super::structural::views_and_bytes::byte_copy::vector128_transport_register(
-                        builder, copy_key, place, offset,
+                .or_else(|| {
+                    expect_vector128
+                        .then(|| builder.transport.packed_vector_chunk(place, offset, 16))
+                        .flatten()
+                });
+            if let Some(input) = direct_input {
+                if expect_vector128 {
+                    let copy_key = builder
+                        .constraints
+                        .packed_copy_128_reg
+                        .ok_or_else(|| SelectedInstructionError::custody())?;
+                    let output =
+                        super::super::structural::views_and_bytes::byte_copy::vector128_transport_register(
+                            builder, copy_key, place, offset,
+                        )?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedCopy128Reg,
+                        copy_key,
+                        &[input, output],
+                        Default::default(),
                     )?;
-                builder.emit(
-                    SelectedInstructionKind::PackedCopy128Reg,
-                    copy_key,
-                    &[input, output],
-                    Default::default(),
-                )?;
+                    push_register(output);
+                    continue;
+                }
+                let output = super::super::structural::transport_register(builder, place, offset)?;
+                builder.emit_copy_i64(input, output, Default::default())?;
                 push_register(output);
                 continue;
             }
-            let output = super::super::structural::transport_register(builder, place, offset)?;
-            builder.emit_copy_i64(input, output, Default::default())?;
-            push_register(output);
+            if !expect_vector128
+                && *byte_size == 8
+                && offset % 8 == 0
+                && let Some(vec_reg) =
+                    builder
+                        .transport
+                        .packed_vector_chunk(place, offset & !15, 16)
+            {
+                let (kind, key) = if offset % 16 == 0 {
+                    (
+                        SelectedInstructionKind::PackedToGpr64,
+                        builder
+                            .constraints
+                            .packed_to_gpr64
+                            .ok_or_else(|| SelectedInstructionError::custody())?,
+                    )
+                } else {
+                    (
+                        SelectedInstructionKind::PackedHighToGpr64,
+                        builder
+                            .constraints
+                            .packed_high_to_gpr64
+                            .ok_or_else(|| SelectedInstructionError::custody())?,
+                    )
+                };
+                let output = super::super::structural::transport_register(builder, place, offset)?;
+                builder.emit(kind, key, &[vec_reg, output], Default::default())?;
+                push_register(output);
+                continue;
+            }
+            return Err(SelectedInstructionError::custody());
         }
     }
     drop(push_register);

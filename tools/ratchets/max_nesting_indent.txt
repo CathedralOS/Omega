@@ -339,10 +339,8 @@
 56 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/scalar/strength-reduce/analysis/mul_div_model.omg
 72 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/scalar/strength-reduce/analysis/range_and_shift.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/scalar/strength-reduce/analysis/shifted_word_and_flags.omg
-68 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/slot-analysis/slot_analysis.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/vectors/packed-inst-promotion/aarch64_bitops_pack.omg
 96 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/vectors/packed-inst-promotion/packed_inst_promotion.omg
-52 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/vectors/vec256-promotion/vec256_promotion.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_bound_frame.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline/allocate_pipeline.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/cold-call-split/cold_call_split.omg
@@ -657,7 +655,6 @@
 84 source/subsystems/compiler/psi-to-code/verification/behavior-exclusions/closure.omg
 52 source/subsystems/compiler/psi-to-code/verification/behavior-exclusions/exclusions.omg
 84 source/subsystems/compiler/psi-to-code/verification/behavior-exclusions/receipt.omg
-72 source/subsystems/compiler/psi-to-code/verification/checks/provider_and_installation_verifier.omg
 96 source/subsystems/compiler/psi-to-code/verification/checks/published_object_and_isa_verifier.omg
 64 source/subsystems/compiler/psi-to-code/verification/checks/stage_and_policy_verifier.omg
 96 source/subsystems/compiler/psi-to-code/verification/component-description/retained_plan/retained_plan.omg
@@ -675,7 +672,6 @@
 92 source/subsystems/compiler/psi-to-code/verification/isa-conformance/checks/narrow_load.omg
 92 source/subsystems/compiler/psi-to-code/verification/isa-conformance/checks/system_call.omg
 64 source/subsystems/compiler/psi-to-code/verification/isa-conformance/harness/conformance_harness.omg
-80 source/subsystems/compiler/psi-to-code/verification/native-bindings/bindings.omg
 60 source/subsystems/compiler/psi-to-code/verification/native-bindings/function_field.omg
 112 source/subsystems/compiler/psi-to-code/verification/native-bindings/function_field_provenance.omg
 80 source/subsystems/compiler/psi-to-code/verification/native-bindings/provenance.omg
@@ -698,7 +694,6 @@
 80 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/task_activations/task_activations.omg
 108 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/call_validation/call_validation.omg
 96 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/provider_installation_and_bindings/provider_installation_and_bindings.omg
-56 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation_and_bindings.omg
 80 source/subsystems/compiler/psi-to-code/verification/provider-admission/task_stack_and_entries.omg
 80 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/bodies.omg
 56 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/boundary.omg
@@ -807,7 +802,6 @@
 72 source/subsystems/compiler/psi/artifact/wire/verification/proofs/obligation_evidence/obligation_evidence.omg
 108 source/subsystems/compiler/psi/artifact/wire/verification/proofs/theorem_citations/theorem_citations.omg
 88 source/subsystems/compiler/psi/artifact/wire/verification/values/identity_formations/identity_formations.omg
-72 source/subsystems/compiler/psi/execution-inputs/providers/bindings/component.omg
 76 source/subsystems/compiler/psi/execution-inputs/providers/bindings/memberships.omg
 56 source/subsystems/compiler/psi/execution-inputs/providers/reach/call_paths.omg
 52 source/subsystems/compiler/psi/execution-inputs/providers/reach/dependency_reach.omg

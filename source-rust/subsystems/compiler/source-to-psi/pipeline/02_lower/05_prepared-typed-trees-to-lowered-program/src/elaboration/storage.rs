@@ -21,8 +21,9 @@ pub(super) fn finish_storage(
     finished_slots: &[bool],
     spliced_origins: &[(MachineId, semantic_vocabulary::OperationId, u32, u32)],
     spliced_contract_updates: &[((terminal_psi::TerminalIdentityIndex, [u8; 32]), [u8; 32])],
+    keep_retained_analyses: bool,
     parallel: bool,
-) -> Checked<()> {
+) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
     elaboration.with_provisional_provider_candidates(|elaboration| {
         finish_storage_inner(
             diagnostic,
@@ -32,6 +33,7 @@ pub(super) fn finish_storage(
             finished_slots,
             spliced_origins,
             spliced_contract_updates,
+            keep_retained_analyses,
             parallel,
         )
     })
@@ -46,8 +48,9 @@ fn finish_storage_inner(
     finished_slots: &[bool],
     spliced_origins: &[(MachineId, semantic_vocabulary::OperationId, u32, u32)],
     spliced_contract_updates: &[((terminal_psi::TerminalIdentityIndex, [u8; 32]), [u8; 32])],
+    keep_retained_analyses: bool,
     parallel: bool,
-) -> Checked<()> {
+) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
     let mut unsupported: Vec<Refusal> = Vec::new();
     let names = &elaboration.names;
     let module = &mut elaboration.module;
@@ -178,10 +181,33 @@ fn finish_storage_inner(
         body.operations()
             .any(|operation| matches!(operation.kind, terminal_psi::OperationKind::BorrowAt { .. }))
     });
-    let machine_has_borrowed_storage: IdTable<MachineId, bool> = {
+    let type_has_borrowed_storage: Vec<bool> = {
         let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
             &module.types.structural_types,
         );
+        module
+            .types
+            .structural_types
+            .iter()
+            .map(|decl| type_index.has_borrowed_storage(decl.id))
+            .collect()
+    };
+    let structural_types_dense = module
+        .types
+        .structural_types
+        .iter()
+        .enumerate()
+        .all(|(slot, decl)| usize::try_from(decl.id.get() - 1).ok() == Some(slot));
+    let type_id_has_borrowed = |ty: semantic_vocabulary::StructuralTypeId| -> bool {
+        if !structural_types_dense {
+            return true;
+        }
+        usize::try_from(ty.get() - 1)
+            .ok()
+            .and_then(|slot| type_has_borrowed_storage.get(slot))
+            != Some(&false)
+    };
+    let machine_has_borrowed_storage: IdTable<MachineId, bool> = {
         let mut table = IdTable::default();
         for machine in &module.machines {
             let has_borrowed = machine
@@ -200,7 +226,7 @@ fn finish_storage_inner(
                                 .map(|result| result.structural_type)
                         }))
                 }))
-                .any(|ty| type_index.has_borrowed_storage(ty));
+                .any(type_id_has_borrowed);
             table.push(has_borrowed);
         }
         table
@@ -209,6 +235,13 @@ fn finish_storage_inner(
     // further local work unless follow-up reference-end installation edits the
     // machine or one of its graph inputs changes. Keep only its read set so
     // wave ordering and within-round invalidation still see every edge.
+    // Precompute machines whose bodies cannot introduce any fresh non-literal
+    // borrowed descriptor from outside their own arguments (no boundary calls,
+    // no callable invocations, no `BorrowAt` / `EstablishAccessReference`, and
+    // transitively only calling other pure machines). Used to prove when a
+    // discarded local on a successor edge carries zero local/parameter lender
+    // references and therefore cannot expose a new parent reference end.
+    let pure_literal_or_input_machines = compute_pure_literal_or_input_machines(module);
     let mut settled: IdTable<MachineId, Option<Vec<MachineId>>> = if has_finished {
         let mut table = IdTable::default();
         for (slot, _) in module.machines.iter().enumerate() {
@@ -262,8 +295,16 @@ fn finish_storage_inner(
                     }
                     match plan? {
                         Ok(plan) => {
-                            let (mut outcome, changed_rosters) =
-                                install_storage_plan_outcome(machine, &plan)?;
+                            let allow_dead_successor_invariant =
+                                !keep_retained_analyses || machine.id.get() == 1;
+                            let (mut outcome, changed_rosters) = install_storage_plan_outcome(
+                                machine,
+                                &plan,
+                                module_tracks_native_addresses,
+                                allow_dead_successor_invariant,
+                                &type_id_has_borrowed,
+                                &pure_literal_or_input_machines,
+                            )?;
                             let has_borrowed =
                                 machine_has_borrowed_storage.get(machine.id) != Some(&false);
                             if outcome == lower::machine_order::ApplyOutcome::AffectsCallers {
@@ -445,15 +486,20 @@ fn finish_storage_inner(
         };
         Ok(())
     };
-    if parallel && let Some(reusable) = retained_analyses {
-        let _ = std::thread::Builder::new()
-            .name(String::from("psi-drop-analyses"))
-            .spawn(move || drop(reusable));
+    let returned_analyses = if keep_retained_analyses {
+        retained_analyses
     } else {
-        drop(retained_analyses);
-    }
+        if parallel && let Some(reusable) = retained_analyses {
+            let _ = std::thread::Builder::new()
+                .name(String::from("psi-drop-analyses"))
+                .spawn(move || drop(reusable));
+        } else {
+            drop(retained_analyses);
+        }
+        None
+    };
     finish_tail(module)?;
-    Ok(())
+    Ok(returned_analyses)
 }
 
 /// The storage plan of `machine`: `Ok(Err(_))` when its ownership walk
@@ -556,37 +602,481 @@ fn storage_plan(
 fn install_storage_plan_outcome(
     machine: &mut terminal_psi::TerminalMachine,
     plan: &terminal_semantics::plain_affine::Plan,
+    module_tracks_native_addresses: bool,
+    allow_dead_successor_invariant: bool,
+    type_id_has_borrowed: &impl Fn(semantic_vocabulary::StructuralTypeId) -> bool,
+    pure_literal_or_input_machines: &arena::IdSet<MachineId>,
 ) -> Checked<(lower::machine_order::ApplyOutcome, bool)> {
-    let (any_changed, rosters_changed, invoke_owned_changed) =
-        install_storage_plan_detail(machine, plan)?;
-    // `StoreStructuralField::disposition` is never read by `ModuleAnalyses`
-    // (descriptor rows, callee summaries, call fences, or reference ends), so
-    // disposition-only edits commit back to `module.machines` while leaving
-    // cached analyses warm.
+    let (any_changed, successor_borrowed_rosters_changed, invoke_owned_changed) =
+        install_storage_plan_detail(
+            machine,
+            plan,
+            module_tracks_native_addresses,
+            allow_dead_successor_invariant,
+            type_id_has_borrowed,
+            pure_literal_or_input_machines,
+        )?;
+    // `StoreStructuralField::disposition`, non-`InvokeOwned` cleanup actions on
+    // non-successor exit/return/crash edges, and non-`InvokeOwned` cleanup
+    // actions on successor edges whose discarded roots cannot carry borrowed
+    // storage (when the module tracks no native addresses) cannot alter any
+    // borrowed-storage descriptor slot, call fence, or reference-end candidate.
+    // Those edits commit back to `module.machines` while leaving
+    // `ModuleAnalyses` warm and require no follow-up reference-end re-scan.
     let outcome = if invoke_owned_changed {
         lower::machine_order::ApplyOutcome::AffectsCallers
-    } else if rosters_changed {
+    } else if successor_borrowed_rosters_changed {
         lower::machine_order::ApplyOutcome::LocalOnly
     } else if any_changed {
         lower::machine_order::ApplyOutcome::AnalysisInvariant
     } else {
         lower::machine_order::ApplyOutcome::Unchanged
     };
-    Ok((outcome, rosters_changed))
+    Ok((outcome, successor_borrowed_rosters_changed))
 }
 
-/// Returns `(any_changed, rosters_changed, invoke_owned_changed)`.
-/// Only `InvokeOwned` cleanup actions are read by descriptor replay
-/// (`adapt_cleanup_rosters`) and call fences (`CallFences`); store dispositions
-/// and non-invoking `DiscardRoot` / `RetireHome` actions are local-only.
+/// Returns `(any_changed, successor_borrowed_rosters_changed, invoke_owned_changed)`.
+/// Only `InvokeOwned` cleanup actions (and any roster edit on an edge that
+/// already holds an `InvokeOwned`, which could shift its action ordinal) are
+/// read by `adapt_cleanup_rosters` and `CallFences`; only successor-edge
+/// rosters whose discarded root can carry borrowed storage (or any successor
+/// edit when native addresses are tracked) can expose new reference-end
+/// candidates or alter borrowed-storage descriptor dataflow.
+fn compute_pure_literal_or_input_machines(
+    module: &terminal_psi::TerminalModule,
+) -> arena::IdSet<MachineId> {
+    let count = module.machines.len();
+    let mut eligible = vec![false; count];
+    let mut callees: Vec<Vec<usize>> = vec![Vec::new(); count];
+    for (slot, machine) in module.machines.iter().enumerate() {
+        if machine.blocks.is_empty() {
+            continue;
+        }
+        let mut local_ok = true;
+        let mut local_callees = Vec::new();
+        for block in &machine.blocks {
+            if matches!(
+                block.terminator,
+                terminal_psi::Terminator::InvokeNoNormal { .. }
+            ) {
+                local_ok = false;
+                break;
+            }
+            for operation in &block.operations {
+                if operation.kind.callable_invocation().is_some()
+                    || matches!(
+                        operation.kind,
+                        terminal_psi::OperationKind::BorrowAt { .. }
+                            | terminal_psi::OperationKind::EstablishAccessReference { .. }
+                            | terminal_psi::OperationKind::EstablishReference { .. }
+                            | terminal_psi::OperationKind::EstablishElementView { .. }
+                            | terminal_psi::OperationKind::EstablishMutableElementView { .. }
+                            | terminal_psi::OperationKind::UpgradeMutability { .. }
+                    )
+                {
+                    local_ok = false;
+                    break;
+                }
+                if let Some(call) = operation.declared_invocation() {
+                    match call.callee {
+                        terminal_psi::TargetMachineCallable::Machine(callee) => {
+                            if let Some(callee_slot) = module.machine_position(callee) {
+                                local_callees.push(callee_slot);
+                            } else {
+                                local_ok = false;
+                                break;
+                            }
+                        }
+                        terminal_psi::TargetMachineCallable::Boundary(_) => {
+                            local_ok = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if !local_ok {
+                break;
+            }
+        }
+        if local_ok {
+            eligible[slot] = true;
+            callees[slot] = local_callees;
+        }
+    }
+    loop {
+        let mut changed = false;
+        for slot in 0..count {
+            if eligible[slot] && callees[slot].iter().any(|&callee| !eligible[callee]) {
+                eligible[slot] = false;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut pure = arena::IdSet::new();
+    for (slot, machine) in module.machines.iter().enumerate() {
+        if eligible[slot] {
+            pure.insert(machine.id);
+        }
+    }
+    pure
+}
+
+/// Returns `true` when every `(target, place)` successor-edge cleanup action is
+/// provably invisible to `descriptor_results` and `reference_ends`:
+/// 1. `place` is not a machine structural parameter and is never syntactically
+///    referenced in any block reachable from `target`; AND
+/// 2. Forward taint proves `place` cannot hold any reference derived from a
+///    local or parameter lender (only scalars, non-borrowing values, or static
+///    `ByteSequenceLiteral`s), so killing `place` on the edge cannot expose a
+///    newly dead parent descriptor.
+fn successor_cleanup_places_all_dead_after_target(
+    machine: &terminal_psi::TerminalMachine,
+    candidates: &[(semantic_vocabulary::BlockId, semantic_vocabulary::PlaceId)],
+    place_has_borrowed: &impl Fn(semantic_vocabulary::PlaceId) -> bool,
+    pure_literal_or_input_machines: &arena::IdSet<MachineId>,
+) -> bool {
+    if candidates.is_empty() {
+        return true;
+    }
+    for &(_, place) in candidates {
+        if machine
+            .structural_parameters
+            .iter()
+            .any(|param| param.place == place)
+        {
+            return false;
+        }
+    }
+    let block_count = machine.blocks.len();
+    let block_slot = |block_id: semantic_vocabulary::BlockId| -> Option<usize> {
+        let candidate = usize::try_from(block_id.get() - 1).ok();
+        if let Some(slot) = candidate
+            && machine
+                .blocks
+                .get(slot)
+                .is_some_and(|block| block.id == block_id)
+        {
+            return Some(slot);
+        }
+        machine.blocks.iter().position(|block| block.id == block_id)
+    };
+    let storage_use_root =
+        |usage: &terminal_psi::StructuralStorageUse| -> Option<semantic_vocabulary::PlaceId> {
+            match usage {
+                terminal_psi::StructuralStorageUse::Place(place)
+                | terminal_psi::StructuralStorageUse::Canonical { root: place, .. }
+                | terminal_psi::StructuralStorageUse::ObservedField { root: place, .. } => {
+                    Some(*place)
+                }
+                terminal_psi::StructuralStorageUse::Projection(projection) => Some(projection.root),
+                terminal_psi::StructuralStorageUse::Element { descriptor, .. } => {
+                    Some(descriptor.root)
+                }
+                terminal_psi::StructuralStorageUse::Type(_) => None,
+            }
+        };
+    let for_each_successor_args = |terminator: &terminal_psi::Terminator,
+                                   visit: &mut dyn FnMut(
+        semantic_vocabulary::BlockId,
+        &[terminal_psi::StructuralArgument],
+    )| {
+        match terminator {
+            terminal_psi::Terminator::Jump {
+                target,
+                structural_arguments,
+                ..
+            } => visit(*target, structural_arguments),
+            terminal_psi::Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                visit(when_true.target, &when_true.structural_arguments);
+                visit(when_false.target, &when_false.structural_arguments);
+            }
+            terminal_psi::Terminator::StructuralCase { cases, .. } => {
+                for arm in cases {
+                    visit(arm.target, &arm.structural_arguments);
+                }
+            }
+            terminal_psi::Terminator::EliminateEmpty { .. }
+            | terminal_psi::Terminator::InvokeNoNormal { .. }
+            | terminal_psi::Terminator::ExternalCompletion { .. }
+            | terminal_psi::Terminator::Return { .. }
+            | terminal_psi::Terminator::ReturnUnit { .. }
+            | terminal_psi::Terminator::ReturnStructural { .. }
+            | terminal_psi::Terminator::Crash { .. }
+            | terminal_psi::Terminator::PrivilegeExit { .. } => {}
+        }
+    };
+
+    // Part 1: Forward monotone taint of places that MAY carry a non-literal
+    // borrowed descriptor (anything derived from a borrowed parameter, local
+    // borrow/view formation, boundary/callable call, impure machine call, or
+    // mutable write from a tainted source).
+    let mut tainted = arena::IdSet::<semantic_vocabulary::PlaceId>::new();
+    for param in &machine.structural_parameters {
+        if place_has_borrowed(param.place) {
+            tainted.insert(param.place);
+        }
+    }
+    loop {
+        let mut changed = false;
+        let mut missing_target = false;
+        for block in &machine.blocks {
+            for operation in &block.operations {
+                let op_args = operation.kind.structural_arguments();
+                let mut any_input_tainted = op_args.iter().any(|arg| tainted.contains(arg.place));
+                if !any_input_tainted {
+                    for (usage, _) in operation.kind.storage_uses() {
+                        if let Some(root) = storage_use_root(&usage)
+                            && tainted.contains(root)
+                        {
+                            any_input_tainted = true;
+                            break;
+                        }
+                    }
+                }
+                let is_pure_call = operation.kind.callable_invocation().is_none()
+                    && operation.declared_invocation().is_some_and(|call| {
+                        matches!(
+                            call.callee,
+                            terminal_psi::TargetMachineCallable::Machine(callee)
+                                if pure_literal_or_input_machines.contains(callee)
+                        )
+                    });
+                let is_call = operation.declared_invocation().is_some()
+                    || operation.kind.callable_invocation().is_some();
+
+                if let terminal_psi::OperationKind::StoreStructuralField {
+                    destination, value, ..
+                } = &operation.kind
+                    && tainted.contains(value.place)
+                    && place_has_borrowed(*destination)
+                    && tainted.insert(*destination)
+                {
+                    changed = true;
+                }
+                if any_input_tainted || (is_call && !is_pure_call) {
+                    for arg in op_args {
+                        if matches!(arg.access, terminal_psi::exclusive_borrow_pair_pattern!())
+                            && place_has_borrowed(arg.place)
+                            && tainted.insert(arg.place)
+                        {
+                            changed = true;
+                        }
+                    }
+                }
+
+                if let Some(result) = operation.result.as_structural()
+                    && place_has_borrowed(result.place)
+                    && !tainted.contains(result.place)
+                {
+                    let propagates_only_inputs = matches!(
+                        operation.kind,
+                        terminal_psi::OperationKind::EstablishRecord { .. }
+                            | terminal_psi::OperationKind::EstablishStructuralCase { .. }
+                            | terminal_psi::OperationKind::EstablishStructuralArray { .. }
+                            | terminal_psi::OperationKind::EstablishZeroedStructural {}
+                            | terminal_psi::OperationKind::EstablishStructuralLocal {}
+                            | terminal_psi::OperationKind::EstablishTrivialAffineLocal { .. }
+                            | terminal_psi::OperationKind::EstablishByteSequenceLiteral { .. }
+                            | terminal_psi::OperationKind::MoveStructuralValue { .. }
+                            | terminal_psi::OperationKind::MoveStructuralField { .. }
+                            | terminal_psi::OperationKind::DecomposeStructuralValue { .. }
+                            | terminal_psi::OperationKind::StructuralLeafCopy { .. }
+                            | terminal_psi::OperationKind::StructuralCaseLeafCopy { .. }
+                    ) || is_pure_call;
+                    if (!propagates_only_inputs || any_input_tainted)
+                        && tainted.insert(result.place)
+                    {
+                        changed = true;
+                    }
+                }
+            }
+            for_each_successor_args(&block.terminator, &mut |target, structural_arguments| {
+                let Some(target_slot) = block_slot(target) else {
+                    missing_target = true;
+                    return;
+                };
+                let target_params = &machine.blocks[target_slot].structural_parameters;
+                for (parameter, argument) in target_params.iter().zip(structural_arguments.iter()) {
+                    if tainted.contains(argument.place)
+                        && place_has_borrowed(parameter.place)
+                        && tainted.insert(parameter.place)
+                    {
+                        changed = true;
+                    }
+                }
+            });
+            if missing_target {
+                return false;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    for &(_, place) in candidates {
+        if tainted.contains(place) {
+            return false;
+        }
+    }
+
+    // Part 2: Verify every candidate `(target, place)` is syntactically dead
+    // across all blocks reachable from `target`.
+    let mut sorted = candidates.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut reachable_blocks = vec![false; block_count];
+    let mut block_stack = Vec::new();
+    let mut cursor = 0usize;
+    while cursor < sorted.len() {
+        let target = sorted[cursor].0;
+        let group_start = cursor;
+        while cursor < sorted.len() && sorted[cursor].0 == target {
+            cursor += 1;
+        }
+        let Some(start_slot) = block_slot(target) else {
+            return false;
+        };
+        reachable_blocks.fill(false);
+        block_stack.clear();
+        reachable_blocks[start_slot] = true;
+        block_stack.push(start_slot);
+        while let Some(slot) = block_stack.pop() {
+            for (_, succ) in machine.blocks[slot].terminator.successor_edge_iter() {
+                let Some(succ_slot) = block_slot(succ) else {
+                    return false;
+                };
+                if !reachable_blocks[succ_slot] {
+                    reachable_blocks[succ_slot] = true;
+                    block_stack.push(succ_slot);
+                }
+            }
+        }
+        let mut group_places = arena::IdSet::<semantic_vocabulary::PlaceId>::new();
+        for &(_, place) in &sorted[group_start..cursor] {
+            group_places.insert(place);
+        }
+        for (slot, &is_reachable) in reachable_blocks.iter().enumerate() {
+            if !is_reachable {
+                continue;
+            }
+            let block = &machine.blocks[slot];
+            for parameter in &block.structural_parameters {
+                if group_places.contains(parameter.place) {
+                    return false;
+                }
+            }
+            for operation in &block.operations {
+                if let Some(result) = operation.result.as_structural()
+                    && group_places.contains(result.place)
+                {
+                    return false;
+                }
+                for argument in operation.kind.structural_arguments() {
+                    if group_places.contains(argument.place) {
+                        return false;
+                    }
+                }
+                for (usage, _) in operation.kind.storage_uses() {
+                    if let Some(root) = storage_use_root(&usage)
+                        && group_places.contains(root)
+                    {
+                        return false;
+                    }
+                }
+                if let terminal_psi::OperationKind::StoreStructuralField { destination, .. } =
+                    &operation.kind
+                    && group_places.contains(*destination)
+                {
+                    return false;
+                }
+            }
+            let mut mentioned = false;
+            for_each_successor_args(&block.terminator, &mut |_, structural_arguments| {
+                if structural_arguments
+                    .iter()
+                    .any(|arg| group_places.contains(arg.place))
+                {
+                    mentioned = true;
+                }
+            });
+            if mentioned {
+                return false;
+            }
+            if let terminal_psi::Terminator::ReturnStructural { source, .. } = &block.terminator
+                && group_places.contains(*source)
+            {
+                return false;
+            }
+            if let terminal_psi::Terminator::InvokeNoNormal {
+                structural_arguments,
+                ..
+            } = &block.terminator
+                && structural_arguments
+                    .iter()
+                    .any(|arg| group_places.contains(arg.place))
+            {
+                return false;
+            }
+            for (_, actions) in block.terminator.cleanup_rosters() {
+                if actions
+                    .iter()
+                    .any(|action| group_places.contains(action.place()))
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
 fn install_storage_plan_detail(
     machine: &mut terminal_psi::TerminalMachine,
     plan: &terminal_semantics::plain_affine::Plan,
+    module_tracks_native_addresses: bool,
+    allow_dead_successor_invariant: bool,
+    type_id_has_borrowed: &impl Fn(semantic_vocabulary::StructuralTypeId) -> bool,
+    pure_literal_or_input_machines: &arena::IdSet<MachineId>,
 ) -> Checked<(bool, bool, bool)> {
     let has_scheduled_roots = plan.scheduled_roots != arena::IdSet::new();
     if plan.stores.is_empty() && plan.cleanup.is_empty() && !has_scheduled_roots {
         return Ok((false, false, false));
     }
+    let place_borrowed_flags: Vec<(semantic_vocabulary::PlaceId, bool)> =
+        if module_tracks_native_addresses {
+            Vec::new()
+        } else {
+            machine
+                .structural_places
+                .iter()
+                .map(|decl| {
+                    (
+                        decl.id,
+                        machine
+                            .structural_place_type(decl.id)
+                            .is_none_or(type_id_has_borrowed),
+                    )
+                })
+                .collect()
+        };
+    let place_has_borrowed = |place: semantic_vocabulary::PlaceId| -> bool {
+        if module_tracks_native_addresses {
+            return true;
+        }
+        usize::try_from(place.get() - 1)
+            .ok()
+            .and_then(|slot| place_borrowed_flags.get(slot))
+            .filter(|&&(id, _)| id == place)
+            .or_else(|| place_borrowed_flags.iter().find(|&&(id, _)| id == place))
+            .is_none_or(|&(_, flag)| flag)
+    };
     // Receiving storage may be intact or exactly vacated by a preceding
     // move. Install the mode reconstructed from the final ownership
     // frontier; source syntax alone cannot distinguish them. The checker
@@ -595,6 +1085,11 @@ fn install_storage_plan_detail(
     let update_rosters = has_scheduled_roots || !plan.cleanup.is_empty();
     let mut stores_changed = false;
     let mut rosters_changed = false;
+    let mut successor_borrowed_candidates: Vec<(
+        semantic_vocabulary::BlockId,
+        semantic_vocabulary::PlaceId,
+    )> = Vec::new();
+    let mut successor_borrowed_rosters_changed = false;
     let mut invoke_owned_changed = false;
     for block in &mut machine.blocks {
         if update_stores {
@@ -612,6 +1107,8 @@ fn install_storage_plan_detail(
             }
         }
         if update_rosters {
+            let successor_edges: Vec<(semantic_vocabulary::EdgeId, semantic_vocabulary::BlockId)> =
+                block.terminator.successor_edge_iter().collect();
             for (edge, actions) in block.terminator.cleanup_rosters_mut() {
                 let scheduled = plan
                     .cleanup
@@ -620,15 +1117,23 @@ fn install_storage_plan_detail(
                 if !actions.is_empty() && cleanup_already_installed(actions, scheduled, plan) {
                     continue;
                 }
+                let successor_target = successor_edges
+                    .iter()
+                    .find_map(|&(succ_edge, target)| (succ_edge == edge).then_some(target));
+                let had_invoke_owned = actions.iter().any(|action| {
+                    matches!(
+                        action,
+                        terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
+                    )
+                });
+                let mut edge_changed = false;
+                let mut edge_borrowed_places: Vec<semantic_vocabulary::PlaceId> = Vec::new();
                 if has_scheduled_roots && !actions.is_empty() {
                     let before = actions.len();
                     actions.retain(|action| {
                         if plan.scheduled_roots.contains(action.place()) {
-                            if matches!(
-                                action,
-                                terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
-                            ) {
-                                invoke_owned_changed = true;
+                            if successor_target.is_some() && place_has_borrowed(action.place()) {
+                                edge_borrowed_places.push(action.place());
                             }
                             false
                         } else {
@@ -636,29 +1141,58 @@ fn install_storage_plan_detail(
                         }
                     });
                     if actions.len() != before {
-                        rosters_changed = true;
+                        edge_changed = true;
                     }
                 }
                 if !scheduled.is_empty() {
-                    if !invoke_owned_changed
-                        && scheduled.iter().any(|action| {
-                            matches!(
-                                action,
-                                terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
-                            )
-                        })
-                    {
-                        invoke_owned_changed = true;
+                    for action in scheduled {
+                        if matches!(
+                            action,
+                            terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
+                        ) {
+                            invoke_owned_changed = true;
+                        } else if successor_target.is_some() && place_has_borrowed(action.place()) {
+                            edge_borrowed_places.push(action.place());
+                        }
                     }
                     actions.extend(scheduled.iter().cloned());
+                    edge_changed = true;
+                }
+                if edge_changed {
                     rosters_changed = true;
+                    if had_invoke_owned {
+                        invoke_owned_changed = true;
+                    }
+                    if let Some(target) = successor_target
+                        && !edge_borrowed_places.is_empty()
+                    {
+                        if module_tracks_native_addresses || !allow_dead_successor_invariant {
+                            successor_borrowed_rosters_changed = true;
+                        } else {
+                            for place in edge_borrowed_places {
+                                successor_borrowed_candidates.push((target, place));
+                            }
+                        }
+                    }
                 }
             }
         }
     }
+    if !successor_borrowed_rosters_changed
+        && !invoke_owned_changed
+        && !successor_borrowed_candidates.is_empty()
+        && !successor_cleanup_places_all_dead_after_target(
+            machine,
+            &successor_borrowed_candidates,
+            &place_has_borrowed,
+            pure_literal_or_input_machines,
+        )
+    {
+        successor_borrowed_rosters_changed = true;
+    }
     Ok((
         stores_changed || rosters_changed,
-        rosters_changed,
+        successor_borrowed_rosters_changed,
         invoke_owned_changed,
     ))
 }
@@ -1048,5 +1582,217 @@ mod cleanup_tests {
             &plan
         ));
         assert!(cleanup_already_installed(&actions, &actions, &plan));
+    }
+
+    #[test]
+    fn successor_cleanup_deadness_and_taint_enforces_positive_and_negative_twins() {
+        use semantic_vocabulary::{
+            BlockId, ContractId, EdgeId, MachineId, OperationId, PlaceId, StructuralFieldId,
+            StructuralPlaceKind, StructuralTypeId,
+        };
+        use terminal_psi::{
+            Block, MachineContract, Operation, OperationKind, OperationResult, StructuralAccess,
+            StructuralArgument, StructuralMultiplicity, StructuralOperationResult,
+            StructuralParameterDeclaration, StructuralPlaceDeclaration, TerminalMachine,
+            Terminator,
+        };
+
+        let b1 = BlockId::new(1).unwrap();
+        let b2 = BlockId::new(2).unwrap();
+        let e1 = EdgeId::new(1).unwrap();
+        let e2 = EdgeId::new(2).unwrap();
+        let p_param = PlaceId::new(1).unwrap();
+        let p_lit = PlaceId::new(2).unwrap();
+        let p_rec = PlaceId::new(3).unwrap();
+        let p_ref = PlaceId::new(4).unwrap();
+        let ty_borr = StructuralTypeId::new(1).unwrap();
+        let op1 = OperationId::new(1).unwrap();
+        let op2 = OperationId::new(2).unwrap();
+        let op3 = OperationId::new(3).unwrap();
+
+        let make_res = |place| {
+            OperationResult::Structural(Box::new(StructuralOperationResult {
+                place,
+                structural_type: ty_borr,
+                multiplicity: StructuralMultiplicity::Affine,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                claims: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+            }))
+        };
+        let make_op = |id, kind, result| Operation {
+            id,
+            kind,
+            result,
+            required_contract: None,
+            static_reach_binding: None,
+            suspension_crossing: None,
+        };
+
+        let mut contract = MachineContract::empty(ContractId::new(1).unwrap());
+        contract
+            .structural_parameters
+            .push(StructuralParameterDeclaration {
+                position: 0,
+                place: p_param,
+                structural_type: ty_borr,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access: StructuralAccess::MutableBorrow,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            });
+
+        let mut machine = TerminalMachine {
+            call_formations: Vec::new(),
+            assembly_target_requirement: Default::default(),
+            id: MachineId::new(1).unwrap(),
+            attachment: None,
+            ranked_scc: None,
+            structural_places: vec![
+                StructuralPlaceDeclaration {
+                    id: p_param,
+                    kind: StructuralPlaceKind::Parameter { position: 0 },
+                },
+                StructuralPlaceDeclaration {
+                    id: p_lit,
+                    kind: StructuralPlaceKind::OperationResult {
+                        producer: op1,
+                        structural_type: ty_borr,
+                    },
+                },
+                StructuralPlaceDeclaration {
+                    id: p_rec,
+                    kind: StructuralPlaceKind::OperationResult {
+                        producer: op2,
+                        structural_type: ty_borr,
+                    },
+                },
+                StructuralPlaceDeclaration {
+                    id: p_ref,
+                    kind: StructuralPlaceKind::OperationResult {
+                        producer: op3,
+                        structural_type: ty_borr,
+                    },
+                },
+            ],
+            block_entry_claims: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: b1,
+            blocks: vec![
+                Block {
+                    id: b1,
+                    parameters: Vec::new(),
+                    erased_scalar_formals: Vec::new(),
+                    erased_proof_formals: Vec::new(),
+                    structural_parameters: Vec::new(),
+                    assembly_exit: None,
+                    operations: vec![
+                        make_op(
+                            op1,
+                            OperationKind::EstablishByteSequenceLiteral {
+                                destination: p_lit,
+                                bytes: b"hello".to_vec(),
+                                qualifications: Vec::new(),
+                            },
+                            make_res(p_lit),
+                        ),
+                        make_op(
+                            op2,
+                            OperationKind::EstablishRecord {
+                                fields: vec![terminal_psi::RecordFieldInitializer {
+                                    field: StructuralFieldId::new(1).unwrap(),
+                                    value: terminal_psi::RecordFieldValue::Structural(
+                                        StructuralArgument {
+                                            place: p_lit,
+                                            path: Vec::new(),
+                                            access: StructuralAccess::Owned,
+                                        },
+                                    ),
+                                }],
+                            },
+                            make_res(p_rec),
+                        ),
+                        make_op(
+                            op3,
+                            OperationKind::EstablishReference {
+                                source: StructuralArgument {
+                                    place: p_param,
+                                    path: Vec::new(),
+                                    access: StructuralAccess::SharedBorrow,
+                                },
+                                storage: None,
+                            },
+                            make_res(p_ref),
+                        ),
+                    ],
+                    terminator: Terminator::Jump {
+                        edge: e1,
+                        target: b2,
+                        arguments: Vec::new(),
+                        erased_arguments: Vec::new(),
+                        erased_proof_arguments: Vec::new(),
+                        structural_arguments: Vec::new(),
+                        cleanup_actions: Vec::new(),
+                    },
+                },
+                Block {
+                    id: b2,
+                    parameters: Vec::new(),
+                    erased_scalar_formals: Vec::new(),
+                    erased_proof_formals: Vec::new(),
+                    structural_parameters: Vec::new(),
+                    assembly_exit: None,
+                    operations: Vec::new(),
+                    terminator: Terminator::ReturnUnit {
+                        edge: e2,
+                        cleanup_actions: Vec::new(),
+                    },
+                },
+            ],
+            contract,
+        };
+
+        let always_borrowed = |_: PlaceId| true;
+        let pure_machines = arena::IdSet::new();
+
+        // Positive: dead literal-backed record `p_rec` is untainted and unused after `b2`.
+        assert!(successor_cleanup_places_all_dead_after_target(
+            &machine,
+            &[(b2, p_rec)],
+            &always_borrowed,
+            &pure_machines,
+        ));
+        // Negative 1: machine parameter `p_param` fails closed.
+        assert!(!successor_cleanup_places_all_dead_after_target(
+            &machine,
+            &[(b2, p_param)],
+            &always_borrowed,
+            &pure_machines,
+        ));
+        // Negative 2: dead reference `p_ref` derived from `p_param` is tainted and fails closed.
+        assert!(!successor_cleanup_places_all_dead_after_target(
+            &machine,
+            &[(b2, p_ref)],
+            &always_borrowed,
+            &pure_machines,
+        ));
+        // Negative 3: `p_rec` still referenced in `b2` fails closed.
+        machine.blocks[1].terminator = Terminator::ReturnStructural {
+            edge: e2,
+            source: p_rec,
+            returned_claims: Vec::new(),
+            cleanup_actions: Vec::new(),
+        };
+        assert!(!successor_cleanup_places_all_dead_after_target(
+            &machine,
+            &[(b2, p_rec)],
+            &always_borrowed,
+            &pure_machines,
+        ));
     }
 }

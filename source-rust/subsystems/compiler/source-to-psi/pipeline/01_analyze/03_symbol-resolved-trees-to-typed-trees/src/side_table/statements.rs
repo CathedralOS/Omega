@@ -14,10 +14,24 @@ impl<'input> SideTableTyper<'input> {
         symbol: Option<SymbolId>,
         name_text: &str,
     ) -> Option<&LocalBindingEntry<'input>> {
-        self.local_bindings.iter().rev().find(|binding| {
-            (symbol.is_some() && binding.symbol_id == symbol)
-                || (!name_text.is_empty() && binding.name_text == name_text)
-        })
+        match (symbol, name_text.is_empty()) {
+            (Some(sym), false) => {
+                self.local_bindings.iter().rev().find(|binding| {
+                    binding.symbol_id == Some(sym) || binding.name_text == name_text
+                })
+            }
+            (Some(sym), true) => self
+                .local_bindings
+                .iter()
+                .rev()
+                .find(|binding| binding.symbol_id == Some(sym)),
+            (None, false) => self
+                .local_bindings
+                .iter()
+                .rev()
+                .find(|binding| binding.name_text == name_text),
+            (None, true) => None,
+        }
     }
 
     fn constrained_binding(
@@ -847,19 +861,12 @@ impl<'input> SideTableTyper<'input> {
                         ..
                     },
                 ) = (
-                    self.ast.type_references.type_reference(exp_gen).clone(),
-                    self.ast.type_references.type_reference(act_gen).clone(),
+                    self.ast.type_references.type_reference(exp_gen),
+                    self.ast.type_references.type_reference(act_gen),
                 ) {
-                    let exp_handles: Vec<TypeReferenceHandle> = self
-                        .ast
-                        .type_references
-                        .type_reference_handles(exp_args)
-                        .to_vec();
-                    let act_handles: Vec<TypeReferenceHandle> = self
-                        .ast
-                        .type_references
-                        .type_reference_handles(act_args)
-                        .to_vec();
+                    let ast = self.ast;
+                    let exp_handles = ast.type_references.type_reference_handles(*exp_args);
+                    let act_handles = ast.type_references.type_reference_handles(*act_args);
                     let owner_sym = row.data_first;
                     for (index, (&e_arg, &a_arg)) in
                         exp_handles.iter().zip(act_handles.iter()).enumerate()
@@ -878,9 +885,7 @@ impl<'input> SideTableTyper<'input> {
                                     .resolved
                                     .type_symbol(self.dense_index, arg_ref)
                                     .is_some_and(|sym| {
-                                        self.generic_params
-                                            .iter()
-                                            .any(|gp| gp.param_symbol == Some(sym))
+                                        self.generic_params.by_param_symbol(sym).is_some()
                                     }))
                         };
                         if is_open_param(e_arg) || is_open_param(a_arg) {
@@ -893,10 +898,7 @@ impl<'input> SideTableTyper<'input> {
                                 self.data_names.get(owner_sym).copied().unwrap_or("value");
                             let param_name = self
                                 .generic_params
-                                .iter()
-                                .find(|p| {
-                                    p.owner_symbol == owner_sym && p.param_index as usize == index
-                                })
+                                .param_by_index(owner_sym, index as u32)
                                 .map(|p| p.param_name.clone())
                                 .unwrap_or_else(|| format!("T{index}"));
                             let e_desc = self.format_type_ref_with_domains(e_arg);
@@ -2486,9 +2488,11 @@ impl<'input> SideTableTyper<'input> {
             .type_description(carrier, 0, None)
             .unwrap_or_else(|| "record".to_owned());
         let has_variants = self
-            .data_variants
-            .iter()
-            .any(|variant| variant.owner_symbol == owner_symbol);
+            .data_variant_counts
+            .get(owner_symbol)
+            .copied()
+            .unwrap_or(0)
+            > 0;
         let field_count = self
             .data_fields
             .iter()

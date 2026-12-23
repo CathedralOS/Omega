@@ -174,6 +174,45 @@ impl<'a> Storage<'a> {
     /// The declared structural-domain predicates attached to `owner` on its
     /// root parameter or producer result (matching `AllElements` against any
     /// concrete or runtime array index step).
+    pub(in crate::storage::places) fn root_qualifications_presence(
+        &self,
+        root: PlaceId,
+        concerns: Construct,
+    ) -> Checked<(bool, bool)> {
+        let (whole, projected) = match self.root_kind(root, concerns)? {
+            StructuralPlaceKind::Parameter { .. } => {
+                let Some(formal) = terminal_psi::StructuralParameterDeclaration::find_by_place(
+                    &self.lowered.structural_parameters,
+                    root,
+                ) else {
+                    return Ok((false, false));
+                };
+                (&formal.qualifications, &formal.projected_qualifications)
+            }
+            StructuralPlaceKind::BlockParameter { block, .. } => {
+                let Some(formal) = terminal_psi::StructuralParameterDeclaration::find_by_place(
+                    &self.block(block)?.structural_parameters,
+                    root,
+                ) else {
+                    return Ok((false, false));
+                };
+                (&formal.qualifications, &formal.projected_qualifications)
+            }
+            StructuralPlaceKind::OperationResult { producer, .. } => {
+                let Some(result) = self.operation(producer, concerns)?.result.as_structural()
+                else {
+                    return Ok((false, false));
+                };
+                (&result.qualifications, &result.projected_qualifications)
+            }
+            StructuralPlaceKind::Result
+            | StructuralPlaceKind::ByteSequenceLiteral { .. }
+            | StructuralPlaceKind::ProviderAttachment { .. }
+            | StructuralPlaceKind::TrivialAffineLocal { .. } => return Ok((false, false)),
+        };
+        Ok((!whole.is_empty(), !projected.is_empty()))
+    }
+
     pub(super) fn declared_domain_predicates(
         &self,
         owner: &Lineage,

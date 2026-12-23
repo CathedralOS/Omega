@@ -14,6 +14,7 @@ pub(crate) struct AtJoin<'s, 'a> {
     /// False when cleanup on this edge writes storage after the edge's own
     /// point. What a place holds here is then not what the destination reads.
     pub(in crate::storage::places) entry_reads_observable: bool,
+    pub(in crate::storage::places) reaching_pool: Option<&'s mut ReachingPool>,
 }
 
 /// A scalar read at the top of a join block, before anything in the block
@@ -97,6 +98,11 @@ impl<'s, 'a> AtJoin<'s, 'a> {
         self
     }
 
+    pub(crate) fn with_reaching_pool(mut self, pool: &'s mut ReachingPool) -> Self {
+        self.reaching_pool = Some(pool);
+        self
+    }
+
     /// The one value `read`'s place holds on this edge, when the storage
     /// walk names one.
     pub(crate) fn entry_read(&mut self, read: &EntryRead) -> Result<ScalarTerm, crate::Unbound> {
@@ -105,9 +111,11 @@ impl<'s, 'a> AtJoin<'s, 'a> {
                 "cleanup on the arrival edge can write the place the join reads at entry",
             ));
         }
-        self.inputs
-            .held_at(&read.leaf)
-            .observation(&read.leaf, read.scalar_type)
+        self.inputs.held_at(&read.leaf).observation_with_pool(
+            &read.leaf,
+            read.scalar_type,
+            self.reaching_pool.as_deref_mut(),
+        )
     }
 }
 
@@ -267,7 +275,11 @@ impl crate::Bindings for AtJoin<'_, '_> {
                     return self.inputs.held_at(&leaf).extent_of(&leaf, integer);
                 }
                 let leaf = self.incoming_snapshot(formal, &observed.segments)?;
-                return self.inputs.held_at(&leaf).observation(&leaf, scalar_type);
+                return self.inputs.held_at(&leaf).observation_with_pool(
+                    &leaf,
+                    scalar_type,
+                    self.reaching_pool.as_deref_mut(),
+                );
             }
         }
         Ok(ScalarTerm::value(value, scalar_type))

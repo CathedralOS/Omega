@@ -110,16 +110,16 @@ public machine parse_into(
             cursor.source_owner = |owner|::owner_retain(@mutable roots.tables.text, generation, 0u32, stream.source_len);
             mutable pending: |qualifiers|::Pending;
             pending.count = 0;
-            mutable ref_stack: |refs|::Stack;
             mutable seq_stack: |body|::SequenceStack;
+            mutable mitem_stack: |machine_items|::Stack;
             let result: ParseResult = parse_input_items(
                 source,
                 stream,
                 cursor,
                 generation,
                 roots,
-                @mutable ref_stack,
                 @mutable seq_stack,
+                @mutable mitem_stack,
                 @mutable pending,
                 0u64
             );
@@ -306,8 +306,8 @@ machine parse_input_items(
     cursor: |input|::ParserCursor,
     generation: u32,
     roots: @mutable ParsedRootItems,
-    ref_stack: @mutable |refs|::Stack,
     seq_stack: @mutable |body|::SequenceStack,
+    mitem_stack: @mutable |machine_items|::Stack,
     pending: @mutable |qualifiers|::Pending,
     slot: u64
 ) -> ParseResult
@@ -370,14 +370,14 @@ machine parse_input_items(
                             @mutable roots.clauses,
                             @mutable roots.parameters,
                             @mutable roots.tables,
-                            ref_stack,
                             seq_stack,
+                            mitem_stack,
                             pending
                         ) {
                         |machine_items|::Result::Parsed { declaration, rest, next_member } -> {
                             roots.items[slot] = Root::Machine { declaration: declaration };
                             roots.used = next_member;
-                            parse_input_items(source, stream, rest, generation, roots, ref_stack, seq_stack, pending, slot + 1)
+                            parse_input_items(source, stream, rest, generation, roots, seq_stack, mitem_stack, pending, slot + 1)
                         },
                         |machine_items|::Result::Refused { error } -> ParseResult::Refused { error: error },
                         |machine_items|::Result::Incomplete -> ParseResult::Incomplete
@@ -385,7 +385,17 @@ machine parse_input_items(
                 },
                 boundary_let || word == |items|::ITEM_WORD_LET || boundary_data || word == |items|::ITEM_WORD_DATA || word == |items|::ITEM_WORD_DOMAIN || word == |items|::ITEM_WORD_CONST || word == |items|::ITEM_WORD_CAPABILITY || word == |items|::ITEM_WORD_MEASURE -> {
                     let first: |qualifiers|::Start = |qualifiers|::begin_declaration(@roots.tables);
-                    let parsed: DefinitionResult = parse_definition(source, stream, head, generation, visible, word, boundary_let, roots, ref_stack);
+                    let parsed: DefinitionResult = parse_definition(
+                        source,
+                        stream,
+                        head,
+                        generation,
+                        visible,
+                        word,
+                        boundary_let,
+                        roots,
+                        @mutable seq_stack.parser
+                    );
                     transition parsed {
                         DefinitionResult::Parsed { root, rest } -> {
                             let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
@@ -396,7 +406,7 @@ machine parse_input_items(
                                     ParseResult::Incomplete,
                                 _ -> {
                                     roots.items[slot] = root;
-                                    parse_input_items(source, stream, rest, generation, roots, ref_stack, seq_stack, pending, slot + 1)
+                                    parse_input_items(source, stream, rest, generation, roots, seq_stack, mitem_stack, pending, slot + 1)
                                 }
                             }
                         },
@@ -421,7 +431,7 @@ machine parse_input_items(
                                 (used as u64) + (member_count as u64) <= roots.members.length && member_count <= 4294967295u32 - used && rest.pos > cursor.pos -> {
                                     roots.items[slot] = Root::Package { declaration: declaration };
                                     roots.used = used + member_count;
-                                    parse_input_items(source, stream, rest, generation, roots, ref_stack, seq_stack, pending, slot + 1)
+                                    parse_input_items(source, stream, rest, generation, roots, seq_stack, mitem_stack, pending, slot + 1)
                                 },
                                 _ -> ParseResult::Incomplete
                             }
@@ -443,7 +453,7 @@ machine parse_input_items(
                             roots.import_count = index + 1;
                             roots.items[slot] = Root::Use { index: index };
                             roots.used = used + component_count;
-                            parse_input_items(source, stream, parsed.rest, generation, roots, ref_stack, seq_stack, pending, slot + 1)
+                            parse_input_items(source, stream, parsed.rest, generation, roots, seq_stack, mitem_stack, pending, slot + 1)
                         },
                         _ -> ParseResult::Incomplete
                     }
@@ -461,8 +471,8 @@ machine parse_input_items(
                             @mutable roots.clauses,
                             @mutable roots.parameters,
                             @mutable roots.tables,
-                            ref_stack,
                             seq_stack,
+                            mitem_stack,
                             pending,
                             @mutable roots.signatures
                         ) {
@@ -471,7 +481,7 @@ machine parse_input_items(
                                 true -> {
                                     roots.used = next_member;
                                     roots.items[slot] = Root::Trait { declaration: declaration };
-                                    parse_input_items(source, stream, rest, generation, roots, ref_stack, seq_stack, pending, slot + 1)
+                                    parse_input_items(source, stream, rest, generation, roots, seq_stack, mitem_stack, pending, slot + 1)
                                 },
                                 false -> ParseResult::Incomplete
                             }
@@ -514,14 +524,14 @@ machine parse_input_items(
                             @mutable roots.clauses,
                             @mutable roots.parameters,
                             @mutable roots.tables,
-                            ref_stack,
                             seq_stack,
+                            mitem_stack,
                             pending,
                             @mutable roots.conformances
                         ) {
                         |conformances|::Result::Parsed { declaration, rest } -> {
                             roots.items[slot] = Root::Conformance { declaration: declaration };
-                            parse_input_items(source, stream, rest, generation, roots, ref_stack, seq_stack, pending, slot + 1)
+                            parse_input_items(source, stream, rest, generation, roots, seq_stack, mitem_stack, pending, slot + 1)
                         },
                         |conformances|::Result::Refused { error } -> ParseResult::Refused { error: error },
                         |conformances|::Result::Incomplete -> ParseResult::Incomplete
@@ -634,27 +644,54 @@ machine retain_spellings(
         index >= |tokens|::COMPACT_MAX_TOKENS -> false,
         _ -> {
             let code: u8 = stream.kinds[index];
-            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, index);
-            let start: u64 = span.start as u64;
-            let end: u64 = span.end as u64;
+            let start_u32: u32 = stream.starts[index];
+            let end_u32: u32 = stream.starts[index + 1u64];
+            let start: u64 = start_u32 as u64;
+            let end: u64 = end_u32 as u64;
+            let is_path: bool8 = code == |tokens|::KIND_IDENTIFIER || (code >= |tokens|::KEYWORD_BASE && code < |tokens|::PUNCT_BASE) || code == |input|::PUNCT_PIPE
+                || code == |input|::PUNCT_COLON_COLON;
             transition {
                 start >= end || end > source.length -> false,
-                path_token(code) -> {
-                    let next: u64 = path_limit(stream, index + 1, span.end);
-                    transition {
-                        next <= index || next > stream.token_len || next > |tokens|::COMPACT_MAX_TOKENS -> false,
-                        _ -> {
-                            let limit: u64 = |tokens|::stream_span(stream, next - 1).end as u64;
+                is_path -> {
+                    let next_index: u64 = index + 1u64;
+                    let next_continues: bool8 = match next_index < stream.token_len && next_index < |tokens|::COMPACT_MAX_TOKENS {
+                        false -> false,
+                        true -> {
+                            let next_code: u8 = stream.kinds[next_index];
+                            next_code == |tokens|::KIND_IDENTIFIER || (next_code >= |tokens|::KEYWORD_BASE && next_code < |tokens|::PUNCT_BASE)
+                                || next_code == |input|::PUNCT_PIPE || next_code == |input|::PUNCT_COLON_COLON
+                        }
+                    };
+                    transition !next_continues {
+                        true -> {
+                            let interned: bool8 = match code >= |tokens|::KEYWORD_BASE {
+                                true -> |string_pool|::intern_fixed(pool, start_u32, code, @source[start..end]),
+                                false -> |string_pool|::intern(pool, start_u32, @source[start..end])
+                            };
+                            transition interned {
+                                false -> false,
+                                true -> retain_spellings(source, stream, next_index, pool)
+                            }
+                        },
+                        false -> {
+                            let next: u64 = path_limit(stream, next_index, end_u32);
                             transition {
-                                limit < end || limit > source.length -> false,
-                                !|string_pool|::intern(pool, span.start, @source[start..limit]) -> false,
-                                _ -> retain_spellings(source, stream, next, pool)
+                                next <= index || next > stream.token_len || next > |tokens|::COMPACT_MAX_TOKENS -> false,
+                                _ -> {
+                                    let limit: u64 = stream.starts[next] as u64;
+                                    transition {
+                                        limit < end || limit > source.length -> false,
+                                        !|string_pool|::intern(pool, start_u32, @source[start..limit]) -> false,
+                                        _ -> retain_spellings(source, stream, next, pool)
+                                    }
+                                }
                             }
                         }
                     }
                 },
-                |tokens|::compact_is_numeric(code) && !retain_number(source, stream, index, span, pool) -> false,
-                _ -> retain_spellings(source, stream, index + 1, pool)
+                code >= |tokens|::INT_BASE && code < |tokens|::COMPACT_KIND_COUNT && !retain_number(source, stream, index, |tokens|::TokenSpan { start: start_u32, end: end_u32 }, pool) ->
+                    false,
+                _ -> retain_spellings(source, stream, index + 1u64, pool)
             }
         }
     }
@@ -684,12 +721,6 @@ machine retain_number(
 // qualifier in |file|::Type. Keep one occurrence so both the whole path
 // and its individual members can be read by their original byte spans.
 // Paths split by trivia use the parser's owned identifier storage.
-machine path_token(
-    code: u8
-) -> bool8 {
-    code == |tokens|::KIND_IDENTIFIER || |tokens|::compact_is_keyword(code) || code == |input|::PUNCT_PIPE || code == |input|::PUNCT_COLON_COLON
-}
-
 machine path_limit(
     stream: @|tokens|::CompactTokenStream,
     index: u64,
@@ -697,13 +728,22 @@ machine path_limit(
 ) -> u64
     requires index <= |tokens|::COMPACT_MAX_TOKENS
     terminates by |tokens|::COMPACT_MAX_TOKENS - index {
-    transition {
-        index >= stream.token_len || index >= |tokens|::COMPACT_MAX_TOKENS || !path_token(stream.kinds[index]) -> index,
-        _ -> {
-            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, index);
-            transition span.start == previous_end && span.end > span.start {
-                true -> path_limit(stream, index + 1, span.end),
-                false -> index
+    transition index >= stream.token_len || index >= |tokens|::COMPACT_MAX_TOKENS {
+        true -> index,
+        false -> {
+            let code: u8 = stream.kinds[index];
+            let is_path: bool8 = code == |tokens|::KIND_IDENTIFIER || (code >= |tokens|::KEYWORD_BASE && code < |tokens|::PUNCT_BASE) || code == |input|::PUNCT_PIPE
+                || code == |input|::PUNCT_COLON_COLON;
+            transition is_path {
+                false -> index,
+                true -> {
+                    let start: u32 = stream.starts[index];
+                    let end: u32 = stream.starts[index + 1u64];
+                    transition start == previous_end && end > start {
+                        true -> path_limit(stream, index + 1u64, end),
+                        false -> index
+                    }
+                }
             }
         }
     }

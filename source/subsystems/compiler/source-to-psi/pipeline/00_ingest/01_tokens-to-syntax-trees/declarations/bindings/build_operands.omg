@@ -14,8 +14,9 @@ public machine mark(
     rows: @mutable [|uses|::Occurrence]
 ) {
     // A Build selector has static operands and a reflection query has one
-    // value argument. Avoid walking an entire expression page for neither.
-    transition (table.static_count > 0 || table.handle_count > 0) && table.count <= table.nodes.length {
+    // value argument targeting field/parameter/case_of. Avoid walking the
+    // entire expression page when neither is present.
+    transition (table.static_count > 0 || table.has_description_call) && table.count <= table.nodes.length {
         true -> visit(source, table, rows, table.count),
         false -> {}
     }

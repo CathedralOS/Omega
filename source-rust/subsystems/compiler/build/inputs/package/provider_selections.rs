@@ -123,6 +123,9 @@ pub(crate) struct VerifiedSourceTable {
     // without B-tree node allocations or per-header bucket chains.
     slots: Vec<usize>,
     entries: Vec<VerifiedSourceEntry>,
+    // Sorted package identities whose provider activation source was already
+    // verified against `self.source_filesystem()` during this table's lifetime.
+    verified_activations: Vec<PackageKeyIdentity>,
 }
 
 impl VerifiedSourceTable {
@@ -217,6 +220,16 @@ impl VerifiedSourceTable {
             .collect()
     }
 
+    pub(super) fn has_verified_activation(&self, package: PackageKeyIdentity) -> bool {
+        super::lookup_sorted(&self.verified_activations, &package).is_some()
+    }
+
+    pub(super) fn record_verified_activation(&mut self, package: PackageKeyIdentity) {
+        if let Err(slot) = self.verified_activations.binary_search(&package) {
+            self.verified_activations.insert(slot, package);
+        }
+    }
+
     pub(super) fn admitted_path(&self, entry_index: usize) -> &Path {
         self.entries[entry_index].admitted_path.as_path()
     }
@@ -271,7 +284,12 @@ impl PackageCompilationInputs {
             if scope != DependencyPurpose::Product {
                 continue;
             }
-            self.admit_provider_activation(bundle)?;
+            if !bundle.provider_selections().is_empty()
+                && !verified_sources.has_verified_activation(bundle.package())
+            {
+                self.admit_provider_activation(bundle)?;
+                verified_sources.record_verified_activation(bundle.package());
+            }
             if bundle.native_declarations().is_empty() && bundle.provider_selections().is_empty() {
                 continue;
             }

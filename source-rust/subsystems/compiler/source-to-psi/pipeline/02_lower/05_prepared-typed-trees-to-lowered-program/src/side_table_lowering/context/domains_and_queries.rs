@@ -14,10 +14,7 @@ impl<'a> SideTableContext<'a> {
                 .get(symbol_id)
                 .copied();
         }
-        self.symbol_to_machine
-            .get((symbol_id - 1) as usize)
-            .copied()
-            .flatten()
+        self.symbol_to_machine.get(symbol_id).copied()
     }
 
     pub(crate) fn bind_spec_machine(&mut self, spec_id: SpecId, machine_id: MachineId) {
@@ -1069,18 +1066,11 @@ impl<'a> SideTableContext<'a> {
     }
 
     pub(super) fn bind_type_record(&mut self, type_id: TypeId, record_id: StructuralTypeId) {
-        let slot_index = (type_id.raw() - 1) as usize;
-        if self.type_to_record.len() <= slot_index {
-            self.type_to_record.resize(slot_index + 1, None);
-        }
-        self.type_to_record[slot_index] = Some(record_id);
+        self.type_to_record.insert(type_id.raw(), record_id);
     }
 
     pub(in super::super) fn record_for_type(&self, type_id: TypeId) -> Option<StructuralTypeId> {
-        self.type_to_record
-            .get((type_id.raw() - 1) as usize)
-            .copied()
-            .flatten()
+        self.type_to_record.get(type_id.raw()).copied()
     }
 
     pub(crate) fn allocate_field_id(&mut self) -> StructuralFieldId {
@@ -2160,7 +2150,11 @@ impl<'a> SideTableContext<'a> {
     ) -> Option<arena::HandleSpan<syntax_trees::item::TypeParameter>> {
         match source {
             MachineSource::Item(handle) => {
-                self.enclosing_parameters[self.dense_index.item_index(handle)?]
+                let index = self.dense_index.item_index(handle)?;
+                self.enclosing_parameters.get(index).copied().or_else(|| {
+                    self.prelude_enclosing_parameters
+                        .and_then(|map| map.get(index).copied())
+                })
             }
             MachineSource::ConformanceMember {
                 conformance_item, ..

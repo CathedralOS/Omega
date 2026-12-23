@@ -123,7 +123,7 @@ impl<'program> DispatchBlock<'program> {
             None
         };
         if let Some(effect) = &execution.awaiting_effect {
-            validate_wait(execution, original, &effect.site)?;
+            validate_wait(execution, original, effect.site()?)?;
         }
         if let Some(site) = execution
             .owned_step

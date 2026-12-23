@@ -188,11 +188,13 @@ fn operation(
                     .iter()
                     .zip(params)
                     .zip(structural_args.iter())
-                    .all(|((arg, p), &(arg_place, param_type, _))| {
+                    .all(|((arg, p), fast_arg)| {
                         arg.path.is_empty()
                             && arg.access == p.access
-                            && arg.place == arg_place
-                            && p.structural_type == param_type
+                            && arg.place == fast_arg.place
+                            && p.structural_type == fast_arg.expected_type
+                            && p.qualifications.as_slice()
+                                == fast_arg.required_qualifications.as_ref()
                     })
         }
         F::FastEstablishScalarRecord {
@@ -444,6 +446,7 @@ fn terminator(
         F::FastReturnStructural {
             source,
             expected_type,
+            expected_qualifications,
             multiplicity,
             cleanup_actions: lowered_cleanups,
             ..
@@ -460,6 +463,7 @@ fn terminator(
             ) if src == source
                 && returned_claims.is_empty()
                 && signature.structural_type == *expected_type
+                && signature.qualifications.as_slice() == expected_qualifications.as_ref()
                 && signature.multiplicity == *multiplicity
                 && cleanups_ok(cleanup_actions, lowered_cleanups)
         ),

@@ -1,5 +1,6 @@
 use super::MachineContexts;
 use selected_instruction_analyses::FunctionMachineContext;
+use selected_instructions::scratch::StampMap;
 #[path = "vectors/slp.rs"]
 mod slp;
 // We lift memory-based `Packed*` selected instructions into register-resident
@@ -32,8 +33,6 @@ mod slp;
 pub mod simd_lowering_verifier;
 
 use crate::selected_rewrites::structural_rewrites::StructuralRewriteError;
-use operation_evidence::provenance::ValueDefinitionSite;
-use operation_operands::values::ValueBinding;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{
     RegisterClassId, RegisterConstraintKey, RegisterInstructionConstraint, RegisterOperandAccess,
@@ -50,11 +49,6 @@ use selected_instructions::{
     VirtualRegisterOrigin, terminator_instruction, terminator_successors,
 };
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType, ValueId};
-#[cfg(test)]
-use std::collections::{HashMap, HashSet};
-
-const MAX_TRACKED_SLOT_BYTES: usize = 512;
-const MAX_EXTERNAL_COALESCE_WINDOW: usize = 24;
 
 /// The scalar type of every `VECTOR128` register this pass creates. A promoted
 /// register holds 16 raw bytes of lanes, so it carries an unsigned 128-bit type:
@@ -101,64 +95,6 @@ pub(crate) fn function_has_packed_op(function: &SelectedFunction) -> bool {
     })
 }
 
-pub(crate) fn promote_packed_functions(
-    functions: &mut [SelectedFunction],
-    contracts: Option<&selected_instructions::SelectedProgramContracts>,
-    environment: &ValidatedTargetRegisterEnvironment,
-) -> Result<(), StructuralRewriteError> {
-    let keys = environment.selected_keys();
-    let Some(packed_keys) = PackedRegKeys::from_keys(&keys, environment) else {
-        return Ok(());
-    };
-    let copy_row = constraint_row(environment, keys.copy_i64)?;
-    if copy_row.operands.len() != 2 {
-        return Err(StructuralRewriteError::MissingConstraint(keys.copy_i64));
-    }
-    let vec128_class = constraint_row(environment, packed_keys.add_reg)?.operands[2].class;
-    let gpr64_class = copy_row.operands[0].class;
-
-    if functions.len() > 1 && worker_budget::current_workers() > 1 {
-        use worker_budget::prelude::*;
-        functions.par_iter_mut().try_for_each(|function| {
-            if function_has_packed_op(function) {
-                promote_function(
-                    function,
-                    environment,
-                    &keys,
-                    &packed_keys,
-                    vec128_class,
-                    gpr64_class,
-                    PromotionMode::Baseline(contracts),
-                )?;
-            }
-            Ok(())
-        })
-    } else {
-        for function in functions.iter_mut() {
-            if function_has_packed_op(function) {
-                promote_function(
-                    function,
-                    environment,
-                    &keys,
-                    &packed_keys,
-                    vec128_class,
-                    gpr64_class,
-                    PromotionMode::Baseline(contracts),
-                )?;
-            }
-        }
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn promote_and_simplify(
-    functions: &mut [SelectedFunction],
-    environment: &ValidatedTargetRegisterEnvironment,
-) -> Result<(), StructuralRewriteError> {
-    promote_and_simplify_with_contracts(functions, environment, None)
-}
-
 fn is_checked_assembly_function(
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
     machine: semantic_vocabulary::MachineId,
@@ -185,6 +121,14 @@ fn has_feature_probe(function: &SelectedFunction) -> bool {
             }
         )
     })
+}
+
+#[cfg(test)]
+pub(crate) fn promote_and_simplify(
+    functions: &mut [SelectedFunction],
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Result<(), StructuralRewriteError> {
+    promote_and_simplify_with_contracts(functions, environment, None)
 }
 
 pub(crate) fn promote_and_simplify_with_contracts(
@@ -580,111 +524,27 @@ struct PackedRegKeys {
     add_u8x16_reg: RegisterConstraintKey,
     min_i16x8_reg: RegisterConstraintKey,
     cmpgt_i16x8_reg: RegisterConstraintKey,
+    #[cfg(test)]
+    add_u32x4_reg: Option<RegisterConstraintKey>,
+    #[cfg(test)]
+    bit_and_u32x4_reg: Option<RegisterConstraintKey>,
+    #[cfg(test)]
+    bit_xor_u32x4_reg: Option<RegisterConstraintKey>,
+    #[cfg(test)]
+    cmpeq_u32x4_reg: Option<RegisterConstraintKey>,
+    #[cfg(test)]
+    mul_i32x4_reg: Option<RegisterConstraintKey>,
     bit_and_i16x8_reg: RegisterConstraintKey,
     bit_andnot_i16x8_reg: RegisterConstraintKey,
     abs_i16x8_reg: RegisterConstraintKey,
-    add_u32x4_reg: Option<RegisterConstraintKey>,
-    udot_u8x16_to_u32x4_reg: Option<RegisterConstraintKey>,
-    bit_xor_u64x2_reg: Option<RegisterConstraintKey>,
-    clmul_step_u64x2_reg: Option<RegisterConstraintKey>,
-    clmul_xor_u64x2_reg: Option<RegisterConstraintKey>,
-    add_f32x4_reg: Option<RegisterConstraintKey>,
-    sub_f32x4_reg: Option<RegisterConstraintKey>,
-    mul_f32x4_reg: Option<RegisterConstraintKey>,
     fma_f32x4_reg: Option<RegisterConstraintKey>,
     mul_add_i16x8_reg: Option<RegisterConstraintKey>,
-    bit_select_f32x4_reg: Option<RegisterConstraintKey>,
     abs_diff_i16x8_reg: Option<RegisterConstraintKey>,
     bit_select_i16x8_reg: Option<RegisterConstraintKey>,
-    mul_i16x8_reg: Option<RegisterConstraintKey>,
-    tbl_u8x16_reg: Option<RegisterConstraintKey>,
-    align_right_bytes_u8x16_reg: Option<RegisterConstraintKey>,
     bit_or_u8x16_reg: Option<RegisterConstraintKey>,
-    cmpeq_u8x16_reg: Option<RegisterConstraintKey>,
-    cmpgt_i8x16_reg: Option<RegisterConstraintKey>,
     bit_and_u8x16_reg: Option<RegisterConstraintKey>,
-    shift_left_u32x4_reg: Option<RegisterConstraintKey>,
-    shift_right_logical_u32x4_reg: Option<RegisterConstraintKey>,
-    bit_and_u32x4_reg: Option<RegisterConstraintKey>,
-    bit_andnot_u32x4_reg: Option<RegisterConstraintKey>,
-    bit_xor_u32x4_reg: Option<RegisterConstraintKey>,
-    bit_or_u32x4_reg: Option<RegisterConstraintKey>,
-    sub_u8x16_reg: Option<RegisterConstraintKey>,
-    min_u8x16_reg: Option<RegisterConstraintKey>,
-    max_u8x16_reg: Option<RegisterConstraintKey>,
-    cmpeq_u32x4_reg: Option<RegisterConstraintKey>,
-    cmpgt_i32x4_reg: Option<RegisterConstraintKey>,
-    div_f32x4_reg: Option<RegisterConstraintKey>,
-    add_f64x2_reg: Option<RegisterConstraintKey>,
-    sub_f64x2_reg: Option<RegisterConstraintKey>,
-    mul_f64x2_reg: Option<RegisterConstraintKey>,
-    div_f64x2_reg: Option<RegisterConstraintKey>,
-    min_f32x4_reg: Option<RegisterConstraintKey>,
-    max_f32x4_reg: Option<RegisterConstraintKey>,
-    min_f64x2_reg: Option<RegisterConstraintKey>,
-    max_f64x2_reg: Option<RegisterConstraintKey>,
-    cmpeq_f32x4_reg: Option<RegisterConstraintKey>,
-    cmplt_f32x4_reg: Option<RegisterConstraintKey>,
-    cmple_f32x4_reg: Option<RegisterConstraintKey>,
-    cmpeq_f64x2_reg: Option<RegisterConstraintKey>,
-    cmplt_f64x2_reg: Option<RegisterConstraintKey>,
-    cmple_f64x2_reg: Option<RegisterConstraintKey>,
-    fma_f64x2_reg: Option<RegisterConstraintKey>,
-    table_lookup_2_u8x16_reg: Option<RegisterConstraintKey>,
-    abs_i8x16_reg: Option<RegisterConstraintKey>,
-    abs_i32x4_reg: Option<RegisterConstraintKey>,
-    sqrt_f32x4_reg: Option<RegisterConstraintKey>,
-    neg_f32x4_reg: Option<RegisterConstraintKey>,
-    sqrt_f64x2_reg: Option<RegisterConstraintKey>,
-    convert_i32x4_to_f32x4_reg: Option<RegisterConstraintKey>,
-    convert_f32x4_to_i32x4_saturating_reg: Option<RegisterConstraintKey>,
-    shift_left_i16x8_reg: Option<RegisterConstraintKey>,
-    shift_right_logical_i16x8_reg: Option<RegisterConstraintKey>,
-    shift_left_u64x2_reg: Option<RegisterConstraintKey>,
-    shift_right_logical_u64x2_reg: Option<RegisterConstraintKey>,
-    shift_left_bytes_u8x16_reg: Option<RegisterConstraintKey>,
-    shift_right_bytes_u8x16_reg: Option<RegisterConstraintKey>,
-    shuffle_u32x4_reg: Option<RegisterConstraintKey>,
-    mul_high_i16x8_reg: Option<RegisterConstraintKey>,
-    mul_high_round_scale_i16x8_reg: Option<RegisterConstraintKey>,
-    add_u64x2_reg: Option<RegisterConstraintKey>,
-    sub_u64x2_reg: Option<RegisterConstraintKey>,
-    max_i16x8_reg: Option<RegisterConstraintKey>,
-    cmpeq_i16x8_reg: Option<RegisterConstraintKey>,
-    saturating_add_u8x16_reg: Option<RegisterConstraintKey>,
-    saturating_sub_u8x16_reg: Option<RegisterConstraintKey>,
-    saturating_add_i8x16_reg: Option<RegisterConstraintKey>,
-    saturating_sub_i8x16_reg: Option<RegisterConstraintKey>,
-    saturating_add_i16x8_reg: Option<RegisterConstraintKey>,
-    saturating_sub_i16x8_reg: Option<RegisterConstraintKey>,
-    saturating_add_u16x8_reg: Option<RegisterConstraintKey>,
-    saturating_sub_u16x8_reg: Option<RegisterConstraintKey>,
-    min_i8x16_reg: Option<RegisterConstraintKey>,
-    max_i8x16_reg: Option<RegisterConstraintKey>,
-    min_u16x8_reg: Option<RegisterConstraintKey>,
-    max_u16x8_reg: Option<RegisterConstraintKey>,
-    min_i32x4_reg: Option<RegisterConstraintKey>,
-    max_i32x4_reg: Option<RegisterConstraintKey>,
-    min_u32x4_reg: Option<RegisterConstraintKey>,
-    max_u32x4_reg: Option<RegisterConstraintKey>,
-    avg_u8x16_reg: Option<RegisterConstraintKey>,
-    avg_u16x8_reg: Option<RegisterConstraintKey>,
-    mul_high_u16x8_reg: Option<RegisterConstraintKey>,
-    mul_add_words_to_i32x4_reg: Option<RegisterConstraintKey>,
-    cmpeq_u64x2_reg: Option<RegisterConstraintKey>,
-    cmpgt_i64x2_reg: Option<RegisterConstraintKey>,
-    mul_i32x4_reg: Option<RegisterConstraintKey>,
-    shift_right_i32x4_reg: Option<RegisterConstraintKey>,
-    widen_i16x4_to_i32x4_reg: Option<RegisterConstraintKey>,
-    narrow_i32x4_to_i16x4_reg: Option<RegisterConstraintKey>,
-    sub_i32x4_reg: Option<RegisterConstraintKey>,
-    pack_i32x4_pair_to_i16x8_reg: Option<RegisterConstraintKey>,
     round_pack_i32x4_pair_to_i16x8_reg: Option<RegisterConstraintKey>,
     narrow_pair_i16x8_to_u8x16_reg: Option<RegisterConstraintKey>,
-    widen_dup_u8x4_to_i16x8_reg: Option<RegisterConstraintKey>,
-    rounding_shift_right_i32x4_reg: Option<RegisterConstraintKey>,
-    widen_low_i16x8_to_i32x4_reg: Option<RegisterConstraintKey>,
-    widen_high_i16x8_to_i32x4_reg: Option<RegisterConstraintKey>,
     copy_128_reg: Option<RegisterConstraintKey>,
     concat_u8x8_reg: Option<RegisterConstraintKey>,
     shuffle_general_i16x8_reg: Option<RegisterConstraintKey>,
@@ -719,6 +579,16 @@ impl PackedRegKeys {
             shift_right_reg: keys.packed_shift_right_i16x8_reg?,
             shuffle_reg: keys.packed_shuffle_i16x8_reg?,
             widen_u8x8_reg: keys.packed_widen_u8x8_to_i16x8_reg?,
+            #[cfg(test)]
+            add_u32x4_reg: keys.packed_add_u32x4_reg,
+            #[cfg(test)]
+            bit_and_u32x4_reg: keys.packed_bit_and_u32x4_reg,
+            #[cfg(test)]
+            bit_xor_u32x4_reg: keys.packed_bit_xor_u32x4_reg,
+            #[cfg(test)]
+            cmpeq_u32x4_reg: keys.packed_cmpeq_u32x4_reg,
+            #[cfg(test)]
+            mul_i32x4_reg: keys.packed_mul_i32x4_reg,
             narrow_u8x8_reg: keys.packed_narrow_i16x8_to_u8x8_saturating_reg?,
             add_u8x16_reg: keys.packed_add_u8x16_reg?,
             min_i16x8_reg: keys.packed_min_i16x8_reg?,
@@ -726,110 +596,15 @@ impl PackedRegKeys {
             bit_and_i16x8_reg: keys.packed_bit_and_i16x8_reg?,
             bit_andnot_i16x8_reg: keys.packed_bit_andnot_i16x8_reg?,
             abs_i16x8_reg: keys.packed_abs_i16x8_reg?,
-            add_u32x4_reg: keys.packed_add_u32x4_reg,
-            udot_u8x16_to_u32x4_reg: keys.packed_udot_u8x16_to_u32x4_reg,
-            bit_xor_u64x2_reg: keys.packed_bit_xor_u64x2_reg,
-            clmul_step_u64x2_reg: keys.packed_clmul_step_u64x2_reg,
-            clmul_xor_u64x2_reg: keys.packed_clmul_xor_u64x2_reg,
-            add_f32x4_reg: keys.packed_add_f32x4_reg,
-            sub_f32x4_reg: keys.packed_sub_f32x4_reg,
-            mul_f32x4_reg: keys.packed_mul_f32x4_reg,
             fma_f32x4_reg: keys.packed_fma_f32x4_reg,
             mul_add_i16x8_reg: keys.packed_mul_add_i16x8_reg,
-            bit_select_f32x4_reg: keys.packed_bit_select_f32x4_reg,
             abs_diff_i16x8_reg: keys.packed_abs_diff_i16x8_reg,
             bit_select_i16x8_reg: keys.packed_bit_select_i16x8_reg,
-            mul_i16x8_reg: keys.packed_mul_i16x8_reg,
-            tbl_u8x16_reg: keys.packed_tbl_u8x16_reg,
-            align_right_bytes_u8x16_reg: keys.packed_align_right_bytes_u8x16_reg,
             bit_or_u8x16_reg: keys.packed_bit_or_u8x16_reg,
-            cmpeq_u8x16_reg: keys.packed_cmpeq_u8x16_reg,
-            cmpgt_i8x16_reg: keys.packed_cmpgt_i8x16_reg,
             bit_and_u8x16_reg: keys.packed_bit_and_u8x16_reg,
-            shift_left_u32x4_reg: keys.packed_shift_left_u32x4_reg,
-            shift_right_logical_u32x4_reg: keys.packed_shift_right_logical_u32x4_reg,
-            bit_and_u32x4_reg: keys.packed_bit_and_u32x4_reg,
-            bit_andnot_u32x4_reg: keys.packed_bit_andnot_u32x4_reg,
-            bit_xor_u32x4_reg: keys.packed_bit_xor_u32x4_reg,
-            bit_or_u32x4_reg: keys.packed_bit_or_u32x4_reg,
-            sub_u8x16_reg: keys.packed_sub_u8x16_reg,
-            min_u8x16_reg: keys.packed_min_u8x16_reg,
-            max_u8x16_reg: keys.packed_max_u8x16_reg,
-            cmpeq_u32x4_reg: keys.packed_cmpeq_u32x4_reg,
-            cmpgt_i32x4_reg: keys.packed_cmpgt_i32x4_reg,
-            div_f32x4_reg: keys.packed_div_f32x4_reg,
-            add_f64x2_reg: keys.packed_add_f64x2_reg,
-            sub_f64x2_reg: keys.packed_sub_f64x2_reg,
-            mul_f64x2_reg: keys.packed_mul_f64x2_reg,
-            div_f64x2_reg: keys.packed_div_f64x2_reg,
-            min_f32x4_reg: keys.packed_min_f32x4_reg,
-            max_f32x4_reg: keys.packed_max_f32x4_reg,
-            min_f64x2_reg: keys.packed_min_f64x2_reg,
-            max_f64x2_reg: keys.packed_max_f64x2_reg,
-            cmpeq_f32x4_reg: keys.packed_cmpeq_f32x4_reg,
-            cmplt_f32x4_reg: keys.packed_cmplt_f32x4_reg,
-            cmple_f32x4_reg: keys.packed_cmple_f32x4_reg,
-            cmpeq_f64x2_reg: keys.packed_cmpeq_f64x2_reg,
-            cmplt_f64x2_reg: keys.packed_cmplt_f64x2_reg,
-            cmple_f64x2_reg: keys.packed_cmple_f64x2_reg,
-            fma_f64x2_reg: keys.packed_fma_f64x2_reg,
-            table_lookup_2_u8x16_reg: keys.packed_table_lookup_2_u8x16_reg,
-            abs_i8x16_reg: keys.packed_abs_i8x16_reg,
-            abs_i32x4_reg: keys.packed_abs_i32x4_reg,
-            sqrt_f32x4_reg: keys.packed_sqrt_f32x4_reg,
-            neg_f32x4_reg: keys.packed_neg_f32x4_reg,
-            sqrt_f64x2_reg: keys.packed_sqrt_f64x2_reg,
-            convert_i32x4_to_f32x4_reg: keys.packed_convert_i32x4_to_f32x4_reg,
-            convert_f32x4_to_i32x4_saturating_reg: keys
-                .packed_convert_f32x4_to_i32x4_saturating_reg,
-            shift_left_i16x8_reg: keys.packed_shift_left_i16x8_reg,
-            shift_right_logical_i16x8_reg: keys.packed_shift_right_logical_i16x8_reg,
-            shift_left_u64x2_reg: keys.packed_shift_left_u64x2_reg,
-            shift_right_logical_u64x2_reg: keys.packed_shift_right_logical_u64x2_reg,
-            shift_left_bytes_u8x16_reg: keys.packed_shift_left_bytes_u8x16_reg,
-            shift_right_bytes_u8x16_reg: keys.packed_shift_right_bytes_u8x16_reg,
-            shuffle_u32x4_reg: keys.packed_shuffle_u32x4_reg,
-            mul_high_i16x8_reg: keys.packed_mul_high_i16x8_reg,
-            mul_high_round_scale_i16x8_reg: keys.packed_mul_high_round_scale_i16x8_reg,
-            add_u64x2_reg: keys.packed_add_u64x2_reg,
-            sub_u64x2_reg: keys.packed_sub_u64x2_reg,
-            max_i16x8_reg: keys.packed_max_i16x8_reg,
-            cmpeq_i16x8_reg: keys.packed_cmpeq_i16x8_reg,
-            saturating_add_u8x16_reg: keys.packed_saturating_add_u8x16_reg,
-            saturating_sub_u8x16_reg: keys.packed_saturating_sub_u8x16_reg,
-            saturating_add_i8x16_reg: keys.packed_saturating_add_i8x16_reg,
-            saturating_sub_i8x16_reg: keys.packed_saturating_sub_i8x16_reg,
-            saturating_add_i16x8_reg: keys.packed_saturating_add_i16x8_reg,
-            saturating_sub_i16x8_reg: keys.packed_saturating_sub_i16x8_reg,
-            saturating_add_u16x8_reg: keys.packed_saturating_add_u16x8_reg,
-            saturating_sub_u16x8_reg: keys.packed_saturating_sub_u16x8_reg,
-            min_i8x16_reg: keys.packed_min_i8x16_reg,
-            max_i8x16_reg: keys.packed_max_i8x16_reg,
-            min_u16x8_reg: keys.packed_min_u16x8_reg,
-            max_u16x8_reg: keys.packed_max_u16x8_reg,
-            min_i32x4_reg: keys.packed_min_i32x4_reg,
-            max_i32x4_reg: keys.packed_max_i32x4_reg,
-            min_u32x4_reg: keys.packed_min_u32x4_reg,
-            max_u32x4_reg: keys.packed_max_u32x4_reg,
-            avg_u8x16_reg: keys.packed_avg_u8x16_reg,
-            avg_u16x8_reg: keys.packed_avg_u16x8_reg,
-            mul_high_u16x8_reg: keys.packed_mul_high_u16x8_reg,
-            mul_add_words_to_i32x4_reg: keys.packed_mul_add_words_to_i32x4_reg,
-            cmpeq_u64x2_reg: keys.packed_cmpeq_u64x2_reg,
-            cmpgt_i64x2_reg: keys.packed_cmpgt_i64x2_reg,
-            mul_i32x4_reg: keys.packed_mul_i32x4_reg,
-            shift_right_i32x4_reg: keys.packed_shift_right_i32x4_reg,
-            widen_i16x4_to_i32x4_reg: keys.packed_widen_i16x4_to_i32x4_reg,
-            narrow_i32x4_to_i16x4_reg: keys.packed_narrow_i32x4_to_i16x4_saturating_reg,
-            sub_i32x4_reg: keys.packed_sub_i32x4_reg,
-            pack_i32x4_pair_to_i16x8_reg: keys.packed_pack_i32x4_pair_to_i16x8_saturating_reg,
             round_pack_i32x4_pair_to_i16x8_reg: keys
                 .packed_rounding_shift_right_narrow_i32x4_pair_to_i16x8_reg,
             narrow_pair_i16x8_to_u8x16_reg: keys.packed_narrow_pair_i16x8_to_u8x16_saturating_reg,
-            widen_dup_u8x4_to_i16x8_reg: keys.packed_widen_dup_u8x4_to_i16x8_reg,
-            rounding_shift_right_i32x4_reg: keys.packed_rounding_shift_right_i32x4_reg,
-            widen_low_i16x8_to_i32x4_reg: keys.packed_widen_low_i16x8_to_i32x4_reg,
-            widen_high_i16x8_to_i32x4_reg: keys.packed_widen_high_i16x8_to_i32x4_reg,
             copy_128_reg: keys.packed_copy_128_reg,
             concat_u8x8_reg: keys.packed_concat_u8x8_reg,
             shuffle_general_i16x8_reg: keys.packed_shuffle_general_i16x8_reg,
@@ -899,126 +674,8 @@ fn constraint_row(
         .ok_or(StructuralRewriteError::MissingConstraint(key))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PtrOrigin {
-    Local {
-        slot: LocalStorageSlotId,
-        offset: u32,
-    },
-    External {
-        base: VirtualRegisterId,
-        offset: u32,
-    },
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SymByte {
-    Unknown,
-    Const(u8),
-    VecLaneByte {
-        vreg: VirtualRegisterId,
-        byte_index: u8,
-    },
-    GprByte {
-        vreg: VirtualRegisterId,
-        byte_index: u8,
-    },
-    FprByte {
-        vreg: VirtualRegisterId,
-        byte_index: u8,
-    },
-}
-
-#[derive(Clone, Copy)]
-struct PendingVecWrite {
-    offset: u32,
-    len: u32,
-    vreg: VirtualRegisterId,
-    is_gpr: bool,
-}
-
-fn match_gpr32_zero_ext_bytes(
-    bytes: &[SymByte; 8],
-    gpr_bytes: &VregMap<[SymByte; 8]>,
-) -> Option<VirtualRegisterId> {
-    let src = match_gpr_bytes(&bytes[..4])?;
-    let known = gpr_bytes.get(&src)?;
-    if known[4..8] == [SymByte::Const(0); 4] {
-        Some(src)
-    } else {
-        None
-    }
-}
-
-#[derive(Clone, Copy)]
-enum ExtStoreSource {
-    Zero,
-    VecSlice(VirtualRegisterId, u8),
-    GprSplat(VirtualRegisterId, u8),
-}
-
-#[derive(Clone, Copy)]
-struct ExtStoreInfo {
-    width: u8,
-    base: VirtualRegisterId,
-    offset: u32,
-    source: ExtStoreSource,
-}
-
-#[derive(Clone, Copy)]
-struct ExtLoad8Origin {
-    base: VirtualRegisterId,
-    offset: u32,
-    inst_id: SelectedInstructionId,
-}
-
-#[derive(Clone, Copy)]
-struct FoldedExtLoadGroup {
-    old_ids: [Option<SelectedInstructionId>; 4],
-    replacement_id: SelectedInstructionId,
-}
-
-impl FoldedExtLoadGroup {
-    fn from_pair(
-        lo_id: SelectedInstructionId,
-        hi_id: Option<SelectedInstructionId>,
-        replacement_id: SelectedInstructionId,
-    ) -> Self {
-        Self {
-            old_ids: [Some(lo_id), hi_id, None, None],
-            replacement_id,
-        }
-    }
-
-    fn from_quad(ids: [SelectedInstructionId; 4], replacement_id: SelectedInstructionId) -> Self {
-        Self {
-            old_ids: [Some(ids[0]), Some(ids[1]), Some(ids[2]), Some(ids[3])],
-            replacement_id,
-        }
-    }
-}
-
-/// The packed opcode table selects the register or memory form before
-/// either slot planning or block rewriting consults target keys.
-#[derive(Clone, Copy)]
-enum PackedForm {
-    Register,
-    MovemaskU8x16,
-    MovemaskU32x4,
-    MovemaskU64x2,
-    Concat,
-    WidenAdd,
-    ShuffleGeneral,
-    Deinterleave3U8x16,
-    Deinterleave4U8x16,
-    Interleave3U8x16,
-    Interleave4U8x16,
-    Interleave4U8x8,
-}
-
 #[derive(Clone, Copy)]
 struct PackedOpSpec {
-    form: PackedForm,
     in_widths: [u32; 3],
     in_count: usize,
     out_bytes: u32,
@@ -1108,7 +765,6 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedSubI32x4
         | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
         | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating => Some(PackedOpSpec {
-            form: PackedForm::Register,
             in_widths: [16, 16, 0],
             in_count: 2,
             out_bytes: 16,
@@ -1117,7 +773,6 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedFmaF64x2
         | SelectedInstructionKind::PackedBitSelectF32x4
         | SelectedInstructionKind::PackedTableLookup2U8x16 => Some(PackedOpSpec {
-            form: PackedForm::Register,
             in_widths: [16, 16, 16],
             in_count: 3,
             out_bytes: 16,
@@ -1144,7 +799,6 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedSqrtF64x2
         | SelectedInstructionKind::PackedConvertI32x4ToF32x4
         | SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating => Some(PackedOpSpec {
-            form: PackedForm::Register,
             in_widths: [16, 0, 0],
             in_count: 1,
             out_bytes: 16,
@@ -1152,100 +806,84 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         SelectedInstructionKind::PackedWidenU8x8ToI16x8
         | SelectedInstructionKind::PackedLoadI16x4ZeroExtend
         | SelectedInstructionKind::PackedWidenI16x4ToI32x4 => Some(PackedOpSpec {
-            form: PackedForm::Register,
             in_widths: [8, 0, 0],
             in_count: 1,
             out_bytes: 16,
         }),
         SelectedInstructionKind::PackedWidenU8x4ToI16x8
         | SelectedInstructionKind::PackedWidenDupU8x4ToI16x8 => Some(PackedOpSpec {
-            form: PackedForm::Register,
             in_widths: [4, 0, 0],
             in_count: 1,
             out_bytes: 16,
         }),
         SelectedInstructionKind::PackedNarrowI16x8ToU8x8Saturating
         | SelectedInstructionKind::PackedNarrowI32x4ToI16x4Saturating => Some(PackedOpSpec {
-            form: PackedForm::Register,
             in_widths: [16, 0, 0],
             in_count: 1,
             out_bytes: 8,
         }),
         SelectedInstructionKind::PackedNarrowI16x8ToU8x4Saturating => Some(PackedOpSpec {
-            form: PackedForm::Register,
             in_widths: [16, 0, 0],
             in_count: 1,
             out_bytes: 4,
         }),
         SelectedInstructionKind::PackedMovemaskU8x16 => Some(PackedOpSpec {
-            form: PackedForm::MovemaskU8x16,
             in_widths: [16, 0, 0],
             in_count: 1,
             out_bytes: 4,
         }),
         SelectedInstructionKind::PackedMovemaskU32x4 => Some(PackedOpSpec {
-            form: PackedForm::MovemaskU32x4,
             in_widths: [16, 0, 0],
             in_count: 1,
             out_bytes: 4,
         }),
         SelectedInstructionKind::PackedMovemaskU64x2 => Some(PackedOpSpec {
-            form: PackedForm::MovemaskU64x2,
             in_widths: [16, 0, 0],
             in_count: 1,
             out_bytes: 4,
         }),
         SelectedInstructionKind::PackedConcatU8x8 => Some(PackedOpSpec {
-            form: PackedForm::Concat,
             in_widths: [8, 8, 0],
             in_count: 2,
             out_bytes: 16,
         }),
         SelectedInstructionKind::PackedWidenAddU8x8ToI16x8 => Some(PackedOpSpec {
-            form: PackedForm::WidenAdd,
             in_widths: [8, 8, 0],
             in_count: 2,
             out_bytes: 16,
         }),
         SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8
         | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8 => Some(PackedOpSpec {
-            form: PackedForm::WidenAdd,
             in_widths: [16, 16, 0],
             in_count: 2,
             out_bytes: 16,
         }),
         SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. } => Some(PackedOpSpec {
-            form: PackedForm::ShuffleGeneral,
             in_widths: [16, 16, 0],
             in_count: 2,
             out_bytes: 16,
         }),
         SelectedInstructionKind::PackedDeinterleave3U8x16 => Some(PackedOpSpec {
-            form: PackedForm::Deinterleave3U8x16,
             in_widths: [48, 0, 0],
             in_count: 1,
             out_bytes: 48,
         }),
         SelectedInstructionKind::PackedDeinterleave4U8x16 => Some(PackedOpSpec {
-            form: PackedForm::Deinterleave4U8x16,
             in_widths: [64, 0, 0],
             in_count: 1,
             out_bytes: 64,
         }),
         SelectedInstructionKind::PackedInterleave3U8x16 => Some(PackedOpSpec {
-            form: PackedForm::Interleave3U8x16,
             in_widths: [48, 0, 0],
             in_count: 1,
             out_bytes: 48,
         }),
         SelectedInstructionKind::PackedInterleave4U8x16 => Some(PackedOpSpec {
-            form: PackedForm::Interleave4U8x16,
             in_widths: [64, 0, 0],
             in_count: 1,
             out_bytes: 64,
         }),
         SelectedInstructionKind::PackedInterleave4U8x8 => Some(PackedOpSpec {
-            form: PackedForm::Interleave4U8x8,
             in_widths: [32, 0, 0],
             in_count: 1,
             out_bytes: 32,
@@ -1254,822 +892,13 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
     }
 }
 
-fn external_offset_supported(arch: target::Architecture, offset: u64) -> bool {
-    match arch {
-        target::Architecture::X86_64 => offset <= i32::MAX as u64,
-        target::Architecture::Aarch64 => {
-            offset <= 255 || (offset.is_multiple_of(8) && offset <= 32760)
-        }
-        target::Architecture::Alpha
-        | target::Architecture::Riscv64
-        | target::Architecture::Wasm32
-        | target::Architecture::Wasm64 => false,
-    }
-}
-
-fn packed_mem_offset_supported(arch: target::Architecture, offset: u32, width: u32) -> bool {
-    match arch {
-        target::Architecture::X86_64 => offset <= i32::MAX as u32,
-        target::Architecture::Aarch64 => {
-            (offset.is_multiple_of(width) && offset / width <= 4095) || offset <= 255
-        }
-        target::Architecture::Alpha
-        | target::Architecture::Riscv64
-        | target::Architecture::Wasm32
-        | target::Architecture::Wasm64 => false,
-    }
-}
-
-#[derive(Clone)]
-struct VecBlockParam {
-    slot: LocalStorageSlotId,
-    offset: u32,
-    param_vreg: VirtualRegisterId,
-    param_source_value: ValueId,
-    parameter_index: usize,
-}
-
-fn collect_slot_raw_read_blocks(
-    function: &SelectedFunction,
-    slot_analysis: &SlotAnalysis,
-) -> SlotMap<FlatSet<usize>> {
-    let mut raw_read_blocks: SlotMap<FlatSet<usize>> = SlotMap::new();
-    for (b_idx, block) in function.blocks.iter().enumerate() {
-        if let Some(edge_reads) = slot_analysis.structural_edge_read_slots.get(&b_idx) {
-            for &slot in edge_reads {
-                raw_read_blocks.entry(slot).or_default().insert(b_idx);
-            }
-        }
-        for inst in &block.instructions {
-            if let Some((FrameStorageSlotId::Local(slot), false, ..)) =
-                direct_frame_access(&inst.kind)
-            {
-                raw_read_blocks.entry(slot).or_default().insert(b_idx);
-                continue;
-            }
-            if let Some(spec) = packed_op_spec(&inst.kind) {
-                for (pos, op) in inst.operands.iter().enumerate() {
-                    if matches!(op.access, RegisterOperandAccess::Def) || pos == spec.in_count {
-                        continue;
-                    }
-                    if let Some(&(_, slot, _)) =
-                        slot_analysis.ptr_to_slot_global.get(&op.virtual_register)
-                    {
-                        raw_read_blocks.entry(slot).or_default().insert(b_idx);
-                    }
-                }
-                continue;
-            }
-            for (pos, op) in inst.operands.iter().enumerate() {
-                if matches!(op.access, RegisterOperandAccess::Def) {
-                    continue;
-                }
-                let Some(&(_, slot, _)) =
-                    slot_analysis.ptr_to_slot_global.get(&op.virtual_register)
-                else {
-                    continue;
-                };
-                let writes_through =
-                    pos == 0 && pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes);
-                let derives = pos == 0
-                    && matches!(
-                        inst.kind,
-                        SelectedInstructionKind::CopyI64
-                            | SelectedInstructionKind::AddressOffset { .. }
-                    );
-                if !(writes_through || derives) {
-                    raw_read_blocks.entry(slot).or_default().insert(b_idx);
-                }
-            }
-        }
-    }
-    raw_read_blocks
-}
-
-use slot_analysis::max_used_value_id;
-
 fn alloc_value_id(next_value_id: &mut u64) -> ValueId {
     let id = ValueId::new(*next_value_id).expect("non-zero ValueId");
     *next_value_id = next_value_id.saturating_add(1);
     id
 }
 
-struct DominatorTree {
-    tin: Vec<u32>,  // Euler-tour entry timestamp per block; 0 means unreachable.
-    tout: Vec<u32>, // Euler-tour exit timestamp; `a` dominates `b` iff `tin[a] <= tin[b]` and `tout[b] <= tout[a]`.
-}
-
-impl DominatorTree {
-    fn compute(
-        block_count: usize,
-        entry_index: usize,
-        rpo: &[usize],
-        in_offsets: &[usize],
-        in_edges: &[(usize, usize)],
-    ) -> Self {
-        if block_count == 0 || rpo.is_empty() {
-            return Self {
-                tin: vec![0; block_count],
-                tout: vec![0; block_count],
-            };
-        }
-        if block_count == 1 {
-            return Self {
-                tin: vec![1],
-                tout: vec![2],
-            };
-        }
-
-        let mut rpo_index = vec![usize::MAX; block_count];
-        for (order_pos, &block_index) in rpo.iter().enumerate() {
-            rpo_index[block_index] = order_pos;
-        }
-
-        let mut idom = vec![usize::MAX; block_count];
-        idom[entry_index] = entry_index;
-        let intersect = |mut left: usize, mut right: usize, idom: &[usize]| -> usize {
-            while left != right {
-                while rpo_index[left] > rpo_index[right] {
-                    left = idom[left];
-                }
-                while rpo_index[right] > rpo_index[left] {
-                    right = idom[right];
-                }
-            }
-            left
-        };
-
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for &block_index in rpo.iter().skip(1) {
-                let mut new_idom = usize::MAX;
-                for &(pred_index, _) in
-                    &in_edges[in_offsets[block_index]..in_offsets[block_index + 1]]
-                {
-                    if idom[pred_index] != usize::MAX {
-                        new_idom = if new_idom == usize::MAX {
-                            pred_index
-                        } else {
-                            intersect(pred_index, new_idom, &idom)
-                        };
-                    }
-                }
-                if new_idom != usize::MAX && idom[block_index] != new_idom {
-                    idom[block_index] = new_idom;
-                    changed = true;
-                }
-            }
-        }
-
-        let mut child_counts = vec![0usize; block_count];
-        let mut total_children = 0usize;
-        for (block_index, &parent_index) in idom.iter().enumerate() {
-            if block_index != entry_index && parent_index != usize::MAX {
-                child_counts[parent_index] += 1;
-                total_children += 1;
-            }
-        }
-        let mut child_offsets = Vec::with_capacity(block_count + 1);
-        let mut child_cursors = Vec::with_capacity(block_count);
-        let mut running = 0usize;
-        child_offsets.push(0);
-        for &count in &child_counts {
-            child_cursors.push(running);
-            running += count;
-            child_offsets.push(running);
-        }
-        let mut child_targets = vec![0usize; total_children];
-        for (block_index, &parent_index) in idom.iter().enumerate() {
-            if block_index != entry_index && parent_index != usize::MAX {
-                let slot = child_cursors[parent_index];
-                child_targets[slot] = block_index;
-                child_cursors[parent_index] = slot + 1;
-            }
-        }
-
-        let mut tin = vec![0u32; block_count];
-        let mut tout = vec![0u32; block_count];
-        let mut timer = 1u32;
-        let mut tour_stack: Vec<(usize, usize)> = Vec::with_capacity(rpo.len());
-        tin[entry_index] = timer;
-        timer += 1;
-        tour_stack.push((entry_index, child_offsets[entry_index]));
-        while let Some((node, child_cursor)) = tour_stack.pop() {
-            let child_end = child_offsets[node + 1];
-            if child_cursor < child_end {
-                tour_stack.push((node, child_cursor + 1));
-                let child = child_targets[child_cursor];
-                tin[child] = timer;
-                timer += 1;
-                tour_stack.push((child, child_offsets[child]));
-            } else {
-                tout[node] = timer;
-                timer += 1;
-            }
-        }
-
-        Self { tin, tout }
-    }
-
-    #[inline]
-    fn dominates(&self, dominator: usize, block: usize) -> bool {
-        let dom_in = self.tin[dominator];
-        let block_in = self.tin[block];
-        dom_in != 0
-            && block_in != 0
-            && dom_in <= block_in
-            && self.tout[block] <= self.tout[dominator]
-    }
-}
-
-fn compute_in_call_cycle_scc(
-    block_count: usize,
-    succ_offsets: &[usize],
-    succ_edges: &[(usize, usize)],
-    has_call: &[bool],
-) -> Vec<bool> {
-    let mut in_call_cycle = vec![false; block_count];
-    let mut disc = vec![0u32; block_count];
-    let mut low = vec![0u32; block_count];
-    let mut on_stack = vec![false; block_count];
-    let mut next_disc = 1u32;
-    let mut dfs_stack: Vec<(usize, usize)> = Vec::new();
-    let mut tarjan_stack: Vec<usize> = Vec::new();
-    let mut scc_members: Vec<usize> = Vec::new();
-
-    for start_node in 0..block_count {
-        if disc[start_node] != 0 {
-            continue;
-        }
-        disc[start_node] = next_disc;
-        low[start_node] = next_disc;
-        next_disc += 1;
-        tarjan_stack.push(start_node);
-        on_stack[start_node] = true;
-        dfs_stack.push((start_node, succ_offsets[start_node]));
-
-        while let Some((node_ref, edge_cursor)) = dfs_stack.last_mut() {
-            let node = *node_ref;
-            if *edge_cursor < succ_offsets[node + 1] {
-                let target = succ_edges[*edge_cursor].1;
-                *edge_cursor += 1;
-                if disc[target] == 0 {
-                    disc[target] = next_disc;
-                    low[target] = next_disc;
-                    next_disc += 1;
-                    tarjan_stack.push(target);
-                    on_stack[target] = true;
-                    dfs_stack.push((target, succ_offsets[target]));
-                } else if on_stack[target] {
-                    low[node] = low[node].min(disc[target]);
-                }
-            } else {
-                dfs_stack.pop();
-                if let Some(&(parent, _)) = dfs_stack.last() {
-                    low[parent] = low[parent].min(low[node]);
-                }
-                if low[node] == disc[node] {
-                    scc_members.clear();
-                    let mut scc_has_call = false;
-                    while let Some(member) = tarjan_stack.pop() {
-                        on_stack[member] = false;
-                        scc_has_call |= has_call[member];
-                        scc_members.push(member);
-                        if member == node {
-                            break;
-                        }
-                    }
-                    if scc_has_call {
-                        let has_cycle = scc_members.len() > 1
-                            || succ_edges[succ_offsets[node]..succ_offsets[node + 1]]
-                                .iter()
-                                .any(|&(_, target)| target == node);
-                        if has_cycle {
-                            for &member in &scc_members {
-                                in_call_cycle[member] = true;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    in_call_cycle
-}
-
-// Both arms of a conditional transfer need their arguments before the
-// branch. Reserve half of the vector bank per destination. Scalar floats
-// and packed values of all widths compete for the same physical units.
-struct VectorParameterBudget {
-    per_block: u16, // Max promoted vector/float `BlockParameter`s per block (half the vector bank).
-    block_count: usize, // Function block count used to lazily size `used` on first reservation.
-    used: Vec<u16>, // Reserved parameter count per block index; empty until first reservation.
-}
-
-impl VectorParameterBudget {
-    #[cfg(test)]
-    fn for_fixture(
-        function: &SelectedFunction,
-        environment: &ValidatedTargetRegisterEnvironment,
-    ) -> Self {
-        Self::new(
-            &FunctionMachineContext::baseline(function, environment),
-            function.blocks.len(),
-        )
-    }
-
-    fn new(machine: &FunctionMachineContext, block_count: usize) -> Self {
-        // Mixed scalar and packed edge copies cannot all use EVEX encodings.
-        let capacity = machine.baseline_vector_capacity();
-        let per_block = capacity / 2;
-        Self {
-            per_block,
-            block_count,
-            used: Vec::new(),
-        }
-    }
-
-    fn reserve(&mut self, block: usize) -> bool {
-        if self.used.is_empty() {
-            self.used.resize(self.block_count, 0);
-        }
-        if self.used[block] >= self.per_block {
-            return false;
-        }
-        self.used[block] += 1;
-        true
-    }
-}
-
-struct CfgInfo {
-    succ_offsets: Vec<usize>, // CSR row offsets into `succ_edges` indexed by block index.
-    succ_edges: Vec<(usize, usize)>, // `(edge_ordinal, successor_block_index)` pairs per block.
-    in_offsets: Vec<usize>,   // CSR row offsets into `in_edges` indexed by block index.
-    in_edges: Vec<(usize, usize)>, // `(predecessor_block_index, edge_ordinal)` pairs per block.
-    rpo: Vec<usize>,          // Reachable block indices in reverse postorder from entry.
-    reachable: Vec<bool>,     // Reachability bit per block index.
-    dom: DominatorTree,       // O(1) dominance queries over reachable blocks.
-    in_call_cycle: Vec<bool>, // True for blocks in an SCC cycle containing a call (blocks vector param promotion).
-}
-
-impl CfgInfo {
-    #[inline]
-    fn succs(&self, block_index: usize) -> &[(usize, usize)] {
-        &self.succ_edges[self.succ_offsets[block_index]..self.succ_offsets[block_index + 1]]
-    }
-
-    #[inline]
-    fn incoming_edges(&self, block_index: usize) -> &[(usize, usize)] {
-        &self.in_edges[self.in_offsets[block_index]..self.in_offsets[block_index + 1]]
-    }
-}
-
-struct ChunkBitset {
-    words_per_row: usize, // `u64` words per block row; 0 when no chunks are tracked.
-    bits: Vec<u64>,       // Flat `[block_index * words_per_row + word]` live-in bit matrix.
-}
-
-impl ChunkBitset {
-    fn empty() -> Self {
-        Self {
-            words_per_row: 0,
-            bits: Vec::new(),
-        }
-    }
-
-    #[inline]
-    fn contains(&self, block_index: usize, chunk_index: usize) -> bool {
-        if self.words_per_row == 0 {
-            return false;
-        }
-        let word = chunk_index >> 6;
-        let bit = 1u64 << (chunk_index & 63);
-        (self.bits[block_index * self.words_per_row + word] & bit) != 0
-    }
-}
-
-fn analyze_cfg(
-    function: &SelectedFunction,
-    blocks_promotion: fn(&SelectedInstructionKind) -> bool,
-) -> CfgInfo {
-    let n = function.blocks.len();
-    let mut id_to_idx = selected_instructions::scratch::StampMap::new();
-    for (i, b) in function.blocks.iter().enumerate() {
-        id_to_idx.insert(b.id.0, i);
-    }
-    let entry_idx = id_to_idx.get(function.entry_block.0).copied().unwrap_or(0);
-
-    // Build flat CSR successor and incoming-edge graphs (4 Vecs total).
-    let mut succ_offsets = Vec::with_capacity(n + 1);
-    let mut succ_edges = Vec::with_capacity(n.saturating_mul(2));
-    let mut in_counts = vec![0usize; n];
-    for block in &function.blocks {
-        succ_offsets.push(succ_edges.len());
-        for (edge_ord, edge) in terminator_successors(&block.terminator)
-            .into_iter()
-            .enumerate()
-        {
-            if let Some(&s_idx) = id_to_idx.get(edge.block.0) {
-                succ_edges.push((edge_ord, s_idx));
-                in_counts[s_idx] += 1;
-            }
-        }
-    }
-    succ_offsets.push(succ_edges.len());
-
-    let mut in_offsets = Vec::with_capacity(n + 1);
-    let mut in_cursor = 0usize;
-    for &count in &in_counts {
-        in_offsets.push(in_cursor);
-        in_cursor += count;
-    }
-    in_offsets.push(in_cursor);
-
-    let mut in_edges = vec![(0usize, 0usize); in_cursor];
-    let mut write_cursors = in_offsets[..n].to_vec();
-    for b_idx in 0..n {
-        for &(edge_ord, s_idx) in &succ_edges[succ_offsets[b_idx]..succ_offsets[b_idx + 1]] {
-            let slot = write_cursors[s_idx];
-            in_edges[slot] = (b_idx, edge_ord);
-            write_cursors[s_idx] = slot + 1;
-        }
-    }
-
-    // Iterative DFS postorder from entry_idx -> reverse for RPO.
-    let mut reachable = vec![false; n];
-    let mut postorder = Vec::with_capacity(n);
-    if n > 0 {
-        let mut stack: Vec<(usize, usize)> = vec![(entry_idx, 0)];
-        reachable[entry_idx] = true;
-        while let Some((u, next_child)) = stack.last_mut() {
-            let u_idx = *u;
-            let u_succs = &succ_edges[succ_offsets[u_idx]..succ_offsets[u_idx + 1]];
-            if *next_child < u_succs.len() {
-                let s_idx = u_succs[*next_child].1;
-                *next_child += 1;
-                if !reachable[s_idx] {
-                    reachable[s_idx] = true;
-                    stack.push((s_idx, 0));
-                }
-            } else {
-                stack.pop();
-                postorder.push(u_idx);
-            }
-        }
-    }
-    postorder.reverse();
-    let rpo = postorder;
-
-    // O(B)-space immediate dominators + Euler tour for O(1) `dominates` queries.
-    let dom = DominatorTree::compute(n, entry_idx, &rpo, &in_offsets, &in_edges);
-
-    let mut has_call = vec![false; n];
-    let mut any_call = false;
-    for (block_index, block) in function.blocks.iter().enumerate() {
-        let block_has_call = block
-            .instructions
-            .iter()
-            .any(|instruction| blocks_promotion(&instruction.kind))
-            || matches!(
-                block.terminator,
-                SelectedTerminator::InvokeNoNormal { .. }
-                    | SelectedTerminator::OperationInvokeNoNormal { .. }
-            );
-        if block_has_call {
-            has_call[block_index] = true;
-            any_call = true;
-        }
-    }
-    let in_call_cycle = if any_call {
-        compute_in_call_cycle_scc(n, &succ_offsets, &succ_edges, &has_call)
-    } else {
-        vec![false; n]
-    };
-
-    CfgInfo {
-        succ_offsets,
-        succ_edges,
-        in_offsets,
-        in_edges,
-        rpo,
-        reachable,
-        dom,
-        in_call_cycle,
-    }
-}
-
-fn compute_chunk_liveness(
-    function: &SelectedFunction,
-    slot_sizes: &SlotMap<usize>,
-    slot_analysis: &SlotAnalysis,
-    packed_keys: &PackedRegKeys,
-    cfg: &CfgInfo,
-) -> (Vec<(LocalStorageSlotId, u32)>, ChunkBitset) {
-    let mut touched: FlatSet<(LocalStorageSlotId, u32)> = FlatSet::new();
-    for block in &function.blocks {
-        for inst in &block.instructions {
-            if let SelectedInstructionKind::PackedLoad128 { byte_offset }
-            | SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset }
-            | SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset }
-            | SelectedInstructionKind::PackedStore128 { byte_offset }
-            | SelectedInstructionKind::PackedStore64 { byte_offset }
-            | SelectedInstructionKind::PackedStore32 { byte_offset } = inst.kind
-            {
-                let w = pointer_access(&inst.kind)
-                    .expect("packed load/store has pointer_access")
-                    .2 as u32;
-                if let Some(op) = inst.operands.first()
-                    && let Some(&(_, slot, base_off)) =
-                        slot_analysis.ptr_to_slot_global.get(&op.virtual_register)
-                {
-                    let off = base_off.saturating_add(byte_offset);
-                    let size = slot_sizes.get(&slot).copied().unwrap_or(0);
-                    let mut c_off = (off / 16) * 16;
-                    while c_off < off.saturating_add(w) && (c_off as usize) + 16 <= size {
-                        touched.insert((slot, c_off));
-                        c_off += 16;
-                    }
-                }
-                continue;
-            }
-            let Some(spec) = packed_op_spec(&inst.kind) else {
-                continue;
-            };
-            if spec.form.resolve(packed_keys).is_none() {
-                continue;
-            }
-            for op_pos in 0..=spec.in_count {
-                let Some(op) = inst.operands.get(op_pos) else {
-                    continue;
-                };
-                let Some(&(_, slot, off)) =
-                    slot_analysis.ptr_to_slot_global.get(&op.virtual_register)
-                else {
-                    continue;
-                };
-                let w = if op_pos < spec.in_count {
-                    spec.in_widths[op_pos]
-                } else {
-                    spec.out_bytes
-                };
-                let size = slot_sizes.get(&slot).copied().unwrap_or(0);
-                let mut c_off = (off / 16) * 16;
-                while c_off < off.saturating_add(w) && (c_off as usize) + 16 <= size {
-                    touched.insert((slot, c_off));
-                    c_off += 16;
-                }
-            }
-        }
-    }
-    let chunks: Vec<(LocalStorageSlotId, u32)> = touched.into_iter().collect();
-    let m = chunks.len();
-    let n = function.blocks.len();
-    if m == 0 || n == 0 {
-        return (chunks, ChunkBitset::empty());
-    }
-    let mut slot_chunk_indices: SlotMap<Vec<usize>> = SlotMap::new();
-    for (ci, &(slot, _)) in chunks.iter().enumerate() {
-        slot_chunk_indices.entry(slot).or_default().push(ci);
-    }
-
-    let words_per_row = m.div_ceil(64);
-    let total_words = n * words_per_row;
-    let mut chunk_use_bits = vec![0u64; total_words];
-    let mut chunk_kill_bits = vec![0u64; total_words];
-    let set_chunk_bit = |bits: &mut [u64], b_idx: usize, ci: usize| {
-        bits[b_idx * words_per_row + (ci >> 6)] |= 1u64 << (ci & 63);
-    };
-    let overlap_mask = |c_off: u32, off: u32, len: u32| -> u16 {
-        let c_end = c_off + 16;
-        let end = off.saturating_add(len);
-        let lo = c_off.max(off);
-        let hi = c_end.min(end);
-        if lo >= hi {
-            return 0;
-        }
-        let width = hi - lo;
-        (((1u32 << width) - 1) as u16) << (lo - c_off)
-    };
-
-    let mut written_mask = vec![0u16; m];
-    for (b_idx, block) in function.blocks.iter().enumerate() {
-        written_mask.fill(0);
-        for inst in &block.instructions {
-            if let Some((FrameStorageSlotId::Local(s), writes, byte_offset, width)) =
-                direct_frame_access(&inst.kind)
-            {
-                if let Some(indices) = slot_chunk_indices.get(&s) {
-                    for &ci in indices {
-                        let mask = overlap_mask(chunks[ci].1, byte_offset, width as u32);
-                        if mask != 0 {
-                            if writes {
-                                written_mask[ci] |= mask;
-                                if written_mask[ci] == 0xFFFF {
-                                    set_chunk_bit(&mut chunk_kill_bits, b_idx, ci);
-                                }
-                            } else if (mask & !written_mask[ci]) != 0 {
-                                set_chunk_bit(&mut chunk_use_bits, b_idx, ci);
-                            }
-                        }
-                    }
-                }
-                continue;
-            }
-            if let Some((writes, byte_offset, width)) = pointer_access(&inst.kind) {
-                if let Some(op0) = inst.operands.first()
-                    && let Some(&(_, s, off)) =
-                        slot_analysis.ptr_to_slot_global.get(&op0.virtual_register)
-                    && let Some(indices) = slot_chunk_indices.get(&s)
-                {
-                    let total_off = off.saturating_add(byte_offset);
-                    for &ci in indices {
-                        let mask = overlap_mask(chunks[ci].1, total_off, width as u32);
-                        if mask != 0 {
-                            if writes {
-                                written_mask[ci] |= mask;
-                                if written_mask[ci] == 0xFFFF {
-                                    set_chunk_bit(&mut chunk_kill_bits, b_idx, ci);
-                                }
-                            } else if (mask & !written_mask[ci]) != 0 {
-                                set_chunk_bit(&mut chunk_use_bits, b_idx, ci);
-                            }
-                        }
-                    }
-                }
-                continue;
-            }
-            if let Some(spec) = packed_op_spec(&inst.kind) {
-                for (i, &width) in spec.in_widths.iter().take(spec.in_count).enumerate() {
-                    if let Some(op) = inst.operands.get(i)
-                        && let Some(&(_, s, off)) =
-                            slot_analysis.ptr_to_slot_global.get(&op.virtual_register)
-                        && let Some(indices) = slot_chunk_indices.get(&s)
-                    {
-                        for &ci in indices {
-                            let mask = overlap_mask(chunks[ci].1, off, width);
-                            if (mask & !written_mask[ci]) != 0 {
-                                set_chunk_bit(&mut chunk_use_bits, b_idx, ci);
-                            }
-                        }
-                    }
-                }
-                if let Some(op) = inst.operands.get(spec.in_count)
-                    && let Some(&(_, s, off)) =
-                        slot_analysis.ptr_to_slot_global.get(&op.virtual_register)
-                    && let Some(indices) = slot_chunk_indices.get(&s)
-                {
-                    for &ci in indices {
-                        let mask = overlap_mask(chunks[ci].1, off, spec.out_bytes);
-                        if mask != 0 {
-                            written_mask[ci] |= mask;
-                            if written_mask[ci] == 0xFFFF {
-                                set_chunk_bit(&mut chunk_kill_bits, b_idx, ci);
-                            }
-                        }
-                    }
-                }
-                continue;
-            }
-            if !matches!(
-                inst.kind,
-                SelectedInstructionKind::CopyI64
-                    | SelectedInstructionKind::AddressOffset { .. }
-                    | SelectedInstructionKind::FrameAddress { .. }
-            ) {
-                for op in &inst.operands {
-                    if !matches!(op.access, RegisterOperandAccess::Def)
-                        && let Some(&(_, s, _)) =
-                            slot_analysis.ptr_to_slot_global.get(&op.virtual_register)
-                        && let Some(indices) = slot_chunk_indices.get(&s)
-                    {
-                        for &ci in indices {
-                            if written_mask[ci] != 0xFFFF {
-                                set_chunk_bit(&mut chunk_use_bits, b_idx, ci);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    let mut edge_read_bits = vec![0u64; total_words];
-    for &b_idx in &cfg.rpo {
-        if let Some(read_slots) = slot_analysis.structural_edge_read_slots.get(&b_idx) {
-            for s in read_slots {
-                if let Some(indices) = slot_chunk_indices.get(s) {
-                    for &ci in indices {
-                        set_chunk_bit(&mut edge_read_bits, b_idx, ci);
-                    }
-                }
-            }
-        }
-    }
-
-    let live_in_bits = solve_packed_chunk_liveness_worklist(
-        n,
-        words_per_row,
-        cfg,
-        &edge_read_bits,
-        &chunk_use_bits,
-        &chunk_kill_bits,
-    );
-
-    (
-        chunks,
-        ChunkBitset {
-            words_per_row,
-            bits: live_in_bits,
-        },
-    )
-}
-
-fn solve_packed_chunk_liveness_worklist(
-    block_count: usize,
-    words_per_row: usize,
-    cfg: &CfgInfo,
-    edge_read_bits: &[u64],
-    chunk_use_bits: &[u64],
-    chunk_kill_bits: &[u64],
-) -> Vec<u64> {
-    let mut live_in_bits = vec![0u64; block_count * words_per_row];
-    if block_count == 0 || words_per_row == 0 {
-        return live_in_bits;
-    }
-    let mut out_row = vec![0u64; words_per_row];
-    // Seed reachable blocks in RPO order so LIFO pops visit reverse-RPO first (1 pass on DAGs).
-    let mut worklist: Vec<usize> = cfg.rpo.clone();
-    let mut in_worklist = vec![false; block_count];
-    for &block_index in &cfg.rpo {
-        in_worklist[block_index] = true;
-    }
-    while let Some(block_index) = worklist.pop() {
-        in_worklist[block_index] = false;
-        let row_base = block_index * words_per_row;
-        out_row.copy_from_slice(&edge_read_bits[row_base..row_base + words_per_row]);
-        for &(_, succ_block) in cfg.succs(block_index) {
-            let succ_base = succ_block * words_per_row;
-            for word_index in 0..words_per_row {
-                out_row[word_index] |= live_in_bits[succ_base + word_index];
-            }
-        }
-        let mut live_in_changed = false;
-        for word_index in 0..words_per_row {
-            let next_in = chunk_use_bits[row_base + word_index]
-                | (out_row[word_index] & !chunk_kill_bits[row_base + word_index]);
-            if next_in != live_in_bits[row_base + word_index] {
-                live_in_bits[row_base + word_index] = next_in;
-                live_in_changed = true;
-            }
-        }
-        if live_in_changed {
-            for &(pred_block, _) in cfg.incoming_edges(block_index) {
-                if cfg.reachable[pred_block] && !in_worklist[pred_block] {
-                    in_worklist[pred_block] = true;
-                    worklist.push(pred_block);
-                }
-            }
-        }
-    }
-    live_in_bits
-}
-
-fn ensure_edge_arg_source_value(
-    arg_vreg: VirtualRegisterId,
-    added_vregs: &mut [VirtualRegister],
-    existing_vregs: &mut [VirtualRegister],
-    next_value_id: &mut u64,
-) -> Option<ValueId> {
-    for r in added_vregs.iter_mut().chain(existing_vregs.iter_mut()) {
-        if r.id != arg_vreg {
-            continue;
-        }
-        return match r.origin {
-            VirtualRegisterOrigin::EntryParameter { source_value, .. }
-            | VirtualRegisterOrigin::BlockParameter { source_value, .. }
-            | VirtualRegisterOrigin::InstructionResult { source_value, .. } => Some(source_value),
-            VirtualRegisterOrigin::InstructionScratch { instruction, .. } => {
-                let sv = alloc_value_id(next_value_id);
-                r.origin = VirtualRegisterOrigin::InstructionResult {
-                    instruction,
-                    source_value: sv,
-                };
-                Some(sv)
-            }
-            VirtualRegisterOrigin::ActivationOwner
-            | VirtualRegisterOrigin::StructuralParameter { .. }
-            | VirtualRegisterOrigin::StructuralObservation { .. }
-            | VirtualRegisterOrigin::ScalarAbiAddress { .. }
-            | VirtualRegisterOrigin::SpillAddress { .. }
-            | VirtualRegisterOrigin::AbiTransport { .. } => None,
-        };
-    }
-    None
-}
-
 enum PromotionMode<'a> {
-    Baseline(Option<&'a selected_instructions::SelectedProgramContracts>),
     Explicit(
         Option<crate::aegraph::EntryRanges<'a>>,
         Option<(
@@ -2095,17 +924,6 @@ fn promote_function(
     let (proved_value_ranges, fold_rotates, publication, machine) = match mode {
         PromotionMode::Explicit(ranges, Some((program, machine))) => {
             (ranges, true, Some(program.publication()), machine)
-        }
-        PromotionMode::Baseline(Some(program)) => {
-            let Some(context) = FunctionMachineContext::new(function, program, environment) else {
-                return Ok(());
-            };
-            baseline = context;
-            (None, false, Some(program.publication()), &mut baseline)
-        }
-        PromotionMode::Baseline(None) => {
-            baseline = FunctionMachineContext::baseline(function, environment);
-            (None, false, None, &mut baseline)
         }
         PromotionMode::Explicit(ranges, None) => {
             baseline = FunctionMachineContext::baseline(function, environment);
@@ -2180,7 +998,7 @@ fn promote_function(
                     .map(|operand| (key, row, operand.class))
             })
         });
-        let edge_copy_rows = crate::selected_rewrites::call_inlining::EdgeCopyRows {
+        let edge_copy_rows = crate::selected_rewrites::cfg_cleanup::EdgeCopyRows {
             copy_i64_row,
             copy_i64_class: gpr64_class,
             copy_128,
@@ -2190,13 +1008,13 @@ fn promote_function(
         reconcile_memory_accesses_with(function, |_| None, |_| false);
         prune_dead_metadata(function);
         renumber_function(function);
-        crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
-        crate::selected_rewrites::call_inlining::fold_edge_transfer_chains(
+        crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks(function);
+        crate::selected_rewrites::cfg_cleanup::fold_edge_transfer_chains(
             function,
             &edge_copy_rows,
         )?;
-        crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(function);
-        crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
+        crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks(function);
+        crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks(function);
         reconcile_memory_accesses_with(function, |_| None, |_| false);
         prune_dead_metadata(function);
         renumber_function(function);
@@ -2217,1065 +1035,36 @@ fn promote_function(
         |_| false,
     );
 
-    let (mut multi_def_vregs, mut slot_analysis) = if pre_dce_changed {
+    let (multi_def_vregs, slot_analysis) = if pre_dce_changed {
         let multi = collect_multi_def_vregs(function);
         let slots = analyze_non_escaping_slots(function, &slot_sizes, &multi);
         (multi, slots)
     } else {
         (multi_def_vregs_pre, pre_slot_analysis)
     };
-    let coalesced_16byte = external_coalescing::coalesce_16byte_vector_copies(
-        function,
-        environment,
-        packed_keys,
-        keys.packed_load_256.zip(keys.packed_store_256),
-        vec128_class,
-        |slot| slot_sizes.get(&slot).copied(),
-        |slot| slot_analysis.non_escaping_slots.contains(&slot),
-        |vreg| multi_def_vregs.contains(&vreg),
-    )?;
-    if coalesced_16byte {
-        multi_def_vregs = collect_multi_def_vregs(function);
-        slot_analysis = analyze_non_escaping_slots(function, &slot_sizes, &multi_def_vregs);
-    }
-    let raw_read_blocks = collect_slot_raw_read_blocks(function, &slot_analysis);
-
     let mut next_inst_id = function
         .blocks
         .iter()
-        .flat_map(|b| {
-            b.instructions
+        .flat_map(|block| {
+            block
+                .instructions
                 .iter()
-                .map(|i| i.id.0)
-                .chain(std::iter::once(terminator_instruction(&b.terminator).id.0))
+                .map(|inst| inst.id.0)
+                .chain(std::iter::once(
+                    terminator_instruction(&block.terminator).id.0,
+                ))
         })
         .max()
-        .unwrap_or(0)
-        .saturating_add(1);
+        .map_or(0, |max_id| max_id + 1);
     let mut next_vreg_id = function
         .virtual_registers
         .iter()
-        .map(|v| v.id.0)
+        .map(|register| register.id.0)
         .max()
-        .unwrap_or(0)
-        .saturating_add(1);
-    let mut next_value_id = max_used_value_id(function).saturating_add(1).max(1);
-
-    let cfg = analyze_cfg(function, is_call_like_inst);
-    let n = function.blocks.len();
-    let entry_idx = function.block_index(function.entry_block).unwrap_or(0);
-
-    let mut settled_blocks: FlatSet<usize> = FlatSet::new();
-    for settlement in &function.boundary_settlements {
-        if let Some(b_idx) = function.block_index(settlement.block) {
-            settled_blocks.insert(b_idx);
-        }
-    }
-    let mut obligation_read_insts = InstSet::new();
-    let mut obligation_mem_insts = InstSet::new();
-    let mut obligation_mem_ids: Vec<SelectedInstructionId> = Vec::new();
-    for access in &function.memory_accesses {
-        if licm::is_obligation_read_role(&access.role) {
-            obligation_read_insts.insert(access.instruction);
-        }
-        if external_coalescing::is_obligation_memory_role(&access.role)
-            && !obligation_mem_insts.contains(&access.instruction)
-        {
-            obligation_mem_insts.insert(access.instruction);
-            obligation_mem_ids.push(access.instruction);
-        }
-    }
-    let flag_units = environment
-        .physical()
-        .model()
-        .view_named("condition_flags")
-        .map_or(&[][..], |view| view.units.as_slice());
-    let touches_flags = |units: &[register_model::RegisterUnitId]| {
-        !flag_units.is_empty() && units.iter().any(|u| flag_units.contains(u))
-    };
-    let frame_address_clobbers_flags = !flag_units.is_empty()
-        && keys
-            .frame_address
-            .and_then(|key| environment.constraint(key))
-            .is_some_and(|row| touches_flags(&row.implicit_defs) || touches_flags(&row.clobbers));
-    let alu_clobbers_flags = !flag_units.is_empty()
-        && [
-            keys.multiply_i64,
-            keys.extend_integer_word,
-            keys.subtract_i64,
-        ]
-        .into_iter()
-        .filter_map(|key| environment.constraint(key))
-        .any(|row| touches_flags(&row.implicit_defs) || touches_flags(&row.clobbers));
-    let flags_live_on_entry =
-        if !flag_units.is_empty() && (frame_address_clobbers_flags || alu_clobbers_flags) {
-            strength_reduce::compute_flags_live_on_entry(&function.blocks, flag_units)
-        } else {
-            vec![false; n]
-        };
-    let skip_block_promotion = |b_idx: usize| -> bool {
-        settled_blocks.contains(&b_idx)
-            || ((frame_address_clobbers_flags || alu_clobbers_flags) && flags_live_on_entry[b_idx])
-    };
-
-    // Unique-predecessor unconditional `Jump` chains forward their symbolic/pending
-    // state directly across blocks without needing `BlockParameter`s (including
-    // `Operation` blocks produced by call inlining).
-    const NO_INDEX: u32 = u32::MAX;
-    let mut linear_forward_target: Vec<u32> = vec![NO_INDEX; n];
-    let mut has_linear_pred = vec![false; n];
-    for p in 0..n {
-        if !cfg.reachable[p] || skip_block_promotion(p) {
-            continue;
-        }
-        if matches!(
-            function.blocks[p].terminator,
-            SelectedTerminator::Jump { .. }
-        ) && cfg.succs(p).len() == 1
-        {
-            let s = cfg.succs(p)[0].1;
-            let edge = &terminator_successors(&function.blocks[p].terminator)[0];
-            let structural_ok = edge.structural_case.is_none()
-                && (matches!(edge.role, SelectedSuccessorRole::EdgeTransferContinuation)
-                    || edge.structural_bindings.iter().all(|sb| {
-                        matches!(
-                            sb.transport,
-                            selected_instructions::SelectedStructuralTransport::Unused
-                        )
-                    }));
-            if cfg.reachable[s]
-                && s != entry_idx
-                && s != p
-                && !skip_block_promotion(s)
-                && cfg.incoming_edges(s).len() == 1
-                && structural_ok
-                && let Ok(s_u32) = u32::try_from(s)
-                && s_u32 != NO_INDEX
-            {
-                linear_forward_target[p] = s_u32;
-                has_linear_pred[s] = true;
-            }
-        }
-    }
-
-    let (chunks, chunk_live_in) = if n == 0 || (n == 1 && cfg.succs(0).is_empty()) {
-        (Vec::new(), ChunkBitset::empty())
-    } else {
-        compute_chunk_liveness(function, &slot_sizes, &slot_analysis, packed_keys, &cfg)
-    };
-
-    let mut parameter_budget = VectorParameterBudget::new(machine, n);
-    let mut new_vregs = Vec::new();
-    let mut block_vec_param_offsets: Vec<usize> = Vec::new();
-    let mut block_vec_params: Vec<VecBlockParam> = Vec::new();
-    if !chunks.is_empty() && packed_keys.copy_128_reg.is_some() {
-        block_vec_param_offsets.reserve(n + 1);
-        if parameter_budget.per_block > 0 {
-            let mut max_existing_param_by_block: Vec<u32> = vec![NO_INDEX; n];
-            for r in &function.virtual_registers {
-                if let VirtualRegisterOrigin::BlockParameter {
-                    block,
-                    parameter_index,
-                    ..
-                } = r.origin
-                    && let Some(b_pos) = function.block_index(block)
-                {
-                    let param_u32 = u32::try_from(parameter_index).unwrap_or(NO_INDEX - 1);
-                    let slot_max = &mut max_existing_param_by_block[b_pos];
-                    *slot_max = if *slot_max == NO_INDEX {
-                        param_u32
-                    } else {
-                        (*slot_max).max(param_u32)
-                    };
-                }
-            }
-
-            block_vec_param_offsets.push(0);
-            for b in 0..n {
-                if !cfg.reachable[b]
-                    || b == entry_idx
-                    || skip_block_promotion(b)
-                    || has_linear_pred[b]
-                    || cfg.incoming_edges(b).is_empty()
-                    || cfg.in_call_cycle[b]
-                {
-                    block_vec_param_offsets.push(block_vec_params.len());
-                    continue;
-                }
-                if !matches!(function.blocks[b].origin, SelectedBlockOrigin::Source(_)) {
-                    block_vec_param_offsets.push(block_vec_params.len());
-                    continue;
-                }
-                let source_block = function.blocks[b].source_block();
-                let mut base_len: Option<usize> = None;
-                let mut edges_ok = true;
-                for &(p, edge_ord) in cfg.incoming_edges(b) {
-                    if skip_block_promotion(p) {
-                        edges_ok = false;
-                        break;
-                    }
-                    let succs = terminator_successors(&function.blocks[p].terminator);
-                    let Some(edge) = succs.get(edge_ord) else {
-                        edges_ok = false;
-                        break;
-                    };
-                    let structural_ok = edge.structural_case.is_none()
-                        && (matches!(edge.role, SelectedSuccessorRole::EdgeTransferContinuation)
-                            || edge.structural_bindings.iter().all(|sb| {
-                                matches!(
-                                    sb.transport,
-                                    selected_instructions::SelectedStructuralTransport::Unused
-                                )
-                            }));
-                    if !cfg.reachable[p]
-                        || edge.psi_edge.is_none()
-                        || matches!(edge.role, SelectedSuccessorRole::CaseDispatchContinuation)
-                        || !structural_ok
-                    {
-                        edges_ok = false;
-                        break;
-                    }
-                    if let Some(prev_len) = base_len {
-                        if prev_len != edge.bindings.len() {
-                            edges_ok = false;
-                            break;
-                        }
-                    } else {
-                        base_len = Some(edge.bindings.len());
-                    }
-                }
-                let Some(base_len) = base_len.filter(|_| edges_ok) else {
-                    block_vec_param_offsets.push(block_vec_params.len());
-                    continue;
-                };
-                let max_slot = max_existing_param_by_block[b];
-                let existing_params_ok = max_slot == NO_INDEX || (max_slot as usize) < base_len;
-                if !existing_params_ok {
-                    block_vec_param_offsets.push(block_vec_params.len());
-                    continue;
-                }
-
-                let written_on_entry = slot_analysis.structural_edge_written_slots.get(&b);
-                let mut param_idx = base_len;
-                for (ci, &(slot, offset)) in chunks.iter().enumerate() {
-                    if !chunk_live_in.contains(b, ci)
-                        || written_on_entry.is_some_and(|set| set.contains(&slot))
-                    {
-                        continue;
-                    }
-                    if !parameter_budget.reserve(b) {
-                        break;
-                    }
-                    let param_vreg = VirtualRegisterId(next_vreg_id);
-                    next_vreg_id = next_vreg_id.saturating_add(1);
-                    let param_source_value = alloc_value_id(&mut next_value_id);
-                    let position =
-                        u32::try_from(param_idx).map_err(|_| StructuralRewriteError::custody())?;
-                    new_vregs.push(VirtualRegister {
-                        id: param_vreg,
-                        scalar_type: packed_vector_scalar_type(),
-                        class: vec128_class,
-                        origin: VirtualRegisterOrigin::BlockParameter {
-                            source_value: param_source_value,
-                            block: function.blocks[b].id,
-                            parameter_index: param_idx,
-                        },
-                        definition_site: Some(ValueDefinitionSite::BlockParameter {
-                            block: source_block,
-                            position,
-                        }),
-                        entry_fixed_view: None,
-                    });
-                    block_vec_params.push(VecBlockParam {
-                        slot,
-                        offset,
-                        param_vreg,
-                        param_source_value,
-                        parameter_index: param_idx,
-                    });
-                    param_idx += 1;
-                }
-                block_vec_param_offsets.push(block_vec_params.len());
-            }
-            if block_vec_params.is_empty() {
-                block_vec_param_offsets.clear();
-            }
-        }
-    }
-
-    let vec_params_for_block = |b_idx: usize| -> &[VecBlockParam] {
-        if block_vec_params.is_empty() {
-            &[]
-        } else {
-            &block_vec_params[block_vec_param_offsets[b_idx]..block_vec_param_offsets[b_idx + 1]]
-        }
-    };
-
-    let mut mem_remap: InstMap<Vec<(bool, SelectedInstructionId)>> = InstMap::new();
-    let mut mem_delete: InstSet = InstSet::new();
-    let mut folded_ext_load_groups: Vec<FoldedExtLoadGroup> = Vec::new();
-    let mut forwarded_state: Vec<Option<SavedBlockCtxState>> = Vec::with_capacity(n);
-    forwarded_state.resize_with(n, || None);
-
-    let mut vreg_use_blocks: selected_instructions::scratch::StampMap<usize> =
-        selected_instructions::scratch::StampMap::with_capacity(function.virtual_registers.len());
-    let mut any_use_vregs: VregSet = VregSet::new();
-    let mut non_low8_use_vregs: VregSet = VregSet::new();
-    let mut record_vreg_use = |vreg: VirtualRegisterId, b_idx: usize| {
-        any_use_vregs.insert(vreg);
-        if let Some(prev) = vreg_use_blocks.get_mut(vreg.0) {
-            if *prev != b_idx {
-                *prev = usize::MAX;
-            }
-        } else {
-            vreg_use_blocks.insert(vreg.0, b_idx);
-        }
-    };
-    for (b_idx, block) in function.blocks.iter().enumerate() {
-        for inst in &block.instructions {
-            for (operand_index, op) in inst.operands.iter().enumerate() {
-                if !matches!(op.access, RegisterOperandAccess::Def) {
-                    record_vreg_use(op.virtual_register, b_idx);
-                    let reads_low8_only = matches!(
-                        (&inst.kind, operand_index),
-                        (
-                            SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg
-                                | SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg
-                                | SelectedInstructionKind::PackedToGpr64,
-                            0,
-                        ) | (SelectedInstructionKind::PackedStore64 { .. }, 1)
-                    );
-                    if !reads_low8_only {
-                        non_low8_use_vregs.insert(op.virtual_register);
-                    }
-                }
-            }
-        }
-        for op in &terminator_instruction(&block.terminator).operands {
-            if !matches!(op.access, RegisterOperandAccess::Def) {
-                record_vreg_use(op.virtual_register, b_idx);
-                non_low8_use_vregs.insert(op.virtual_register);
-            }
-        }
-        for succ in terminator_successors(&block.terminator) {
-            successor_registers(succ, |role, reg| {
-                if matches!(
-                    role,
-                    EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
-                ) {
-                    record_vreg_use(reg, b_idx);
-                    non_low8_use_vregs.insert(reg);
-                }
-            });
-        }
-    }
-    let mut low8_only_vregs = VregSet::new();
-    for used_vreg in any_use_vregs {
-        if !non_low8_use_vregs.contains(&used_vreg) && !multi_def_vregs.contains(&used_vreg) {
-            low8_only_vregs.insert(used_vreg);
-        }
-    }
-
-    let mut param_place_info: VregMap<ParamPlaceInfo> = VregMap::new();
-    if let Some(structural) = function.structural.as_ref() {
-        let mut borrowed_view_types: Vec<semantic_vocabulary::StructuralTypeId> = Vec::new();
-        for type_decl in &structural.structural_types {
-            if matches!(
-                type_decl.shape,
-                terminal_psi::StructuralTypeShape::ByteSequence(
-                    terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
-                ) | terminal_psi::StructuralTypeShape::ElementView {
-                    access: Some(_),
-                    ..
-                }
-            ) {
-                borrowed_view_types.push(type_decl.id);
-            }
-        }
-        if !borrowed_view_types.is_sorted() {
-            borrowed_view_types.sort_unstable();
-        }
-        borrowed_view_types.dedup();
-        let mut place_info_by_place: FlatMap<semantic_vocabulary::PlaceId, ParamPlaceInfo> =
-            FlatMap::new();
-        for param in &structural.parameters {
-            if borrowed_view_types
-                .binary_search(&param.semantic.structural_type)
-                .is_err()
-            {
-                place_info_by_place.insert(
-                    param.semantic.place,
-                    ParamPlaceInfo {
-                        scope: ParamDisjointScope::Function,
-                        place: param.semantic.place,
-                        is_exclusive: matches!(
-                            param.semantic.access,
-                            terminal_psi::StructuralAccess::MutableBorrow
-                                | terminal_psi::StructuralAccess::Owned
-                        ),
-                    },
-                );
-            }
-        }
-        for &(block_id, ref block_params) in &function.structural_block_parameters {
-            for param in block_params.iter() {
-                if borrowed_view_types
-                    .binary_search(&param.structural_type)
-                    .is_err()
-                {
-                    place_info_by_place.insert(
-                        param.place,
-                        ParamPlaceInfo {
-                            scope: ParamDisjointScope::Block(block_id),
-                            place: param.place,
-                            is_exclusive: matches!(
-                                param.access,
-                                terminal_psi::StructuralAccess::MutableBorrow
-                                    | terminal_psi::StructuralAccess::Owned
-                            ),
-                        },
-                    );
-                }
-            }
-        }
-        for reg in &function.virtual_registers {
-            if !multi_def_vregs.contains(&reg.id)
-                && let VirtualRegisterOrigin::StructuralParameter { place, .. } = reg.origin
-                && let Some(&info) = place_info_by_place.get(&place)
-            {
-                param_place_info.insert(reg.id, info);
-            }
-        }
-        // Also recognize direct pointer loads from `StructuralParameter` /
-        // `StructuralBlockParameter` frame slots (`AbiTransport { place, byte_offset: 0 }`).
-        for block in &function.blocks {
-            for inst in &block.instructions {
-                if let SelectedInstructionKind::Load64Frame {
-                    slot:
-                        FrameStorageSlotId::Local(
-                            LocalStorageSlotId::StructuralParameter { place }
-                            | LocalStorageSlotId::StructuralBlockParameter { place, .. },
-                        ),
-                    byte_offset: 0,
-                } = inst.kind
-                    && let Some(dst_op) = inst.operands.first()
-                    && !multi_def_vregs.contains(&dst_op.virtual_register)
-                    && let Some(&info) = place_info_by_place.get(&place)
-                {
-                    param_place_info.insert(dst_op.virtual_register, info);
-                }
-            }
-        }
-        // Also recognize `FrameAddress(Local(StructuralParameter | StructuralBlockParameter), 0)`
-        // + `Load64 { byte_offset: 0 }` and `AbiTransport { place, byte_offset: 0 }` vregs
-        // whose origin place is a known non-view structural parameter.
-        for reg in &function.virtual_registers {
-            if !multi_def_vregs.contains(&reg.id)
-                && !param_place_info.contains_key(&reg.id)
-                && let VirtualRegisterOrigin::AbiTransport {
-                    place,
-                    byte_offset: 0,
-                    ..
-                } = reg.origin
-                && let Some(&info) = place_info_by_place.get(&place)
-            {
-                param_place_info.insert(reg.id, info);
-            }
-        }
-    }
-
-    let mut rehomed_origins: Vec<(
-        VirtualRegisterId,
-        SelectedInstructionId,
-        SelectedInstructionId,
-        u16,
-    )> = Vec::new();
-    let mut def_info: selected_instructions::scratch::StampMap<(usize, bool)> =
-        selected_instructions::scratch::StampMap::new();
-    let mut last_use: selected_instructions::scratch::StampMap<usize> =
-        selected_instructions::scratch::StampMap::new();
-    let mut fixed_view_vregs = selected_instructions::scratch::StampSet::new();
-    let mut fixed_view_vregs_initialized = false;
-    let mut block_param_set = selected_instructions::scratch::StampSet::new();
-    let mut used_arg_chunk: selected_instructions::scratch::StampMap<(LocalStorageSlotId, u32)> =
-        selected_instructions::scratch::StampMap::new();
-    let mut resolved_edge_spans: Vec<(usize, usize, usize)> = Vec::new();
-    let mut resolved_edge_pairs: Vec<(usize, VirtualRegisterId)> = Vec::new();
-    // All fresh blocks see the same unknown bytes until their first write.
-    let unknown_bytes = vec![
-        SymByte::Unknown;
-        slot_analysis
-            .non_escaping_slots
-            .iter()
-            .map(|slot| slot_sizes[slot])
-            .max()
-            .unwrap_or_default()
-    ];
-    for &block_idx in &cfg.rpo {
-        if skip_block_promotion(block_idx) {
-            continue;
-        }
-        let mut ctx = BlockCtx::new(
-            environment,
-            keys,
-            packed_keys,
-            vec128_class,
-            gpr64_class,
-            block_idx,
-            &slot_analysis.non_escaping_slots,
-            &slot_sizes,
-            &unknown_bytes,
-            &raw_read_blocks,
-            &slot_analysis.structural_edge_read_slots,
-            &multi_def_vregs,
-            &low8_only_vregs,
-            &param_place_info,
-            &vreg_use_blocks,
-            &obligation_read_insts,
-            block_state::FlagClobberPolicy {
-                flag_units,
-                frame_address_clobbers_flags,
-                alu_clobbers_flags,
-            },
-            &mut next_inst_id,
-            &mut next_vreg_id,
-            &mut new_vregs,
-            &mut folded_ext_load_groups,
-            &mut mem_remap,
-            &mut mem_delete,
-            &mut rehomed_origins,
-        );
-
-        if let Some(saved) = forwarded_state[block_idx].take() {
-            ctx.restore_state(saved);
-        } else {
-            for (vreg, &(def_b, slot, offset)) in slot_analysis.ptr_to_slot_global.iter() {
-                if def_b != block_idx && cfg.dom.dominates(def_b, block_idx) {
-                    ctx.ptr_origin
-                        .insert(vreg, PtrOrigin::Local { slot, offset });
-                }
-            }
-            for vp in vec_params_for_block(block_idx) {
-                if let Some(bytes) = ctx.slot_bytes.get_mut(&vp.slot) {
-                    for i in 0..16usize {
-                        bytes[(vp.offset as usize) + i] = SymByte::VecLaneByte {
-                            vreg: vp.param_vreg,
-                            byte_index: i as u8,
-                        };
-                    }
-                    ctx.pending_vec_writes
-                        .entry(vp.slot)
-                        .or_default()
-                        .push(PendingVecWrite {
-                            offset: vp.offset,
-                            len: 16,
-                            vreg: vp.param_vreg,
-                            is_gpr: false,
-                        });
-                }
-            }
-        }
-
-        let block = &function.blocks[block_idx];
-        let term_inst_pre = terminator_instruction(&block.terminator);
-        let flags_live_at_term = touches_flags(&term_inst_pre.implicit_uses)
-            || cfg
-                .succs(block_idx)
-                .iter()
-                .any(|&(_, succ_idx)| flags_live_on_entry[succ_idx]);
-        let mut out = ctx.promote_block_body(block, flags_live_at_term)?;
-
-        let target_slot = linear_forward_target[block_idx];
-        if target_slot == NO_INDEX {
-            let mut epilogue: Vec<SelectedInstruction> = Vec::new();
-            // 1. Resolve incoming `VECTOR128` BlockParameter arguments for every promoted successor,
-            //    reusing per `(slot, offset)` so multi-edge terminators share one resolved value.
-            resolved_edge_spans.clear();
-            resolved_edge_pairs.clear();
-            if !block_vec_params.is_empty() {
-                let mut resolved_chunks: FlatMap<(LocalStorageSlotId, u32), VirtualRegisterId> =
-                    FlatMap::new();
-                for &(edge_ord, succ_idx) in cfg.succs(block_idx) {
-                    let param_start = block_vec_param_offsets[succ_idx];
-                    let param_end = block_vec_param_offsets[succ_idx + 1];
-                    if param_start == param_end {
-                        continue;
-                    }
-                    let pair_start = resolved_edge_pairs.len();
-                    for (offset, vp) in block_vec_params[param_start..param_end].iter().enumerate()
-                    {
-                        let arg_vreg = if let Some(&existing_vreg) =
-                            resolved_chunks.get(&(vp.slot, vp.offset))
-                        {
-                            existing_vreg
-                        } else {
-                            let (_, resolved) = ctx.resolve_packed_local_slice(
-                                &mut epilogue,
-                                vp.slot,
-                                vp.offset,
-                                16,
-                                false,
-                                None,
-                            )?;
-                            resolved_chunks.insert((vp.slot, vp.offset), resolved);
-                            resolved
-                        };
-                        resolved_edge_pairs.push((param_start + offset, arg_vreg));
-                    }
-                    resolved_edge_spans.push((edge_ord, pair_start, resolved_edge_pairs.len()));
-                }
-            }
-
-            // 2. Flush only pending writes that may be observed in memory by an unpromoted successor
-            //    or `structural_bindings` edge read.
-            let pending_slots: Vec<LocalStorageSlotId> = ctx.pending_vec_writes.keys().collect();
-            for slot in pending_slots {
-                if slot_analysis
-                    .structural_edge_read_slots
-                    .get(&block_idx)
-                    .is_some_and(|set| set.contains(&slot))
-                {
-                    let size = slot_sizes.get(&slot).copied().unwrap_or(0) as u32;
-                    ctx.flush_pending_overlap(&mut epilogue, slot, 0, size, false)?;
-                    continue;
-                }
-                let entries = ctx
-                    .pending_vec_writes
-                    .get(&slot)
-                    .cloned()
-                    .unwrap_or_default();
-                for entry in entries {
-                    let mut needs_flush = false;
-                    let mut c_off = (entry.offset / 16) * 16;
-                    let entry_end = entry.offset.saturating_add(entry.len);
-                    while c_off < entry_end {
-                        if let Ok(ci) = chunks.binary_search(&(slot, c_off)) {
-                            for &(_, succ_idx) in cfg.succs(block_idx) {
-                                if chunk_live_in.contains(succ_idx, ci)
-                                    && !vec_params_for_block(succ_idx)
-                                        .iter()
-                                        .any(|vp| vp.slot == slot && vp.offset == c_off)
-                                {
-                                    needs_flush = true;
-                                    break;
-                                }
-                            }
-                        } else if !cfg.succs(block_idx).is_empty() {
-                            needs_flush = true;
-                        }
-                        if needs_flush {
-                            break;
-                        }
-                        c_off += 16;
-                    }
-                    if needs_flush {
-                        ctx.flush_pending_overlap(
-                            &mut epilogue,
-                            slot,
-                            entry.offset,
-                            entry.len,
-                            false,
-                        )?;
-                    }
-                }
-            }
-            ctx.pending_vec_writes.clear();
-
-            // Place block-end resolution and deferred-store flushes before any
-            // flag-defining instruction feeding the block terminator (or a
-            // successor with live entry flags) so neither `FrameAddress`/frame
-            // accesses nor subsequent register-allocator spill reloads fall
-            // inside a live condition-flag span.
-            if !epilogue.is_empty() {
-                let term_inst = terminator_instruction(&block.terminator);
-                let flag_def_idx = if !flags_live_at_term {
-                    if term_inst.implicit_uses.is_empty() {
-                        None
-                    } else {
-                        out.iter().rposition(|inst| {
-                            inst.implicit_defs
-                                .iter()
-                                .any(|u| term_inst.implicit_uses.contains(u))
-                                && !inst
-                                    .implicit_uses
-                                    .iter()
-                                    .any(|u| term_inst.implicit_uses.contains(u))
-                        })
-                    }
-                } else {
-                    out.iter().rposition(|inst| {
-                        (touches_flags(&inst.implicit_defs) || touches_flags(&inst.clobbers))
-                            && !touches_flags(&inst.implicit_uses)
-                    })
-                };
-                let can_splice_before_flags = flag_def_idx.is_some_and(|idx| {
-                    let epilogue_writes_mem = epilogue.iter().any(|inst| {
-                        matches!(
-                            inst.kind.effect().memory,
-                            selected_instructions::MemoryEffect::Write
-                                | selected_instructions::MemoryEffect::CallOrBarrier
-                        )
-                    });
-                    let epilogue_reads_mem = epilogue.iter().any(|inst| {
-                        matches!(
-                            inst.kind.effect().memory,
-                            selected_instructions::MemoryEffect::Read
-                                | selected_instructions::MemoryEffect::CallOrBarrier
-                        )
-                    });
-                    let mem_conflict = out[idx..].iter().any(|tail| {
-                        let tail_mem = tail.kind.effect().memory;
-                        match tail_mem {
-                            selected_instructions::MemoryEffect::None => false,
-                            selected_instructions::MemoryEffect::Read => epilogue_writes_mem,
-                            selected_instructions::MemoryEffect::Write
-                            | selected_instructions::MemoryEffect::CallOrBarrier => {
-                                epilogue_writes_mem || epilogue_reads_mem
-                            }
-                        }
-                    });
-                    let reg_conflict = epilogue.iter().any(|inst| {
-                        inst.operands.iter().any(|op| {
-                            op.access != RegisterOperandAccess::Def
-                                && out[idx..].iter().any(|tail| {
-                                    tail.operands.iter().any(|tail_op| {
-                                        tail_op.access != RegisterOperandAccess::Use
-                                            && tail_op.virtual_register == op.virtual_register
-                                    })
-                                })
-                        })
-                    });
-                    !mem_conflict && !reg_conflict
-                });
-                if let (Some(idx), true) = (flag_def_idx, can_splice_before_flags) {
-                    out.splice(idx..idx, epilogue);
-                } else if let Some(idx) = flag_def_idx
-                    && frame_address_clobbers_flags
-                {
-                    let mut hoisted_frame_addrs = Vec::new();
-                    let mut remaining = Vec::with_capacity(epilogue.len());
-                    for inst in epilogue {
-                        if matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
-                            && inst
-                                .operands
-                                .iter()
-                                .all(|op| op.access == RegisterOperandAccess::Def)
-                        {
-                            hoisted_frame_addrs.push(inst);
-                        } else {
-                            remaining.push(inst);
-                        }
-                    }
-                    if !hoisted_frame_addrs.is_empty() {
-                        out.splice(idx..idx, hoisted_frame_addrs);
-                    }
-                    out.extend(remaining);
-                } else {
-                    out.extend(epilogue);
-                }
-            }
-
-            // 3. Attach edge bindings, inserting `PackedCopy128Reg` when `early_clobber` or
-            //    `SameHomeComponents` interference could arise.
-            if !resolved_edge_spans.is_empty() {
-                def_info.clear();
-                last_use.clear();
-                if !fixed_view_vregs_initialized {
-                    for r in &function.virtual_registers {
-                        if r.entry_fixed_view.is_some() {
-                            fixed_view_vregs.insert(r.id.0);
-                        }
-                    }
-                    for inst in function.blocks.iter().flat_map(block_instructions) {
-                        for op in &inst.operands {
-                            if op.fixed_view.is_some() {
-                                fixed_view_vregs.insert(op.virtual_register.0);
-                            }
-                        }
-                    }
-                    fixed_view_vregs_initialized = true;
-                }
-                for (inst_idx, inst) in out.iter().enumerate() {
-                    for op in &inst.operands {
-                        if op.fixed_view.is_some() {
-                            fixed_view_vregs.insert(op.virtual_register.0);
-                        }
-                        if matches!(
-                            op.access,
-                            RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                        ) {
-                            def_info.insert(op.virtual_register.0, (inst_idx, op.early_clobber));
-                        }
-                        if matches!(
-                            op.access,
-                            RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-                        ) {
-                            last_use.insert(op.virtual_register.0, inst_idx);
-                        }
-                    }
-                }
-                let copy_key = packed_keys.copy_128_reg;
-                let current_block_params = vec_params_for_block(block_idx);
-                block_param_set.clear();
-                for p in current_block_params {
-                    block_param_set.insert(p.param_vreg.0);
-                }
-
-                // Group successor parameter vregs by `(slot, offset)` across all outgoing edges
-                // so a multi-successor block emits at most one `PackedCopy128Reg` per chunk.
-                // Emitting separate copies per edge would make both copies live at the terminator
-                // and interfere whenever the two successors later merge into the same home.
-                let mut chunk_succ_params: FlatMap<
-                    (LocalStorageSlotId, u32),
-                    Vec<VirtualRegisterId>,
-                > = FlatMap::new();
-                for &(_, pair_start, pair_end) in &resolved_edge_spans {
-                    for &(vp_index, _) in &resolved_edge_pairs[pair_start..pair_end] {
-                        let vp = &block_vec_params[vp_index];
-                        chunk_succ_params
-                            .entry((vp.slot, vp.offset))
-                            .or_default()
-                            .push(vp.param_vreg);
-                    }
-                }
-                let mut chunk_final_arg: FlatMap<(LocalStorageSlotId, u32), VirtualRegisterId> =
-                    FlatMap::new();
-                used_arg_chunk.clear();
-
-                for &(edge_ord, pair_start, pair_end) in &resolved_edge_spans {
-                    let mut final_bindings = Vec::with_capacity(pair_end - pair_start);
-                    for &(vp_index, raw_arg_vreg) in &resolved_edge_pairs[pair_start..pair_end] {
-                        let vp = &block_vec_params[vp_index];
-                        let chunk_key = (vp.slot, vp.offset);
-                        let arg_vreg = if let Some(&chosen) = chunk_final_arg.get(&chunk_key) {
-                            chosen
-                        } else {
-                            let matching_param_in_b = current_block_params
-                                .iter()
-                                .find(|p| p.slot == vp.slot && p.offset == vp.offset)
-                                .map(|p| p.param_vreg);
-                            let dup_other_chunk = used_arg_chunk
-                                .get(raw_arg_vreg.0)
-                                .is_some_and(|&owner| owner != chunk_key);
-                            let is_param_mismatch = block_param_set.contains(raw_arg_vreg.0)
-                                && Some(raw_arg_vreg) != matching_param_in_b;
-                            let succ_params = chunk_succ_params
-                                .get(&chunk_key)
-                                .map(Vec::as_slice)
-                                .unwrap_or(&[]);
-                            let is_ec_or_interferes =
-                                if let Some(&(def_idx, is_ec)) = def_info.get(raw_arg_vreg.0) {
-                                    is_ec
-                                        || succ_params.iter().any(|p| {
-                                            last_use.get(p.0).is_some_and(|&u| u > def_idx)
-                                        })
-                                        || matching_param_in_b.is_some_and(|p| {
-                                            last_use.get(p.0).is_some_and(|&u| u > def_idx)
-                                        })
-                                } else {
-                                    Some(raw_arg_vreg) != matching_param_in_b
-                                        && succ_params.iter().any(|&p| raw_arg_vreg != p)
-                                };
-                            let unsupported_origin = ctx
-                                .added_vregs
-                                .iter()
-                                .chain(function.virtual_registers.iter())
-                                .find(|r| r.id == raw_arg_vreg)
-                                .is_some_and(|r| {
-                                    !matches!(
-                                        r.origin,
-                                        VirtualRegisterOrigin::EntryParameter { .. }
-                                            | VirtualRegisterOrigin::BlockParameter { .. }
-                                            | VirtualRegisterOrigin::InstructionResult { .. }
-                                            | VirtualRegisterOrigin::InstructionScratch { .. }
-                                    )
-                                });
-                            let chosen = if dup_other_chunk
-                                || is_param_mismatch
-                                || is_ec_or_interferes
-                                || unsupported_origin
-                                || fixed_view_vregs.contains(raw_arg_vreg.0)
-                            {
-                                let ck = copy_key.ok_or_else(StructuralRewriteError::custody)?;
-                                let (_, copied) = ctx.emit_def_inst(
-                                    &mut out,
-                                    SelectedInstructionKind::PackedCopy128Reg,
-                                    ck,
-                                    &[raw_arg_vreg],
-                                    true,
-                                    SelectedInstructionProvenance::default(),
-                                )?;
-                                copied
-                            } else {
-                                used_arg_chunk.insert(raw_arg_vreg.0, chunk_key);
-                                raw_arg_vreg
-                            };
-                            chunk_final_arg.insert(chunk_key, chosen);
-                            chosen
-                        };
-                        let arg_sv = ensure_edge_arg_source_value(
-                            arg_vreg,
-                            ctx.added_vregs,
-                            &mut function.virtual_registers,
-                            &mut next_value_id,
-                        )
-                        .ok_or_else(StructuralRewriteError::custody)?;
-                        final_bindings.push((vp, arg_vreg, arg_sv));
-                    }
-                    let succ_edge = selected_instructions::terminator_successors_mut(
-                        &mut function.blocks[block_idx].terminator,
-                    )
-                    .into_iter()
-                    .nth(edge_ord)
-                    .ok_or_else(StructuralRewriteError::custody)?;
-                    for (vp, arg_vreg, arg_sv) in final_bindings {
-                        debug_assert_eq!(succ_edge.bindings.len(), vp.parameter_index);
-                        succ_edge.bindings.push(SelectedValueBinding {
-                            semantic: ValueBinding {
-                                argument: arg_sv,
-                                parameter: vp.param_source_value,
-                                scalar_type: packed_vector_scalar_type(),
-                            },
-                            transport: SelectedValueTransport::Registers {
-                                argument: arg_vreg,
-                                parameter: vp.param_vreg,
-                            },
-                        });
-                    }
-                }
-            }
-        }
-
-        // Both coalescers query remapped obligations. Avoid scanning the
-        // function's obligation list when neither can rewrite this block.
-        if !ctx.ext_store_info.is_empty()
-            || out.iter().any(|instruction| {
-                external_coalescing::packed_copy_destination(&instruction.kind).is_some()
-            })
-        {
-            let mut remapped_obligation_mem = InstSet::new();
-            for &orig in &obligation_mem_ids {
-                if let Some(targets) = ctx.mem_remap.get(&orig) {
-                    for &(_, new_id) in targets {
-                        remapped_obligation_mem.insert(new_id);
-                    }
-                }
-            }
-            let is_obligation_mem = |id: SelectedInstructionId| -> bool {
-                !obligation_mem_ids.is_empty()
-                    && (obligation_mem_insts.contains(&id) || remapped_obligation_mem.contains(&id))
-            };
-            coalesce_external_stores(
-                &mut out,
-                |id| (!is_obligation_mem(id)).then(|| ctx.ext_store_info.get(&id).copied())?,
-                environment,
-                packed_keys,
-                vec128_class,
-                |slot| slot_analysis.non_escaping_slots.contains(&slot),
-                ctx.ptr_origin.iter().map(|(v, &orig)| (v, orig)),
-                |vreg| multi_def_vregs.contains(&vreg),
-                ctx.next_inst_id,
-                ctx.next_vreg_id,
-                ctx.added_vregs,
-                |deleted, old_last, coalesced_id| {
-                    ctx.mem_delete.extend(deleted.iter().copied());
-                    let mut updated_existing = false;
-                    for targets in ctx.mem_remap.values_mut() {
-                        for (target_is_read, id) in targets.iter_mut() {
-                            if !*target_is_read && *id == old_last {
-                                *id = coalesced_id;
-                                updated_existing = true;
-                            }
-                        }
-                    }
-                    if !updated_existing {
-                        ctx.mem_remap
-                            .entry(old_last)
-                            .or_default()
-                            .push((false, coalesced_id));
-                    }
-                },
-            )?;
-            coalesce_packed_dest_copies(
-                &mut out,
-                block_idx,
-                &function.blocks,
-                |vreg| multi_def_vregs.contains(&vreg),
-                is_obligation_mem,
-                |old_id, packed_id, rewrite_chain| {
-                    if rewrite_chain {
-                        for targets in ctx.mem_remap.values_mut() {
-                            for (is_read, target_id) in targets.iter_mut() {
-                                if !*is_read && *target_id == old_id {
-                                    *target_id = packed_id;
-                                }
-                            }
-                        }
-                    }
-                    ctx.mem_remap
-                        .entry(old_id)
-                        .or_default()
-                        .push((false, packed_id));
-                },
-                |old_id| {
-                    ctx.mem_delete.insert(old_id);
-                },
-            );
-        }
-        if target_slot != NO_INDEX {
-            forwarded_state[target_slot as usize] = Some(ctx.into_forwarded_state());
-        }
-        function.blocks[block_idx].instructions = out;
-    }
-
-    function.virtual_registers.extend(new_vregs);
-    block_state::rehome_promoted_origins(&mut function.virtual_registers, rehomed_origins);
-
-    let scalar_floats_ran = scalar_float_promotion::promote_scalar_floats(
-        function,
-        environment,
-        keys,
-        packed_keys,
-        vec128_class,
-        |slot| slot_analysis.non_escaping_slots.contains(&slot),
-        |vreg| multi_def_vregs.contains(&vreg),
-        &mut next_inst_id,
-        &mut next_vreg_id,
-        &mut next_value_id,
-        &mut parameter_budget,
-        &mut folded_ext_load_groups,
-    );
-
-    let (wide8_ran, wide_non_escaping, wide_edge_reads) =
-        vec256_promotion::promote_wide_vectors::<8>(
-            function,
-            environment,
-            keys,
-            &slot_sizes,
-            &multi_def_vregs,
-            &mut next_inst_id,
-            &mut next_vreg_id,
-            &mut next_value_id,
-            &mut parameter_budget,
-            &mut mem_delete,
-        )?;
-    let (wide4_ran, vec256_non_escaping, vec256_edge_reads) =
-        vec256_promotion::promote_wide_vectors::<4>(
-            function,
-            environment,
-            keys,
-            &slot_sizes,
-            &multi_def_vregs,
-            &mut next_inst_id,
-            &mut next_vreg_id,
-            &mut next_value_id,
-            &mut parameter_budget,
-            &mut mem_delete,
-        )?;
+        .map_or(0, |max_id| max_id + 1);
+    let mut mem_delete = InstSet::new();
 
     let mut all_non_escaping = slot_analysis.non_escaping_slots.clone();
-    all_non_escaping.extend(vec256_non_escaping);
-    all_non_escaping.extend(wide_non_escaping);
     let split_forwarded_slots = cleanup::forward_split_store32_to_load64(
         function,
         environment,
@@ -3292,30 +1081,13 @@ fn promote_function(
     );
     let split_forwarded_any = !split_forwarded_slots.is_empty();
     all_non_escaping.extend(split_forwarded_slots);
-    let mut all_edge_reads = slot_analysis.structural_edge_read_slots.clone();
-    for (b_idx, slot) in vec256_edge_reads.into_iter().chain(wide_edge_reads) {
-        all_edge_reads.entry(b_idx).or_default().insert(slot);
-    }
+    let all_edge_reads = slot_analysis.structural_edge_read_slots.clone();
 
     let mut folded_ext_load_ids = InstSet::new();
-    folded_ext_load_ids.extend(
-        folded_ext_load_groups
-            .iter()
-            .flat_map(|g| g.old_ids.into_iter().flatten()),
-    );
-
-    // Fixpoint CopyI64/PackedCopy256Reg alias propagation, pure DCE, and cross-block dead local-store elision.
-    // Skip when nothing since the pre-promotion DCE could have changed the function or its non-escaping slot sets.
     let needs_post_promotion_dce = has_packed_op
         || !slot_analysis.non_escaping_slots.is_empty()
-        || coalesced_16byte
-        || scalar_floats_ran
-        || wide8_ran
-        || wide4_ran
         || split_forwarded_any
-        || !mem_remap.is_empty()
-        || !mem_delete.is_empty()
-        || !folded_ext_load_groups.is_empty();
+        || !mem_delete.is_empty();
     if needs_post_promotion_dce {
         dce_and_copy_prop(
             function,
@@ -3414,45 +1186,8 @@ fn promote_function(
         );
     }
 
-    // Map any deleted external Load64 halves onto their replacement PackedLoad* instruction.
-    if !folded_ext_load_groups.is_empty() {
-        let mut surviving_insts = InstSet::new();
-        for block in &function.blocks {
-            for inst in &block.instructions {
-                surviving_insts.insert(inst.id);
-            }
-            surviving_insts.insert(terminator_instruction(&block.terminator).id);
-        }
-        let mut remapped_replacements = InstSet::new();
-        for group in &folded_ext_load_groups {
-            if !surviving_insts.contains(&group.replacement_id) {
-                continue;
-            }
-            for old_id in group.old_ids.into_iter().flatten() {
-                if surviving_insts.contains(&old_id)
-                    || mem_remap.contains_key(&old_id)
-                    || mem_delete.contains(&old_id)
-                {
-                    continue;
-                }
-                if remapped_replacements.insert(group.replacement_id) {
-                    mem_remap
-                        .entry(old_id)
-                        .or_default()
-                        .push((true, group.replacement_id));
-                } else {
-                    mem_delete.insert(old_id);
-                }
-            }
-        }
-    }
-
     // Reconcile memory_accesses after rewrites/deletions before contraction/renumbering.
-    reconcile_memory_accesses_with(
-        function,
-        |id| mem_remap.get(&id).map(Vec::as_slice),
-        |id| mem_delete.contains(&id),
-    );
+    reconcile_memory_accesses_with(function, |_| None, |id| mem_delete.contains(&id));
     prune_dead_metadata(function);
     renumber_function(function);
 
@@ -3478,7 +1213,7 @@ fn promote_function(
                 .map(|operand| (key, row, operand.class))
         })
     });
-    let edge_copy_rows = crate::selected_rewrites::call_inlining::EdgeCopyRows {
+    let edge_copy_rows = crate::selected_rewrites::cfg_cleanup::EdgeCopyRows {
         copy_i64_row,
         copy_i64_class: gpr64_class,
         copy_128,
@@ -3486,11 +1221,11 @@ fn promote_function(
         copy_512,
     };
     let blocks_before = function.blocks.len();
-    let threaded = crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
-    crate::selected_rewrites::call_inlining::fold_edge_transfer_chains(function, &edge_copy_rows)?;
-    crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(function);
+    let threaded = crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks(function);
+    crate::selected_rewrites::cfg_cleanup::fold_edge_transfer_chains(function, &edge_copy_rows)?;
+    crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks(function);
     let threaded_after =
-        crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
+        crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks(function);
     if threaded || threaded_after || function.blocks.len() != blocks_before {
         let post_contract_multi_def = collect_multi_def_vregs(function);
         cleanup::fold_scalar_immediates(function, environment, keys, |v| {
@@ -3528,8 +1263,8 @@ fn promote_function(
                 |id| folded_ext_load_ids.contains(&id),
             );
         }
-        crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
-        crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(function);
+        crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks(function);
+        crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks(function);
         reconcile_memory_accesses_with(function, |_| None, |_| false);
         prune_dead_metadata(function);
         renumber_function(function);
@@ -3550,8 +1285,8 @@ fn promote_function(
                 |v| post_contract_multi_def.contains(&v),
                 |id| folded_ext_load_ids.contains(&id),
             );
-            crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
-            crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(function);
+            crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks(function);
+            crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks(function);
             reconcile_memory_accesses_with(function, |_| None, |_| false);
             prune_dead_metadata(function);
             renumber_function(function);
@@ -3595,8 +1330,8 @@ fn promote_function(
         }
         if_converted_any = true;
         prune_dead_metadata(function);
-        crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
-        crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(function);
+        crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks(function);
+        crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks(function);
     }
     if if_convert::fold_select_flag_reuse(function, environment, keys) {
         if_converted_any = true;
@@ -3731,8 +1466,8 @@ fn promote_function(
                 }
                 post_addr_if_converted = true;
                 prune_dead_metadata(function);
-                crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
-                crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(function);
+                crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks(function);
+                crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks(function);
             }
             if post_addr_if_converted {
                 if_convert::fold_select_flag_reuse(function, environment, keys);
@@ -3772,22 +1507,6 @@ fn promote_function(
         renumber_function(function);
     }
     Ok(())
-}
-
-pub(crate) fn fold_constant_branches_in_function(
-    function: &mut SelectedFunction,
-    environment: &ValidatedTargetRegisterEnvironment,
-    preserve_calls: bool,
-) -> bool {
-    let keys = environment.selected_keys();
-    let multi_def = collect_multi_def_vregs(function);
-    cleanup::fold_constant_branches(
-        function,
-        environment,
-        &keys,
-        |v| multi_def.contains(&v),
-        preserve_calls,
-    )
 }
 
 fn run_baseline_dce(function: &mut SelectedFunction) {
@@ -3934,8 +1653,8 @@ pub(crate) fn normalize_baseline_addressing(
                 }
                 if_converted = true;
                 prune_dead_metadata(function);
-                crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
-                crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(function);
+                crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks(function);
+                crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks(function);
             }
             if if_converted {
                 if_convert::fold_select_flag_reuse(function, environment, &keys);
@@ -5478,8 +3197,6 @@ mod aarch64_bitops_pack;
 mod address_cse;
 #[path = "addressing/address_mode_fold.rs"]
 mod address_mode_fold;
-mod block_promotion;
-mod block_state;
 #[path = "addressing/byte_store_fusion.rs"]
 mod byte_store_fusion;
 #[path = "control_flow/ccmp.rs"]
@@ -5490,10 +3207,9 @@ pub(crate) mod cleanup;
 mod cleanup_passes;
 #[path = "scalar/encoded_scalar_specialization.rs"]
 mod encoded_scalar_specialization;
-#[path = "cleanup/external_coalescing.rs"]
-mod external_coalescing;
 #[path = "control_flow/flag_reuse.rs"]
 mod flag_reuse;
+mod flat_collections;
 #[path = "control_flow/if_convert.rs"]
 mod if_convert;
 #[path = "cleanup/licm.rs"]
@@ -5502,39 +3218,148 @@ mod licm;
 mod literal_speculation;
 #[path = "control_flow/loop_unroll.rs"]
 mod loop_unroll;
-#[path = "vectors/packed_inst_promotion.rs"]
-mod packed_inst_promotion;
 #[path = "addressing/pair_memory.rs"]
 mod pair_memory;
 mod x86_forms;
 pub(crate) use x86_forms::{select_x86_forms, select_x86_forms_in_place};
-#[path = "scalar/scalar_float_promotion.rs"]
-mod scalar_float_promotion;
 #[path = "scalar/scalar_immediates.rs"]
 mod scalar_immediates;
 mod slot_analysis;
 #[path = "scalar/strength_reduce/strength_reduce.rs"]
 mod strength_reduce;
-#[path = "vectors/vec256_promotion.rs"]
-mod vec256_promotion;
+mod vec256_promotion {
+    use super::SelectedInstructionKind;
+
+    pub(super) fn is_vec256_instruction(kind: &SelectedInstructionKind) -> bool {
+        kind.vector_metadata().is_some_and(|metadata| {
+            metadata.width_bits == selected_instructions::VectorWidthBits::Bits256
+        })
+    }
+}
 #[path = "vectors/zmm.rs"]
 mod zmm;
 
-use block_promotion::is_call_like_inst;
-use block_state::{
-    BlockCtx, FlatMap, FlatSet, InstMap, InstSet, ParamDisjointScope, ParamPlaceInfo,
-    SavedBlockCtxState, SlotMap, VregMap, VregSet,
-};
 use cleanup::{
-    const_bytes_u64, dce_and_copy_prop, extract_const_pair, integer_value_to_u64,
-    is_pure_provenance, make_operands, match_gpr_bytes, match_vec_half_bytes, match_vec_lanes,
+    dce_and_copy_prop, integer_value_to_u64, is_pure_provenance, make_operands,
     reconcile_memory_accesses_with,
 };
-use external_coalescing::{
-    coalesce_external_stores, coalesce_packed_dest_copies, collect_block_local_ptrs,
-    direct_frame_access, pointer_access, register_op_purity,
-};
-use slot_analysis::{SlotAnalysis, analyze_non_escaping_slots, collect_multi_def_vregs};
+use flat_collections::{FlatMap, FlatSet, InstMap, InstSet, SlotMap, VregMap, VregSet};
+use slot_analysis::{analyze_non_escaping_slots, collect_multi_def_vregs, max_used_value_id};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PtrOrigin {
+    Local {
+        slot: LocalStorageSlotId,
+        offset: u32,
+    },
+}
+
+pub(super) fn collect_block_local_ptrs(
+    insts: &[SelectedInstruction],
+    is_local_slot: impl Fn(LocalStorageSlotId) -> bool,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+) -> StampMap<PtrOrigin> {
+    let mut ptrs = StampMap::new();
+    for inst in insts {
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Local-pointer tracking recognizes only FrameAddress/CopyI64/AddressOffset.
+        match &inst.kind {
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot),
+                byte_offset,
+            } if is_local_slot(*slot) => {
+                if let Some(dst) = inst.operands.first().map(|o| o.virtual_register)
+                    && !is_multi_def(dst)
+                {
+                    ptrs.insert(
+                        dst.0,
+                        PtrOrigin::Local {
+                            slot: *slot,
+                            offset: *byte_offset,
+                        },
+                    );
+                }
+            }
+            SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
+                let dst = inst.operands[1].virtual_register;
+                if !is_multi_def(dst)
+                    && let Some(&orig) = ptrs.get(inst.operands[0].virtual_register.0)
+                {
+                    ptrs.insert(dst.0, orig);
+                }
+            }
+            SelectedInstructionKind::AddressOffset { byte_offset } if inst.operands.len() == 2 => {
+                let dst = inst.operands[1].virtual_register;
+                if !is_multi_def(dst)
+                    && let Some(PtrOrigin::Local { slot, offset }) =
+                        ptrs.get(inst.operands[0].virtual_register.0).copied()
+                    && let Some(sum) = offset.checked_add(*byte_offset)
+                {
+                    ptrs.insert(dst.0, PtrOrigin::Local { slot, offset: sum });
+                }
+            }
+            _ => {}
+        }
+    }
+    ptrs
+}
+
+pub(super) fn is_call_like_inst(kind: &SelectedInstructionKind) -> bool {
+    kind.is_call_or_barrier()
+}
+
+pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool> {
+    kind.is_pure_dce_eligible()
+}
+
+pub(super) fn direct_frame_access(
+    kind: &SelectedInstructionKind,
+) -> Option<(FrameStorageSlotId, bool, u32, usize)> {
+    kind.direct_frame_access()
+}
+
+pub(super) fn pointer_access(kind: &SelectedInstructionKind) -> Option<(bool, u32, usize)> {
+    kind.pointer_access()
+}
+
+pub(super) fn is_obligation_memory_role(role: &SelectedMemoryAccessRole) -> bool {
+    match role {
+        SelectedMemoryAccessRole::ReadByteSpan { .. }
+        | SelectedMemoryAccessRole::WriteByteSpan { .. }
+        | SelectedMemoryAccessRole::WriteByteSequence { .. }
+        | SelectedMemoryAccessRole::ReadByteSequence { .. }
+        | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+        | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+        | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+        | SelectedMemoryAccessRole::ReadElementView { .. }
+        | SelectedMemoryAccessRole::WriteElementView { .. } => true,
+        SelectedMemoryAccessRole::ReadReturnedView { .. }
+        | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+        | SelectedMemoryAccessRole::ReadPlace
+        | SelectedMemoryAccessRole::WritePlace
+        | SelectedMemoryAccessRole::ReadBacking
+        | SelectedMemoryAccessRole::WriteBacking
+        | SelectedMemoryAccessRole::ReadBackingSpan
+        | SelectedMemoryAccessRole::WriteBackingSpan
+        | SelectedMemoryAccessRole::ReadLocal { .. }
+        | SelectedMemoryAccessRole::WriteLocal { .. }
+        | SelectedMemoryAccessRole::AddressLocal { .. }
+        | SelectedMemoryAccessRole::WriteOutgoing { .. }
+        | SelectedMemoryAccessRole::AddressOutgoing { .. } => false,
+    }
+}
+
+pub(super) fn is_unconstrained_coalesce_inst(inst: &SelectedInstruction) -> bool {
+    !inst.provenance.has_any_obligations()
+        && inst.implicit_uses.is_empty()
+        && inst.implicit_defs.is_empty()
+        && inst.clobbers.is_empty()
+        && inst.operands.iter().all(|operand| {
+            operand.fixed_view.is_none()
+                && operand.tied_to.is_none()
+                && (operand.access == RegisterOperandAccess::Def || !operand.early_clobber)
+        })
+}
 
 #[cfg(test)]
 mod tests;
@@ -5606,66 +3431,7 @@ fn propagate_foreign_returns_forward_bfs(
 
 #[cfg(test)]
 mod cfg_analysis_tests {
-    use super::{
-        CfgInfo, DominatorTree, compute_in_call_cycle_scc, propagate_dirty_ymm_backward_bfs,
-        propagate_foreign_returns_forward_bfs, solve_packed_chunk_liveness_worklist,
-    };
-
-    #[test]
-    fn tarjan_scc_call_cycle_and_euler_dominator_tree_handle_loops_self_loops_and_unreachable() {
-        // 0 -> 1, 0 -> 2
-        // 1 -> 3 (call in acyclic diamond: NOT in call cycle)
-        // 2 -> 3
-        // 3 -> 4
-        // 4 -> 5, 5 -> 4 (2-block call cycle where 5 has call)
-        // 6 -> 6 (unreachable self-loop call block: IN call cycle)
-        // 7 (unreachable isolated call block: NOT in call cycle)
-        let n = 8;
-        let edges_by_node: [&[usize]; 8] = [&[1, 2], &[3], &[3], &[4], &[5], &[4], &[6], &[]];
-        let mut succ_offsets = Vec::with_capacity(n + 1);
-        let mut succ_edges = Vec::new();
-        let mut in_counts = vec![0usize; n];
-        for succs in edges_by_node {
-            succ_offsets.push(succ_edges.len());
-            for (ord, &target) in succs.iter().enumerate() {
-                succ_edges.push((ord, target));
-                in_counts[target] += 1;
-            }
-        }
-        succ_offsets.push(succ_edges.len());
-
-        let mut in_offsets = vec![0usize; n + 1];
-        for i in 0..n {
-            in_offsets[i + 1] = in_offsets[i] + in_counts[i];
-        }
-        let mut in_edges = vec![(0usize, 0usize); succ_edges.len()];
-        let mut cursors = in_offsets[..n].to_vec();
-        for u in 0..n {
-            for &(ord, v) in &succ_edges[succ_offsets[u]..succ_offsets[u + 1]] {
-                in_edges[cursors[v]] = (u, ord);
-                cursors[v] += 1;
-            }
-        }
-
-        let has_call = [false, true, false, false, false, true, true, true];
-        let in_call_cycle = compute_in_call_cycle_scc(n, &succ_offsets, &succ_edges, &has_call);
-        assert_eq!(
-            in_call_cycle,
-            vec![false, false, false, false, true, true, true, false]
-        );
-
-        let rpo = vec![0, 1, 2, 3, 4, 5];
-        let dom = DominatorTree::compute(n, 0, &rpo, &in_offsets, &in_edges);
-        assert!(dom.dominates(0, 3));
-        assert!(dom.dominates(0, 5));
-        assert!(dom.dominates(3, 5));
-        assert!(dom.dominates(4, 5));
-        assert!(!dom.dominates(1, 3));
-        assert!(!dom.dominates(2, 3));
-        assert!(!dom.dominates(5, 4));
-        assert!(!dom.dominates(0, 6));
-        assert!(!dom.dominates(6, 6));
-    }
+    use super::{propagate_dirty_ymm_backward_bfs, propagate_foreign_returns_forward_bfs};
 
     #[test]
     fn interprocedural_ymm_and_tail_return_bfs_match_reachability() {
@@ -5687,37 +3453,6 @@ mod cfg_analysis_tests {
             &mut returns_to_foreign,
         );
         assert_eq!(returns_to_foreign, [true, true, true, true, false, false]);
-    }
-
-    #[test]
-    fn packed_chunk_liveness_worklist_propagates_across_loop_and_kills() {
-        // Reachable blocks: 0 -> 1, 1 -> {2, 3}, 2 -> 1 (loop backedge), 3 -> {}
-        // Unreachable block 4 -> 1 (must stay 0).
-        let cfg = CfgInfo {
-            succ_offsets: vec![0, 1, 3, 4, 4, 5],
-            succ_edges: vec![(0, 1), (0, 2), (1, 3), (0, 1), (0, 1)],
-            in_offsets: vec![0, 0, 3, 4, 5, 5],
-            in_edges: vec![(0, 0), (2, 0), (4, 0), (1, 0), (1, 1)],
-            rpo: vec![0, 1, 2, 3],
-            reachable: vec![true, true, true, true, false],
-            dom: DominatorTree {
-                tin: vec![0, 1, 2, 4, u32::MAX],
-                tout: vec![6, 5, 3, 5, 0],
-            },
-            in_call_cycle: vec![false; 5],
-        };
-        let edge_read_bits = [0u64, 0, 0b100, 0, 0];
-        let chunk_use_bits = [0u64, 0, 0b11, 0b1000, 0b10000];
-        let chunk_kill_bits = [0u64, 0b10, 0, 0, 0];
-        let live_in = solve_packed_chunk_liveness_worklist(
-            5,
-            1,
-            &cfg,
-            &edge_read_bits,
-            &chunk_use_bits,
-            &chunk_kill_bits,
-        );
-        assert_eq!(live_in, vec![0b1101, 0b1101, 0b1111, 0b1000, 0]);
     }
 
     #[test]

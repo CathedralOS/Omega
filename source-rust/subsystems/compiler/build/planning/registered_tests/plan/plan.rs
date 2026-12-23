@@ -1,13 +1,9 @@
 // Plans, compiles, and stages registered tests before any guest runs, ensuring each test
 // executes the exact checked product whose provider bindings were reported in the plan.
 //
-// Compatible test roots (matching `CohortKey`: target, tags, provider overrides, adapter
-// presence, filesystem/stdin shape, and scheduled engines) are compiled together via
-// `prepare_cohort` into one shared Psi artifact and (when native is scheduled) one native
-// cohort compilation. If cohort compilation fails for any reason, we fall back to
-// `prepare_single` for each test in the cohort so exact per-test diagnostics and source
-// spans are preserved. To keep memory bounded across large test suites, only the first
-// loaded Psi artifact stays resident. Subsequent cohorts and single tests spill to disk.
+// Compile each compatible group once. If a shared compilation fails, retry
+// its individual roots through the same planner for precise diagnostics.
+// Only the first loaded Psi artifact stays resident. Later groups spill to disk.
 
 // This module owns test planning, side-table compilation, and staging. Guest execution
 // lives in `super::psi`, `super::native`, and `super::wasm`, and binding-receipt
@@ -15,8 +11,8 @@
 
 use super::observation::{EngineError, EngineRun};
 use super::{
-    Artifact, CompileRequest, Diagnostic, InstallationEnvironmentAssumption, ProductStage, Program,
-    TargetProfile, TestExecution, TestPreparation, run_test,
+    Diagnostic, InstallationEnvironmentAssumption, ProductStage, Program, TargetProfile,
+    TestExecution, TestPreparation, run_test,
 };
 use crate::planning::product::{authored_target_entry, target_entry};
 use source_compiler::registered_tests::{
@@ -100,7 +96,7 @@ fn compile_test_program<'a>(
             "registered test entry roster mismatch",
         )]);
     }
-    if entries.len() > 1 {
+    {
         let authorized = authorize_artifact(Arc::clone(&compiled.psi))?;
         for &entry in &entries {
             terminal_runtime::CohortTestEntry::from_authorized(&authorized, entry)
@@ -132,7 +128,7 @@ pub(super) struct PlannedTest {
 }
 
 pub(super) struct PreparedProduct {
-    pub(super) cohort_entry: Option<semantic_vocabulary::MachineId>,
+    pub(super) cohort_entry: semantic_vocabulary::MachineId,
     pub(super) native: Option<super::native::PreparedNativeTest>,
     bindings: String, // Pre-formatted binding receipt captured before dropping `CompletedProduct`.
 }
@@ -317,7 +313,10 @@ impl PlannedTest {
     }
 
     pub(super) fn cohort_entry(&self) -> Option<semantic_vocabulary::MachineId> {
-        self.product.as_ref().ok()?.cohort_entry
+        self.product
+            .as_ref()
+            .ok()
+            .map(|product| product.cohort_entry)
     }
 
     pub(super) const fn target(&self) -> TargetProfile {
@@ -327,60 +326,67 @@ impl PlannedTest {
     pub(super) fn prepare_cohort(
         stage: &ProductStage<'_>,
         items: Vec<(usize, PlannedTestRoot)>,
-        cohort: CohortKey,
+        cohort: &CohortKey,
         assumptions: &[InstallationEnvironmentAssumption],
         request: TestExecution,
         preparation: &mut TestPreparation<'_>,
     ) -> Vec<TestBatch> {
-        let CohortKey {
-            compile_native,
-            run_psi,
-            target,
-            ..
-        } = cohort;
+        let target = cohort.target;
+        let shared = items.len() > 1;
         let cohort_attempt = (|| -> Result<_, Vec<Diagnostic>> {
             let roots: Vec<_> = items.iter().map(|(_, root)| root).collect();
             let started = Instant::now();
             let (program, entries) =
-                compile_test_program(stage, &cohort, assumptions, &roots, preparation.timings)?;
-            preparation.stats.cohort_source_to_psi += started.elapsed();
+                compile_test_program(stage, cohort, assumptions, &roots, preparation.timings)?;
+            let source_time = started.elapsed();
             let started = Instant::now();
-            let mut layouts = None;
-            let invalid = |reason: &str| vec![Diagnostic::error(reason.to_owned())];
-            let (bindings, retained, natives) = if compile_native {
-                let product =
-                    compiler::compile_native_cohort(program, &entries, preparation.timings)?;
-                if run_psi {
-                    layouts = Some(super::psi::prepare_layouts(&product, target));
-                }
-                let bindings = bindings::describe(&product).map_err(invalid)?;
-                let retained = product.retain_psi_program();
-                let staged = super::native::stage_cohort(product, &entries);
-                (bindings, retained, staged)
+            let engine = if cohort.compile_native {
+                provider_admission::ExecutionEngine::Native
             } else {
-                let report =
-                    compiler::compile_runtime_cohort(program, &entries, preparation.timings)?;
-                layouts = Some(super::psi::prepare_layouts(&report, target));
+                provider_admission::ExecutionEngine::Psi
+            };
+            let report =
+                compiler::compile_registered_tests(program, &entries, engine, preparation.timings)?;
+            let compile_time = started.elapsed();
+            let bindings = bindings::describe(&report).map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                ]
+            })?;
+            let layouts = cohort
+                .run_psi
+                .then(|| super::psi::prepare_layouts(&report, target));
+            let (retained, natives) = if cohort.compile_native {
+                let retained = cohort
+                    .run_psi
+                    .then(|| report.retain_psi_program())
+                    .flatten();
+                (retained, super::native::stage_cohort(report, &entries))
+            } else {
                 (
-                    bindings::describe(&report).map_err(invalid)?,
                     report.into_retained_psi_program(),
                     (0..entries.len()).map(|_| None).collect(),
                 )
             };
-            preparation.stats.cohort_native_compile += started.elapsed();
-            let psi = run_psi.then(|| {
-                super::psi::StagedPsi::prepare(
-                    retained,
-                    layouts.unwrap_or(Ok(None)),
-                    &mut preparation.keep_in_memory,
-                )
+            let psi = layouts.map(|layouts| {
+                super::psi::StagedPsi::prepare(retained, layouts, &mut preparation.keep_in_memory)
             });
+            let stats = &mut preparation.stats;
+            if shared {
+                stats.cohort_count += 1;
+                stats.cohort_tests += items.len();
+                stats.cohort_source_to_psi += source_time;
+                stats.cohort_native_compile += compile_time;
+            } else {
+                stats.single_tests += 1;
+                stats.single_source_to_psi += source_time;
+                stats.single_native_compile += compile_time;
+            }
             Ok((bindings, entries, natives, psi))
         })();
         match cohort_attempt {
             Ok((bindings, entries, staged_natives, psi)) => {
-                preparation.stats.cohort_count += 1;
-                preparation.stats.cohort_tests += items.len();
                 let tests = items
                     .into_iter()
                     .zip(entries)
@@ -394,7 +400,7 @@ impl PlannedTest {
                             request,
                             engines,
                             product: Ok(PreparedProduct {
-                                cohort_entry: Some(entry),
+                                cohort_entry: entry,
                                 native,
                                 bindings: bindings.clone(),
                             }),
@@ -403,7 +409,7 @@ impl PlannedTest {
                     .collect();
                 vec![TestBatch { tests, psi }]
             }
-            Err(diagnostics) => {
+            Err(diagnostics) if shared => {
                 if preparation.timings.is_enabled()
                     || std::env::var_os("OMEGA_TEST_TIMINGS").is_some()
                 {
@@ -418,16 +424,13 @@ impl PlannedTest {
                         first
                     );
                 }
-                // Cohort fallback preserves exact per-test diagnostics and source spans.
-                preparation.stats.single_tests += items.len();
                 items
                     .into_iter()
-                    .map(|(roster_index, root)| {
-                        Self::prepare_single(
+                    .flat_map(|item| {
+                        Self::prepare_cohort(
                             stage,
-                            roster_index,
-                            root,
-                            target,
+                            vec![item],
+                            cohort,
                             assumptions,
                             request,
                             preparation,
@@ -435,97 +438,23 @@ impl PlannedTest {
                     })
                     .collect()
             }
-        }
-    }
-
-    pub(super) fn prepare_single(
-        stage: &ProductStage<'_>,
-        roster_index: usize,
-        root: PlannedTestRoot,
-        target: TargetProfile,
-        assumptions: &[InstallationEnvironmentAssumption],
-        request: TestExecution,
-        preparation: &mut TestPreparation<'_>,
-    ) -> TestBatch {
-        let engines = Self::engines_for(&root, target, request);
-        let cohort = Self::cohort_key(&root, target, engines);
-        let CohortKey {
-            compile_native,
-            run_psi,
-            ..
-        } = cohort;
-        let mut prepare = || {
-            let t_src = Instant::now();
-            let (program, _) =
-                compile_test_program(stage, &cohort, assumptions, &[&root], preparation.timings)?;
-            preparation.stats.single_source_to_psi += t_src.elapsed();
-            let request = match compile_native {
-                true => CompileRequest::Native {
-                    program,
-                    entry_memory: &[],
-                },
-                false => CompileRequest::Runtime {
-                    program,
-                    entry_memory: &[],
-                },
-            };
-            let t_native = Instant::now();
-            let result =
-                compiler::compile_with_timings(request, Default::default(), preparation.timings)
-                    .map_err(compiler::stage_validators::NativeValidationError::into_diagnostics)?;
-            preparation.stats.single_native_compile += t_native.elapsed();
-            let report = match (compile_native, result.artifact) {
-                (true, Artifact::Native(product)) | (false, Artifact::Runtime(product)) => product,
-                _ => {
-                    return Err(
-                        vec![Diagnostic::error(
-                        "compiler returned a product that does not match the registered test plan",
-                    ).with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid)],
-                    );
-                }
-            };
-            let bindings = bindings::describe(&report).map_err(|reason| {
-                vec![
-                    Diagnostic::error(reason)
-                        .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-                ]
-            })?;
-            let layouts = run_psi.then(|| super::psi::prepare_layouts(&report, target));
-            let (retained, native) = if compile_native {
-                let retained = run_psi.then(|| report.retain_psi_program()).flatten();
-                (retained, Some(super::native::stage(report, None)))
-            } else {
-                (report.into_retained_psi_program(), None)
-            };
-            let psi = layouts.map(|layouts| {
-                super::psi::StagedPsi::prepare(retained, layouts, &mut preparation.keep_in_memory)
-            });
-            Ok((
-                PreparedProduct {
-                    cohort_entry: None,
-                    native,
-                    bindings,
-                },
-                psi,
-            ))
-        };
-        let (product, psi) = match prepare() {
-            Ok((product, psi)) => (Ok(product), psi),
             Err(mut errors) => {
                 stage.product.attribute_diagnostics(&mut errors);
-                (Err(errors), None)
+                let (roster_index, root) = items
+                    .into_iter()
+                    .next()
+                    .expect("nonempty registered test batch");
+                preparation.stats.single_tests += 1;
+                let tests = vec![Self {
+                    roster_index,
+                    engines: Self::engines_for(&root, target, request),
+                    root,
+                    target,
+                    request,
+                    product: Err(errors),
+                }];
+                vec![TestBatch { tests, psi: None }]
             }
-        };
-        TestBatch {
-            tests: vec![Self {
-                roster_index,
-                root,
-                target,
-                request,
-                engines,
-                product,
-            }],
-            psi,
         }
     }
 

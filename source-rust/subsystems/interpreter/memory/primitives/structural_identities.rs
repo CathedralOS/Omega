@@ -7,9 +7,13 @@ use super::sorted_id_tables::SortedIdSet;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::TerminalStructuralValue;
 
+const INLINE_RESERVED_WORDS: usize = 8;
+const INLINE_RESERVED_LIMIT: u64 = (INLINE_RESERVED_WORDS as u64) * 64;
+
 pub(crate) struct LocalStructuralIdentities {
-    reserved: SortedIdSet<u64>, // Static place IDs and host-supplied identities that `allocate` must skip.
-    next: Option<u64>,          // Next candidate ID; becomes `None` after `u64::MAX` is allocated.
+    low_reserved: [u64; INLINE_RESERVED_WORDS], // Inline bitset for static place IDs and host identities in `0..512`.
+    high_reserved: SortedIdSet<u64>,            // Overflow reserved identities `>= 512`.
+    next: Option<u64>, // Next candidate ID; becomes `None` after `u64::MAX` is allocated.
     pub(crate) exposure_namespace: Option<u64>, // Unique per-instance namespace for exposed storage addresses.
 }
 
@@ -18,14 +22,53 @@ impl LocalStructuralIdentities {
         structural_places: impl IntoIterator<Item = &'a StructuralPlaceDeclaration>,
         supplied_identities: impl IntoIterator<Item = u64>,
     ) -> Self {
+        let mut low_reserved = [0u64; INLINE_RESERVED_WORDS];
+        let mut high_values = Vec::new();
+        for identity in structural_places
+            .into_iter()
+            .map(|place| place.id.get())
+            .chain(supplied_identities)
+        {
+            if identity < INLINE_RESERVED_LIMIT {
+                let word_index = (identity >> 6) as usize;
+                low_reserved[word_index] |= 1u64 << (identity & 63);
+            } else {
+                high_values.push(identity);
+            }
+        }
+        let high_reserved = if high_values.is_empty() {
+            SortedIdSet::new()
+        } else {
+            high_values.into_iter().collect()
+        };
         Self {
-            reserved: structural_places
-                .into_iter()
-                .map(|place| place.id.get())
-                .chain(supplied_identities)
-                .collect(),
+            low_reserved,
+            high_reserved,
             next: Some(0),
             exposure_namespace: new_exposure_namespace(),
+        }
+    }
+
+    #[inline]
+    fn is_reserved(&self, identity: u64) -> bool {
+        if identity < INLINE_RESERVED_LIMIT {
+            let word_index = (identity >> 6) as usize;
+            (self.low_reserved[word_index] & (1u64 << (identity & 63))) != 0
+        } else {
+            self.high_reserved.contains(&identity)
+        }
+    }
+
+    #[inline]
+    fn insert_reserved(&mut self, identity: u64) -> bool {
+        if identity < INLINE_RESERVED_LIMIT {
+            let word_index = (identity >> 6) as usize;
+            let bit = 1u64 << (identity & 63);
+            let was_unset = (self.low_reserved[word_index] & bit) == 0;
+            self.low_reserved[word_index] |= bit;
+            was_unset
+        } else {
+            self.high_reserved.insert(identity)
         }
     }
 
@@ -38,7 +81,7 @@ impl LocalStructuralIdentities {
         if self.next != Some(0) {
             return Err(malformed());
         }
-        if !self.reserved.insert(value.opaque_identity) {
+        if !self.insert_reserved(value.opaque_identity) {
             return Err(TerminalInterpretError::StructuralArgumentAliasing(
                 value.opaque_identity,
             ));
@@ -54,7 +97,7 @@ impl LocalStructuralIdentities {
     }
 
     pub(crate) fn owns_allocated(&self, identity: u64) -> bool {
-        self.next.is_none_or(|next| identity < next) && !self.reserved.contains(&identity)
+        self.next.is_none_or(|next| identity < next) && !self.is_reserved(identity)
     }
 
     pub(crate) fn cursor(&self) -> Option<u64> {
@@ -67,8 +110,20 @@ impl LocalStructuralIdentities {
     ) -> Result<u64, TerminalInterpretError> {
         loop {
             let identity = cursor.ok_or(TerminalInterpretError::StructuralIdentityExhausted)?;
+            if identity < INLINE_RESERVED_LIMIT {
+                let word_index = (identity >> 6) as usize;
+                let bit_offset = (identity & 63) as u32;
+                let available = (!self.low_reserved[word_index]) >> bit_offset;
+                if available != 0 {
+                    let allocated = identity + u64::from(available.trailing_zeros());
+                    *cursor = allocated.checked_add(1);
+                    return Ok(allocated);
+                }
+                *cursor = Some(((word_index as u64) + 1) << 6);
+                continue;
+            }
             *cursor = identity.checked_add(1);
-            if !self.reserved.contains(&identity) {
+            if !self.high_reserved.contains(&identity) {
                 return Ok(identity);
             }
         }
@@ -91,10 +146,10 @@ impl LocalStructuralIdentities {
             return Err(malformed());
         }
         let identity = value.opaque_identity;
-        if cursor.is_none_or(|next| identity < next) && !self.reserved.contains(&identity) {
+        if cursor.is_none_or(|next| identity < next) && !self.is_reserved(identity) {
             return Err(TerminalInterpretError::StructuralArgumentAliasing(identity));
         }
-        self.reserved.insert(identity);
+        self.insert_reserved(identity);
         Ok(())
     }
 }

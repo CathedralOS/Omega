@@ -1,44 +1,33 @@
-// Custody-verified persistent and in-process store for immutable bundled Build and Product handoffs under `bundled-build-store/v1`.
+// In-process deduplication store for immutable bundled Build and Product handoffs within one invocation.
 
 use super::{
     AcquiredBuildSource, PackageCommandError, SettledRegistration, SettledSource, SourceHost,
 };
 use crate::resolution::graph::PackageRootSourceRequest;
-use build_consent::source_acquisition::bundled_store::PrivateArtifactStoreRoot;
 use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
-use build_consent::source_acquisition::local::resolution_observations::CapturedLocalSource;
 use build_consent::source_acquisition::{ImmutableSourceResolution, SourceLineage};
 use package_compilation::build_declarations::{BuildDeclaration, BuildRequest, DependencyPurpose};
-use package_compilation::bundled_record::{
-    read_build_handoff, read_compilation_inputs, read_vec_with, write_build_handoff,
-    write_compilation_inputs, write_slice_with,
-};
+use package_compilation::bundled_record::write_compilation_inputs;
 use package_compilation::{PackageBuildEntries, PackageBuildHandoff, PackageCompilationInputs};
 use project_build::build_evaluation_result::EvaluatedBuild;
-use project_build::build_evaluation_result::bundled_record::{
-    read_evaluated_build, write_evaluated_build,
-};
-use record_storage::{Record, RecordError, RecordLimits, RecordReader, RecordWriter};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use record_storage::{RecordLimits, RecordWriter};
+use std::sync::{Arc, Mutex, OnceLock};
 use target::TargetProfile;
 use wire::digest_encoder::DomainDigestEncoder;
 
-const RECORD_MAGIC: &[u8; 8] = b"OMGBUND5";
-
 const KEY_DOMAIN: &[u8] = b"omega-bundled-build-store-v3\0";
 const INPUTS_DOMAIN: &[u8] = b"omega-bundled-compilation-inputs-v2\0";
-const PAYLOAD_DOMAIN: &[u8] = b"omega-bundled-store-payload-v2\0";
-const MAXIMUM_ENTRY_BYTES: usize = 64 * 1024 * 1024;
+const MAXIMUM_INPUT_RECORD_BYTES: usize = 64 * 1024 * 1024;
 
-/// Record limits aligned with `MAXIMUM_ENTRY_BYTES`.
+/// Record limits aligned with bundled compilation-input digest encoding.
 ///
 /// `RecordLimits::default().elements` is 4 MiB, which `String`/`Vec<u8>` byte
 /// lengths exhaust on bundled packages like `{system}` (~4.5 MiB) even though
 /// `bytes` already allows 64 MiB.
 fn bundled_record_limits() -> RecordLimits {
     RecordLimits {
-        bytes: MAXIMUM_ENTRY_BYTES,
-        elements: MAXIMUM_ENTRY_BYTES,
+        bytes: MAXIMUM_INPUT_RECORD_BYTES,
+        elements: MAXIMUM_INPUT_RECORD_BYTES,
         ..RecordLimits::default()
     }
 }
@@ -47,7 +36,7 @@ fn bundled_record_limits() -> RecordLimits {
 pub(super) struct StoredBundledChild {
     pub(super) package_name: String,
     pub(super) purpose: DependencyPurpose,
-    pub(super) store_key: [u8; 32], // Domain-separated BLAKE3 key into `bundled-build-store/v1`.
+    pub(super) store_key: [u8; 32], // Domain-separated BLAKE3 key for in-process bundled retention.
 }
 
 /// Flat LIFO stack of active bundled-child frames reusing a single contiguous
@@ -249,76 +238,7 @@ fn retained_records() -> &'static Mutex<RetainedEntries<Arc<BundledStoreRecord>>
 
 /// Release process-local retained bundled Build/Product records once project
 /// opening has completed so their memory is reclaimed before Stage 06 checking.
-struct PendingStoreWrites {
-    in_flight: Mutex<usize>,
-    drained: Condvar,
-}
-
-impl PendingStoreWrites {
-    fn new() -> Self {
-        Self {
-            in_flight: Mutex::new(0),
-            drained: Condvar::new(),
-        }
-    }
-
-    fn begin(&self) {
-        let mut guard = self
-            .in_flight
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *guard += 1;
-    }
-
-    fn finish(&self) {
-        let mut guard = self
-            .in_flight
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *guard = guard.saturating_sub(1);
-        if *guard == 0 {
-            self.drained.notify_all();
-        }
-    }
-
-    fn flush(&self) {
-        let mut guard = self
-            .in_flight
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        while *guard > 0 {
-            guard = self
-                .drained
-                .wait(guard)
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-        }
-    }
-}
-
-static PENDING_STORE_WRITES: OnceLock<PendingStoreWrites> = OnceLock::new();
-
-fn pending_store_writes() -> &'static PendingStoreWrites {
-    PENDING_STORE_WRITES.get_or_init(PendingStoreWrites::new)
-}
-
-struct PendingStoreWriteGuard;
-
-impl Drop for PendingStoreWriteGuard {
-    fn drop(&mut self) {
-        pending_store_writes().finish();
-    }
-}
-
-/// Wait for every asynchronous `bundled-build-store/v1` persistence task to finish
-/// writing its verified entry before callers inspect disk state or drop memory tables.
-pub(super) fn flush_pending_store_writes() {
-    if let Some(pending) = PENDING_STORE_WRITES.get() {
-        pending.flush();
-    }
-}
-
 pub fn clear_in_process_bundled_records() {
-    flush_pending_store_writes();
     if let Some(table) = RETAINED_BUNDLED_RECORDS.get()
         && let Ok(mut guard) = table.lock()
     {
@@ -361,7 +281,7 @@ pub(super) fn restore_bundled_into_host(
     key: [u8; 32],
     backing: &project_build::build_execution::DependencyBacking,
 ) -> Result<Option<usize>, PackageCommandError> {
-    let Some(record) = load_record(key, child.source_capture().tree()) else {
+    let Some(record) = load_record(key) else {
         return Ok(None);
     };
     if record.evaluated.configuration.project_declaration.as_ref() != Some(&record.declaration) {
@@ -408,9 +328,7 @@ pub(super) fn restore_bundled_into_host(
         if expected_gc_key != grandchild.store_key {
             return Ok(None);
         }
-        let Some(gc_record) =
-            load_record(grandchild.store_key, gc_acquired.source_capture().tree())
-        else {
+        let Some(gc_record) = load_record(grandchild.store_key) else {
             return Ok(None);
         };
         if gc_record
@@ -610,260 +528,47 @@ pub(super) fn compute_bundled_store_key(
     Some(hasher.finish())
 }
 
+thread_local! {
+    static INPUTS_DIGEST_BUFFER: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
 pub(super) fn compilation_inputs_digest(
     inputs: &PackageCompilationInputs,
 ) -> Result<[u8; 32], String> {
-    let mut writer = RecordWriter::new(bundled_record_limits());
-    write_compilation_inputs(inputs, &mut writer)
-        .map_err(|error| format!("cannot digest compilation inputs: {error}"))?;
-    let bytes = writer.finish();
-    let mut hasher = DomainDigestEncoder::new(INPUTS_DOMAIN);
-    hasher.bytes(&bytes);
-    Ok(hasher.finish())
+    let buffer = INPUTS_DIGEST_BUFFER
+        .try_with(std::cell::Cell::take)
+        .unwrap_or_default();
+    let mut writer = RecordWriter::with_buffer(bundled_record_limits(), buffer);
+    let result = write_compilation_inputs(inputs, &mut writer)
+        .map_err(|error| format!("cannot digest compilation inputs: {error}"));
+    let mut bytes = writer.finish();
+    let digest = result.map(|()| {
+        let mut hasher = DomainDigestEncoder::new(INPUTS_DOMAIN);
+        hasher.bytes(&bytes);
+        hasher.finish()
+    });
+    if bytes.capacity() <= 16 << 20 {
+        bytes.clear();
+        let _ = INPUTS_DIGEST_BUFFER.try_with(|slot| slot.set(bytes));
+    }
+    digest
 }
 
-fn payload_digest(magic: &[u8], key: &[u8; 32], payload: &[u8]) -> [u8; 32] {
-    let mut hasher = DomainDigestEncoder::new(PAYLOAD_DOMAIN);
-    hasher.bytes(magic);
-    hasher.raw(key);
-    hasher.bytes(payload);
-    hasher.finish()
-}
-
-impl Record for BundledStoreRecord {
-    fn write(&self, writer: &mut RecordWriter) -> Result<(), RecordError> {
-        writer.record(|output| {
-            self.declaration.write(output)?;
-            self.build_entries.write(output)?;
-            self.source_requests.write(output)?;
-            write_evaluated_build(&self.evaluated, output)?;
-            write_compilation_inputs(&self.inputs, output)?;
-            write_slice_with(&self.stored_handoffs, output, |(key, handoff), output| {
-                output.record(|output| {
-                    key.0.write(output)?;
-                    key.1.write(output)?;
-                    key.2.write(output)?;
-                    write_build_handoff(handoff, output)
-                })
-            })?;
-            write_slice_with(&self.transitive_children, output, |child, output| {
-                output.record(|output| {
-                    child.package_name.write(output)?;
-                    child.purpose.write(output)?;
-                    child.store_key.write(output)
-                })
-            })
-        })
-    }
-    fn read<Context>(reader: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
-        reader.record(|input| {
-            let declaration = BuildDeclaration::read(input)?;
-            let build_entries = PackageBuildEntries::read(input)?;
-            let source_requests = Vec::<BuildRequest>::read(input)?;
-            let evaluated = read_evaluated_build(input)?;
-            let inputs = read_compilation_inputs(input)?;
-            let stored_handoffs = read_vec_with(input, |input| {
-                input.record(|input| {
-                    let purpose = DependencyPurpose::read(input)?;
-                    let target = TargetProfile::read(input)?;
-                    let digest = <[u8; 32]>::read(input)?;
-                    let handoff = read_build_handoff(input)?;
-                    if handoff.package() != inputs.root()
-                        || handoff.purpose() != purpose
-                        || handoff.target() != target
-                    {
-                        return Err(input.error(
-                            "bundled handoff does not match its package, purpose or target",
-                        ));
-                    }
-                    Ok(((purpose, target, digest), handoff))
-                })
-            })?;
-            if stored_handoffs.len() > 1 {
-                let mut seen_handoff_keys: Vec<_> = stored_handoffs
-                    .iter()
-                    .map(|((purpose, target, digest), _)| (*purpose, target.target_name(), *digest))
-                    .collect();
-                seen_handoff_keys.sort_unstable();
-                if seen_handoff_keys.windows(2).any(|pair| pair[0] == pair[1]) {
-                    return Err(input.error("bundled store record has duplicate handoff key"));
-                }
-            }
-            let transitive_children = read_vec_with(input, |input| {
-                input.record(|input| {
-                    let package_name = String::read(input)?;
-                    if package_name.is_empty() {
-                        return Err(
-                            input.error("bundled store transitive child has empty package name")
-                        );
-                    }
-                    Ok(StoredBundledChild {
-                        package_name,
-                        purpose: DependencyPurpose::read(input)?,
-                        store_key: <[u8; 32]>::read(input)?,
-                    })
-                })
-            })?;
-            if transitive_children.len() > 1 {
-                let mut seen_child_keys: Vec<[u8; 32]> = transitive_children
-                    .iter()
-                    .map(|child| child.store_key)
-                    .collect();
-                seen_child_keys.sort_unstable();
-                if seen_child_keys.windows(2).any(|pair| pair[0] == pair[1]) {
-                    return Err(
-                        input.error("bundled store record has duplicate transitive child key")
-                    );
-                }
-            }
-            Ok(BundledStoreRecord {
-                declaration,
-                build_entries,
-                source_requests,
-                evaluated,
-                inputs,
-                stored_handoffs,
-                transitive_children,
-            })
-        })
-    }
-}
-
-pub(super) fn encode_verified_entry(
-    key: [u8; 32],
-    record: &BundledStoreRecord,
-    tree: &CapturedSourceTree,
-) -> Result<Vec<u8>, String> {
-    // Reserve one record identity per captured file. Both the filesystem
-    // and Build inputs refer to these buffers. Replacing only the tree would
-    // split those shared references and change the compilation input digest.
-    let mut writer = RecordWriter::new(bundled_record_limits());
-    for bytes in captured_files(tree) {
-        let (_, first) = writer
-            .shared_identity(Arc::as_ptr(bytes), bytes.len())
-            .map_err(|error| error.to_string())?;
-        if !first {
-            return Err("bundled capture has duplicate file buffer identities".to_owned());
-        }
-    }
-    record
-        .write(&mut writer)
-        .map_err(|error| error.to_string())?;
-    let payload = writer.finish();
-    let digest = payload_digest(RECORD_MAGIC, &key, &payload);
-    let mut out = Vec::with_capacity(RECORD_MAGIC.len() + 64 + payload.len());
-    out.extend_from_slice(RECORD_MAGIC);
-    out.extend_from_slice(&key);
-    out.extend_from_slice(&digest);
-    out.extend_from_slice(&payload);
-    Ok(out)
-}
-
-pub(super) fn decode_verified_entry(
-    expected_key: [u8; 32],
-    bytes: &[u8],
-    tree: &CapturedSourceTree,
-) -> Result<BundledStoreRecord, String> {
-    let header_len = RECORD_MAGIC.len() + 64;
-    if !(header_len..=MAXIMUM_ENTRY_BYTES).contains(&bytes.len()) {
-        return Err("bundled store entry has invalid length".to_owned());
-    }
-    let (magic, body) = bytes.split_at(RECORD_MAGIC.len());
-    let (stored_key, body) = body.split_at(32);
-    let (digest, payload) = body.split_at(32);
-    if stored_key != expected_key || payload_digest(magic, &expected_key, payload) != digest {
-        return Err("bundled store entry failed context or payload verification".to_owned());
-    }
-    if magic != RECORD_MAGIC {
-        return Err("bundled store entry has invalid header".to_owned());
-    }
-    read_payload(payload, tree).map_err(|error| format!("invalid bundled artifact: {error}"))
-}
-
-fn captured_files(tree: &CapturedSourceTree) -> impl Iterator<Item = &Arc<[u8]>> {
-    tree.entries().filter_map(|(_, node)| {
-        if let CapturedSourceNode::File { bytes, .. } = node {
-            Some(bytes)
-        } else {
-            None
-        }
+pub(super) fn has_retained_records() -> bool {
+    RETAINED_BUNDLED_RECORDS.get().is_some_and(|table| {
+        table
+            .lock()
+            .is_ok_and(|entries| !entries.entries.is_empty())
     })
 }
 
-fn read_payload(
-    payload: &[u8],
-    tree: &CapturedSourceTree,
-) -> Result<BundledStoreRecord, RecordError> {
-    let mut reader = RecordReader::<()>::new(payload, bundled_record_limits())?;
-    for (index, bytes) in captured_files(tree).enumerate() {
-        let identity = index as u64 + 1;
-        reader.begin_shared(identity)?;
-        reader.finish_shared(identity, Arc::clone(bytes))?;
-    }
-    let record = BundledStoreRecord::read(&mut reader)?;
-    reader.finish()?;
-    Ok(record)
+pub(super) fn load_record(key: [u8; 32]) -> Option<Arc<BundledStoreRecord>> {
+    let table = RETAINED_BUNDLED_RECORDS.get()?;
+    let entries = table.lock().ok()?;
+    entries.get(&key).map(Arc::clone)
 }
 
-fn entry_file_name<'a>(key: &[u8; 32], buffer: &'a mut [u8; 68]) -> &'a str {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    for (index, &byte) in key.iter().enumerate() {
-        buffer[index * 2] = HEX[(byte >> 4) as usize];
-        buffer[index * 2 + 1] = HEX[(byte & 0x0f) as usize];
-    }
-    buffer[64..68].copy_from_slice(b".bin");
-    std::str::from_utf8(buffer).expect("hex filename is valid ASCII")
-}
-
-pub(super) fn load_record(
-    key: [u8; 32],
-    tree: &CapturedSourceTree,
-) -> Option<Arc<BundledStoreRecord>> {
-    if let Ok(entries) = retained_records().lock()
-        && let Some(record) = entries.get(&key)
-    {
-        return Some(Arc::clone(record));
-    }
-    let root = PrivateArtifactStoreRoot::open_bundled_build_v1().ok()?;
-    let mut name_buffer = [0u8; 68];
-    let entry_name = entry_file_name(&key, &mut name_buffer);
-    let bytes = root
-        .read_verified_entry(entry_name, MAXIMUM_ENTRY_BYTES)
-        .ok()??;
-    let decoded = Arc::new(decode_verified_entry(key, &bytes, tree).ok()?);
-    retain_in_memory(key, Arc::clone(&decoded));
-    Some(decoded)
-}
-
-fn persist_record_to_disk(key: [u8; 32], record: &BundledStoreRecord, tree: &CapturedSourceTree) {
-    if let Ok(bytes) = encode_verified_entry(key, record, tree)
-        && bytes.len() <= MAXIMUM_ENTRY_BYTES
-        && let Ok(root) = PrivateArtifactStoreRoot::open_bundled_build_v1()
-    {
-        let mut name_buffer = [0u8; 68];
-        let entry_name = entry_file_name(&key, &mut name_buffer);
-        let _ = root.write_verified_entry(entry_name, &bytes);
-    }
-}
-
-pub(super) fn store_record(
-    key: [u8; 32],
-    record: Arc<BundledStoreRecord>,
-    capture: CapturedLocalSource,
-) {
-    retain_in_memory(key, Arc::clone(&record));
-    if worker_budget::on_budget_worker() && worker_budget::current_workers() > 1 {
-        pending_store_writes().begin();
-        worker_budget::spawn(move || {
-            let _guard = PendingStoreWriteGuard;
-            persist_record_to_disk(key, &record, capture.tree());
-        });
-    } else {
-        persist_record_to_disk(key, &record, capture.tree());
-    }
-}
-
-fn retain_in_memory(key: [u8; 32], record: Arc<BundledStoreRecord>) {
+pub(super) fn store_record(key: [u8; 32], record: Arc<BundledStoreRecord>) {
     if let Ok(mut entries) = retained_records().lock() {
         entries.insert(key, record);
     }
@@ -874,31 +579,28 @@ mod bundled_child_stack_tests {
     use super::*;
 
     #[test]
-    fn current_envelope_binds_version_and_rejects_a_valid_previous_envelope() {
-        let mut key = [0; 32];
-        key[0] = 0x11;
-        key[31] = 0x22;
-        let payload = b"bundled-v5-entry";
-        let digest = payload_digest(RECORD_MAGIC, &key, payload);
-        // Same envelope vector as the Omega bundled store.
-        assert_eq!(
-            digest,
-            [
-                241, 133, 184, 9, 36, 226, 204, 148, 196, 159, 10, 106, 151, 54, 160, 14, 48, 69,
-                133, 108, 218, 56, 67, 112, 23, 18, 208, 220, 105, 105, 141, 3
-            ]
-        );
-        let old_digest = payload_digest(b"OMGBUND4", &key, payload);
-        assert_ne!(digest, old_digest);
-        let mut stale = b"OMGBUND4".to_vec();
-        stale.extend_from_slice(&key);
-        stale.extend_from_slice(&old_digest);
-        stale.extend_from_slice(payload);
-        let tree = CapturedSourceTree::new([]).unwrap();
-        let Err(error) = decode_verified_entry(key, &stale, &tree) else {
-            panic!("prior bundled format admitted");
-        };
-        assert_eq!(error, "bundled store entry has invalid header");
+    fn retained_entries_supports_insert_overwrite_lookup_and_clear() {
+        let mut table = RetainedEntries::new();
+        let key_alpha = [0x11; 32];
+        let key_beta = [0x22; 32];
+        let key_gamma = [0x33; 32];
+        assert_eq!(table.get(&key_alpha), None);
+
+        table.insert(key_beta, 2u32);
+        table.insert(key_alpha, 1u32);
+        table.insert(key_gamma, 3u32);
+        assert_eq!(table.get(&key_alpha), Some(&1));
+        assert_eq!(table.get(&key_beta), Some(&2));
+        assert_eq!(table.get(&key_gamma), Some(&3));
+        assert_eq!(table.get(&[0x44; 32]), None);
+
+        table.insert(key_beta, 20u32);
+        assert_eq!(table.get(&key_beta), Some(&20));
+
+        table.entries.clear();
+        assert_eq!(table.get(&key_alpha), None);
+        assert_eq!(table.get(&key_beta), None);
+        assert_eq!(table.get(&key_gamma), None);
     }
 
     #[test]
@@ -969,25 +671,6 @@ mod bundled_child_stack_tests {
         assert_eq!(outer[2].store_key[0], 3);
         assert!(!stack.has_active_frame());
     }
-
-    #[test]
-    fn pending_store_writes_barrier_waits_for_background_writers() {
-        let tracker = PendingStoreWrites::new();
-        let completed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        std::thread::scope(|scope| {
-            for _ in 0..4 {
-                tracker.begin();
-                let completed_flag = std::sync::Arc::clone(&completed);
-                let tracker_ref = &tracker;
-                scope.spawn(move || {
-                    completed_flag.fetch_add(1, std::sync::atomic::Ordering::Release);
-                    tracker_ref.finish();
-                });
-            }
-            tracker.flush();
-        });
-        assert_eq!(completed.load(std::sync::atomic::Ordering::Acquire), 4);
-    }
 }
 
 #[cfg(test)]
@@ -998,7 +681,7 @@ mod product_tests {
 
     #[test]
     fn warm_window_products_replan_on_handoff_input_miss() {
-        // Isolate both the process-wide retained records and the persistent store.
+        // Isolate process-wide retained records for this test.
         let workspace = TemporaryDirectory::create("window-handoffs", false).unwrap();
         if std::env::var_os("OMEGA_WINDOW_CACHE_TEST").is_none() {
             let status = std::process::Command::new(std::env::current_exe().unwrap())
@@ -1033,7 +716,7 @@ mod product_tests {
         open("selection");
         open("paste");
         // A valid target slot can describe a different transitive input graph.
-        // Force that miss independently of the host and prior cache contents.
+        // Force that miss independently of the host and prior retained state.
         let mut records = retained_records().lock().unwrap();
         assert!(!records.entries.is_empty());
         for (_, record) in &mut records.entries {

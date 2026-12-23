@@ -41,6 +41,7 @@ fn widening(row: &LegalizedScalarInstruction) -> Option<(ValueId, ValueId, Close
 
 pub(super) fn collect(
     function: &LegalizedScalarFunction,
+    inlined_origins: Option<&abstract_operations::InlinedProvenanceOrigins>,
     plan: &SelectedInstructionPlan,
     single_edge: &[(MachineId, ValueId, ValueId)],
     evidence: &[VerifiedSite],
@@ -64,11 +65,6 @@ pub(super) fn collect(
     // When `machine` has been inlined into one or more callers, also scan those
     // callers for exact instructions owned by `machine` whose operand registers
     // are defined by instructions owned by `machine`.
-    let is_inlined = plan
-        .contracts
-        .inlined_callees()
-        .binary_search_by_key(&machine, |row| row.callee)
-        .is_ok();
     let mut uses = Vec::new();
     if let Some(selected) = plan.function(machine) {
         let sources = build_vreg_source_value_table(selected);
@@ -106,42 +102,6 @@ pub(super) fn collect(
             }
         }
     }
-    if is_inlined {
-        for caller in &plan.functions {
-            for instruction in caller.blocks.iter().flat_map(|block| &block.instructions) {
-                if instruction.provenance.inlined_machine() != Some(machine)
-                    || extract_selected_exact_instruction(instruction.kind).is_none()
-                {
-                    continue;
-                }
-                for id in instruction.vreg_uses() {
-                    let Some(register) = caller.virtual_register(id) else {
-                        continue;
-                    };
-                    if let VirtualRegisterOrigin::InstructionResult {
-                        instruction: def_id,
-                        source_value,
-                    } = register.origin
-                        && caller
-                            .blocks
-                            .iter()
-                            .flat_map(|block| &block.instructions)
-                            .find(|inst| inst.id == def_id)
-                            .is_some_and(|def_inst| {
-                                def_inst.provenance.inlined_machine() == Some(machine)
-                            })
-                    {
-                        uses.push((
-                            source_value,
-                            register
-                                .definition_site
-                                .map(|site| (register.scalar_type, site)),
-                        ));
-                    }
-                }
-            }
-        }
-    }
     if uses.is_empty() {
         return Vec::new();
     }
@@ -167,6 +127,7 @@ pub(super) fn collect(
     // definition_site)`.
     verified_aliases(
         machine,
+        inlined_origins,
         function.instructions(),
         single_edge,
         evidence,
@@ -178,6 +139,7 @@ pub(super) fn collect(
 
 fn verified_aliases<'a>(
     machine: MachineId,
+    inlined_origins: Option<&abstract_operations::InlinedProvenanceOrigins>,
     instructions: impl Iterator<Item = &'a LegalizedScalarInstruction>,
     single_edge: &[(MachineId, ValueId, ValueId)],
     evidence: &[VerifiedSite],
@@ -236,9 +198,19 @@ fn verified_aliases<'a>(
             && operand != result.value
             && row.ownership.is_empty()
             && accepted_fact.bytes() != [0; 32]
-            && evidence
-                .binary_search(&(machine, row.operation, obligation, accepted_fact.bytes()))
-                .is_ok()
+            && {
+                let (evidence_machine, evidence_operation) = inlined_origins
+                    .map(|origins| origins.resolve_operation(machine, row.operation))
+                    .unwrap_or((machine, row.operation));
+                evidence
+                    .binary_search(&(
+                        evidence_machine,
+                        evidence_operation,
+                        obligation,
+                        accepted_fact.bytes(),
+                    ))
+                    .is_ok()
+            }
             && definition(operand)
                 .is_some_and(|(ty, _)| ty == ClosedScalarType::Integer(source_type))
             && definition(result.value) == Some((result.scalar_type, result.definition_site))
@@ -249,9 +221,12 @@ fn verified_aliases<'a>(
             if local
                 && source_type.carrier() == IntegerCarrier::Fixed
                 && target.carrier() == IntegerCarrier::Fixed
-                && present(operand, ClosedScalarType::Integer(source_type))
             {
-                aliases.push((machine, result.value, operand));
+                widen_edges.push((
+                    result.value,
+                    operand,
+                    ClosedScalarType::Integer(source_type),
+                ));
             }
         }
     }
@@ -386,6 +361,7 @@ mod tests {
         let aliases = |seals: &[VerifiedSite], reads: &[SelectedRead], local| {
             verified_aliases(
                 machine,
+                None,
                 std::iter::once(&cast),
                 &[],
                 seals,

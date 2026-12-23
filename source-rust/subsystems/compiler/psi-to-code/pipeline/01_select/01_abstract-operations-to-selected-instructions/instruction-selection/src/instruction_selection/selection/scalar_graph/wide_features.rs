@@ -8,7 +8,7 @@ use target::{X86FeatureSet, X86TargetFeature};
 pub(crate) fn wide_x86_feature(kind: &Kind) -> Option<X86TargetFeature> {
     #[allow(
         clippy::wildcard_enum_match_arm,
-        reason = "Only explicit 64-byte packed operations require reselection"
+        reason = "Dispatches wide-vector packed operations that benefit from proven AVX/AVX2/AVX-512 features"
     )]
     match kind {
         Kind::PackedFloatBinary {
@@ -23,6 +23,12 @@ pub(crate) fn wide_x86_feature(kind: &Kind) -> Option<X86TargetFeature> {
             operation: PackedIntegerTernaryOperation::UsdotAddU8I8x64ToI32x16,
             ..
         } => Some(X86TargetFeature::Avx512Vnni),
+        _ if super::structural::scalars::packed_int256::is_int256_op(kind) => {
+            Some(X86TargetFeature::Avx2)
+        }
+        _ if super::structural::scalars::packed_f32x8::is_f32x8_op(kind) => {
+            Some(X86TargetFeature::Avx)
+        }
         _ => None,
     }
 }
@@ -36,11 +42,13 @@ pub(crate) fn local_features(
 ) -> Vec<X86FeatureSet> {
     use selected_instruction_analyses::feature_availability::analyze_feature_availability;
     use selected_instructions::{RegisterOperation, SelectedInstructionKind};
-    if !function.instructions().any(|row| matches!(row.kind,
-        SelectedInstructionKind::RegisterAccess {
-            operation: RegisterOperation::CpuFeatureProbe(target::CpuFeature::X86_64(feature))
-        } if X86FeatureSet::from_feature(feature).with_implied().contains(X86TargetFeature::Avx512f)
-    )) {
+    if !function.instructions().any(|row| {
+        matches!(row.kind,
+            SelectedInstructionKind::RegisterAccess {
+                operation: RegisterOperation::CpuFeatureProbe(target::CpuFeature::X86_64(feature))
+            } if X86FeatureSet::from_feature(feature).with_implied().contains(X86TargetFeature::Avx)
+        )
+    }) {
         return Vec::new();
     }
     let policies = target::TargetCpuFeaturePolicies::X86_64 {

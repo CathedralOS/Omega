@@ -9,7 +9,7 @@ use super::{
     VirtualLiveRange, VirtualOccurrence, after_point, before_point, operand_point,
 };
 use crate::liveness::compute::FunctionFlow;
-use register_model::RegisterMask;
+use register_model::{RegisterMask, RegisterUnitId};
 use selected_instructions::{
     EdgeRegisterTransfer, SelectedBlock, SelectedFunction, SelectedInstruction, VirtualRegisterId,
     terminator_instruction, terminator_successors,
@@ -925,6 +925,58 @@ fn architectural_units_from_flow(
     let mut open_unit_end = Vec::<u32>::new();
     let mut touched_units = Vec::<(usize, usize)>::new();
     let mut unit_effect_indices = Vec::<usize>::new();
+
+    // Calls clobber most units, so a few units collect one action per call.
+    // Count each unit's actions and connectors first and allocate them once.
+    // Every counted unit receives a row below, and rows are sorted at the end.
+    let mut action_counts = [0usize; RegisterMask::CAPACITY];
+    let mut connector_counts = [0usize; RegisterMask::CAPACITY];
+    let count_unit = |counts: &mut [usize; RegisterMask::CAPACITY], unit: RegisterUnitId| {
+        if let Some(count) = counts.get_mut(usize::from(unit.0)) {
+            *count += 1;
+        }
+    };
+    for (block_index, block) in selected.blocks.iter().enumerate() {
+        for instruction in block
+            .instructions
+            .iter()
+            .chain(std::iter::once(terminator_instruction(&block.terminator)))
+        {
+            for &unit in instruction
+                .implicit_uses
+                .iter()
+                .chain(instruction.implicit_defs.iter())
+                .chain(instruction.clobbers.iter())
+            {
+                count_unit(&mut action_counts, unit);
+            }
+        }
+        for ordinal in 0..terminator_successors(&block.terminator).len() {
+            let (target, _) = flow.edge_target_and_subs(block_index, ordinal);
+            for &unit in &flow.blocks[target].unit_entry {
+                count_unit(&mut connector_counts, unit);
+            }
+        }
+    }
+    let counted = |index: &usize| action_counts[*index] != 0 || connector_counts[*index] != 0;
+    let counted_units = (0..RegisterMask::CAPACITY).filter(counted).count();
+    rows.reserve_exact(counted_units);
+    open_unit_end.reserve_exact(counted_units);
+    for (index, unit) in (0..RegisterMask::CAPACITY).zip((0..).map(RegisterUnitId)) {
+        if counted(&index) {
+            let slot = ensure_unit(
+                unit,
+                &mut fast_unit_indices,
+                &mut high_unit_indices,
+                &mut rows,
+                &mut open_unit_end,
+            );
+            rows[slot].actions.reserve_exact(action_counts[index]);
+            rows[slot]
+                .edge_connectors
+                .reserve_exact(connector_counts[index]);
+        }
+    }
 
     for (block_index, block) in selected.blocks.iter().enumerate() {
         let state = &flow.blocks[block_index];

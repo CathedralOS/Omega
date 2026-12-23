@@ -57,9 +57,12 @@ mod providers_and_policies;
 mod reachability;
 mod signatures;
 
-pub(super) use self::boundary_methods::{register_boundary_trait_method, written_lifetimes};
+pub(super) use self::boundary_methods::{
+    register_boundary_trait_method, register_boundary_trait_method_with_owner, written_lifetimes,
+};
 pub(super) use self::data_and_indexing::{
     NominalSource, needs_static_arguments, nominal_source, qualify_cleanup_owners,
+    resolve_nominal_source_owner,
 };
 pub(super) use self::reachability::operator_supplier;
 pub(super) use self::signatures::{
@@ -78,6 +81,30 @@ pub(super) use self::callback_dependencies::CallbackDependencies;
 use self::data_and_indexing::*;
 pub(super) use self::data_and_indexing::{index_item_tree, lower_monomorphic_data_topological};
 pub(super) use self::positivity::check as positivity_check_prelude;
+
+pub(super) fn collect_prelude_non_scalar_math_defs(context: &SideTableContext<'_>) -> Vec<u32> {
+    let mut out = Vec::new();
+    for &(known, def_handle) in &context.resolved.mathematical_definitions {
+        if math_def_is_non_scalar_predicate(context, def_handle) {
+            out.push(known.raw());
+        }
+    }
+    out
+}
+
+pub(super) fn collect_prelude_array_extent_machine_symbols(
+    context: &SideTableContext<'_>,
+) -> Vec<SymbolId> {
+    reachability::collect_array_extent_machine_symbols_in_root_items(context)
+}
+
+pub(super) fn state_signature_mentions_type_params_prelude(
+    syntax: &syntax_trees::SyntaxTrees,
+    state_sig: &syntax_trees::item::StateSignature,
+    trait_params: &[syntax_trees::item::TypeParameter],
+) -> bool {
+    state_signature_mentions_type_params(syntax, state_sig, trait_params)
+}
 use self::providers_and_policies::*;
 pub(super) use self::reachability::preregister_builtin_atomic_in_type_ref;
 use self::reachability::*;
@@ -577,6 +604,7 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
             provider_conformance_symbols,
             calling_policy_specs,
             seed_primary_file && !declaration_roots,
+            prelude_snapshot,
         ))
     } else {
         None
@@ -743,9 +771,189 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
     // Pass 3c: Register monomorphic `boundary trait` methods into `context.boundaries` so
     // static boundary calls (`Io::acquire(...)`, `Journal::note(...)`, `ProcessExit::exit_process(...)`)
     // resolve with their authored `requires`/`ensures`/`reaches`/`crashes` contracts.
-    let trait_scan_slice: &[ItemHandle] = match prelude_snapshot {
-        Some(snapshot) => &snapshot.trait_root_items,
-        None => &root_items,
+    let prelude_pass3c_done = if let Some(snapshot) = prelude_snapshot {
+        // Collect product-recording description operations once from `call_routes`
+        // rather than scanning `call_routes` per `BuildBindingOperations` method.
+        let mut installed_descriptions: Vec<(
+            &'static str,
+            language_core::build_operations::BuildOperation,
+        )> = Vec::new();
+        for entry in &context.resolved.call_routes {
+            if let symbol_resolved_trees::side_table::CallRouteKind::InstalledBuild(operation) =
+                entry.route.kind
+                && let Some((protocol, 0)) = operation.product_recording_operation()
+            {
+                let req_name = protocol.requirement_name();
+                if !installed_descriptions
+                    .iter()
+                    .any(|(existing, _)| *existing == req_name)
+                {
+                    installed_descriptions.push((req_name, operation));
+                }
+            }
+        }
+        for trait_entry in &snapshot.prelude_boundary_traits {
+            if !in_scope(trait_entry.source_id) {
+                continue;
+            }
+            let is_imported_trait =
+                has_multiple_sources && Some(trait_entry.source_id) != primary_source_id;
+            let reached_service = reachable_info.as_ref().is_some_and(|info| {
+                trait_entry.methods.iter().any(|method| {
+                    method.member_symbol.is_some_and(|member| {
+                        extra_root_symbols.contains(&member.raw())
+                            || info.symbols.contains_key(member.raw())
+                    })
+                })
+            });
+            let selected_service = trait_entry.owner_symbol.is_some_and(|owner| {
+                provider_conformance_symbols
+                    .iter()
+                    .any(|&(symbol, explicit)| {
+                        (explicit || reached_service)
+                            && SymbolId::new(symbol)
+                                .and_then(|provider| context.resolved.conformance_trait(provider))
+                                == Some(owner)
+                    })
+            });
+            let has_selection_method = trait_entry
+                .methods
+                .iter()
+                .any(|method| method.installed_selection);
+            if is_imported_trait
+                && !selected_service
+                && !reached_service
+                && !has_selection_method
+                && satisfied_members.is_empty()
+            {
+                continue;
+            }
+            let Item::Trait(trait_def) = context.syntax.items.item(trait_entry.handle) else {
+                continue;
+            };
+            let trait_name = trait_def.name.as_str(context.syntax);
+            for method in &trait_entry.methods {
+                let skip_generic_trait = trait_entry.is_generic_trait
+                    && (declaration_roots
+                        || !selected_service
+                        || method.mentions_trait_type_params);
+                if skip_generic_trait || method.is_generic_method {
+                    if selected_service && let Some(member) = method.member_symbol {
+                        context.selected_generic_members.push(member);
+                    }
+                    continue;
+                }
+                let state_sig = context.syntax.items.state_signature(method.sig_handle);
+                let method_name = state_sig.name.as_str(context.syntax);
+                let description = if method.installed_selection {
+                    installed_descriptions
+                        .iter()
+                        .find_map(|&(req_name, operation)| {
+                            (req_name == method_name).then_some(operation)
+                        })
+                } else {
+                    None
+                };
+                let satisfied = trait_entry
+                    .owner_symbol
+                    .is_some_and(|owner| satisfied_members.contains(&(owner, method_name)));
+                if is_imported_trait
+                    && !selected_service
+                    && !satisfied
+                    && !method.installed_selection
+                    && let Some(ref info) = reachable_info
+                    && !method.member_symbol.is_some_and(|member| {
+                        extra_root_symbols.contains(&member.raw())
+                            || info.symbols.contains_key(member.raw())
+                    })
+                {
+                    continue;
+                }
+                let boundary = register_boundary_trait_method_with_owner(
+                    context,
+                    bootstrap_machine,
+                    trait_name,
+                    method_name,
+                    method.sig_handle,
+                    &[],
+                    method.installed_request,
+                    description,
+                    Some((
+                        trait_entry.handle,
+                        trait_entry.has_overloads,
+                        Some(method.installed_protocol),
+                    )),
+                );
+                if let Some(boundary) = boundary
+                    && let Some(owner) = trait_entry.owner_symbol
+                {
+                    if method.installed_request.is_none()
+                        && description.is_none()
+                        && let Some(member) = method.member_symbol
+                    {
+                        context.bind_boundary_member(member, boundary);
+                    }
+                    let service =
+                        context.intern_service_key(super::context::ServiceKey::Declaration(owner));
+                    if method.installed_request.is_none()
+                        && description.is_none()
+                        && !method.installed_selection
+                        && !context
+                            .build_protocols
+                            .iter()
+                            .any(|(id, _)| *id == boundary)
+                        && let Some(row) = context.boundaries.rows.get_mut(boundary)
+                    {
+                        row.owning_service = Some(service);
+                    }
+                    context
+                        .lowered_requirements
+                        .push(super::LoweredRequirement {
+                            constants: Vec::new(),
+                            callbacks: Vec::new(),
+                            service,
+                            requirement: super::BoundaryRequirement {
+                                owner,
+                                signature: method.sig_handle,
+                            },
+                            boundary,
+                        });
+                }
+                if trait_name == "ProcessExit"
+                    && method_name == "exit_process"
+                    && context
+                        .resolved
+                        .core_exit_sources
+                        .contains(&trait_entry.source_id)
+                    && let Some(boundary) =
+                        boundary.and_then(|id| context.boundaries.rows.get_mut(id))
+                {
+                    boundary.completion = terminal_psi::BoundaryCompletion::External(
+                        semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+                    );
+                }
+                if let Some(refusal) = context.deferred_boundary_refusal.take() {
+                    return Err(refusal);
+                }
+                if (method.installed_request.is_some() || description.is_some())
+                    && boundary.is_none()
+                {
+                    return Err(refuse(
+                        bootstrap_machine,
+                        Construct::Machine,
+                        Unserved::Declaration("installed Build boundary could not be lowered"),
+                    ));
+                }
+            }
+        }
+        true
+    } else {
+        false
+    };
+    let trait_scan_slice: &[ItemHandle] = if prelude_pass3c_done {
+        &[]
+    } else {
+        &root_items
     };
     for item_handle in trait_scan_slice {
         let Item::Trait(trait_def) = context.syntax.items.item(*item_handle) else {
@@ -757,7 +965,7 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
         if !in_scope(trait_def.name.source_span().source_id) {
             continue;
         }
-        let trait_name = trait_def.name.as_str(context.syntax).to_owned();
+        let trait_name = trait_def.name.as_str(context.syntax);
         let is_imported_trait = has_multiple_sources
             && Some(trait_def.name.source_span().source_id) != primary_source_id;
         // Keep the complete declaration surface when a default service is
@@ -796,6 +1004,21 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
             .items
             .state_signatures(trait_def.machines)
             .to_vec();
+        let trait_has_overloads = sig_handles.len() > 1 && {
+            let mut names: Vec<&str> = sig_handles
+                .iter()
+                .map(|&handle| {
+                    context
+                        .syntax
+                        .items
+                        .state_signature(handle)
+                        .name
+                        .as_str(context.syntax)
+                })
+                .collect();
+            names.sort_unstable();
+            names.windows(2).any(|pair| pair[0] == pair[1])
+        };
         for sig_handle in sig_handles {
             let state_sig = context.syntax.items.state_signature(sig_handle);
             let trait_params = context
@@ -818,7 +1041,7 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
                 }
                 continue;
             }
-            let method_name = state_sig.name.as_str(context.syntax).to_owned();
+            let method_name = state_sig.name.as_str(context.syntax);
             // Generated selection calls have no authored edge to their protocol
             // members. Keep the installed requirements through reachability filtering.
             let installed_selection = trait_name
@@ -841,7 +1064,7 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
             let satisfied = context
                 .resolved
                 .item_symbol(context.dense_index, *item_handle)
-                .is_some_and(|owner| satisfied_members.contains(&(owner, method_name.as_str())));
+                .is_some_and(|owner| satisfied_members.contains(&(owner, method_name)));
             if is_imported_trait
                 && !selected_service
                 && !satisfied
@@ -862,7 +1085,7 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
                     .find(|(signature, _)| *signature == sig_handle)
             {
                 let operation =
-                    super::build_ops::request_operation(&method_name).ok_or_else(|| {
+                    super::build_ops::request_operation(method_name).ok_or_else(|| {
                         refuse(
                             bootstrap_machine,
                             Construct::Machine,
@@ -873,15 +1096,16 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
             } else {
                 None
             };
-            let boundary = register_boundary_trait_method(
+            let boundary = register_boundary_trait_method_with_owner(
                 context,
                 bootstrap_machine,
-                &trait_name,
-                &method_name,
+                trait_name,
+                method_name,
                 sig_handle,
                 &[],
                 request,
                 description,
+                Some((*item_handle, trait_has_overloads, None)),
             );
             if let Some(boundary) = boundary
                 && let Some(owner) = context
@@ -977,7 +1201,7 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
                 let boundary = register_boundary_trait_method(
                     context,
                     bootstrap_machine,
-                    &trait_name,
+                    trait_name,
                     &method_name,
                     sig_handle,
                     &parent_type_args,
@@ -1012,7 +1236,17 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
     let mut signatures: IdTable<MachineId, Signature> = IdTable::default();
 
     let mut non_scalar_math_defs: arena::FlatFnvMap<u32, ()> = arena::FlatFnvMap::new();
-    for &(known, def_handle) in &context.resolved.mathematical_definitions {
+    let math_def_start = if let Some(snapshot) = prelude_snapshot
+        && context.resolved.mathematical_definitions.len() >= snapshot.prefix_math_def_count
+    {
+        for &raw in &snapshot.prefix_non_scalar_math_defs {
+            non_scalar_math_defs.insert(raw, ());
+        }
+        snapshot.prefix_math_def_count
+    } else {
+        0
+    };
+    for &(known, def_handle) in &context.resolved.mathematical_definitions[math_def_start..] {
         if math_def_is_non_scalar_predicate(context, def_handle) {
             non_scalar_math_defs.insert(known.raw(), ());
         }
@@ -1165,8 +1399,11 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
             }
         }
         ordered_slots.extend(toolchain_slots);
-        let extent_symbols =
-            reachability::collect_array_extent_machine_symbols_in_root_items(context);
+        let extent_symbols = if let Some(snapshot) = prelude_snapshot {
+            snapshot.prefix_array_extent_symbols.clone()
+        } else {
+            reachability::collect_array_extent_machine_symbols_in_root_items(context)
+        };
         let mut extent_planned = false;
         for spec_slot in ordered_slots {
             if !extent_planned && Some(spec_slot) != selected {

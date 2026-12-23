@@ -198,23 +198,43 @@ impl<'a> StructuralTypeLookup<'a> {
         machine: semantic_vocabulary::MachineId,
         operation: semantic_vocabulary::OperationId,
         result: semantic_vocabulary::PlaceId,
+        inlined_origins: &abstract_operations::InlinedProvenanceOrigins,
     ) -> Result<Vec<target_operations::TargetDescriptorOrigin>, crate::LoweringError> {
         let Some(facts) = self.verified else {
             return Ok(Vec::new());
         };
-        facts
-            .call_origins(machine, operation, result)
+        let (origin_machine, origin_operation) =
+            inlined_origins.resolve_operation(machine, operation);
+        if origin_machine == machine && origin_operation == operation {
+            return facts
+                .call_origins(machine, operation, result)
+                .ok_or(crate::LoweringError::DescriptorCallOrigins {
+                    machine,
+                    result,
+                    reason: "missing admitted structural call",
+                })?
+                .iter()
+                .cloned()
+                .map(|origin| {
+                    crate::target_lowering::call_result_origins::project(machine, result, origin)
+                })
+                .collect();
+        }
+        let origins = facts
+            .call_origins_by_operation(origin_machine, origin_operation)
             .ok_or(crate::LoweringError::DescriptorCallOrigins {
                 machine,
                 result,
                 reason: "missing admitted structural call",
-            })?
-            .iter()
-            .cloned()
-            .map(|origin| {
-                crate::target_lowering::call_result_origins::project(machine, result, origin)
-            })
-            .collect()
+            })?;
+        if !origins.is_empty() {
+            return Err(crate::LoweringError::DescriptorCallOrigins {
+                machine,
+                result,
+                reason: "inlined structural call carries unremapped descriptor origins",
+            });
+        }
+        Ok(Vec::new())
     }
 
     pub(crate) fn contains_reference(&self, root: StructuralTypeId) -> bool {

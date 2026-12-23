@@ -75,11 +75,18 @@ machine parse_static_name_qualified(
                     transition members(stream, rest, generation, allow_members, start, table) {
                         PathResult::Expected { site } -> NameResult::Expected { site: site, code: |tokens|::KIND_IDENTIFIER },
                         PathResult::Full -> NameResult::Full,
-                        PathResult::Parsed { path, rest as after } ->
+                        PathResult::Parsed { path, rest as after } -> {
+                            match qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
+                                true -> {
+                                    table.qualified_count = table.qualified_count +| 1u64;
+                                },
+                                false -> {}
+                            };
                             NameResult::Parsed {
                                 name: |types|::StaticName { qualifier: qualifier, qualifier_offset: offset, path: path },
                                 rest: after
                             }
+                        }
                     }
                 },
                 false -> NameResult::Full

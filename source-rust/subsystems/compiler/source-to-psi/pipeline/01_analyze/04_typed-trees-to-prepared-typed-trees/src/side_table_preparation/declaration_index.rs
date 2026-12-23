@@ -106,6 +106,7 @@ pub(super) struct MachineTemplateRecord {
     pub(super) enclosing_generic_param_count: usize,
     pub(super) enclosing_type_params_start: u32,
     pub(super) enclosing_type_params_len: u32,
+    pub(super) monomorphic_spec_id: Option<SpecId>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -129,6 +130,8 @@ pub(super) struct DeclarationIndex {
     aliases_by_source: Vec<(usize, u32)>,
     pub(super) consts: Vec<ConstDeclRecord>,
     pub(super) machines: Vec<MachineTemplateRecord>,
+    // Flat power-of-two open-addressed index (`0 = empty`, `1..=N = 1-based slot in `machines`).
+    machine_index: Vec<u32>,
     pub(super) default_headers: Vec<Machine>,
     pub(super) enclosing_type_params: Vec<TypeParameter>,
     pub(super) conformance_methods: Vec<ConformanceMethodRecord>,
@@ -184,8 +187,14 @@ impl DeclarationIndex {
             resolved,
             typed,
         };
+        let root_count = syntax.roots.items.len();
         let mut index = Self {
-            roots_by_symbol: Vec::with_capacity(syntax.roots.items.len()),
+            roots_by_symbol: Vec::with_capacity(root_count),
+            machines: Vec::with_capacity(root_count / 2),
+            data_items: Vec::with_capacity(root_count / 8),
+            trait_items: Vec::with_capacity(root_count / 32),
+            consts: Vec::with_capacity(root_count / 16),
+            conformance_methods: Vec::with_capacity(root_count / 8),
             ..Self::default()
         };
         for (ordinal, &item_handle) in syntax.roots.items.iter().enumerate() {
@@ -200,6 +209,12 @@ impl DeclarationIndex {
         index
             .trait_items
             .sort_unstable_by_key(|&(symbol_id, _)| symbol_id);
+        let has_trait_defaults = !typed.trait_default_calls.is_empty()
+            || !typed.inherited_conformance_defaults.is_empty();
+        let mut added_default_symbols: Vec<u32> = Vec::new();
+        if has_trait_defaults {
+            index.rebuild_machine_index();
+        }
         for call in typed
             .trait_default_calls
             .iter()
@@ -211,10 +226,8 @@ impl DeclarationIndex {
             );
             if prepared_source::side_table::decode_conformance_method_symbol(symbol_id)
                 != Some((call.conformance_symbol, call.member_index as usize))
-                || index
-                    .machines
-                    .iter()
-                    .any(|template| template.symbol_id == symbol_id)
+                || index.lookup_local_machine(symbol_id).is_some()
+                || added_default_symbols.contains(&symbol_id)
             {
                 continue;
             }
@@ -251,6 +264,7 @@ impl DeclarationIndex {
             });
             let trait_params = syntax.items.type_parameters(definition.type_parameters);
             let method_params = syntax.items.type_parameters(declaration.type_parameters);
+            added_default_symbols.push(symbol_id);
             index.machines.push(MachineTemplateRecord {
                 symbol_id,
                 declaration_index,
@@ -265,6 +279,7 @@ impl DeclarationIndex {
                 enclosing_generic_param_count: 0,
                 enclosing_type_params_start: 0,
                 enclosing_type_params_len: 0,
+                monomorphic_spec_id: None,
             });
             let conformance_item = index
                 .roots_for_symbol(syntax, call.conformance_symbol)
@@ -300,6 +315,7 @@ impl DeclarationIndex {
         index
             .machines
             .sort_unstable_by_key(|record| record.symbol_id);
+        index.rebuild_machine_index();
         index.conformance_methods.sort_unstable_by_key(|record| {
             (
                 record.receiver_type_id,
@@ -415,6 +431,7 @@ impl DeclarationIndex {
         index
             .machines
             .sort_unstable_by_key(|record| record.symbol_id);
+        index.rebuild_machine_index();
         Some(index)
     }
 
@@ -487,6 +504,7 @@ impl DeclarationIndex {
                         enclosing_generic_param_count,
                         enclosing_type_params_start,
                         enclosing_type_params_len,
+                        monomorphic_spec_id: None,
                     });
                 }
                 if !machine.nested_machines.is_empty() {
@@ -553,6 +571,7 @@ impl DeclarationIndex {
                         enclosing_generic_param_count: 0,
                         enclosing_type_params_start: 0,
                         enclosing_type_params_len: 0,
+                        monomorphic_spec_id: None,
                     });
                     if !machine.nested_machines.is_empty() {
                         let child_enclosing = conformance_type_param_count + method_param_count;
@@ -710,16 +729,63 @@ impl DeclarationIndex {
         Some(self.catalog().consts[position])
     }
 
+    fn rebuild_machine_index(&mut self) {
+        if self.machines.len() <= 8 {
+            self.machine_index.clear();
+            return;
+        }
+        let capacity = self
+            .machines
+            .len()
+            .saturating_mul(2)
+            .next_power_of_two()
+            .max(16);
+        self.machine_index.clear();
+        self.machine_index.resize(capacity, 0);
+        let mask = capacity - 1;
+        for (slot, record) in self.machines.iter().enumerate() {
+            let mut bucket = hash_symbol_key(record.symbol_id) & mask;
+            loop {
+                let existing = self.machine_index[bucket];
+                if existing == 0 {
+                    self.machine_index[bucket] = (slot as u32) + 1;
+                    break;
+                }
+                if self.machines[(existing - 1) as usize].symbol_id == record.symbol_id {
+                    break;
+                }
+                bucket = (bucket + 1) & mask;
+            }
+        }
+    }
+
+    #[inline]
+    fn lookup_local_machine(&self, symbol_id: u32) -> Option<MachineTemplateRecord> {
+        if !self.machine_index.is_empty() {
+            let mask = self.machine_index.len() - 1;
+            let mut bucket = hash_symbol_key(symbol_id) & mask;
+            loop {
+                let slot = self.machine_index[bucket];
+                if slot == 0 {
+                    return None;
+                }
+                let record = self.machines[(slot - 1) as usize];
+                if record.symbol_id == symbol_id {
+                    return Some(record);
+                }
+                bucket = (bucket + 1) & mask;
+            }
+        }
+        self.machines
+            .iter()
+            .copied()
+            .find(|record| record.symbol_id == symbol_id)
+    }
+
     #[inline]
     pub(super) fn machine_by_symbol(&self, symbol_id: u32) -> Option<MachineTemplateRecord> {
-        let lookup = |index: &Self| {
-            let position = index
-                .machines
-                .binary_search_by_key(&symbol_id, |record| record.symbol_id)
-                .ok()?;
-            Some(index.machines[position])
-        };
-        lookup(self).or_else(|| lookup(self.installed.as_deref()?))
+        self.lookup_local_machine(symbol_id)
+            .or_else(|| self.installed.as_deref()?.lookup_local_machine(symbol_id))
     }
 
     fn conformance_method_name<'a>(
@@ -849,4 +915,12 @@ impl DeclarationIndex {
             } => conformance_member_machine(syntax, conformance_item, member_index),
         }
     }
+}
+
+#[inline]
+const fn hash_symbol_key(symbol_id: u32) -> usize {
+    let mut mixed = (symbol_id as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    mixed ^= mixed >> 30;
+    mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    (mixed ^ (mixed >> 27)) as usize
 }

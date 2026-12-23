@@ -125,6 +125,98 @@ public machine identifier_name(
     }
 }
 
+machine copy_ident_bytes(
+    dst: @mutable [u8],
+    dst_pos: u64,
+    src: @[u8],
+    src_start: u64,
+    src_len: u64,
+    offset: u64
+)
+    requires offset <= src_len && src_start <= src.length && src_len <= src.length - src_start && dst_pos <= dst.length && src_len <= dst.length - dst_pos
+    terminates by src_len - offset {
+    transition offset < src_len {
+        true -> {
+            dst[dst_pos + offset] = src[src_start + offset];
+            copy_ident_bytes(dst, dst_pos, src, src_start, src_len, offset + 1u64)
+        },
+        false -> {}
+    }
+}
+
+data SmallPathJoin [copy] {
+    ok: bool8;
+    len: u64;
+}
+
+machine append_path_segment(
+    source: @[u8],
+    owned: @|ids|::IdentifierTextArena,
+    item: |ids|::Identifier,
+    buf: @mutable [u8],
+    after_sep: u64
+) -> SmallPathJoin
+    requires after_sep <= buf.length && buf.length <= 256u64 {
+    let span: |rel|::SyntaxSpan = item.source_span.span;
+    let base: u64 = item.owned_start;
+    transition {
+        item.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start <= span.end && span.end <= source.length -> {
+            let seg_len: u64 = span.end - span.start;
+            transition seg_len <= buf.length - after_sep {
+                false -> SmallPathJoin { ok: false, len: 0u64 },
+                true -> {
+                    copy_ident_bytes(buf, after_sep, source, span.start, seg_len, 0u64);
+                    SmallPathJoin { ok: true, len: after_sep + seg_len }
+                }
+            }
+        },
+        item.kind == |ids|::IDENT_KIND_OWNED && base <= owned.owned_bytes.length && item.owned_len <= owned.owned_bytes.length - base -> {
+            let seg_len: u64 = item.owned_len;
+            transition seg_len <= buf.length - after_sep {
+                false -> SmallPathJoin { ok: false, len: 0u64 },
+                true -> {
+                    copy_ident_bytes(buf, after_sep, @owned.owned_bytes[..], base, seg_len, 0u64);
+                    SmallPathJoin { ok: true, len: after_sep + seg_len }
+                }
+            }
+        },
+        _ -> SmallPathJoin { ok: false, len: 0u64 }
+    }
+}
+
+machine join_path_small(
+    source: @[u8],
+    owned: @|ids|::IdentifierTextArena,
+    members: @[|ids|::Identifier],
+    index: u64,
+    buf: @mutable [u8],
+    cursor: u64
+) -> SmallPathJoin
+    requires index <= members.length && cursor <= buf.length && buf.length <= 256u64
+    terminates by members.length - index {
+    transition index == members.length {
+        true -> SmallPathJoin { ok: true, len: cursor },
+        false -> {
+            let step: SmallPathJoin = match index > 0u64 {
+                true ->
+                    match cursor + 2u64 <= buf.length {
+                        false -> SmallPathJoin { ok: false, len: 0u64 },
+                        true -> {
+                            buf[cursor] = 58u8;
+                            buf[cursor + 1u64] = 58u8;
+                            append_path_segment(source, owned, members[index], buf, cursor + 2u64)
+                        }
+                    },
+                false -> append_path_segment(source, owned, members[index], buf, cursor)
+            };
+            transition step.ok && step.len <= buf.length {
+                true -> join_path_small(source, owned, members, index + 1u64, buf, step.len),
+                false -> SmallPathJoin { ok: false, len: 0u64 }
+            }
+        }
+    }
+}
+
 public machine declaration_path_name(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -135,17 +227,39 @@ public machine declaration_path_name(
     transition members.length == 1 {
         true -> identifier_name(source, @tables.expressions.path_text, members[0], true, resolved),
         false -> {
-            // File-qualified heads may already own text in this arena.
-            mutable scratch: |ids|::IdentifierTextArena;
-            match members[0].kind == |ids|::IDENT_KIND_OWNED {
+            mutable fast_buf: [u8; 256];
+            let joined: SmallPathJoin = join_path_small(source, @tables.expressions.path_text, members, 0u64, @mutable fast_buf[..], 0u64);
+            transition joined.ok && joined.len <= fast_buf.length {
                 true -> {
-                    scratch.owned_len = tables.expressions.path_text.owned_len;
-                    scratch.owned_bytes = tables.expressions.path_text.owned_bytes;
+                    let id: u32 = |rside|::intern_name(@mutable resolved.names, @fast_buf[0..joined.len]);
+                    match id == 0u32 {
+                        true ->
+                            |rside|::record_refusal(
+                                resolved,
+                                |rside|::REFUSAL_CAPACITY,
+                                members[0].source_span.span.start,
+                                members[0].source_span.span.end,
+                                0u32,
+                                0u32
+                            ),
+                        false -> {}
+                    };
+                    id
                 },
-                false -> {}
-            };
-            let name: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, members);
-            identifier_name(source, @scratch, name, true, resolved)
+                false -> {
+                    // File-qualified heads may already own text in this arena.
+                    mutable scratch: |ids|::IdentifierTextArena;
+                    match members[0].kind == |ids|::IDENT_KIND_OWNED {
+                        true -> {
+                            scratch.owned_len = tables.expressions.path_text.owned_len;
+                            scratch.owned_bytes = tables.expressions.path_text.owned_bytes;
+                        },
+                        false -> {}
+                    };
+                    let name: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, members);
+                    identifier_name(source, @scratch, name, true, resolved)
+                }
+            }
         }
     }
 }
@@ -406,16 +520,42 @@ public machine scoped_name_id(
             |rside|::SYMBOL_NONE
         },
         _ -> {
-            mutable scratch: |ids|::IdentifierTextArena;
-            |ids|::ident_text_arena_init(@mutable scratch);
-            let parts: [|ids|::Identifier; 2] = [carrier, member];
-            let path: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, @parts[..]);
-            transition {
-                path.kind == |ids|::IDENT_KIND_MISSING -> {
-                    |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, right.start, right.end, |rside|::SYMBOL_NONE, |rside|::SYMBOL_NONE);
-                    |rside|::SYMBOL_NONE
+            let left_len: u64 = left.end - left.start;
+            let right_len: u64 = right.end - right.start;
+            transition left_len <= 254u64 && right_len <= 254u64 && right_len <= 254u64 - left_len {
+                true -> {
+                    mutable fast_buf: [u8; 256];
+                    copy_ident_bytes(@mutable fast_buf[..], 0u64, source, left.start, left_len, 0u64);
+                    fast_buf[left_len] = 58u8;
+                    fast_buf[left_len + 1u64] = 58u8;
+                    copy_ident_bytes(@mutable fast_buf[..], left_len + 2u64, source, right.start, right_len, 0u64);
+                    let total_len: u64 = left_len + 2u64 + right_len;
+                    let spelling: @[u8] = @fast_buf[0..total_len];
+                    transition declare || (resolved.has_file_selection && total_len > 0u64 && fast_buf[0] == 124u8) {
+                        false -> |rside|::lookup_name_id(@resolved.names, spelling),
+                        true -> {
+                            let id: u32 = |rside|::intern_name(@mutable resolved.names, spelling);
+                            match id == 0u32 {
+                                true -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, right.start, right.end, 0u32, 0u32),
+                                false -> {}
+                            };
+                            id
+                        }
+                    }
                 },
-                _ -> identifier_name(source, @scratch, path, declare, resolved)
+                false -> {
+                    mutable scratch: |ids|::IdentifierTextArena;
+                    |ids|::ident_text_arena_init(@mutable scratch);
+                    let parts: [|ids|::Identifier; 2] = [carrier, member];
+                    let path: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, @parts[..]);
+                    transition {
+                        path.kind == |ids|::IDENT_KIND_MISSING -> {
+                            |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, right.start, right.end, |rside|::SYMBOL_NONE, |rside|::SYMBOL_NONE);
+                            |rside|::SYMBOL_NONE
+                        },
+                        _ -> identifier_name(source, @scratch, path, declare, resolved)
+                    }
+                }
             }
         }
     }

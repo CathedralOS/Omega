@@ -67,6 +67,11 @@ pub(crate) fn derive_target_function_rosters(
                     function.graph.structural_types.storage_inputs(),
                 )
                 .ok_or_else(LegalizationError::custody)?;
+            let obligation_facts =
+                crate::preparation::legalization::obligations::ObligationFacts::new(
+                    evidence.accepted_obligation_facts,
+                    target.inlined_origins_for(function.machine),
+                );
             let mut blocks = Vec::with_capacity(function.graph.blocks.len());
             for block in &function.graph.blocks {
                 let mut instructions = Vec::with_capacity(block.operations.len());
@@ -80,7 +85,7 @@ pub(crate) fn derive_target_function_rosters(
                     instructions.push(
                         scalar_graph::instruction::project(
                             function.machine,
-                            evidence.accepted_obligation_facts,
+                            obligation_facts,
                             types,
                             target,
                             geometry,
@@ -127,7 +132,7 @@ pub(crate) fn derive_target_function_rosters(
                             .as_ref()
                             .map(|contract| contract.parameters.as_slice())
                             .unwrap_or(&[]),
-                        evidence.accepted_obligation_facts,
+                        obligation_facts,
                         types,
                     )?,
                 });

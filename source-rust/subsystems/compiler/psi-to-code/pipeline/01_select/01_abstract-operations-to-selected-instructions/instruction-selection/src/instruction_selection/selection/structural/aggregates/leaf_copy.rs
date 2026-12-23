@@ -80,6 +80,86 @@ pub(crate) fn copy(
         builder.transport.pointers.push((result.place, pointer));
         return Ok(());
     }
+    if let Some(vec_spec) = builder.transport.vector_ssa.spec(result.place)
+        && *byte_offset == 0
+        && indices.is_empty()
+        && shape.byte_size == vec_spec.total_bytes
+    {
+        if builder
+            .transport
+            .forward_packed_vectors(*source, result.place)
+        {
+            builder.pending_provenance.operations.push(row.operation);
+            builder
+                .pending_provenance
+                .work
+                .extend(row.work.iter().cloned());
+            return Ok(());
+        }
+        let referent_input = match path {
+            operation_operands::structural_stores::StructuralCopyPath::Ordinary(segs)
+                if !segs.is_empty() =>
+            {
+                let root = crate::instruction_selection::selection::reference_input::root_type(
+                    function, *source,
+                )
+                .ok_or(invalid())?;
+                let geometry = leaf_copy_geometry(
+                    root,
+                    crate::instruction_selection::selection::arrival_parameter_input::parameter(
+                        function, *source,
+                    ),
+                    segs,
+                    result.structural_type,
+                    function.geometry(),
+                )
+                .filter(|g| g.readable)
+                .ok_or(invalid())?;
+                let (input, remaining) = projection_origin(
+                    function,
+                    builder,
+                    row,
+                    *source,
+                    *byte_offset,
+                    geometry.pointer_slots.as_slice(),
+                )?;
+                if let Some(input) = input {
+                    let (input, leaf_index) =
+                        cross_references(builder, row, *source, input, indices, remaining)?;
+                    if leaf_index == indices.len() {
+                        Some(input)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+            operation_operands::structural_stores::StructuralCopyPath::Ordinary(_)
+            | operation_operands::structural_stores::StructuralCopyPath::Case(_) => builder
+                .transport
+                .pointers
+                .iter()
+                .find(|(place, _)| *place == *source)
+                .map(|(_, pointer)| *pointer),
+        };
+        if let Some(input) = referent_input {
+            super::super::vector_ssa::emit_load_into_packed_vectors(
+                builder,
+                crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(row),
+                provenance(row),
+                CopyEnd {
+                    place: *source,
+                    pointer: input,
+                    byte_offset: 0,
+                    elements: &[],
+                },
+                result.place,
+                vec_spec,
+            )?;
+            return Ok(());
+        }
+    }
     let slot = builder.transport.push_structural_local_slot(
         row.operation,
         result.place,
@@ -139,6 +219,26 @@ pub(crate) fn copy(
         (input, pointer_slots)
     };
     let Some(input) = input else {
+        let dest = CopyEnd {
+            place: result.place,
+            pointer,
+            byte_offset: 0,
+            elements: &[],
+        };
+        if *byte_offset == 0
+            && indices.is_empty()
+            && super::super::vector_ssa::emit_store_from_packed_vectors(
+                builder,
+                crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(row),
+                provenance(row),
+                *source,
+                &dest,
+                shape.byte_size,
+            )?
+        {
+            builder.transport.pointers.push((result.place, pointer));
+            return Ok(());
+        }
         copy_from_fragments(
             function,
             row,
@@ -806,22 +906,20 @@ pub(crate) fn reseat(
                 .extend(row.work.iter().cloned());
             return Ok(());
         }
-        if let Some((_, vreg, byte_size)) = builder
+        if builder
             .transport
-            .packed_vectors
-            .iter()
-            .copied()
-            .find(|(place, _, _)| *place == *value)
+            .vector_ssa
+            .spec(destination.place())
+            .is_some()
+            && builder
+                .transport
+                .forward_packed_vectors(*value, destination.place())
         {
             builder.pending_provenance.operations.push(row.operation);
             builder
                 .pending_provenance
                 .work
                 .extend(row.work.iter().cloned());
-            builder
-                .transport
-                .packed_vectors
-                .push((destination.place(), vreg, byte_size));
             return Ok(());
         }
         return Err(invalid());
@@ -887,6 +985,16 @@ pub(crate) fn reseat(
         return super::super::zero_fill::zero_copy_end(builder, row, destination, shape.byte_size);
     }
     let Some(home) = home else {
+        if super::super::vector_ssa::emit_store_from_packed_vectors(
+            builder,
+            crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(row),
+            provenance(row),
+            *value,
+            &destination,
+            shape.byte_size,
+        )? {
+            return Ok(());
+        }
         return copy_from_fragments(source, row, value, destination, 0, *shape, &[], builder);
     };
     let from = CopyEnd {
@@ -930,6 +1038,19 @@ pub(crate) fn copy_operand(
     }
     let projected = project_operand(source, row, builder, argument, indices)?;
     let Some(input) = projected.pointer else {
+        if projected.byte_offset == 0
+            && projected.indices.is_empty()
+            && super::super::vector_ssa::emit_store_from_packed_vectors(
+                builder,
+                crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(row),
+                provenance(row),
+                argument.place,
+                &destination,
+                shape.byte_size,
+            )?
+        {
+            return Ok(());
+        }
         return copy_from_fragments(
             source,
             row,
@@ -991,6 +1112,16 @@ pub(crate) fn project_operand<'indices>(
         return Err(SelectedInstructionError::custody_because(
             "aggregate operand lost its readable projection or selectors",
         ));
+    }
+    if geometry.pointer_slots.is_empty()
+        && indices.is_empty()
+        && builder.transport.has_packed_vector(argument.place)
+    {
+        return Ok(ProjectedOperand {
+            pointer: None,
+            byte_offset: geometry.byte_offset,
+            indices,
+        });
     }
     let (input, pointer_slots) = if argument.path.is_empty() {
         (

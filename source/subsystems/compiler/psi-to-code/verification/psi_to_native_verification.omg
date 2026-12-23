@@ -29,6 +29,7 @@ use {installation_admission}/guards/arrival.omg as inst_arrival;
 use {installation_admission}/resources/cpu.omg as inst_cpu;
 use {native_provider_admission}/admission_and_handles.omg as prov_admission;
 use {native_provider_admission}/installation_and_bindings.omg as prov_install;
+use {provider_admission_installation_and_bindings}/provider_installation_and_bindings.omg as catalog;
 use {provider_correspondence}/bodies.omg as prov_bodies;
 use {provider_correspondence}/boundary.omg as prov_boundary;
 use {provider_correspondence}/callbacks/callbacks.omg as prov_callbacks;
@@ -271,9 +272,13 @@ public machine verify_installation_provider_and_binding_boundary(
     interrupt_callback_index_scratch: @mutable [|si|::SiCallbackIndex],
     interrupt_admitted_applications_out: @mutable [|si|::SiKeyIndex],
     interrupt_admitted_placements_out: @mutable [|si|::SiKeyIndex],
-    provider_candidates: @[|prov_install|::CandidateRow],
-    selected_adapters: @[|prov_install|::SelectedAdapterRow],
-    out_selected_machines: @mutable [u64],
+    provider_plan_psi: [u8; 32],
+    provider_artifact_psi: [u8; 32],
+    provider_candidates: @[|catalog|::CandidateRow],
+    selected_adapters: @[|catalog|::SelectedAdapterRow],
+    candidate_scratch: @mutable [|catalog|::CandidateRow],
+    adapter_scratch: @mutable [|catalog|::SelectedAdapterRow],
+    selected_providers: @mutable [|catalog|::CandidateRow],
     exact_plans: @[|prov_install|::ExactPlanRow],
     supplied_imports: @[|prov_install|::SuppliedImportRow],
     correspondence_input: |admission_verifier|::ProviderCorrespondenceInput,
@@ -289,9 +294,12 @@ public machine verify_installation_provider_and_binding_boundary(
     callback_operations: @[|prov_callbacks|::CallbackOperationRecord],
     callback_occurrences: @[|prov_callbacks|::TerminalCallbackOccurrenceProposal],
     binding_input: |admission_verifier|::NativeBindingAdmissionInput,
-    digest_rows: @[|native_bindings|::RetainedBindingDigestRow],
+    bindings: @[|native_bindings|::RetainedNativeBinding],
+    binding_evidence: @[|admission_verifier|::NativeBindingEvidence],
     suppliers: @[|native_bindings|::EntryTableSupplier],
-    unique_boundary_ids: @[u64],
+    boundary_scratch: @mutable [u64],
+    opaque_scratch: @mutable [|native_bindings|::OpaqueCustodyRow],
+    opaque_seen: @mutable [bool8],
     retained_calling_apps: @[|native_bindings|::RetainedCallingAppEntry],
     expected_opaque_custody: @[|native_bindings|::OpaqueCustodyRow],
     actual_opaque_custody: @[|native_bindings|::OpaqueCustodyRow],
@@ -385,9 +393,13 @@ public machine verify_installation_provider_and_binding_boundary(
                 interrupt_callback_index_scratch,
                 interrupt_admitted_applications_out,
                 interrupt_admitted_placements_out,
+                provider_plan_psi,
+                provider_artifact_psi,
                 provider_candidates,
                 selected_adapters,
-                out_selected_machines,
+                candidate_scratch,
+                adapter_scratch,
+                selected_providers,
                 exact_plans,
                 supplied_imports
             );
@@ -413,9 +425,12 @@ public machine verify_installation_provider_and_binding_boundary(
                         false -> {
                             let binding_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_native_binding_admission(
                                 binding_input,
-                                digest_rows,
+                                bindings,
+                                binding_evidence,
                                 suppliers,
-                                unique_boundary_ids,
+                                boundary_scratch,
+                                opaque_scratch,
+                                opaque_seen,
                                 retained_calling_apps,
                                 expected_opaque_custody,
                                 actual_opaque_custody

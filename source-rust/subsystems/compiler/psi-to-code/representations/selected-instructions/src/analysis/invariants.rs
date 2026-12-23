@@ -824,6 +824,7 @@ mod tests {
                     id: slot,
                     byte_size: 8,
                     alignment: 8,
+                    reason: crate::StackSlotReason::for_test_slot(slot),
                 }],
                 outgoing_arguments: Vec::new(),
                 calls: Vec::new(),

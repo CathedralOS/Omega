@@ -54,8 +54,8 @@ impl<'a> Analysis<'a> {
         .ok_or(Error::unsupported(
             "captured storage has no complete residence rules",
         ))?;
-        let flow = references
-            .residence_flow(body.id, &mut rules)
+        let Some(flow) = references
+            .residence_flow_if_needed(body.id, &mut rules)
             .map_err(|failure| {
                 let detail = failure
                     .detail()
@@ -72,7 +72,11 @@ impl<'a> Analysis<'a> {
                 } else {
                     Error::Unsupported { detail, site }
                 }
-            })?;
+            })?
+        else {
+            self.residences.clear();
+            return Ok(());
+        };
         if rules.captures.is_empty() {
             self.residences.clear();
             return Ok(());

@@ -792,14 +792,28 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             Family::Float32ToBits,
             0,
             &["xmm0", "rax"],
-            &[0xc5, 0xf9, 0x7e, 0xc0],
+            &[0x66, 0x0f, 0x7e, 0xc0],
+        ),
+        (
+            Kind::BitsToFloat32,
+            Family::BitsToFloat32,
+            0,
+            &["r9", "xmm2"],
+            &[0x66, 0x41, 0x0f, 0x6e, 0xd1],
+        ),
+        (
+            Kind::Float64ToBits,
+            Family::Float64ToBits,
+            0,
+            &["xmm8", "rax"],
+            &[0x66, 0x4c, 0x0f, 0x7e, 0xc0],
         ),
         (
             Kind::BitsToFloat64,
             Family::BitsToFloat64,
             0,
             &["r15", "xmm15"],
-            &[0xc4, 0x41, 0xf9, 0x6e, 0xff],
+            &[0x66, 0x4d, 0x0f, 0x6e, 0xff],
         ),
     ];
     let constraints = crate::validate_x86_64_register_constraint_catalog(

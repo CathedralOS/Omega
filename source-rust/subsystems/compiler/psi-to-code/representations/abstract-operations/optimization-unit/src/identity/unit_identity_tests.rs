@@ -137,6 +137,8 @@ fn independent_plans_bind_operations_even_when_graph_provenance_and_uses_agree()
                 structural_parameters: vec![],
                 operations: vec![operation],
             }],
+            place_facts: Vec::new(),
+            inlined_origins: Default::default(),
         }]
     };
     let mut plan = AbstractOperationPlan {

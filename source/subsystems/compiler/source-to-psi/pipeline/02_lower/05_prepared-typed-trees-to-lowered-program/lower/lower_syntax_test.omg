@@ -4595,6 +4595,28 @@ public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
     );
     require_ok(saw_app_case && saw_target_const && saw_git_case && saw_artifact_call);
 
+    // BuildPlan has its two declared fields. Git's payload keeps declaration order.
+    require_ok(
+        match |lpir|::record_for(@program, build_plan_sym) {
+            |lpir|::SourceRecord::Fields { count,.. } -> count == 2u32,
+            _ -> false
+        }
+    );
+    require_ok(
+        match |lpir|::record_for(@program, source_data_sym) {
+            |lpir|::SourceRecord::Cases { count,.. } -> count == 1u32,
+            _ -> false
+        }
+    );
+
+    // A later root scans only its own calls. The stub and the schemas stay single.
+    let schema_cases: u64 = program.case_count;
+    let schema_fields: u64 = program.field_count;
+    |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, build_decl, build_fn_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.machine_count == 3u32);
+    require_ok(|lpir|::find_machine_by_spec(@program, artifact_spec) == stub_id);
+    require_ok(program.case_count == schema_cases && program.field_count == schema_fields);
+
     // Negative twin 1: unknown field name on synthetic prelude variant must refuse LOWER_REFUSAL_INVALID_HANDLE.
     tables.expressions.fields[0] = |exprs|::TableStructLiteralField { name: make_ident(35u64, 40u64), value: make_handle(0u64), .. };
     |lowerer|::init_lowered_program(@mutable program);

@@ -232,6 +232,7 @@ fn exact_provenance_never_justifies_a_wrong_consumer_or_two_occurrences() {
         &[],
         &[proof],
         &OperandDefinitions::default(),
+        &[],
         true,
     );
     assert!(report.is_clean(true));
@@ -247,6 +248,7 @@ fn exact_provenance_never_justifies_a_wrong_consumer_or_two_occurrences() {
             &[],
             &[forged],
             &OperandDefinitions::default(),
+            &[],
             true
         )
         .is_clean(true)
@@ -257,6 +259,7 @@ fn exact_provenance_never_justifies_a_wrong_consumer_or_two_occurrences() {
             &[original],
             &[proof],
             &OperandDefinitions::default(),
+            &[],
             true
         )
         .is_clean(true)
@@ -271,6 +274,7 @@ fn exact_provenance_never_justifies_a_wrong_consumer_or_two_occurrences() {
         &[swapped],
         &[proof],
         &OperandDefinitions::default(),
+        &[],
         true,
     );
     assert!(!report.is_clean(true));

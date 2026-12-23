@@ -11669,9 +11669,9 @@ public machine test_active_loans_preserve_distinct_fields_past_one_word()
     program.locals[0].is_mutable = true;
     borrow_fields(@program, @mutable workspace, @mutable verdict, 0);
     require_ok(|cverdict|::is_ok(@verdict) && workspace.loan_count == 70);
-    |borrow_checks|::check_write_against_active_loans(1, true, 70, 1, 1, 71, @mutable workspace, @mutable verdict);
+    |borrow_checks|::check_write_against_active_loans(@program, 1, true, 70, 1, 1, 71, @mutable workspace, @mutable verdict);
     require_ok(|cverdict|::is_ok(@verdict));
-    |borrow_checks|::check_write_against_active_loans(1, true, 0, 1, 1, 72, @mutable workspace, @mutable verdict);
+    |borrow_checks|::check_write_against_active_loans(@program, 1, true, 0, 1, 1, 72, @mutable workspace, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
     |cverdict|::init_checked_verdict(@mutable verdict);
     |borrow_checks|::register_and_check_borrow(@program, 66, |lowered_types|::REF_ACCESS_MUTABLE, 1, 1, 73, @mutable workspace, @mutable verdict);
@@ -11700,5 +11700,93 @@ public machine test_active_loans_preserve_distinct_fields_past_one_word()
                 borrow_fields(program, workspace, verdict, index + 1)
             }
         }
+    }
+}
+
+public machine test_nested_field_loans_compare_the_full_place()
+    satisfies LoanRetirementTests::run
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram;
+    mutable workspace: |check_workspace|::MachineCheckWorkspace;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |fixture_types|::seed(@mutable program.types);
+    let record: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 2, 0, 0);
+    |lpir|::init_lowered_program(@mutable program);
+    |cverdict|::init_checked_verdict(@mutable verdict);
+    program.local_count = 1;
+    program.locals[0].type_id = record;
+    program.locals[0].is_mutable = true;
+    // Two reads of root.2, followed by root.2.0 and root.2.1.0.
+    program.inst_count = 7;
+    program.insts[0] = |lpir|::LoweredInst { op: |lpir|::OP_LOAD_LOCAL, type_id: record, arg_a: 1, .. };
+    program.insts[1] = |lpir|::LoweredInst {
+        op: |lpir|::OP_FIELD_READ,
+        type_id: record,
+        arg_a: 1,
+        arg_b: 2,
+        ..
+    };
+    program.insts[2] = |lpir|::LoweredInst {
+        op: |lpir|::OP_FIELD_READ,
+        type_id: record,
+        arg_a: 2,
+        arg_b: 0,
+        ..
+    };
+    program.insts[3] = program.insts[0];
+    program.insts[4] = |lpir|::LoweredInst {
+        op: |lpir|::OP_FIELD_READ,
+        type_id: record,
+        arg_a: 4,
+        arg_b: 2,
+        ..
+    };
+    program.insts[5] = |lpir|::LoweredInst {
+        op: |lpir|::OP_FIELD_READ,
+        type_id: record,
+        arg_a: 5,
+        arg_b: 1,
+        ..
+    };
+    program.insts[6] = |lpir|::LoweredInst {
+        op: |lpir|::OP_FIELD_READ,
+        type_id: |lowered_types|::TYPE_U64,
+        arg_a: 6,
+        arg_b: 0,
+        ..
+    };
+    request_loan(@program, 3, @mutable workspace, @mutable verdict);
+    workspace.val_origin_local[6] = 1;
+    workspace.val_origin_has_field[6] = true;
+    workspace.val_origin_field_offset[6] = 2;
+    require_ok(!|borrow_checks|::already_inherited(@program, @workspace, 7, |lowered_types|::REF_ACCESS_MUTABLE));
+    request_loan(@program, 7, @mutable workspace, @mutable verdict);
+    require_ok(|cverdict|::is_ok(@verdict) && workspace.loan_count == 2);
+    require_ok(|borrow_checks|::already_inherited(@program, @workspace, 7, |lowered_types|::REF_ACCESS_MUTABLE));
+    request_loan(@program, 6, @mutable workspace, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+    |cverdict|::init_checked_verdict(@mutable verdict);
+    request_loan(@program, 7, @mutable workspace, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+    |check_workspace|::clear_active_loans(@mutable workspace);
+    |cverdict|::init_checked_verdict(@mutable verdict);
+    // An indexed place interrupts the ordinary field path.
+    program.insts[5].op = |lpir|::OP_INDEX_READ;
+    request_loan(@program, 7, @mutable workspace, @mutable verdict);
+    request_loan(@program, 3, @mutable workspace, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+
+    machine request_loan(
+        program: @|lpir|::LoweredProgram,
+        target: u32,
+        workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        requires target > 0 && target <= |lpir|::MAX_LOWERED_INSTS {
+        let slot: u64 = (target -1) as u64;
+        workspace.val_origin_local[slot] = 1;
+        workspace.val_origin_has_field[slot] = true;
+        workspace.val_origin_field_offset[slot] = 2;
+        |borrow_checks|::register_and_check_borrow(program, target, |lowered_types|::REF_ACCESS_MUTABLE, 1, 1, target, workspace, verdict);
     }
 }

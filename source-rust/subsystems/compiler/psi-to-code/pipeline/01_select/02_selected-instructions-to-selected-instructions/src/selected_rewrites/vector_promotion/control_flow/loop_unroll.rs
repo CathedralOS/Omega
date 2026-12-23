@@ -1612,8 +1612,8 @@ pub(super) fn unroll_tiny_constant_loops(
             .map(|(_, block)| block.clone())
             .collect();
         function.blocks = SelectedBlocks::from(kept);
-        crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
-        crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(function);
+        crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks(function);
+        crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks(function);
         prune_dead_metadata(function);
         renumber_function(function);
     }

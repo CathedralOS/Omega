@@ -28,7 +28,7 @@ struct DirectZeroStore {
 }
 
 // Sentinel `inst_idx` in `PlaceMentionIndex` so terminator mentions sort after all real instruction indices in a block.
-const TERMINATOR_MENTION_SITE: u32 = u32::MAX;
+pub(crate) const TERMINATOR_MENTION_SITE: u32 = u32::MAX;
 
 #[derive(Debug, Default)]
 struct PlaceMentionIndex {
@@ -1606,12 +1606,93 @@ impl PlaceAliasingFacts {
             && self.needs_memory_home.binary_search(&place).is_err()
     }
 
+    /// True when `place` is an immutable source of a same-block `deferred_locals`
+    /// transfer whose destination is read exclusively by static same-block
+    /// `StructuralScalarFieldRead`s (so the value can stay in `TransportFragment`
+    /// with zero stack slot and zero memory store, e.g. `vpmovmskb` -> `out: [u32; 1]` -> `out[0]`).
+    pub(crate) fn is_deferred_fragment_eligible(
+        &self,
+        source: &NativeFunction<'_>,
+        def_op: OperationId,
+        place: PlaceId,
+    ) -> bool {
+        if self.mutated.binary_search(&place).is_ok() || self.has_opaque_sites() {
+            return false;
+        }
+        let mut matched: Option<DeferredLocalAlias> = None;
+        for &entry in &self.deferred_locals {
+            if entry.source == place {
+                if matched.is_some() {
+                    return false;
+                }
+                matched = Some(entry);
+            }
+        }
+        let Some(entry) = matched else {
+            return false;
+        };
+        let mut def_block: Option<u32> = None;
+        for &(_, block_index, inst_index) in self.mentions_of(place) {
+            if inst_index == TERMINATOR_MENTION_SITE {
+                return false;
+            }
+            let inst = &source.blocks[block_index as usize].instructions[inst_index as usize];
+            if inst.operation == def_op {
+                def_block = Some(block_index);
+            } else if inst.operation != entry.store_op {
+                return false;
+            }
+        }
+        let Some(def_block) = def_block else {
+            return false;
+        };
+        for &(_, block_index, inst_index) in self.mentions_of(entry.dest) {
+            if inst_index == TERMINATOR_MENTION_SITE || block_index != def_block {
+                return false;
+            }
+            let inst = &source.blocks[block_index as usize].instructions[inst_index as usize];
+            if inst.operation == entry.establish_op || inst.operation == entry.store_op {
+                continue;
+            }
+            let Some((read_place, offset, size)) =
+                direct_fragment_scalar_read_geometry(source, inst)
+            else {
+                return false;
+            };
+            if read_place != entry.dest || offset != 0 || size != 4 {
+                return false;
+            }
+        }
+        true
+    }
+
     pub(crate) fn is_immutable_source(&self, place: PlaceId) -> bool {
         self.mutated.binary_search(&place).is_err()
             || self
                 .deferred_locals
                 .binary_search_by_key(&place, |entry| entry.dest)
                 .is_ok()
+    }
+
+    pub(crate) fn mentions_of(&self, place: PlaceId) -> &[(PlaceId, u32, u32)] {
+        self.mention_index.mentions_of(place)
+    }
+
+    pub(crate) fn has_opaque_sites(&self) -> bool {
+        !self.mention_index.opaque_sites.is_empty()
+    }
+
+    pub(crate) fn deferred_source_of(
+        &self,
+        dest: PlaceId,
+    ) -> Option<(OperationId, OperationId, PlaceId)> {
+        self.deferred_locals
+            .binary_search_by_key(&dest, |entry| entry.dest)
+            .ok()
+            .map(|idx| {
+                let entry = self.deferred_locals[idx];
+                (entry.establish_op, entry.store_op, entry.source)
+            })
     }
 
     pub(crate) fn is_deferred_establish(&self, op: OperationId, place: PlaceId) -> bool {
@@ -2111,10 +2192,6 @@ fn for_each_instruction_place(
     row: &LegalizedScalarInstruction,
     mut visit: impl FnMut(PlaceId),
 ) -> bool {
-    #[allow(
-        clippy::wildcard_enum_match_arm,
-        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-    )]
     match &row.kind {
         Kind::PackedIntegerUnary { source, result, .. }
         | Kind::PackedFloatUnary { source, result, .. } => {
@@ -2317,7 +2394,91 @@ fn for_each_instruction_place(
         | Kind::IeeeFloatCompare { .. }
         | Kind::NearestIeeeFloatArithmetic { .. }
         | Kind::FloatResultPolicy { .. } => true,
-        _ => false,
+        Kind::ByteSequenceSubslice { result, source, .. }
+        | Kind::ElementViewSubslice { result, source, .. }
+        | Kind::ElementViewFixedArray { result, source, .. }
+        | Kind::EstablishReference { result, source, .. }
+        | Kind::EstablishAccessReference { result, source, .. }
+        | Kind::UpgradeMutability { result, source, .. } => {
+            visit(result.place);
+            visit(source.place);
+            true
+        }
+        Kind::EstablishElementView {
+            result,
+            destination,
+            source,
+            ..
+        } => {
+            visit(result.place);
+            visit(*destination);
+            visit(source.place);
+            true
+        }
+        Kind::BorrowAt { result, .. }
+        | Kind::EstablishNativeCodeLayout { result, .. }
+        | Kind::EstablishActivationClaim { result, .. } => {
+            visit(result.place);
+            true
+        }
+        Kind::ReleaseReference { source, .. }
+        | Kind::ObserveStorageLocation { source, .. }
+        | Kind::GlobalDescriptorTable { source, .. }
+        | Kind::FxState { source, .. } => {
+            visit(*source);
+            true
+        }
+        Kind::DecomposeStructuralValue { subject, .. } => {
+            visit(subject.place);
+            true
+        }
+        Kind::ReleaseActivationClaim { source, .. } => {
+            visit(source.place);
+            true
+        }
+        Kind::SplitActivationClaim { result, source, .. } => {
+            visit(result.place);
+            visit(source.place);
+            true
+        }
+        Kind::MergeActivationClaim {
+            result,
+            lower,
+            upper,
+            ..
+        } => {
+            visit(result.place);
+            visit(lower.place);
+            visit(upper.place);
+            true
+        }
+        Kind::ActivateTaskRegister {
+            gdt,
+            task_state,
+            scratch,
+            ..
+        } => {
+            visit(gdt.place);
+            visit(task_state.place);
+            visit(scratch.place);
+            true
+        }
+        Kind::ReloadSegmentDescriptors { gdt, scratch, .. } => {
+            visit(gdt.place);
+            visit(scratch.place);
+            true
+        }
+        Kind::InstallStaticInterrupt { .. }
+        | Kind::StaticInterrupt { .. }
+        | Kind::AccessLifecycle { .. }
+        | Kind::CoreResidentStore { .. }
+        | Kind::CoreResidentLoad { .. }
+        | Kind::CoreResidentProject { .. }
+        | Kind::AccessorScalarAccess { .. }
+        | Kind::AtomicAccess { .. }
+        | Kind::IeeeFloatClassify { .. }
+        | Kind::EstablishTrivialAffineLocal { .. }
+        | Kind::EstablishByteSequenceLiteral { .. } => false,
     }
 }
 

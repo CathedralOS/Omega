@@ -270,6 +270,7 @@ fn live_vectors(
         id: array,
         byte_size: 16 * count,
         alignment: 16,
+        reason: selected_instructions::StackSlotReason::for_test_slot(array),
     }];
     let selected = program(&environment, slots, registers, body, Vec::new());
     (environment, selected)
@@ -399,6 +400,7 @@ fn wide_vector_pressure_uses_one_operand_frame_transfers() {
                 id: array,
                 byte_size: count * bytes,
                 alignment: 16,
+                reason: selected_instructions::StackSlotReason::for_test_slot(array),
             }],
             registers,
             body,
@@ -580,6 +582,7 @@ fn aarch64_packed128_runtime_spill_emits_direct_frame_load_and_store() {
         id: array,
         byte_size: 16,
         alignment: 16,
+        reason: selected_instructions::StackSlotReason::for_test_slot(array),
     }];
     let selected = program(&environment, slots, registers, body, Vec::new());
     let victim = VirtualRegisterId(0);
@@ -901,6 +904,7 @@ fn pointer_live_across_pressure(
         id: array,
         byte_size: 8 + offset,
         alignment: 8,
+        reason: selected_instructions::StackSlotReason::for_test_slot(array),
     }];
     let selected = program(&environment, slots, registers, body, memory_accesses);
     (environment, selected)
@@ -1465,16 +1469,19 @@ fn aarch64_intra_block_shared_reload_pressure_recovers_via_per_use_spills() {
             id: src_slot,
             byte_size,
             alignment: 8,
+            reason: selected_instructions::StackSlotReason::for_test_slot(src_slot),
         },
         SelectedLocalStorageSlot {
             id: dst_a_slot,
             byte_size,
             alignment: 8,
+            reason: selected_instructions::StackSlotReason::for_test_slot(dst_a_slot),
         },
         SelectedLocalStorageSlot {
             id: dst_b_slot,
             byte_size,
             alignment: 8,
+            reason: selected_instructions::StackSlotReason::for_test_slot(dst_b_slot),
         },
     ];
     let selected = program(&environment, slots, registers, body, Vec::new());
@@ -1647,6 +1654,7 @@ fn abi_transport_and_scratch_materialize_i64_rematerialize_unless_memory_access_
                 id: slot,
                 byte_size: 16,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::for_test_slot(slot),
             }],
             registers,
             body,
@@ -2145,6 +2153,7 @@ fn flag_only_clobbers_preserve_gpr_shared_reload_while_gpr_clobber_closes_span()
                 id: slot,
                 byte_size: 32,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::for_test_slot(slot),
             }],
             registers,
             body,
@@ -2312,6 +2321,7 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
                 id: array,
                 byte_size: 32,
                 alignment: 16,
+                reason: selected_instructions::StackSlotReason::for_test_slot(array),
             }],
             registers,
             body,
@@ -2975,11 +2985,17 @@ fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_misma
                             id: case_slot,
                             byte_size: 32,
                             alignment: 8,
+                            reason: selected_instructions::StackSlotReason::for_test_slot(
+                                case_slot,
+                            ),
                         },
                         SelectedLocalStorageSlot {
                             id: sink_slot,
                             byte_size: 16,
                             alignment: 8,
+                            reason: selected_instructions::StackSlotReason::for_test_slot(
+                                sink_slot,
+                            ),
                         },
                     ],
                     outgoing_arguments: Vec::new(),
@@ -3199,6 +3215,7 @@ fn check_initializing_byte_destination(
                 id,
                 byte_size: 64,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::for_test_slot(id),
             })
             .collect();
         let write = SelectedMemoryAccess {
@@ -3285,6 +3302,7 @@ fn batched_local_addresses_keep_their_initializing_stores_and_require_unique_evi
                 id: slot,
                 byte_size: 8,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::for_test_slot(slot),
             });
             let address = body.push(
                 SelectedInstructionKind::FrameAddress {
@@ -3412,6 +3430,7 @@ fn batched_local_addresses_admit_bounded_headroom_and_skip_duplicates() {
             id: slot,
             byte_size: 8,
             alignment: 8,
+            reason: selected_instructions::StackSlotReason::for_test_slot(slot),
         });
         let address = body.push(
             SelectedInstructionKind::FrameAddress {
@@ -4121,6 +4140,7 @@ fn x86_frame_address_alignment_1_rematerializes_across_live_flags_while_overalig
                 id: slot,
                 byte_size: 32,
                 alignment,
+                reason: selected_instructions::StackSlotReason::for_test_slot(slot),
             }],
             registers,
             body,
@@ -4213,6 +4233,7 @@ fn entry_result_pointer_tracks_its_surviving_spill_instruction() {
                 id: slot,
                 byte_size: 8,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::for_test_slot(slot),
             }],
             registers,
             body,
@@ -4348,6 +4369,7 @@ fn direction_a_same_slot_elision_preserves_other_surviving_origin() {
                 id: slot,
                 byte_size: 8,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::for_test_slot(slot),
             }],
             registers,
             body,
@@ -4627,6 +4649,7 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
             id: slot_reuse,
             byte_size: 8,
             alignment: 8,
+            reason: selected_instructions::StackSlotReason::for_test_slot(slot_reuse),
         }],
         outgoing_arguments: Vec::new(),
         calls: Vec::new(),
@@ -5160,11 +5183,17 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
                             id: slot_other,
                             byte_size: 8,
                             alignment: 8,
+                            reason: selected_instructions::StackSlotReason::for_test_slot(
+                                slot_other,
+                            ),
                         },
                         SelectedLocalStorageSlot {
                             id: slot_target,
                             byte_size: 8,
                             alignment: 8,
+                            reason: selected_instructions::StackSlotReason::for_test_slot(
+                                slot_target,
+                            ),
                         },
                     ],
                     outgoing_arguments: Vec::new(),
@@ -5777,11 +5806,17 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
                             id: slot_entry,
                             byte_size: 8,
                             alignment: 8,
+                            reason: selected_instructions::StackSlotReason::for_test_slot(
+                                slot_entry,
+                            ),
                         },
                         SelectedLocalStorageSlot {
                             id: slot_back,
                             byte_size: 8,
                             alignment: 8,
+                            reason: selected_instructions::StackSlotReason::for_test_slot(
+                                slot_back,
+                            ),
                         },
                     ],
                     outgoing_arguments: Vec::new(),
@@ -6305,6 +6340,7 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
                 id: slot_target,
                 byte_size: 8,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::for_test_slot(slot_target),
             }];
             if use_other_slot {
                 if let Some(s) = v_store_scratch {
@@ -6324,6 +6360,7 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
                     id: slot_other,
                     byte_size: 8,
                     alignment: 8,
+                    reason: selected_instructions::StackSlotReason::for_test_slot(slot_other),
                 });
             }
             virtual_registers.sort_by_key(|reg| reg.id);
@@ -6874,6 +6911,9 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
                         id: existing_slot,
                         byte_size: 8,
                         alignment: 8,
+                        reason: selected_instructions::StackSlotReason::for_test_slot(
+                            existing_slot,
+                        ),
                     }],
                     outgoing_arguments: Vec::new(),
                     calls: Vec::new(),
@@ -7117,6 +7157,7 @@ fn x86_word_and_packed_spills_preserve_live_flags() {
                 id: local_slot,
                 byte_size: 32,
                 alignment: 16,
+                reason: selected_instructions::StackSlotReason::for_test_slot(local_slot),
             }],
             registers,
             body,
@@ -7202,6 +7243,7 @@ fn x86_word_and_packed_spills_preserve_live_flags() {
                 id: local_slot,
                 byte_size: 32,
                 alignment: 16,
+                reason: selected_instructions::StackSlotReason::for_test_slot(local_slot),
             }],
             registers,
             body,
@@ -7287,6 +7329,7 @@ fn x86_word_and_packed_spills_preserve_live_flags() {
                 id: local_slot,
                 byte_size: 64,
                 alignment: 32,
+                reason: selected_instructions::StackSlotReason::for_test_slot(local_slot),
             }],
             registers,
             body,
@@ -7651,6 +7694,7 @@ fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_
                 id: local_slot,
                 byte_size: 64,
                 alignment: 32,
+                reason: selected_instructions::StackSlotReason::for_test_slot(local_slot),
             }],
             registers,
             body,
@@ -7755,6 +7799,7 @@ fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_
                 id: local_slot,
                 byte_size: 64,
                 alignment: 32,
+                reason: selected_instructions::StackSlotReason::for_test_slot(local_slot),
             }],
             registers,
             body,
@@ -7866,6 +7911,7 @@ fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_
             id: local_slot,
             byte_size: 64,
             alignment: 32,
+            reason: selected_instructions::StackSlotReason::for_test_slot(local_slot),
         }];
         contracts.memory_accesses.clear();
         contracts.boundary_settlements.clear();
@@ -8032,6 +8078,7 @@ fn forty_live_scalar_float_scratch_registers_recover_via_direct_float_frame_spil
             id: out_slot,
             byte_size: 8,
             alignment: 8,
+            reason: selected_instructions::StackSlotReason::for_test_slot(out_slot),
         }];
         let selected = program(&environment, slots, registers, body, Vec::new());
 
@@ -8196,6 +8243,7 @@ fn check_packed_pressure(zeros: bool) {
             id: array,
             byte_size: 16 * COUNT,
             alignment: 16,
+            reason: selected_instructions::StackSlotReason::for_test_slot(array),
         }];
         let selected = program(&environment, slots, registers, body, Vec::new());
 
@@ -9500,6 +9548,7 @@ fn zmm_pressure_rematerializes_without_spill_slots() {
             id: output,
             byte_size: 33 * 64,
             alignment: 16,
+            reason: selected_instructions::StackSlotReason::for_test_slot(output),
         }];
         let mut selected = program(&environment, slots, registers, body, Vec::new());
         if matches!(kind, Kind::PackedLoad512 { .. }) {
@@ -10833,6 +10882,7 @@ fn apply_runtime_spills_batch_rejects_clobbered_shared_spill_slot_reload() {
             id: shared_slot,
             byte_size: 8,
             alignment: 8,
+            reason: selected_instructions::StackSlotReason::for_test_slot(shared_slot),
         }],
         regs,
         body,
@@ -11156,6 +11206,235 @@ fn read_only_packed_load_refuses_non_write_place_writes_and_single_use_work_sett
             "clean non-constant rematerialization without work or obligations should succeed"
         );
     }
+}
+
+#[test]
+fn foreign_register_arguments_follow_fixed_splits_and_spill_reloads() {
+    use crate::allocation::ValidatedRuntimeSplit;
+    use crate::allocation::rewrites::runtime_spill::{
+        derive_runtime_spill, rewrite::apply_runtime_spills_batch,
+    };
+    use selected_instructions::calls::normalized_foreign::{
+        ForeignCallTransport, ScalarArgumentTransport,
+    };
+    use semantic_vocabulary::{BoundaryMachineId, ValueId};
+    use target_vocabulary::{
+        NativeBindingExecution, NormalizedForeignCallBinding, NormalizedForeignCallMechanism,
+        TargetBoundaryResult, TargetUnitScalarArgumentSource, TargetUnitScalarCallArgument,
+        TargetUnitScalarHomeRequirement,
+    };
+
+    let target = target::TargetProfile::WindowsX64;
+    let env = baseline_target_register_environment(target.native_target()).unwrap();
+    let keys = env.selected_keys_ref();
+    let class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+    let shape = calling_conventions::ValueShape {
+        class: calling_conventions::ValueClass::Integer,
+        byte_size: 8,
+        alignment: 8,
+    };
+    let plan = calling_conventions::evaluate_ordinary_boundary_entry_plan(
+        calling_conventions::CallingPolicy::native_for_target(target.native_target()),
+        &calling_conventions::CallSignature {
+            parameters: vec![shape; 2],
+            result: None,
+        },
+    )
+    .unwrap()
+    .plan()
+    .clone();
+    let locator = target::normalize_foreign_locator(
+        target::ForeignLocatorCandidate::PeByName {
+            library: b"fixture.dll".to_vec(),
+            export: b"take_pair".to_vec(),
+        },
+        target,
+    )
+    .unwrap();
+    let mut body = Body {
+        environment: &env,
+        instructions: Vec::new(),
+    };
+    let mut registers = Vec::new();
+    let mut arguments = Vec::new();
+    let mut transports = Vec::new();
+    for index in 0..2u32 {
+        let source_value = ValueId::new(u64::from(index) + 1).unwrap();
+        let def = body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(11),
+            },
+            keys.materialize_i64,
+            &[index * 2],
+        );
+        let copy = body.push(
+            SelectedInstructionKind::CopyI64,
+            keys.copy_i64,
+            &[index * 2, index * 2 + 1],
+        );
+        for instruction in [def, copy] {
+            registers.push(VirtualRegister {
+                id: VirtualRegisterId(instruction.0),
+                scalar_type: unsigned(64),
+                class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction,
+                    source_value,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            });
+        }
+        arguments.push(TargetUnitScalarCallArgument {
+            parameter_index: index,
+            source: TargetUnitScalarArgumentSource::Home(TargetUnitScalarHomeRequirement {
+                defining_operation: OperationId::new(u64::from(index) + 1).unwrap(),
+                source_value,
+                scalar_type: unsigned(64),
+                shape,
+            }),
+            placement: plan.call.parameters[index as usize].clone(),
+        });
+        transports.push(ScalarArgumentTransport::Register(copy));
+    }
+    let boundary = BoundaryMachineId::new(1).unwrap();
+    let call = target_vocabulary::LegalizedNormalizedForeignCall {
+        suspension_crossing: None,
+        boundary,
+        provider_execution: target_vocabulary::ExternalExecutionBinding::NativeBinding(
+            NativeBindingExecution::from_commitments([1; 32], [2; 32], [3; 32]).unwrap(),
+        ),
+        binding: NormalizedForeignCallBinding {
+            boundary_entry_plan: plan,
+            mechanism: NormalizedForeignCallMechanism::BuildImport {
+                stack: target_vocabulary::NativeBindingStack::Hosted,
+                locator,
+                receipt: [1; 32],
+                requirement_identity: "Foreign::take_pair".to_owned(),
+            },
+        },
+        scalar_arguments: arguments,
+        structural_arguments: Vec::new(),
+        structural_indices: Vec::new(),
+        descriptor_input: None,
+        result: TargetBoundaryResult::Unit,
+        callbacks: Vec::new(),
+    };
+    let constraint = keys
+        .call_normalized_foreign
+        .iter()
+        .find_map(|key| {
+            selected_instructions::calls::constraints::instantiate_foreign_call_constraint(
+                &call,
+                env.constraint(*key)?,
+                env.physical(),
+                |reg| env.fixed_register_view(reg),
+            )
+        })
+        .unwrap();
+    let instruction = SelectedInstructionId(4);
+    body.instructions
+        .push(crate::allocation::rewrites::instruction(
+            instruction,
+            SelectedInstructionKind::NormalizedForeignCall {
+                boundary,
+                ordinal: 0,
+            },
+            &constraint,
+            &[VirtualRegisterId(1), VirtualRegisterId(3)],
+        ));
+    let mut selected = program(&env, Vec::new(), registers, body, Vec::new());
+    Arc::make_mut(&mut selected.plan).functions[0]
+        .normalized_foreign_calls
+        .push(selected_instructions::SelectedNormalizedForeignCall {
+            instruction,
+            transport: ForeignCallTransport {
+                scalar_arguments: transports,
+                ..Default::default()
+            },
+            invocation_site: OperationId::new(3).unwrap().into(),
+            call,
+            effect: operation_evidence::provenance::EffectLink {
+                input: 1,
+                output: 2,
+            },
+            ownership: Vec::new(),
+        });
+    let victim = VirtualRegisterId(1);
+    let dom = dominance(&selected);
+    let split =
+        ValidatedRuntimeSplit::before_fixed_use(&selected, 0, victim, &env, budget()).unwrap();
+    let spill = spill_selected_runtime_value(&selected, 0, victim, &env, budget(), &dom).unwrap();
+    let batch = apply_runtime_spills_batch(
+        selected.selected_plan().clone(),
+        0,
+        [victim, VirtualRegisterId(3)]
+            .into_iter()
+            .map(|reg| {
+                (
+                    reg,
+                    derive_runtime_spill(
+                        &selected,
+                        0,
+                        reg,
+                        &env,
+                        RuntimeSpillSpanPolicy::UnitWriteBounded,
+                        budget(),
+                        &dom,
+                    )
+                    .unwrap(),
+                )
+            })
+            .collect(),
+    )
+    .unwrap();
+    let mut stale = Vec::new();
+    for (kind, plan) in [
+        ("split", split.selected_plan()),
+        ("spill", spill.selected_plan()),
+        ("batch", &batch),
+    ] {
+        let function = &plan.functions[0];
+        let record = &function.normalized_foreign_calls[0];
+        let consumer = function.blocks[0]
+            .instructions
+            .iter()
+            .find(|op| op.id == instruction)
+            .unwrap();
+        assert_ne!(consumer.operands[0].virtual_register, victim, "{kind}");
+        for (index, operand) in consumer.operands.iter().enumerate() {
+            let VirtualRegisterOrigin::InstructionResult {
+                instruction: producer,
+                source_value,
+            } = function
+                .virtual_register(operand.virtual_register)
+                .unwrap()
+                .origin
+            else {
+                panic!("missing {kind} argument producer");
+            };
+            assert_eq!(
+                source_value,
+                record.call.scalar_arguments[index].source_value()
+            );
+            let recorded = record.transport.scalar_arguments[index];
+            if recorded != ScalarArgumentTransport::Register(producer) {
+                stale.push((kind, index, recorded, producer));
+            }
+        }
+    }
+    assert!(
+        stale.is_empty(),
+        "stale foreign argument producers: {stale:?}"
+    );
+
+    // A fresh copy must not certify an already mismatched input.
+    let record = &mut Arc::make_mut(&mut selected.plan).functions[0].normalized_foreign_calls[0];
+    record.transport.scalar_arguments[0] = record.transport.scalar_arguments[1];
+    assert!(matches!(
+        ValidatedRuntimeSplit::before_fixed_use(&selected, 0, victim, &env, budget()),
+        Err(crate::allocation::RuntimeSplitError::SourceMismatch)
+    ));
 }
 
 #[test]

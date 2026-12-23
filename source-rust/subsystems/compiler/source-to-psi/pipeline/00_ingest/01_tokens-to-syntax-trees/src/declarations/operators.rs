@@ -11,7 +11,7 @@ pub(crate) fn parse_operator_spelling<'tokens, 'source>(
     // Trivia has its own compact kind, so a run of raw punctuation is
     // contiguous even when the parser normally skips comments and spaces.
     let mut count = 0;
-    while let Some(punctuation) = input.punctuation_at_raw(count) {
+    while let Some(punctuation) = input.punctuation_at_contiguous(count) {
         match punctuation {
             PunctuationKind::Semicolon => break,
             PunctuationKind::LeftParen if count != 0 => break,

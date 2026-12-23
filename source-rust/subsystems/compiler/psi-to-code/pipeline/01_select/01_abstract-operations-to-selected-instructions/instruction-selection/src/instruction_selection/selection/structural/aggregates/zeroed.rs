@@ -32,6 +32,17 @@ pub(crate) fn establish(
             .extend(row.work.iter().cloned());
         return Ok(());
     }
+    if let Some(vec_spec) = builder.transport.vector_ssa.spec(established.place)
+        && shape.byte_size == vec_spec.total_bytes
+        && super::super::vector_ssa::emit_zero_into_packed_vectors(
+            builder,
+            row,
+            established.place,
+            vec_spec,
+        )?
+    {
+        return Ok(());
+    }
     if builder
         .transport
         .place_aliasing

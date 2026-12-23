@@ -384,7 +384,8 @@ impl SourceHost<'_, '_> {
         } else {
             None
         };
-        if let Some(key) = maybe_store_key
+        if super::bundled_store::has_retained_records()
+            && let Some(key) = maybe_store_key
             && let Some(index) =
                 super::bundled_store::restore_bundled_into_host(self, child, purpose, key, backing)?
         {
@@ -430,10 +431,13 @@ impl SourceHost<'_, '_> {
             .required_dependency_source_instances()
             .into_iter()
             .all(|(dep_id, _)| {
-                self.settled.iter().any(|candidate| {
-                    candidate.declaration.identity() == dep_id
-                        && candidate.bundled_store_key.is_some()
-                })
+                super::search_sorted_by(&self.settled_by_identity, |(id, _)| id.cmp(&dep_id))
+                    .ok()
+                    .is_some_and(|slot| {
+                        self.settled[self.settled_by_identity[slot].1]
+                            .bundled_store_key
+                            .is_some()
+                    })
             });
         if let Some(key) = maybe_store_key
             && declared.backings_are_empty()
@@ -516,7 +520,7 @@ impl SourceHost<'_, '_> {
                     stored_handoffs: stored_handoffs.clone(),
                     transitive_children: transitive_children.clone(),
                 });
-                super::bundled_store::store_record(key, record, child.source_capture().clone());
+                super::bundled_store::store_record(key, record);
                 if !self.keep_live_bundled_builds {
                     settled = settled.into_restored_bundled();
                 }
@@ -1010,6 +1014,50 @@ impl DependencyProducts {
         completed_dependency_index
     }
 
+    fn record_completed_unsorted(
+        &mut self,
+        package: semantic_vocabulary::PackageKeyIdentity,
+        purpose: DependencyPurpose,
+        deployment: target::TargetProfile,
+        handoff: PackageBuildHandoff,
+    ) -> usize {
+        let completed_dependency_index = self.completed.len();
+        self.completed.push(CompletedDependency {
+            handoff,
+            supplier: None,
+        });
+        let key = (package, purpose, deployment.target_name());
+        self.completed_index.push((key, completed_dependency_index));
+        completed_dependency_index
+    }
+
+    fn sort_completed_index(&mut self) {
+        if self.completed_index.len() <= 1 {
+            return;
+        }
+        if self
+            .completed_index
+            .windows(2)
+            .all(|pair| pair[0].0 < pair[1].0)
+        {
+            return;
+        }
+        self.completed_index
+            .sort_by(|left, right| left.0.cmp(&right.0));
+        let mut write_index = 0usize;
+        for read_index in 0..self.completed_index.len() {
+            if write_index > 0
+                && self.completed_index[write_index - 1].0 == self.completed_index[read_index].0
+            {
+                self.completed_index[write_index - 1] = self.completed_index[read_index];
+            } else {
+                self.completed_index[write_index] = self.completed_index[read_index];
+                write_index += 1;
+            }
+        }
+        self.completed_index.truncate(write_index);
+    }
+
     /// Waits for outstanding checks in opening order so the first refusal
     /// matches a sequential walk.
     fn settle(&mut self) -> Result<(), CompileFailure> {
@@ -1101,14 +1149,12 @@ impl HandoffSources<'_> {
         };
         let independent = requests_independent(root) || {
             let occurrences = root.inputs().required_dependency_source_instances();
-            !occurrences.is_empty()
-                && self.settled.iter().any(|source| {
-                    let target_occurrence =
-                        (source.declaration.identity(), DependencyPurpose::Product);
-                    super::search_sorted_by(&occurrences, |entry| entry.cmp(&target_occurrence))
-                        .is_ok()
-                        && requests_independent(&source.build)
-                })
+            occurrences.iter().any(|&(package, purpose)| {
+                purpose == DependencyPurpose::Product
+                    && self
+                        .find_settled_by_identity(package)
+                        .is_some_and(|index| requests_independent(&self.settled[index].build))
+            })
         };
         DependencyProducts {
             independent_target: independent.then_some(target),
@@ -1134,22 +1180,44 @@ impl HandoffSources<'_> {
     ) -> Result<(project_build::PlannedProduct, DependencyRechecks), HandoffFailure> {
         let alongside = alongside && project_build::rechecks_outlive_caller();
         project_build::with_build_rechecks(|| {
-            let speculative = if worker_budget::current_workers() > 1 {
-                self.select_dependency_inputs(settled, purpose, target)
-                    .ok()
-                    .and_then(|base_inputs| {
-                        settled.start_speculative_build_recheck(&base_inputs, scope)
-                    })
+            let base_inputs = if worker_budget::current_workers() > 1 {
+                self.select_dependency_inputs(settled, purpose, target).ok()
             } else {
                 None
             };
-            let opened = self
-                .dependency_inputs(settled, purpose, target, products)
-                .and_then(|inputs| {
+            let opened = if let Some(base_inputs) = base_inputs.as_ref()
+                && worker_budget::current_workers() > 1
+            {
+                let (dep_result, (speculative, prepared_timings)) = worker_budget::join(
+                    || self.dependency_inputs(settled, purpose, target, products),
+                    || {
+                        let speculative =
+                            settled.start_speculative_build_recheck(base_inputs, scope);
+                        let prepared_timings =
+                            (base_inputs.required_dependency_source_instances().len() >= 4)
+                                .then(|| settled.prepare_product_syntax_closure(base_inputs))
+                                .flatten();
+                        (speculative, prepared_timings)
+                    },
+                );
+                dep_result.and_then(|inputs| {
                     settled
-                        .open_pending_with_speculative_recheck(inputs, scope, speculative)
+                        .open_pending_with_speculative_recheck(
+                            inputs,
+                            scope,
+                            speculative,
+                            prepared_timings,
+                        )
                         .map_err(Into::into)
-                });
+                })
+            } else {
+                self.dependency_inputs(settled, purpose, target, products)
+                    .and_then(|inputs| {
+                        settled
+                            .open_pending_with_speculative_recheck(inputs, scope, None, None)
+                            .map_err(Into::into)
+                    })
+            };
             if alongside
                 && opened.is_ok()
                 && products
@@ -1451,12 +1519,34 @@ impl HandoffSources<'_> {
             let mut critical_work = vec![0u64; node_count];
             let mut critical_depth = vec![1u32; node_count];
             for node_index in (0..node_count).rev() {
-                let self_bytes = self.settled[nodes[node_index].child_index]
+                let child_settled = &self.settled[nodes[node_index].child_index];
+                let configuration = &child_settled.build.evaluated().configuration;
+                let exports_product_declarations = !configuration.native_formations.is_empty()
+                    || !configuration.native_binding_requests.is_empty()
+                    || !configuration.native_export_requests.is_empty()
+                    || !configuration.behavior_exclusion_requests.is_empty()
+                    || configuration
+                        .declared_product_selections
+                        .iter()
+                        .any(|request| !request.operation.uses_tests_facet())
+                    || configuration
+                        .product_selection_requests
+                        .iter()
+                        .any(|event| {
+                            !event.request.operation.uses_tests_facet()
+                                || event.test_group.is_none()
+                        });
+                let self_bytes = child_settled
                     .source
                     .source_capture()
                     .normalized()
                     .byte_count
-                    .max(1);
+                    .max(1)
+                    .saturating_add(if exports_product_declarations {
+                        64 * 1024 * 1024
+                    } else {
+                        0
+                    });
                 let mut deepest_work = 0u64;
                 let mut deepest_dependent = 0u32;
                 for &dependent in &dependents[node_index] {
@@ -1467,13 +1557,65 @@ impl HandoffSources<'_> {
                 critical_depth[node_index] = deepest_dependent.saturating_add(1);
             }
 
+            #[derive(Clone, Copy)]
+            enum ResolvedBundleSource {
+                Produced(usize),
+                Completed(usize),
+                Missing,
+            }
+
+            #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
+            struct ReadyNode {
+                critical_work: u64,
+                critical_depth: u32,
+                dependents_len: usize,
+                node_index: usize,
+            }
+
+            let resolved_bundles: Vec<Vec<ResolvedBundleSource>> = nodes
+                .iter()
+                .map(|node| {
+                    node.required_instances
+                        .iter()
+                        .map(|&(dep_package, dep_purpose)| {
+                            let dep_deployment = match dep_purpose {
+                                DependencyPurpose::Product => node.deployment,
+                                DependencyPurpose::Build => self.profile,
+                            };
+                            let dep_key = (dep_package, dep_purpose, dep_deployment.target_name());
+                            if let Ok(slot) = lookup_node_index(&node_index_by_key, &dep_key) {
+                                ResolvedBundleSource::Produced(node_index_by_key[slot].1)
+                            } else if let Ok(slot) =
+                                super::search_sorted_by(&products.completed_index, |(k, _)| {
+                                    k.cmp(&dep_key)
+                                })
+                            {
+                                ResolvedBundleSource::Completed(products.completed_index[slot].1)
+                            } else {
+                                ResolvedBundleSource::Missing
+                            }
+                        })
+                        .collect()
+                })
+                .collect();
+
+            let initial_heap: std::collections::BinaryHeap<ReadyNode> = initial_ready
+                .into_iter()
+                .map(|node_index| ReadyNode {
+                    critical_work: critical_work[node_index],
+                    critical_depth: critical_depth[node_index],
+                    dependents_len: dependents[node_index].len(),
+                    node_index,
+                })
+                .collect();
+
             enum DependencyBundleRef<'a> {
                 Produced(std::sync::Arc<PackageBuildHandoff>),
                 Completed(&'a PackageBuildHandoff),
             }
 
             struct DagState {
-                ready: Vec<usize>,
+                ready: std::collections::BinaryHeap<ReadyNode>,
                 active: usize,
                 remaining_deps: Vec<usize>,
                 handoffs: Vec<Option<std::sync::Arc<PackageBuildHandoff>>>,
@@ -1484,7 +1626,7 @@ impl HandoffSources<'_> {
                 sources: &'a HandoffSources<'batch>,
                 products: &'a DependencyProducts,
                 nodes: &'a [HandoffNode],
-                node_index_by_key: &'a [(CompletedDependencyKey, usize)],
+                resolved_bundles: &'a [Vec<ResolvedBundleSource>],
                 dependents: &'a [Vec<usize>],
                 critical_work: &'a [u64],
                 critical_depth: &'a [u32],
@@ -1496,55 +1638,35 @@ impl HandoffSources<'_> {
                 context: &'a DagContext<'a, 'batch>,
                 guard: &mut DagState,
             ) -> Option<(usize, Option<Vec<DependencyBundleRef<'a>>>)> {
-                if guard.ready.is_empty() || guard.active >= context.max_concurrency {
+                if guard.active >= context.max_concurrency {
                     return None;
                 }
-                let last_slot = guard.ready.len() - 1;
-                let mut best_slot = last_slot;
-                let mut best_key = (
-                    context.critical_work[guard.ready[last_slot]],
-                    context.critical_depth[guard.ready[last_slot]],
-                    context.dependents[guard.ready[last_slot]].len(),
-                );
-                for (slot, &candidate) in guard.ready.iter().enumerate().take(last_slot) {
-                    let key = (
-                        context.critical_work[candidate],
-                        context.critical_depth[candidate],
-                        context.dependents[candidate].len(),
-                    );
-                    if key > best_key {
-                        best_key = key;
-                        best_slot = slot;
-                    }
-                }
-                let node_index = guard.ready.swap_remove(best_slot);
+                let node_index = guard.ready.pop()?.node_index;
                 guard.active += 1;
-                let node = &context.nodes[node_index];
-                let mut bundle_refs = Vec::with_capacity(node.required_instances.len());
+                let sources = &context.resolved_bundles[node_index];
+                let mut bundle_refs = Vec::with_capacity(sources.len());
                 let mut missing_bundle = false;
-                for &(dep_package, dep_purpose) in &node.required_instances {
-                    let dep_deployment = match dep_purpose {
-                        DependencyPurpose::Product => node.deployment,
-                        DependencyPurpose::Build => context.sources.profile,
-                    };
-                    let dep_key = (dep_package, dep_purpose, dep_deployment.target_name());
-                    if let Ok(slot) = lookup_node_index(context.node_index_by_key, &dep_key) {
-                        if let Some(bundle) = &guard.handoffs[context.node_index_by_key[slot].1] {
-                            bundle_refs
-                                .push(DependencyBundleRef::Produced(std::sync::Arc::clone(bundle)));
-                        } else {
+                for &source in sources {
+                    match source {
+                        ResolvedBundleSource::Produced(dep_node_index) => {
+                            if let Some(bundle) = &guard.handoffs[dep_node_index] {
+                                bundle_refs.push(DependencyBundleRef::Produced(
+                                    std::sync::Arc::clone(bundle),
+                                ));
+                            } else {
+                                missing_bundle = true;
+                                break;
+                            }
+                        }
+                        ResolvedBundleSource::Completed(completed_index) => {
+                            bundle_refs.push(DependencyBundleRef::Completed(
+                                &context.products.completed[completed_index].handoff,
+                            ));
+                        }
+                        ResolvedBundleSource::Missing => {
                             missing_bundle = true;
                             break;
                         }
-                    } else if let Some(row) =
-                        context
-                            .products
-                            .find_completed(dep_package, dep_purpose, dep_deployment)
-                    {
-                        bundle_refs.push(DependencyBundleRef::Completed(&row.handoff));
-                    } else {
-                        missing_bundle = true;
-                        break;
                     }
                 }
                 Some((node_index, (!missing_bundle).then_some(bundle_refs)))
@@ -1679,7 +1801,12 @@ impl HandoffSources<'_> {
                     for &dependent in &context.dependents[node_index] {
                         guard.remaining_deps[dependent] -= 1;
                         if guard.remaining_deps[dependent] == 0 {
-                            guard.ready.push(dependent);
+                            guard.ready.push(ReadyNode {
+                                critical_work: context.critical_work[dependent],
+                                critical_depth: context.critical_depth[dependent],
+                                dependents_len: context.dependents[dependent].len(),
+                                node_index: dependent,
+                            });
                         }
                     }
                 }
@@ -1697,12 +1824,20 @@ impl HandoffSources<'_> {
             ) {
                 for (node_index, bundle_refs) in batch {
                     scope.spawn(move |inner_scope| {
-                        let (produced_handoff, outcome) =
-                            execute_node(context, node_index, bundle_refs);
-                        let next_batch =
-                            finish_node(context, node_index, produced_handoff, outcome);
-                        if !next_batch.is_empty() {
-                            spawn_batch(inner_scope, context, next_batch);
+                        let mut current = (node_index, bundle_refs);
+                        loop {
+                            let (produced_handoff, outcome) =
+                                execute_node(context, current.0, current.1);
+                            let mut next_batch =
+                                finish_node(context, current.0, produced_handoff, outcome);
+                            if next_batch.is_empty() {
+                                break;
+                            }
+                            let head = next_batch.remove(0);
+                            if !next_batch.is_empty() {
+                                spawn_batch(inner_scope, context, next_batch);
+                            }
+                            current = head;
                         }
                     });
                 }
@@ -1713,13 +1848,13 @@ impl HandoffSources<'_> {
                 sources: self,
                 products,
                 nodes: &nodes,
-                node_index_by_key: &node_index_by_key,
+                resolved_bundles: &resolved_bundles,
                 dependents: &dependents,
                 critical_work: &critical_work,
                 critical_depth: &critical_depth,
                 max_concurrency: worker_count,
                 state: std::sync::Mutex::new(DagState {
-                    ready: initial_ready,
+                    ready: initial_heap,
                     active: 0,
                     remaining_deps,
                     handoffs: vec![None; node_count],
@@ -1749,7 +1884,12 @@ impl HandoffSources<'_> {
                         for &dependent in &context.dependents[node_index] {
                             guard.remaining_deps[dependent] -= 1;
                             if guard.remaining_deps[dependent] == 0 {
-                                guard.ready.push(dependent);
+                                guard.ready.push(ReadyNode {
+                                    critical_work: context.critical_work[dependent],
+                                    critical_depth: context.critical_depth[dependent],
+                                    dependents_len: context.dependents[dependent].len(),
+                                    node_index: dependent,
+                                });
                             }
                         }
                     }
@@ -1787,7 +1927,7 @@ impl HandoffSources<'_> {
                         deployment,
                         handoff,
                     } => {
-                        products.record_completed(package, purpose, deployment, handoff);
+                        products.record_completed_unsorted(package, purpose, deployment, handoff);
                     }
                     WaveOutcome::Completed {
                         package,
@@ -1816,11 +1956,12 @@ impl HandoffSources<'_> {
                             .pending
                             .extend(recheck.map(PendingDependency::Recheck));
                         let handoff = result?;
-                        products.record_completed(package, purpose, deployment, handoff);
+                        products.record_completed_unsorted(package, purpose, deployment, handoff);
                     }
                     WaveOutcome::Failure(failure) => return Err(failure),
                 }
             }
+            products.sort_completed_index();
         }
 
         let mut bundles = Vec::with_capacity(root_required.len());

@@ -1135,22 +1135,7 @@ impl ResolvedSideTable {
     /// parallel Pass-2 body chunks can resolve independently without cloning
     /// dense expression/type/local tables.
     pub fn fork_for_body_chunk(&self) -> Self {
-        Self {
-            item_syms: self.item_syms.clone(),
-            variant_owners: self.variant_owners.clone(),
-            conformance_members: self.conformance_members.clone(),
-            conformance_member_index: self.conformance_member_index.clone(),
-            file_aliases: self.file_aliases.clone(),
-            file_alias_index: self.file_alias_index.clone(),
-            sibling_imports: self.sibling_imports.clone(),
-            product_aliases: self.product_aliases.clone(),
-            machine_overloads: self.machine_overloads.clone(),
-            machine_overload_index: self.machine_overload_index.clone(),
-            conformance_traits: self.conformance_traits.clone(),
-            trait_members: self.trait_members.clone(),
-            parameter_symbols: self.parameter_symbols.clone(),
-            ..Self::default()
-        }
+        Self::default()
     }
 
     /// Merges one parallel Pass-2 body chunk back into `self` in deterministic

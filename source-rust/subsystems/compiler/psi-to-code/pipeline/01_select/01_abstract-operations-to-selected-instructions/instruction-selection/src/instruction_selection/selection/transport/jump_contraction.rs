@@ -47,6 +47,8 @@ struct CopySpec {
     copy_i64_class: RegisterClassId,                     // Register class served by `copy_i64_key`.
     copy_float64: Option<(register_model::RegisterConstraintKey, RegisterClassId)>, // Optional FP copy key and class.
     copy_128: Option<(register_model::RegisterConstraintKey, RegisterClassId)>, // Optional 128-bit vector copy key and class.
+    copy_256: Option<(register_model::RegisterConstraintKey, RegisterClassId)>, // Optional 256-bit vector copy key and class.
+    copy_512: Option<(register_model::RegisterConstraintKey, RegisterClassId)>, // Optional 512-bit vector copy key and class.
 }
 
 impl CopySpec {
@@ -68,11 +70,21 @@ impl CopySpec {
             let class = row(catalog, key).ok()?.operands.first()?.class;
             Some((key, class))
         });
+        let copy_256 = constraints.packed_copy_256_reg.and_then(|key| {
+            let class = row(catalog, key).ok()?.operands.first()?.class;
+            Some((key, class))
+        });
+        let copy_512 = constraints.packed_copy_512_reg.and_then(|key| {
+            let class = row(catalog, key).ok()?.operands.first()?.class;
+            Some((key, class))
+        });
         Ok(Self {
             copy_i64_key,
             copy_i64_class,
             copy_float64,
             copy_128,
+            copy_256,
+            copy_512,
         })
     }
 
@@ -80,17 +92,33 @@ impl CopySpec {
         class == self.copy_i64_class
             || self.copy_float64.is_some_and(|(_, c)| c == class)
             || self.copy_128.is_some_and(|(_, c)| c == class)
+            || self.copy_256.is_some_and(|(_, c)| c == class)
+            || self.copy_512.is_some_and(|(_, c)| c == class)
     }
 
     fn kind_and_key(
         &self,
         class: RegisterClassId,
+        scalar_type: semantic_vocabulary::ScalarType,
     ) -> Option<(
         SelectedInstructionKind,
         register_model::RegisterConstraintKey,
     )> {
         if class == self.copy_i64_class {
             Some((SelectedInstructionKind::CopyI64, self.copy_i64_key))
+        } else if let Some((key, vec_class)) = self.copy_512
+            && class == vec_class
+        {
+            Some((SelectedInstructionKind::PackedCopy512Reg, key))
+        } else if let Some((key, vec_class)) = self.copy_256
+            && class == vec_class
+        {
+            Some((SelectedInstructionKind::PackedCopy256Reg, key))
+        } else if let Some((key, vec_class)) = self.copy_128
+            && class == vec_class
+            && !matches!(scalar_type, semantic_vocabulary::ScalarType::IeeeFloat(_))
+        {
+            Some((SelectedInstructionKind::PackedCopy128Reg, key))
         } else if let Some((key, float_class)) = self.copy_float64
             && class == float_class
         {
@@ -2350,9 +2378,9 @@ fn emit_binding_copies(
         provenance.edges.extend(source_edge);
         sort_dedup_provenance(&mut provenance);
 
-        let class = function.virtual_registers[parameter.0 as usize].class;
+        let target_reg = &function.virtual_registers[parameter.0 as usize];
         let (kind, key) = copy_spec
-            .kind_and_key(class)
+            .kind_and_key(target_reg.class, target_reg.scalar_type)
             .ok_or_else(SelectedInstructionError::custody)?;
         copies.push(instruction(
             id,

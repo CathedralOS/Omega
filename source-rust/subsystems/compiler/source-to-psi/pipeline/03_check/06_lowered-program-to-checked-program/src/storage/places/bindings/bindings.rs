@@ -358,6 +358,7 @@ impl<'a> Storage<'a> {
             renaming,
             entry_reads: &[],
             entry_reads_observable: true,
+            reaching_pool: None,
         })
     }
 

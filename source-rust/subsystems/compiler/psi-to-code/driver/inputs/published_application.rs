@@ -172,7 +172,7 @@ pub fn prepare_source_cohort_program_with_timings(
     ) -> Result<super::components::ComponentSourcePublication, Vec<Diagnostic>>,
     target: SourceNativeTarget<'_>,
     engine: ExecutionEngine,
-    cohort_extra_roots: &[semantic_vocabulary::MachineId],
+    test_entries: &[semantic_vocabulary::MachineId],
     timings: &mut CompileTimings,
     receive: impl FnOnce(&crate::NativeProgram) -> Result<(), Vec<Diagnostic>>,
 ) -> Result<crate::NativeProgram, provider_realization::TargetPreparationError> {
@@ -183,7 +183,7 @@ pub fn prepare_source_cohort_program_with_timings(
                 &authorization,
                 target.profile,
                 engine,
-                cohort_extra_roots,
+                test_entries,
                 target.package_permissions,
                 target.semantic_bindings,
                 SourceProviderInput::Program(native_bindings),
@@ -191,63 +191,18 @@ pub fn prepare_source_cohort_program_with_timings(
         },
     )?;
     let supplied = super::components::verify(packages, target.profile, publish)?;
-    let descriptions = supplied
-        .iter()
-        .map(|(package, supplier)| (*package, Arc::clone(&supplier.component)))
-        .collect();
-    let psi_bytes = timings
-        .is_enabled()
-        .then(|| authorization.artifact().semantic_bytes().len() as u64);
-    let psi_ops = timings
-        .is_enabled()
-        .then(|| authorization.artifact().semantic_module().operation_count());
-    let (terminal, permissions) = timings.record_result_counted(
-        StageMeta::new("Native 01 binding", "IssuedDemand", "BoundProgram"),
-        || {
-            if cohort_extra_roots.is_empty() {
-                provider_realization::bind(provider_realization::PublishedApplicationBinding {
-                    authorization: authorization.into(),
-                    demand: issued,
-                    settings: target.settings,
-                    components: descriptions,
-                    behavior_exclusions: exclusions,
-                })
-            } else {
-                provider_realization::bind(
-                    provider_realization::PublishedCohortApplicationBinding {
-                        authorization: authorization.into(),
-                        demand: issued,
-                        settings: target.settings,
-                        components: descriptions,
-                        behavior_exclusions: exclusions,
-                        cohort_extra_roots,
-                    },
-                )
-            }
-        },
-        |result| {
-            let input = psi_bytes.unwrap_or(0);
-            match result {
-                Ok(_) => artifacts::compile_timings::BoundaryCounts::new(
-                    input,
-                    "psi_bytes",
-                    psi_ops.unwrap_or(0),
-                    "psi_ops",
-                ),
-                Err(_) => artifacts::compile_timings::BoundaryCounts::input(input, "psi_bytes"),
-            }
-        },
+    let program = prepare_issued_program(
+        authorization.into(),
+        ProductPolicySource::SourceBuild,
+        issued,
+        supplied,
+        target.settings,
+        exclusions,
+        test_entries.get(1..).unwrap_or_default(),
+        target.installation_assumptions,
+        target.isolated_execution_grant,
+        timings,
     )?;
-    let program = crate::NativeProgram {
-        terminal,
-        policy_source: ProductPolicySource::SourceBuild,
-        suppliers: supplied,
-        permissions,
-        terminal_authority_policy: None,
-        terminal_authority_permission_policy: None,
-        isolated_execution_grant: target.isolated_execution_grant,
-        installation_assumptions: target.installation_assumptions,
-    };
     receive(&program)?;
     Ok(program)
 }
@@ -256,7 +211,7 @@ fn source_demand(
     authorization: &psi_authorization::AuthorizedTerminalArtifact,
     profile: target::TargetProfile,
     engine: ExecutionEngine,
-    cohort_extra_roots: &[semantic_vocabulary::MachineId],
+    test_entries: &[semantic_vocabulary::MachineId],
     permissions: Option<declaration_scope::ProductDeclarationScope>,
     bindings: Arc<[build_providers::acceptance::AcceptedSemanticBinding]>,
     supply: SourceProviderInput,
@@ -272,13 +227,9 @@ fn source_demand(
         SourceProviderInput::Deployment(publication) => {
             (publication.receive(artifact, profile.target_name())?, None)
         }
-        SourceProviderInput::Program(native_bindings) => close_program_demand(
-            artifact,
-            profile,
-            engine,
-            cohort_extra_roots,
-            native_bindings,
-        )?,
+        SourceProviderInput::Program(native_bindings) => {
+            close_program_demand(artifact, profile, engine, test_entries, native_bindings)?
+        }
     };
     let packages = demand.independent_packages().map_err(|reason| {
         vec![
@@ -302,7 +253,7 @@ fn close_program_demand(
     artifact: &terminal_codec::CanonicalTerminalArtifact,
     profile: target::TargetProfile,
     engine: ExecutionEngine,
-    cohort_extra_roots: &[semantic_vocabulary::MachineId],
+    test_entries: &[semantic_vocabulary::MachineId],
     native_bindings: Vec<build_model::receipts::NativeBindingMaterialization>,
 ) -> Result<
     (
@@ -333,14 +284,17 @@ fn close_program_demand(
             }
         }
     }
-    let mut roots = roots.into_vec();
-    roots.extend_from_slice(cohort_extra_roots);
-    let mut requested_boundaries =
-        if engine == ExecutionEngine::Psi || !cohort_extra_roots.is_empty() {
-            target_bound_program::NativeScopeSource::provider_exit_boundaries(module)
-        } else {
-            Vec::new()
-        };
+    // Test admission also supplies process exits for the retained Psi image.
+    // A single test still has this obligation even though it adds no extra root.
+    for &entry in test_entries {
+        roots.insert(entry);
+    }
+    let roots = roots.into_vec();
+    let mut requested_boundaries = if engine == ExecutionEngine::Psi || !test_entries.is_empty() {
+        target_bound_program::NativeScopeSource::provider_exit_boundaries(module)
+    } else {
+        Vec::new()
+    };
     if let Ok(contract) = module.program_entry_contract(target_name)
         && let Ok(schema) =
             module.service_schema(contract.schema_declaration, contract.schema_application)
@@ -445,16 +399,10 @@ pub fn prepare_saved_program_with_timings(
     authorization: psi_authorization::AuthorizedTerminalArtifact,
     target: SavedProgramTarget<'_>,
     engine: ExecutionEngine,
-    cohort_extra_roots: &[semantic_vocabulary::MachineId],
+    test_entries: &[semantic_vocabulary::MachineId],
     timings: &mut CompileTimings,
 ) -> Result<crate::NativeProgram, Vec<Diagnostic>> {
-    prepare_admitted_saved_program(
-        authorization.into(),
-        target,
-        engine,
-        cohort_extra_roots,
-        timings,
-    )
+    prepare_admitted_saved_program(authorization.into(), target, engine, test_entries, timings)
 }
 
 /// Prepare saved Psi the host admitted only for contained interpretation.
@@ -477,9 +425,10 @@ fn prepare_admitted_saved_program(
     authorization: psi_authorization::AdmittedTerminalArtifact,
     target: SavedProgramTarget<'_>,
     engine: ExecutionEngine,
-    cohort_extra_roots: &[semantic_vocabulary::MachineId],
+    test_entries: &[semantic_vocabulary::MachineId],
     timings: &mut CompileTimings,
 ) -> Result<crate::NativeProgram, Vec<Diagnostic>> {
+    let extra_roots = test_entries.get(1..).unwrap_or_default();
     let issued = if let Some(shared) = target.application.foreign_shared_library.as_ref() {
         let roots = resolve_saved_shared_library_roots(
             authorization.shared_artifact(),
@@ -495,7 +444,7 @@ fn prepare_admitted_saved_program(
         )?
     } else {
         let mut requested = target.requested_boundaries;
-        if engine == ExecutionEngine::Psi {
+        if engine == ExecutionEngine::Psi || !test_entries.is_empty() {
             requested.extend(
                 target_bound_program::NativeScopeSource::provider_exit_boundaries(
                     authorization.artifact().semantic_module(),
@@ -505,7 +454,7 @@ fn prepare_admitted_saved_program(
         provider_demand::IssuedProviderDemand::from_saved_program(
             authorization.shared_artifact(),
             target.profile,
-            cohort_extra_roots,
+            extra_roots,
             requested,
             target.installation,
         )?
@@ -522,7 +471,7 @@ fn prepare_admitted_saved_program(
             x86_scalar_fma_provider: target.x86_scalar_fma_provider,
         },
         target.behavior_exclusions,
-        cohort_extra_roots,
+        extra_roots,
         Vec::new(),
         None,
         timings,
@@ -708,7 +657,7 @@ fn prepare_issued_program<Publisher>(
     let (terminal, permissions) = timings.record_result_counted(
         StageMeta::new("Native 01 binding", "IssuedDemand", "BoundProgram"),
         || {
-            provider_realization::bind(provider_realization::PublishedCohortApplicationBinding {
+            provider_realization::bind(provider_realization::PublishedApplicationBinding {
                 cohort_extra_roots,
                 authorization,
                 demand: issued,
