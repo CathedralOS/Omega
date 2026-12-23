@@ -285,12 +285,24 @@ fn finish_storage_inner(
                     }
                     match plan? {
                         Ok(plan) => {
+                            // A non-invoking `DiscardRoot`/`RetireHome` roster edit
+                            // cannot affect native-address observations in a machine
+                            // that never produces or consumes a local storage address.
+                            let machine_tracks_native_addresses = module_tracks_native_addresses
+                                && machine.operations().any(|operation| {
+                                    matches!(
+                                        operation.kind,
+                                        terminal_psi::OperationKind::BorrowAt { .. }
+                                            | terminal_psi::OperationKind::StorageAddress { .. }
+                                            | terminal_psi::OperationKind::UpgradeMutability { .. }
+                                    )
+                                });
                             let allow_dead_successor_invariant =
                                 !keep_retained_analyses || machine.id.get() == 1;
                             let (mut outcome, changed_rosters) = install_storage_plan_outcome(
                                 machine,
                                 &plan,
-                                module_tracks_native_addresses,
+                                machine_tracks_native_addresses,
                                 allow_dead_successor_invariant,
                                 &type_id_has_borrowed,
                                 &pure_literal_or_input_machines,
@@ -302,7 +314,7 @@ fn finish_storage_inner(
                             } else if changed_rosters {
                                 if has_borrowed {
                                     rosters_changed_machines.push(machine.id);
-                                } else if !module_tracks_native_addresses
+                                } else if !machine_tracks_native_addresses
                                     && outcome == lower::machine_order::ApplyOutcome::LocalOnly
                                 {
                                     outcome = lower::machine_order::ApplyOutcome::AnalysisInvariant;
