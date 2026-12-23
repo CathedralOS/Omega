@@ -640,6 +640,128 @@ machine validate_namespaces_loop(
 // Top-level `validate_terminal_image` orchestrator
 // ---------------------------------------------------------------------------
 
+machine tiv_result(
+    status: u8,
+    sub_status: u8,
+    expected_imports: u64,
+    expected_compiler_regions: u64,
+    padded_data_len: u64
+) -> TerminalImageValidationResult {
+    TerminalImageValidationResult {
+        status: status,
+        sub_status: sub_status,
+        expected_imports: expected_imports,
+        expected_compiler_regions: expected_compiler_regions,
+        padded_data_len: padded_data_len
+    }
+}
+
+machine validate_macho_flags(
+    input: @TerminalImageValidationInput
+) -> u8 {
+    match input.object_format == |fit|::FORMAT_MACHO {
+        false -> TIV_OK,
+        true ->
+            match !input.macho_loader_mapping_ok {
+                true -> TIV_ERR_MACHO_LOADER_MAPPING,
+                false ->
+                    match !input.macho_object_fixups_ok {
+                        true -> TIV_ERR_MACHO_OBJECT_FIXUPS,
+                        false ->
+                            match !input.macho_import_binding_pairing_ok {
+                                true -> TIV_ERR_MACHO_IMPORT_PAIRING,
+                                false -> TIV_OK
+                            }
+                    }
+            }
+    }
+}
+
+machine validate_terminal_image_after_regions(
+    input: @TerminalImageValidationInput,
+    expected_imports: u64,
+    exp_regions: u64,
+    symbol_kinds: @[u8],
+    relocations: @[|fit|::ObjectRelocationRow],
+    placed_regions: @[PlacedExecutableRegionRow],
+    root_functions: @[|fit|::ObjectFunctionRow],
+    private_functions: @[PrivateFunctionValidationRow],
+    private_helpers: @[PrivateHelperRow],
+    namespaces: @[NamespaceTargetsSlice],
+    cd_addrs: @[|fit|::CodeDescriptorAddressRow],
+    cd_descs: @[|fit|::CodeDescriptorRow],
+    cd_cells: @[|fit|::CodeDescriptorCellRow],
+    nl_layouts: @[|fit|::NativeCodeLayoutRow],
+    nl_reg_offsets: @[u64],
+    nl_reg_lengths: @[u64],
+    nl_addrs: @[|fit|::NativeCodeLayoutAddressRow],
+    bl_addrs: @[|fit|::ByteLiteralAddressRow],
+    cb_calls: @[|fit|::CallbackForeignCallRow],
+    cb_addrs: @[|fit|::CallbackAddressRow],
+    all_fns: @[|fit|::ObjectFunctionRow],
+    object_text: @[u8],
+    final_text: @[u8],
+    final_data: @[u8],
+    import_seen_scratch: @mutable [u8]
+) -> TerminalImageValidationResult {
+    let root_st: u8 = validate_root_function_regions_loop(root_functions, placed_regions, 0u64);
+    match root_st != TIV_OK {
+        true -> tiv_result(root_st, 0u8, expected_imports, exp_regions, 0u64),
+        false -> {
+            let priv_st: u8 = validate_private_functions_loop(private_functions, private_helpers, placed_regions, 0u64);
+            match 0u8 {
+                _ if priv_st != TIV_OK -> tiv_result(priv_st, 0u8, expected_imports, exp_regions, 0u64),
+                _ if input.entry_surface_kind != ENTRY_SURFACE_NONE && !input.entry_shim_valid ->
+                    tiv_result(TIV_ERR_ENTRY_SHIM, 0u8, expected_imports, exp_regions, 0u64),
+                _ if !input.final_text_reloc_envelope_ok -> tiv_result(TIV_ERR_TEXT_RELOC_ENVELOPE, 0u8, expected_imports, exp_regions, 0u64),
+                _ if input.output_data_bytes != final_data.length -> tiv_result(TIV_ERR_DATA_BYTE_COUNT, 0u8, expected_imports, exp_regions, 0u64),
+                _ -> {
+                    let macho_pad: |fit|::MachoImportPaddedResult = |fit|::macho_referenced_import_data_len(
+                        input.object_format,
+                        input.base_data_bytes_len,
+                        symbol_kinds,
+                        relocations,
+                        import_seen_scratch
+                    );
+                    match 0u8 {
+                        _ if macho_pad.status != |fit|::FIT_OK ->
+                            tiv_result(TIV_ERR_MACHO_IMPORT_DATA_LEN, macho_pad.status, expected_imports, exp_regions, 0u64),
+                        _ if !input.final_data_reloc_envelope_ok ->
+                            tiv_result(TIV_ERR_DATA_RELOC_ENVELOPE, 0u8, expected_imports, exp_regions, macho_pad.padded_data_len),
+                        _ if !input.image_data_relocations_ok ->
+                            tiv_result(TIV_ERR_IMAGE_DATA_RELOCS, 0u8, expected_imports, exp_regions, macho_pad.padded_data_len),
+                        _ -> {
+                            let ns_res: TargetCheckStatus = validate_namespaces_loop(
+                                namespaces,
+                                cd_addrs,
+                                cd_descs,
+                                cd_cells,
+                                nl_layouts,
+                                nl_reg_offsets,
+                                nl_reg_lengths,
+                                nl_addrs,
+                                bl_addrs,
+                                cb_calls,
+                                cb_addrs,
+                                all_fns,
+                                relocations,
+                                object_text,
+                                final_text,
+                                final_data,
+                                input.text_address,
+                                input.exec_text_address,
+                                input.data_address,
+                                0u64
+                            );
+                            tiv_result(ns_res.status, ns_res.sub_status, expected_imports, exp_regions, macho_pad.padded_data_len)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine validate_terminal_image(
     input: @TerminalImageValidationInput,
     symbol_kinds: @[u8],
@@ -666,41 +788,12 @@ public machine validate_terminal_image(
     import_seen_scratch: @mutable [u8]
 ) -> TerminalImageValidationResult {
     match !input.is_ordinary_image_root {
-        true ->
-            TerminalImageValidationResult {
-                status: TIV_ERR_NOT_ORDINARY_ROOT,
-                sub_status: 0u8,
-                expected_imports: 0u64,
-                expected_compiler_regions: 0u64,
-                padded_data_len: 0u64
-            },
+        true -> tiv_result(TIV_ERR_NOT_ORDINARY_ROOT, 0u8, 0u64, 0u64, 0u64),
         false -> {
             let expected_imports: u64 = count_import_symbols_loop(symbol_kinds, 0u64, 0u64);
-            let macho_err: u8 = match input.object_format == |fit|::FORMAT_MACHO {
-                false -> TIV_OK,
-                true ->
-                    match !input.macho_loader_mapping_ok {
-                        true -> TIV_ERR_MACHO_LOADER_MAPPING,
-                        false ->
-                            match !input.macho_object_fixups_ok {
-                                true -> TIV_ERR_MACHO_OBJECT_FIXUPS,
-                                false ->
-                                    match !input.macho_import_binding_pairing_ok {
-                                        true -> TIV_ERR_MACHO_IMPORT_PAIRING,
-                                        false -> TIV_OK
-                                    }
-                            }
-                    }
-            };
+            let macho_err: u8 = validate_macho_flags(input);
             match macho_err != TIV_OK {
-                true ->
-                    TerminalImageValidationResult {
-                        status: macho_err,
-                        sub_status: 0u8,
-                        expected_imports: expected_imports,
-                        expected_compiler_regions: 0u64,
-                        padded_data_len: 0u64
-                    },
+                true -> tiv_result(macho_err, 0u8, expected_imports, 0u64, 0u64),
                 false -> {
                     let layout_st: u8 = |fiv|::validate_layout_and_counts(
                         expected_imports,
@@ -718,215 +811,59 @@ public machine validate_terminal_image(
                         input.exec_gap_count,
                         input.data_gap_count
                     );
-                    match layout_st != |fiv|::FIV_OK {
-                        true ->
-                            TerminalImageValidationResult {
-                                status: TIV_ERR_LAYOUT_OR_COUNTS,
-                                sub_status: layout_st,
-                                expected_imports: expected_imports,
-                                expected_compiler_regions: 0u64,
-                                padded_data_len: 0u64
-                            },
-                        false ->
-                            match !input.exec_inventory_ok {
-                                true ->
-                                    TerminalImageValidationResult {
-                                        status: TIV_ERR_EXEC_INVENTORY,
-                                        sub_status: 0u8,
-                                        expected_imports: expected_imports,
-                                        expected_compiler_regions: 0u64,
-                                        padded_data_len: 0u64
-                                    },
-                                false ->
-                                    match !input.data_inventory_ok {
-                                        true ->
-                                            TerminalImageValidationResult {
-                                                status: TIV_ERR_DATA_INVENTORY,
-                                                sub_status: 0u8,
-                                                expected_imports: expected_imports,
-                                                expected_compiler_regions: 0u64,
-                                                padded_data_len: 0u64
-                                            },
+                    match 0u8 {
+                        _ if layout_st != |fiv|::FIV_OK -> tiv_result(TIV_ERR_LAYOUT_OR_COUNTS, layout_st, expected_imports, 0u64, 0u64),
+                        _ if !input.exec_inventory_ok -> tiv_result(TIV_ERR_EXEC_INVENTORY, 0u8, expected_imports, 0u64, 0u64),
+                        _ if !input.data_inventory_ok -> tiv_result(TIV_ERR_DATA_INVENTORY, 0u8, expected_imports, 0u64, 0u64),
+                        _ if !input.entry_effects_ok -> tiv_result(TIV_ERR_ENTRY_EFFECTS, 0u8, expected_imports, 0u64, 0u64),
+                        _ -> {
+                            let shim_inc: u64 = match input.entry_surface_kind != ENTRY_SURFACE_NONE {
+                                true -> 1u64,
+                                false -> 0u64
+                            };
+                            let priv_sum: ExpectedRegionCountRes = sum_private_expected_regions_loop(private_functions, 0u64, 0u64);
+                            match 0u8 {
+                                _ if !priv_sum.ok || root_functions.length > U64_MAX - priv_sum.count ->
+                                    tiv_result(TIV_ERR_OVERFLOW, 0u8, expected_imports, 0u64, 0u64),
+                                _ if (root_functions.length + priv_sum.count) > U64_MAX - shim_inc ->
+                                    tiv_result(TIV_ERR_OVERFLOW, 0u8, expected_imports, 0u64, 0u64),
+                                _ -> {
+                                    let exp_regions: u64 = root_functions.length + priv_sum.count + shim_inc;
+                                    let actual_regions: u64 = count_compiler_regions_loop(placed_regions, 0u64, 0u64);
+                                    match actual_regions != exp_regions {
+                                        true -> tiv_result(TIV_ERR_COMPILER_REGION_COUNT, 0u8, expected_imports, exp_regions, 0u64),
                                         false ->
-                                            match !input.entry_effects_ok {
-                                                true ->
-                                                    TerminalImageValidationResult {
-                                                        status: TIV_ERR_ENTRY_EFFECTS,
-                                                        sub_status: 0u8,
-                                                        expected_imports: expected_imports,
-                                                        expected_compiler_regions: 0u64,
-                                                        padded_data_len: 0u64
-                                                    },
-                                                false -> {
-                                                    let shim_inc: u64 = match input.entry_surface_kind != ENTRY_SURFACE_NONE {
-                                                        true -> 1u64,
-                                                        false -> 0u64
-                                                    };
-                                                    let priv_sum: ExpectedRegionCountRes = sum_private_expected_regions_loop(private_functions, 0u64, 0u64);
-                                                    match !priv_sum.ok || root_functions.length > U64_MAX - priv_sum.count || (root_functions.length + priv_sum.count) > U64_MAX - shim_inc {
-                                                        true ->
-                                                            TerminalImageValidationResult {
-                                                                status: TIV_ERR_OVERFLOW,
-                                                                sub_status: 0u8,
-                                                                expected_imports: expected_imports,
-                                                                expected_compiler_regions: 0u64,
-                                                                padded_data_len: 0u64
-                                                            },
-                                                        false -> {
-                                                            let exp_regions: u64 = root_functions.length + priv_sum.count + shim_inc;
-                                                            let actual_regions: u64 = count_compiler_regions_loop(placed_regions, 0u64, 0u64);
-                                                            match actual_regions != exp_regions {
-                                                                true ->
-                                                                    TerminalImageValidationResult {
-                                                                        status: TIV_ERR_COMPILER_REGION_COUNT,
-                                                                        sub_status: 0u8,
-                                                                        expected_imports: expected_imports,
-                                                                        expected_compiler_regions: exp_regions,
-                                                                        padded_data_len: 0u64
-                                                                    },
-                                                                false -> {
-                                                                    let root_st: u8 = validate_root_function_regions_loop(root_functions, placed_regions, 0u64);
-                                                                    match root_st != TIV_OK {
-                                                                        true ->
-                                                                            TerminalImageValidationResult {
-                                                                                status: root_st,
-                                                                                sub_status: 0u8,
-                                                                                expected_imports: expected_imports,
-                                                                                expected_compiler_regions: exp_regions,
-                                                                                padded_data_len: 0u64
-                                                                            },
-                                                                        false -> {
-                                                                            let priv_st: u8 = validate_private_functions_loop(
-                                                                                private_functions,
-                                                                                private_helpers,
-                                                                                placed_regions,
-                                                                                0u64
-                                                                            );
-                                                                            match priv_st != TIV_OK {
-                                                                                true ->
-                                                                                    TerminalImageValidationResult {
-                                                                                        status: priv_st,
-                                                                                        sub_status: 0u8,
-                                                                                        expected_imports: expected_imports,
-                                                                                        expected_compiler_regions: exp_regions,
-                                                                                        padded_data_len: 0u64
-                                                                                    },
-                                                                                false ->
-                                                                                    match input.entry_surface_kind != ENTRY_SURFACE_NONE && !input.entry_shim_valid {
-                                                                                        true ->
-                                                                                            TerminalImageValidationResult {
-                                                                                                status: TIV_ERR_ENTRY_SHIM,
-                                                                                                sub_status: 0u8,
-                                                                                                expected_imports: expected_imports,
-                                                                                                expected_compiler_regions: exp_regions,
-                                                                                                padded_data_len: 0u64
-                                                                                            },
-                                                                                        false ->
-                                                                                            match !input.final_text_reloc_envelope_ok {
-                                                                                                true ->
-                                                                                                    TerminalImageValidationResult {
-                                                                                                        status: TIV_ERR_TEXT_RELOC_ENVELOPE,
-                                                                                                        sub_status: 0u8,
-                                                                                                        expected_imports: expected_imports,
-                                                                                                        expected_compiler_regions: exp_regions,
-                                                                                                        padded_data_len: 0u64
-                                                                                                    },
-                                                                                                false ->
-                                                                                                    match input.output_data_bytes != final_data.length {
-                                                                                                        true ->
-                                                                                                            TerminalImageValidationResult {
-                                                                                                                status: TIV_ERR_DATA_BYTE_COUNT,
-                                                                                                                sub_status: 0u8,
-                                                                                                                expected_imports: expected_imports,
-                                                                                                                expected_compiler_regions: exp_regions,
-                                                                                                                padded_data_len: 0u64
-                                                                                                            },
-                                                                                                        false -> {
-                                                                                                            let macho_pad: |fit|::MachoImportPaddedResult = |fit|::macho_referenced_import_data_len(
-                                                                                                                input.object_format,
-                                                                                                                input.base_data_bytes_len,
-                                                                                                                symbol_kinds,
-                                                                                                                relocations,
-                                                                                                                import_seen_scratch
-                                                                                                            );
-                                                                                                            match macho_pad.status != |fit|::FIT_OK {
-                                                                                                                true ->
-                                                                                                                    TerminalImageValidationResult {
-                                                                                                                        status: TIV_ERR_MACHO_IMPORT_DATA_LEN,
-                                                                                                                        sub_status: macho_pad.status,
-                                                                                                                        expected_imports: expected_imports,
-                                                                                                                        expected_compiler_regions: exp_regions,
-                                                                                                                        padded_data_len: 0u64
-                                                                                                                    },
-                                                                                                                false ->
-                                                                                                                    match !input.final_data_reloc_envelope_ok {
-                                                                                                                        true ->
-                                                                                                                            TerminalImageValidationResult {
-                                                                                                                                status: TIV_ERR_DATA_RELOC_ENVELOPE,
-                                                                                                                                sub_status: 0u8,
-                                                                                                                                expected_imports: expected_imports,
-                                                                                                                                expected_compiler_regions: exp_regions,
-                                                                                                                                padded_data_len: macho_pad.padded_data_len
-                                                                                                                            },
-                                                                                                                        false ->
-                                                                                                                            match !input.image_data_relocations_ok {
-                                                                                                                                true ->
-                                                                                                                                    TerminalImageValidationResult {
-                                                                                                                                        status: TIV_ERR_IMAGE_DATA_RELOCS,
-                                                                                                                                        sub_status: 0u8,
-                                                                                                                                        expected_imports: expected_imports,
-                                                                                                                                        expected_compiler_regions: exp_regions,
-                                                                                                                                        padded_data_len: macho_pad.padded_data_len
-                                                                                                                                    },
-                                                                                                                                false -> {
-                                                                                                                                    let ns_res: TargetCheckStatus = validate_namespaces_loop(
-                                                                                                                                        namespaces,
-                                                                                                                                        cd_addrs,
-                                                                                                                                        cd_descs,
-                                                                                                                                        cd_cells,
-                                                                                                                                        nl_layouts,
-                                                                                                                                        nl_reg_offsets,
-                                                                                                                                        nl_reg_lengths,
-                                                                                                                                        nl_addrs,
-                                                                                                                                        bl_addrs,
-                                                                                                                                        cb_calls,
-                                                                                                                                        cb_addrs,
-                                                                                                                                        all_fns,
-                                                                                                                                        relocations,
-                                                                                                                                        object_text,
-                                                                                                                                        final_text,
-                                                                                                                                        final_data,
-                                                                                                                                        input.text_address,
-                                                                                                                                        input.exec_text_address,
-                                                                                                                                        input.data_address,
-                                                                                                                                        0u64
-                                                                                                                                    );
-                                                                                                                                    TerminalImageValidationResult {
-                                                                                                                                        status: ns_res.status,
-                                                                                                                                        sub_status: ns_res.sub_status,
-                                                                                                                                        expected_imports: expected_imports,
-                                                                                                                                        expected_compiler_regions: exp_regions,
-                                                                                                                                        padded_data_len: macho_pad.padded_data_len
-                                                                                                                                    }
-                                                                                                                                }
-                                                                                                                            }
-                                                                                                                    }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                            validate_terminal_image_after_regions(
+                                                input,
+                                                expected_imports,
+                                                exp_regions,
+                                                symbol_kinds,
+                                                relocations,
+                                                placed_regions,
+                                                root_functions,
+                                                private_functions,
+                                                private_helpers,
+                                                namespaces,
+                                                cd_addrs,
+                                                cd_descs,
+                                                cd_cells,
+                                                nl_layouts,
+                                                nl_reg_offsets,
+                                                nl_reg_lengths,
+                                                nl_addrs,
+                                                bl_addrs,
+                                                cb_calls,
+                                                cb_addrs,
+                                                all_fns,
+                                                object_text,
+                                                final_text,
+                                                final_data,
+                                                import_seen_scratch
+                                            )
                                     }
+                                }
                             }
+                        }
                     }
                 }
             }

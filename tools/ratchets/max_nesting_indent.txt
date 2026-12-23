@@ -438,7 +438,6 @@
 80 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/image/validation/attribution_and_receipts.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/image/validation/final_image_targets.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/image/validation/final_image_validation.omg
-136 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/image/validation/terminal_image_validation.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/image/validation/unwind_check.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/object/component_object_and_shared/component_object_and_shared.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/object/private_object_composition/private_object_composition.omg
