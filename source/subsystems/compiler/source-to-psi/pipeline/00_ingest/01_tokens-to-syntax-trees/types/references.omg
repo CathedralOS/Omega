@@ -1322,137 +1322,70 @@ machine try_parse_simple_named_type(
     allows_domain_suffix: bool8,
     table: @mutable |types|::TypeReferenceTable
 ) -> TypeResult {
-    let code: u8 = |input|::cursor_code(stream, cursor);
-    transition {
-        code == |tokens|::KIND_IDENTIFIER -> {
-            let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
-            transition is_retired_plain_type_word(source, token_span) {
-                true -> TypeResult::Incomplete,
-                false -> {
-                    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let qualified: bool8 = |input|::cursor_code(stream, cursor) == |input|::PUNCT_PIPE;
+    transition |input|::take_optional_file_qualifier(stream, cursor, generation) {
+        |input|::FileQualifierResult::Expected { .. } -> TypeResult::Incomplete,
+        |input|::FileQualifierResult::Taken { qualifier, offset, rest as name_cursor } -> {
+            transition |input|::cursor_code(stream, name_cursor) == |tokens|::KIND_IDENTIFIER {
+                false -> TypeResult::Incomplete,
+                true -> {
+                    let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, name_cursor.pos);
+                    let after: |input|::ParserCursor = |input|::cursor_advance(stream, name_cursor);
                     let next_code: u8 = |input|::cursor_code(stream, after);
-                    transition next_code == |input|::PUNCT_COLON_COLON || next_code == LESS || next_code == |input|::PUNCT_LEFT_BRACKET || is_in_domain_suffix(
-                            source,
-                            stream,
-                            after,
-                            next_code,
-                            allows_domain_suffix
-                        ) {
-                        true -> TypeResult::Incomplete,
-                        false -> {
-                            let name_slot: u64 = table.used;
-                            let node_slot: u64 = table.count;
-                            transition name_slot < table.names.length && name_slot < 4294967295u64 && node_slot < table.nodes.length && node_slot < 4294967295u64 {
-                                false -> TypeResult::Incomplete,
-                                true -> {
-                                    let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
-                                        source_id: cursor.source_id as u64,
-                                        span: |spans|::SyntaxSpan { start: token_span.start as u64, end: token_span.end as u64 }
-                                    };
-                                    table.names[name_slot] = |ids|::ident_source_backed(generation, location);
-                                    table.used = name_slot + 1u64;
-                                    let path: |spans|::PageHandleSpan = |spans|::PageHandleSpan {
-                                        start: |spans|::PageHandle {
-                                            arena_index: (name_slot + 1u64) as u32,
-                                            generation: generation
-                                        },
-                                        count: 1u32
-                                    };
-                                    table.nodes[node_slot] = |types|::TypeReferenceNode::Named {
-                                        name: |types|::StaticName {
-                                            qualifier: |ids|::ident_missing(),
-                                            qualifier_offset: 0u64,
-                                            path: path
-                                        }
-                                    };
-                                    table.count = node_slot + 1u64;
-                                    TypeResult::Parsed {
-                                        handle: |spans|::PageHandle {
-                                            arena_index: (node_slot + 1u64) as u32,
-                                            generation: generation
-                                        },
-                                        rest: after
-                                    }
-                                }
+                    let name_slot: u64 = table.used;
+                    let node_slot: u64 = table.count;
+                    transition {
+                        !qualified && is_retired_plain_type_word(source, token_span) -> TypeResult::Incomplete,
+                        next_code == |input|::PUNCT_COLON_COLON || next_code == LESS || next_code == |input|::PUNCT_LEFT_BRACKET -> TypeResult::Incomplete,
+                        is_in_domain_suffix(source, stream, after, next_code, allows_domain_suffix) -> TypeResult::Incomplete,
+                        name_slot >= table.names.length || name_slot >= 4294967295u64 || node_slot >= table.nodes.length || node_slot >= 4294967295u64 ->
+                            TypeResult::Incomplete,
+                        _ -> {
+                            let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                                source_id: name_cursor.source_id as u64,
+                                span: |spans|::SyntaxSpan { start: token_span.start as u64, end: token_span.end as u64 }
+                            };
+                            table.names[name_slot] = |ids|::ident_source_backed(generation, location);
+                            table.used = name_slot + 1u64;
+                            let path: |spans|::PageHandleSpan = |spans|::PageHandleSpan {
+                                start: |spans|::PageHandle {
+                                    arena_index: (name_slot + 1u64) as u32,
+                                    generation: generation
+                                },
+                                count: 1u32
+                            };
+                            table.nodes[node_slot] = |types|::TypeReferenceNode::Named {
+                                name: |types|::StaticName { qualifier: qualifier, qualifier_offset: offset, path: path }
+                            };
+                            table.count = node_slot + 1u64;
+                            TypeResult::Parsed {
+                                handle: |spans|::PageHandle {
+                                    arena_index: (node_slot + 1u64) as u32,
+                                    generation: generation
+                                },
+                                rest: after
                             }
                         }
                     }
                 }
             }
-        },
-        // Fast path for file-qualified named types (`|alias|::Type`).
-        code == |input|::PUNCT_PIPE -> {
-            transition |input|::take_optional_file_qualifier(stream, cursor, generation) {
-                |input|::FileQualifierResult::Expected { .. } -> TypeResult::Incomplete,
-                |input|::FileQualifierResult::Taken { qualifier, offset, rest as name_cursor } -> {
-                    transition |input|::cursor_code(stream, name_cursor) == |tokens|::KIND_IDENTIFIER {
-                        false -> TypeResult::Incomplete,
-                        true -> {
-                            let after: |input|::ParserCursor = |input|::cursor_advance(stream, name_cursor);
-                            let next_code: u8 = |input|::cursor_code(stream, after);
-                            transition next_code == |input|::PUNCT_COLON_COLON || next_code == LESS || next_code == |input|::PUNCT_LEFT_BRACKET
-                                    || is_in_domain_suffix(source, stream, after, next_code, allows_domain_suffix) {
-                                true -> TypeResult::Incomplete,
-                                false -> {
-                                    let name_slot: u64 = table.used;
-                                    let node_slot: u64 = table.count;
-                                    transition name_slot < table.names.length && name_slot < 4294967295u64 && node_slot < table.nodes.length && node_slot < 4294967295u64 {
-                                        false -> TypeResult::Incomplete,
-                                        true -> {
-                                            let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, name_cursor.pos);
-                                            let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
-                                                source_id: name_cursor.source_id as u64,
-                                                span: |spans|::SyntaxSpan { start: token_span.start as u64, end: token_span.end as u64 }
-                                            };
-                                            table.names[name_slot] = |ids|::ident_source_backed(generation, location);
-                                            table.used = name_slot + 1u64;
-                                            let path: |spans|::PageHandleSpan = |spans|::PageHandleSpan {
-                                                start: |spans|::PageHandle {
-                                                    arena_index: (name_slot + 1u64) as u32,
-                                                    generation: generation
-                                                },
-                                                count: 1u32
-                                            };
-                                            table.nodes[node_slot] = |types|::TypeReferenceNode::Named {
-                                                name: |types|::StaticName { qualifier: qualifier, qualifier_offset: offset, path: path }
-                                            };
-                                            table.count = node_slot + 1u64;
-                                            TypeResult::Parsed {
-                                                handle: |spans|::PageHandle {
-                                                    arena_index: (node_slot + 1u64) as u32,
-                                                    generation: generation
-                                                },
-                                                rest: after
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        _ -> TypeResult::Incomplete
+        }
     }
 }
 
-machine try_parse_simple_type(
+// Borrowed and ordinary slices use the same element parser. Roll the
+// speculative pages back together if the general type parser must resume.
+machine simple_referee(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    position: TypePosition,
+    allows_domain: bool8,
     table: @mutable |types|::TypeReferenceTable
 ) -> TypeResult {
-    let allows_domain: bool8 = (position in TypePosition::Ordinary) || (position in TypePosition::BindingAnnotation);
-    let allows_borrow: bool8 = allows_domain || (position in TypePosition::WithoutDomainSuffix);
-    let code: u8 = |input|::cursor_code(stream, cursor);
-    transition {
-        code == |tokens|::KIND_IDENTIFIER || code == |input|::PUNCT_PIPE ->
-            try_parse_simple_named_type(source, stream, cursor, generation, allows_domain, table),
-        allows_borrow && code == |input|::PUNCT_LEFT_BRACKET -> {
-            // Fast path for `[T]` slice types with simple element type.
+    transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACKET {
+        false -> try_parse_simple_named_type(source, stream, cursor, generation, allows_domain, table),
+        true -> {
             let elem_cursor: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             let saved_used: u64 = table.used;
             let saved_count: u64 = table.count;
@@ -1493,7 +1426,25 @@ machine try_parse_simple_type(
                 },
                 _ -> TypeResult::Incomplete
             }
-        },
+        }
+    }
+}
+
+machine try_parse_simple_type(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    position: TypePosition,
+    table: @mutable |types|::TypeReferenceTable
+) -> TypeResult {
+    let allows_domain: bool8 = (position in TypePosition::Ordinary) || (position in TypePosition::BindingAnnotation);
+    let allows_borrow: bool8 = allows_domain || (position in TypePosition::WithoutDomainSuffix);
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition {
+        code == |tokens|::KIND_IDENTIFIER || code == |input|::PUNCT_PIPE ->
+            try_parse_simple_named_type(source, stream, cursor, generation, allows_domain, table),
+        allows_borrow && code == |input|::PUNCT_LEFT_BRACKET -> simple_referee(source, stream, cursor, generation, allows_domain, table),
         allows_borrow && code == AT_CODE -> {
             let after_at: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             transition |input|::cursor_code(stream, after_at) == APOSTROPHE {
@@ -1501,95 +1452,26 @@ machine try_parse_simple_type(
                 false -> {
                     let parsed_access: |input|::ReferenceAccess = |input|::take_reference_access(source, stream, after_at);
                     let target_cursor: |input|::ParserCursor = parsed_access.rest;
-                    let target_code: u8 = |input|::cursor_code(stream, target_cursor);
-                    transition {
-                        target_code == |tokens|::KIND_IDENTIFIER || target_code == |input|::PUNCT_PIPE -> {
-                            let saved_used: u64 = table.used;
-                            let saved_count: u64 = table.count;
-                            transition try_parse_simple_named_type(source, stream, target_cursor, generation, allows_domain, table) {
-                                TypeResult::Parsed { handle as referee, rest } -> {
-                                    let ref_handle: |spans|::PageHandle = |types|::insert(
-                                        table,
-                                        generation,
-                                        |types|::TypeReferenceNode::Reference {
-                                            referee: referee,
-                                            access: parsed_access.mode,
-                                            lifetime: |ids|::ident_missing()
-                                        }
-                                    );
-                                    transition ref_handle.arena_index == 0u32 {
-                                        true -> {
-                                            table.used = saved_used;
-                                            table.count = saved_count;
-                                            TypeResult::Incomplete
-                                        },
-                                        false -> TypeResult::Parsed { handle: ref_handle, rest: rest }
-                                    }
+                    let saved_used: u64 = table.used;
+                    let saved_count: u64 = table.count;
+                    transition simple_referee(source, stream, target_cursor, generation, allows_domain, table) {
+                        TypeResult::Parsed { handle as referee, rest } -> {
+                            let ref_handle: |spans|::PageHandle = |types|::insert(
+                                table,
+                                generation,
+                                |types|::TypeReferenceNode::Reference {
+                                    referee: referee,
+                                    access: parsed_access.mode,
+                                    lifetime: |ids|::ident_missing()
+                                }
+                            );
+                            transition ref_handle.arena_index == 0u32 {
+                                true -> {
+                                    table.used = saved_used;
+                                    table.count = saved_count;
+                                    TypeResult::Incomplete
                                 },
-                                _ -> TypeResult::Incomplete
-                            }
-                        },
-                        target_code == |input|::PUNCT_LEFT_BRACKET -> {
-                            let elem_cursor: |input|::ParserCursor = |input|::cursor_advance(stream, target_cursor);
-                            let saved_used: u64 = table.used;
-                            let saved_count: u64 = table.count;
-                            transition try_parse_simple_named_type(source, stream, elem_cursor, generation, true, table) {
-                                TypeResult::Parsed { handle as elem_handle, rest as after_elem } -> {
-                                    transition |input|::cursor_code(stream, after_elem) == |input|::PUNCT_RIGHT_BRACKET {
-                                        false -> {
-                                            table.used = saved_used;
-                                            table.count = saved_count;
-                                            TypeResult::Incomplete
-                                        },
-                                        true -> {
-                                            let after_bracket: |input|::ParserCursor = |input|::cursor_advance(stream, after_elem);
-                                            transition is_in_domain_suffix(
-                                                    source,
-                                                    stream,
-                                                    after_bracket,
-                                                    |input|::cursor_code(stream, after_bracket),
-                                                    allows_domain
-                                                ) {
-                                                true -> {
-                                                    table.used = saved_used;
-                                                    table.count = saved_count;
-                                                    TypeResult::Incomplete
-                                                },
-                                                false -> {
-                                                    let node_slot: u64 = table.count;
-                                                    transition node_slot < table.nodes.length - 1u64 && node_slot < 4294967294u64 {
-                                                        false -> {
-                                                            table.used = saved_used;
-                                                            table.count = saved_count;
-                                                            TypeResult::Incomplete
-                                                        },
-                                                        true -> {
-                                                            table.nodes[node_slot] = |types|::TypeReferenceNode::Slice { element_type: elem_handle };
-                                                            let slice_handle: |spans|::PageHandle = |spans|::PageHandle {
-                                                                arena_index: (node_slot + 1u64) as u32,
-                                                                generation: generation
-                                                            };
-                                                            table.nodes[node_slot + 1u64] = |types|::TypeReferenceNode::Reference {
-                                                                referee: slice_handle,
-                                                                access: parsed_access.mode,
-                                                                lifetime: |ids|::ident_missing()
-                                                            };
-                                                            table.count = node_slot + 2u64;
-                                                            TypeResult::Parsed {
-                                                                handle: |spans|::PageHandle {
-                                                                    arena_index: (node_slot + 2u64) as u32,
-                                                                    generation: generation
-                                                                },
-                                                                rest: after_bracket
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                _ -> TypeResult::Incomplete
+                                false -> TypeResult::Parsed { handle: ref_handle, rest: rest }
                             }
                         },
                         _ -> TypeResult::Incomplete
@@ -2073,42 +1955,53 @@ machine finish_expression(
                                 _ -> expected(probe.cursor, GREATER)
                             }
                         },
-                        Embedded::Argument { required } -> {
-                            transition result {
-                                |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
-                                _ -> {
-                                    transition classify_argument(stream, @tables.expressions, result) {
-                                        ArgumentResult::Value -> static_argument_expression(probe.cursor, result),
-                                        ArgumentResult::Applied { handle, rest } -> {
-                                            transition required {
-                                                true -> applied_argument_name(source, tables, handle, probe.cursor, rest),
-                                                false -> {
-                                                    rewind_probe(stack, tables, probe);
-                                                    enter_type(source, stream, probe.cursor, generation, tables, probe.first, false)
-                                                }
-                                            }
-                                        },
-                                        ArgumentResult::Name { rest } -> {
-                                            rewind_probe(stack, tables, probe);
-                                            transition required {
-                                                true -> grouped_argument_name(stream, probe.cursor, generation, rest, @mutable tables.type_references),
-                                                false -> enter_type(source, stream, probe.cursor, generation, tables, probe.first, false)
-                                            }
-                                        },
-                                        ArgumentResult::Rejected -> {
-                                            rewind_probe(stack, tables, probe);
-                                            argument_fallback(source, stream, probe.cursor, generation, probe.first, required, tables)
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        Embedded::Argument { required } -> finish_argument_probe(source, stream, generation, tables, stack, probe, required, result)
                     }
                 },
                 _ -> Step::Stop { result: TypeResult::Incomplete }
             }
         },
         _ -> Step::Stop { result: TypeResult::Incomplete }
+    }
+}
+
+machine finish_argument_probe(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable Stack,
+    probe: Probe,
+    required: bool8,
+    result: |expressions|::ExpressionResult
+) -> Step {
+    transition result {
+        |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
+        _ -> {
+            transition classify_argument(stream, @tables.expressions, result) {
+                ArgumentResult::Value -> static_argument_expression(probe.cursor, result),
+                ArgumentResult::Applied { handle, rest } -> {
+                    transition required {
+                        true -> applied_argument_name(source, tables, handle, probe.cursor, rest),
+                        false -> {
+                            rewind_probe(stack, tables, probe);
+                            enter_type(source, stream, probe.cursor, generation, tables, probe.first, false)
+                        }
+                    }
+                },
+                ArgumentResult::Name { rest } -> {
+                    rewind_probe(stack, tables, probe);
+                    transition required {
+                        true -> grouped_argument_name(stream, probe.cursor, generation, rest, @mutable tables.type_references),
+                        false -> enter_type(source, stream, probe.cursor, generation, tables, probe.first, false)
+                    }
+                },
+                ArgumentResult::Rejected -> {
+                    rewind_probe(stack, tables, probe);
+                    argument_fallback(source, stream, probe.cursor, generation, probe.first, required, tables)
+                }
+            }
+        }
     }
 }
 
