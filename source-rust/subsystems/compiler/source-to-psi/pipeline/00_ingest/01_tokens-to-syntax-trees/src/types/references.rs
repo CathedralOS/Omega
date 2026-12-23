@@ -683,9 +683,11 @@ fn parse_reference<'tokens, 'source>(
                         outer_depth,
                         outer_constant,
                     });
-                    if rest
-                        .after_static_argument_list()
-                        .is_some_and(|after| after.at_path_member())
+                    if crate::token_input::delimiters::closing_angle(
+                        rest.compact_kinds(),
+                        crate::token_input::delimiters::BraceRole::BodyBoundary,
+                    )
+                    .is_some_and(|closing| rest.after_raw_prefix(closing + 1).at_path_member())
                     {
                         pending_checkpoints.push(syntax_trees.append_checkpoint());
                         frames.push(TypeFrame::NamedPostCheck {
