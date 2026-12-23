@@ -1317,7 +1317,7 @@ machine guarded(
     };
     transition {
         direct -> true,
-        block < workspace.dominators.length && |argument_order|::guarded(program, workspace, @workspace.dominators[block], left, left_length, right, right_length, strict) ->
+        block < workspace.dominators.length && |argument_order|::guarded(program, @workspace.branches[..], @workspace.history, @workspace.dominators[block], left, left_length, right, right_length, strict) ->
             true,
         strict || left_length || block >= workspace.dominators.length || b.local == 0u32 -> false,
         _ -> {

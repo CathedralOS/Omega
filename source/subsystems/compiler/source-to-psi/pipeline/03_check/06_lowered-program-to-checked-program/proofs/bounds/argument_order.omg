@@ -132,7 +132,8 @@ data Search [copy] {
 
 machine guarded(
     program: @|ir|::LoweredProgram,
-    workspace: @|flow|::MachineCheckWorkspace,
+    branches: @[|branches|::Branch],
+    history: @|projections|::History,
     path: @|flow|::Dominators,
     left: u32,
     left_length: bool8,
@@ -146,12 +147,13 @@ machine guarded(
         read: Read { id: right, length: right_length },
         strict: strict
     };
-    left != 0 && right != 0 && follow(program, workspace, path, start, goal, @mutable search, 0)
+    left != 0 && right != 0 && follow(program, branches, history, path, start, goal, @mutable search, 0)
 }
 
 machine follow(
     program: @|ir|::LoweredProgram,
-    workspace: @|flow|::MachineCheckWorkspace,
+    branches: @[|branches|::Branch],
+    history: @|projections|::History,
     path: @|flow|::Dominators,
     current: Step,
     goal: Step,
@@ -161,18 +163,19 @@ machine follow(
     requires next <= |flow|::MAX_MACHINE_EDGES
     terminates by |flow|::MAX_MACHINE_EDGES - next {
     transition {
-        extend(program, workspace, path, current, goal, search, 0) -> true,
+        extend(program, branches, history, path, current, goal, search, 0) -> true,
         next >= search.count || next >= |flow|::MAX_MACHINE_EDGES -> false,
         _ -> {
             let item: Step = search.queue[next];
-            follow(program, workspace, path, item, goal, search, next + 1)
+            follow(program, branches, history, path, item, goal, search, next + 1)
         }
     }
 }
 
 machine extend(
     program: @|ir|::LoweredProgram,
-    workspace: @|flow|::MachineCheckWorkspace,
+    branches: @[|branches|::Branch],
+    history: @|projections|::History,
     path: @|flow|::Dominators,
     current: Step,
     goal: Step,
@@ -181,12 +184,12 @@ machine extend(
 ) -> bool8
     requires slot <= |flow|::MAX_MACHINE_BLOCKS
     terminates by |flow|::MAX_MACHINE_BLOCKS - slot {
-    transition slot < |flow|::MAX_MACHINE_BLOCKS && (slot < path.positive.limit || slot < path.negative.limit) {
+    transition slot < branches.length && slot < |flow|::MAX_MACHINE_BLOCKS && (slot < path.positive.limit || slot < path.negative.limit) {
         false -> false,
         true -> {
             let yes: bool8 = |branches|::has_block(@path.positive, slot);
             let no: bool8 = |branches|::has_block(@path.negative, slot);
-            let branch: |branches|::Branch = workspace.branches[slot];
+            let branch: |branches|::Branch = branches[slot];
             let edge: |records|::Comparison = |records|::comparison(branch, yes, no);
             let order: |branches|::Order = |branches|::order(branch.op, yes, true);
             let strict: bool8 = current.strict || !order.equal;
@@ -194,18 +197,18 @@ machine extend(
                 true -> 2,
                 false -> 1
             };
-            transition edge.low != 0 && edge.high != 0 && search.seen[slot] < strength && same(program, @workspace.history, edge.low, current.read) {
-                false -> extend(program, workspace, path, current, goal, search, slot + 1),
+            transition edge.low != 0 && edge.high != 0 && search.seen[slot] < strength && same(program, history, edge.low, current.read) {
+                false -> extend(program, branches, history, path, current, goal, search, slot + 1),
                 true -> {
                     search.seen[slot] = strength;
                     transition {
-                        (!goal.strict || strict) && same(program, @workspace.history, edge.high, goal.read) -> true,
+                        (!goal.strict || strict) && same(program, history, edge.high, goal.read) -> true,
                         search.count >= search.queue.length -> false,
                         _ -> {
                             let pos: u64 = search.count;
                             search.queue[pos] = Step { read: read(program, edge.high), strict: strict };
                             search.count = pos + 1;
-                            extend(program, workspace, path, current, goal, search, slot + 1)
+                            extend(program, branches, history, path, current, goal, search, slot + 1)
                         }
                     }
                 }
@@ -235,6 +238,7 @@ machine same(
     transition {
         value.length != actual.length || value.id == 0 || actual.id == 0 -> false,
         value.id == actual.id -> true,
+        !value.length && |projections|::same_index(program, value.id, actual.id) -> true,
         _ -> {
             // A call can change the elements of a slice without changing
             // the length carried by the parameter.

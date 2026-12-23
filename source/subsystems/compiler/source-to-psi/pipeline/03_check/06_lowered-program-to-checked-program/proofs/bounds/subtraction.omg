@@ -1,6 +1,7 @@
 // Compare the operands of an exact subtraction without changing the
 // checker's facts. The range proof consumes the remaining possible orders.
 use proofs/bounds/collection_bounds.omg;
+use proofs/bounds/argument_order.omg;
 use entry_guards.omg as guards;
 use proofs/bounds/branch_bounds.omg as bounds;
 use proofs/bounds/parameter_order.omg as order_proof;
@@ -39,6 +40,8 @@ machine order(
                 // A named exact step keeps the same order as its expression.
                 // In particular h < n permits n - used when used = h + 1.
                 edge.less && rhs != inst.arg_b && !|bounds|::relative(branches, @dominators.positive, @dominators.negative, left, |bounds|::operand(program, facts, verdict, rhs)).less ->
+                    |bounds|::Order { equal: true, greater: true, .. },
+                edge.less && |argument_order|::guarded(program, branches, history, dominators, inst.arg_b, false, inst.arg_a, false, false) ->
                     |bounds|::Order { equal: true, greater: true, .. },
                 subtracts_remainder(program, inst, left, rhs) -> |bounds|::Order { greater: true, .. },
                 |guards|::proves_arithmetic_relation(block_idx, program, history, machine_idx, inst, program.guard_count) ->
