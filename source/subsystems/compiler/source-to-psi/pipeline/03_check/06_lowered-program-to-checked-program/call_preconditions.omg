@@ -1318,6 +1318,8 @@ machine comparison_holds_direct(
             true,
         !eff_left_length && !(relation in |lpir|::ParameterRelation::Equal) && a_init > 0 && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_ADD && program.insts[a_init - 1].type_id == carrier && (|index_bounds|::midpoint_below(program, facts, caller_machine_idx, block_idx, workspace, verdict, eff_right, eff_right_length, a_init as u32) || (relation in |lpir|::ParameterRelation::LessOrEqual && program.insts[a_init - 1].imm_u64 == 0u64 && (a_init - 1) < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[a_init - 1] && |order_proof|::successor_base(program, program.insts[a_init - 1]) != 0u32 && |index_bounds|::midpoint_below(program, facts, caller_machine_idx, block_idx, workspace, verdict, eff_right, eff_right_length, |order_proof|::successor_base(program, program.insts[a_init - 1])))) ->
             true,
+        !eff_left_length && !eff_right_length && a > 0 && b > 0 && a <= program.insts.length && b <= program.insts.length && |branch_bounds|::fixed_field(program, program.insts[a - 1], program.insts[b - 1]) ->
+            !(relation in |lpir|::ParameterRelation::Less),
         eff_left_length == eff_right_length && (a == b || (left_local != |lpir|::LOCAL_NONE && left_local == right_local)) ->
             !(relation in |lpir|::ParameterRelation::Less),
         inherited_comparison(program, caller_machine_idx, carrier, relation, inh_left_local, inh_left_length, inh_right_local, inh_right_length) -> true,

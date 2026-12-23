@@ -694,7 +694,9 @@ machine check_instruction(
                                 inst.arg_a,
                                 inst.arg_b,
                                 true
-                            ) || step_fits || |record_index|::bounded_sum(
+                            ) || step_fits
+                                || (inst.type_id == |lowered_types|::TYPE_U64 && (|collection_bounds|::window_sum(program, machine_idx, left, b)
+                                || |collection_bounds|::window_sum(program, machine_idx, right, a))) || |record_index|::bounded_sum(
                                 program,
                                 facts,
                                 machine_idx,

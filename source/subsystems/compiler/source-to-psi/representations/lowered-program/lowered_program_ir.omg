@@ -269,6 +269,8 @@ public data ScalarGuard [copy] {
     // Mathematical factor * scale + addend <= endpoint on unsigned parameters.
     case EmbeddedSum(factor: GuardSubject, scale: u64, addend: GuardSubject, endpoint: u64);
     case LengthBound(value: GuardSubject, collection: GuardSubject);
+    // Unsigned start + count <= buffer.length. Count is a positive constant.
+    case Window(start: u32, buffer: u32, count: u64);
     case DifferenceBound(value: GuardSubject, lower: GuardSubject, upper: GuardSubject);
     case NotEqual(subject: GuardSubject, value: i128);
     // Unsigned/address non-wrapping sum bound: embed(base) + embed(length) <= 2^64 (or <= 2^64 - 1 when strict_u64).
