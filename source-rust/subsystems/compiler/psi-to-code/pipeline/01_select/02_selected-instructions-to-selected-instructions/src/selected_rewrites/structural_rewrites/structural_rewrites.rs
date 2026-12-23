@@ -90,6 +90,7 @@ impl StructuralRewrite {
         (
             Vec<selected_instructions::InlinedCalleeRecord>,
             Vec<selected_instructions::SpecializedCalleeRecord>,
+            Option<Vec<semantic_vocabulary::MachineId>>,
         ),
         StructuralRewriteError,
     > {
@@ -103,7 +104,7 @@ impl StructuralRewrite {
                 // Addressing and scalar cleanup runs in `normalize_baseline_addressing`
                 // before structural rewrites so `RetainedSelection::after_addressing`
                 // records its output.
-                Ok((Vec::new(), Vec::new()))
+                Ok((Vec::new(), Vec::new(), Some(Vec::new())))
             }
             Self::GraphSearch(policy) => {
                 let keys = environment.selected_keys();
@@ -126,44 +127,55 @@ impl StructuralRewrite {
                 // Assembly edges observe intermediate register versions even when
                 // the scalar result graph only consumes the final definition.
                 let contexts = || MachineContexts::new(contracts, environment);
-                let optimize = |machines: &mut MachineContexts<'_>,
-                                index: usize,
-                                function: &mut SelectedFunction| {
-                    if requires_assembly_sequence(function.machine) {
-                        return;
-                    }
-                    let Some(machine) = machines.for_function(function, entries[index]) else {
-                        return;
+                let optimize =
+                    |machines: &mut MachineContexts<'_>,
+                     (index, function): (usize, &mut SelectedFunction)| {
+                        if requires_assembly_sequence(function.machine) {
+                            return None;
+                        }
+                        let machine = machines.for_function(function, entries[index])?;
+                        // Each preceding stage invalidates register ranges for changed bodies.
+                        // The surviving intervals name this exact input until we rewrite it.
+                        let ranges =
+                            crate::aegraph::EntryRanges::for_machine(contracts, function.machine);
+                        if crate::aegraph::optimize_function_aegraph_with_model(
+                            function,
+                            environment,
+                            &keys,
+                            class,
+                            ranges,
+                            &model,
+                            machine,
+                        ) {
+                            selected_instructions::compaction::prune_dead_metadata(function);
+                            selected_instructions::compaction::renumber_function(function);
+                            Some(function.machine)
+                        } else {
+                            None
+                        }
                     };
-                    // Each preceding stage invalidates register ranges for changed bodies.
-                    // The surviving intervals name this exact input until we rewrite it.
-                    let ranges =
-                        crate::aegraph::EntryRanges::for_machine(contracts, function.machine);
-                    if crate::aegraph::optimize_function_aegraph_with_model(
-                        function,
-                        environment,
-                        &keys,
-                        class,
-                        ranges,
-                        &model,
-                        machine,
-                    ) {
-                        selected_instructions::compaction::prune_dead_metadata(function);
-                        selected_instructions::compaction::renumber_function(function);
-                    }
-                };
                 // Entry facts are frozen before any body changes. Indexed mutable slots
                 // preserve the correspondence with entries and the publication order.
-                if functions.len() > 1 && worker_budget::current_workers() > 1 {
-                    use worker_budget::prelude::*;
-                    functions.par_iter_mut().drive_with_init(contexts, optimize);
-                } else {
-                    let mut machines = contexts();
-                    for (index, function) in functions.iter_mut().enumerate() {
-                        optimize(&mut machines, index, function);
-                    }
-                }
-                Ok((Vec::new(), Vec::new()))
+                let changed: Vec<semantic_vocabulary::MachineId> =
+                    if functions.len() > 1 && worker_budget::current_workers() > 1 {
+                        use worker_budget::prelude::*;
+                        functions
+                            .par_iter_mut()
+                            .enumerate()
+                            .map_init(contexts, optimize)
+                            .collect::<Vec<_>>()
+                            .into_iter()
+                            .flatten()
+                            .collect()
+                    } else {
+                        let mut machines = contexts();
+                        functions
+                            .iter_mut()
+                            .enumerate()
+                            .filter_map(|item| optimize(&mut machines, item))
+                            .collect()
+                    };
+                Ok((Vec::new(), Vec::new(), Some(changed)))
             }
             Self::ReductionReassociation | Self::PressureAwareScheduling => {
                 #[cfg(feature = "schedule-research")]
@@ -172,7 +184,7 @@ impl StructuralRewrite {
                     && let Some(trial) = crate::pressure_order::latency::trial()
                 {
                     crate::pressure_order::latency::apply(functions, budget, trial);
-                    return Ok((Vec::new(), Vec::new()));
+                    return Ok((Vec::new(), Vec::new(), None));
                 }
                 crate::pressure_order::apply_with_capacity(
                     functions,
@@ -188,29 +200,30 @@ impl StructuralRewrite {
                         crate::pressure_order::Capacity::new(function, contracts, environment)
                     },
                 );
-                Ok((Vec::new(), Vec::new()))
+                Ok((Vec::new(), Vec::new(), None))
             }
             Self::PackedVectorPromotion => {
                 if !contracts.allows_opportunistic_vector_registers() {
-                    return Ok((Vec::new(), Vec::new()));
+                    return Ok((Vec::new(), Vec::new(), Some(Vec::new())));
                 }
-                crate::selected_rewrites::vector_promotion::promote_and_simplify_with_contracts(
-                    functions,
-                    environment,
-                    Some(contracts),
-                )?;
-                Ok((Vec::new(), Vec::new()))
+                let changed =
+                    crate::selected_rewrites::vector_promotion::promote_and_simplify_tracking_changes(
+                        functions,
+                        environment,
+                        Some(contracts),
+                    )?;
+                Ok((Vec::new(), Vec::new(), Some(changed)))
             }
             Self::LoopOptimization => {
                 if !contracts.allows_opportunistic_vector_registers() {
-                    return Ok((Vec::new(), Vec::new()));
+                    return Ok((Vec::new(), Vec::new(), Some(Vec::new())));
                 }
                 let _ = crate::selected_rewrites::loop_optimization::optimize_program_loops(
                     functions,
                     environment,
                     Some(contracts),
                 );
-                Ok((Vec::new(), Vec::new()))
+                Ok((Vec::new(), Vec::new(), None))
             }
         }
     }
@@ -303,8 +316,17 @@ pub(crate) fn run_structural_rewrites_in_place(
         {
             continue;
         }
+        // Rewrites that track their own mutated machines avoid cloning `SelectedFunction`
+        // before running, which would bump `Arc` strong counts on `contracts` and every
+        // `BlockEntry` and force full CoW clones on every in-place mutation.
+        let tracks_changed_machines = matches!(
+            rewrite,
+            StructuralRewrite::ScalarCleanup
+                | StructuralRewrite::PackedVectorPromotion
+                | StructuralRewrite::GraphSearch(_)
+        );
         let range_snapshots: Vec<(usize, semantic_vocabulary::MachineId, SelectedFunction)> =
-            if contracts.all_selected_value_ranges().is_empty() {
+            if tracks_changed_machines || contracts.all_selected_value_ranges().is_empty() {
                 Vec::new()
             } else {
                 functions
@@ -316,7 +338,7 @@ pub(crate) fn run_structural_rewrites_in_place(
                     .map(|(position, function)| (position, function.machine, function.clone()))
                     .collect()
             };
-        let (inlined_callees, specialized_clones) = rewrite.apply(
+        let (inlined_callees, specialized_clones, tracked_changed) = rewrite.apply(
             &mut functions,
             &contracts,
             entry,
@@ -326,7 +348,13 @@ pub(crate) fn run_structural_rewrites_in_place(
         if !functions.is_sorted_by_key(|function| function.machine) {
             functions.sort_by_key(|function| function.machine);
         }
-        if !range_snapshots.is_empty() {
+        if let Some(mut changed) = tracked_changed {
+            if !changed.is_empty() && !contracts.all_selected_value_ranges().is_empty() {
+                changed.sort_unstable();
+                changed.dedup();
+                contracts = Arc::new(contracts.without_selected_value_ranges_for(&changed));
+            }
+        } else if !range_snapshots.is_empty() {
             let check_snapshot = |(position, machine, before): &(
                 usize,
                 semantic_vocabulary::MachineId,
@@ -466,7 +494,7 @@ fn rewrite_bodies(
         ));
     }
     let mut functions: Vec<SelectedFunction> = input.functions.iter().cloned().collect();
-    let (inlined_callees, specialized_clones) = rewrite.apply(
+    let (inlined_callees, specialized_clones, _) = rewrite.apply(
         &mut functions,
         &input.contracts,
         input.entry,
