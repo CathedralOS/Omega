@@ -391,59 +391,6 @@ public machine declared_value_shape(
     declared_value_shape_loop(refs, symbols, scope, subs, reading_schema, handle, budget)
 }
 
-public machine visited_contains_loop(
-    visited: @[u64],
-    count: u64,
-    needle: u64,
-    idx: u64
-) -> bool8
-    requires count <= visited.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx >= count {
-        true -> false,
-        false ->
-            match visited[idx] == needle {
-                true -> true,
-                false -> visited_contains_loop(visited, count, needle, idx + 1u64)
-            }
-    }
-}
-
-// Zero-allocation `storage_carrier`: fast-paths `PURPOSE_VALUE` and
-// non-`Constrained` heads directly, and tracks chains in a 16-slot inline stack.
-public machine storage_carrier_chain(
-    refs: @[TypeRefRow],
-    visited: @mutable [u64],
-    count: u64,
-    handle: u64,
-    steps: u64
-) -> CarrierResult
-    requires count <= visited.length
-    terminates by steps {
-    match steps == 0u64 || handle >= refs.length {
-        true -> CarrierResult { status: STATUS_FOREIGN_IDENTITY, handle: 0u64 },
-        false ->
-            match visited_contains_loop(@visited[..], count, handle, 0u64) {
-                true -> CarrierResult { status: STATUS_FOREIGN_IDENTITY, handle: 0u64 },
-                false -> {
-                    let row: TypeRefRow = refs[handle];
-                    match row.kind == REF_CONSTRAINED {
-                        true ->
-                            match count >= visited.length {
-                                true -> CarrierResult { status: STATUS_FOREIGN_IDENTITY, handle: 0u64 },
-                                false -> {
-                                    visited[count] = handle;
-                                    storage_carrier_chain(refs, visited, count + 1u64, row.base_type, steps - 1u64)
-                                }
-                            },
-                        false -> CarrierResult { status: STATUS_OK_VALUE, handle: handle }
-                    }
-                }
-            }
-    }
-}
-
 machine zero_bool_prefix_vt(
     buf: @mutable [bool8],
     idx: u64,
@@ -488,7 +435,7 @@ machine storage_carrier_chain_into(
     }
 }
 
-// Slice-backed counterpart to `storage_carrier` without the 16-hop cap and with O(1) cycle checks.
+// Peels constrained carrier chains without a fixed hop cap using O(1) cycle checks.
 // Zeros `visited[0..refs.length]` on entry when peeling a constrained carrier chain, and fails closed
 // if `visited.length < refs.length`.
 public machine storage_carrier_into(
@@ -514,48 +461,6 @@ public machine storage_carrier_into(
                                     storage_carrier_chain_into(refs, visited, row.base_type, refs.length)
                                 }
                             },
-                        false -> CarrierResult { status: STATUS_OK_VALUE, handle: handle }
-                    }
-                }
-            }
-    }
-}
-
-public machine storage_carrier(
-    refs: @[TypeRefRow],
-    purpose: u64,
-    handle: u64
-) -> CarrierResult {
-    match purpose == PURPOSE_VALUE {
-        true -> CarrierResult { status: STATUS_OK_VALUE, handle: handle },
-        false ->
-            match handle >= refs.length {
-                true -> CarrierResult { status: STATUS_FOREIGN_IDENTITY, handle: 0u64 },
-                false -> {
-                    let row: TypeRefRow = refs[handle];
-                    match row.kind == REF_CONSTRAINED {
-                        true -> {
-                            mutable visited: [u64; 16] = [
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64
-                            ];
-                            visited[0u64] = handle;
-                            storage_carrier_chain(refs, @mutable visited[..], 1u64, row.base_type, 16u64)
-                        },
                         false -> CarrierResult { status: STATUS_OK_VALUE, handle: handle }
                     }
                 }

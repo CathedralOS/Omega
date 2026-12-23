@@ -22,7 +22,6 @@ public const POLICY_SATURATING: u64 = 2u64;
 public const POLICY_TRAPPING: u64 = 3u64;
 
 public const NO_PARENT: u64 = 18446744073709551615u64;
-public const MAX_DECLARED_DOMAINS: u64 = 4u64;
 
 public data DomainAppMeta [copy] {
     has_application: bool8;
@@ -34,24 +33,11 @@ public data DomainAppMeta [copy] {
     has_preparation_error: bool8;
 }
 
-public data DomainSet4 [copy] {
-    len: u64;
-    d0: u64;
-    d1: u64;
-    d2: u64;
-    d3: u64;
-}
-
 public data DomainTheoryNode [copy] {
     domain_id: u64;
     has_theory: bool8;
     parent_index: u64;
     is_core_policy: bool8;
-}
-
-public data RefinementResult [copy] {
-    status: u64;
-    domains: DomainSet4;
 }
 
 public data DomainSliceResult [copy] {
@@ -144,54 +130,6 @@ public machine domain_set_insert_into(
     }
 }
 
-public machine domain_set_contains(
-    set: DomainSet4,
-    domain_id: u64
-) -> bool8 {
-    (set.len >= 1u64 && set.d0 == domain_id) || (set.len >= 2u64 && set.d1 == domain_id) || (set.len >= 3u64 && set.d2 == domain_id) || (set.len >= 4u64
-        && set.d3 == domain_id)
-}
-
-public machine domain_set_insert(
-    set: DomainSet4,
-    domain_id: u64
-) -> RefinementResult {
-    match domain_set_contains(set, domain_id) {
-        true -> RefinementResult { status: STATUS_OK, domains: set },
-        false ->
-            match set.len == 0u64 {
-                true -> RefinementResult {
-                        status: STATUS_OK,
-                        domains: DomainSet4 { len: 1u64, d0: domain_id, d1: 0u64, d2: 0u64, d3: 0u64 }
-                    },
-                false ->
-                    match set.len == 1u64 {
-                        true -> RefinementResult {
-                                status: STATUS_OK,
-                                domains: DomainSet4 { len: 2u64, d0: set.d0, d1: domain_id, d2: 0u64, d3: 0u64 }
-                            },
-                        false ->
-                            match set.len == 2u64 {
-                                true ->
-                                    RefinementResult {
-                                        status: STATUS_OK,
-                                        domains: DomainSet4 { len: 3u64, d0: set.d0, d1: set.d1, d2: domain_id, d3: 0u64 }
-                                    },
-                                false ->
-                                    match set.len == 3u64 {
-                                        true ->
-                                            RefinementResult {
-                                                status: STATUS_OK,
-                                                domains: DomainSet4 { len: 4u64, d0: set.d0, d1: set.d1, d2: set.d2, d3: domain_id }
-                                            },
-                                        false -> RefinementResult { status: STATUS_UNSUPPORTED, domains: set }
-                                    }
-                            }
-                    }
-            }
-    }
-}
-
 public machine add_refinement_chain_into(
     nodes: @[DomainTheoryNode],
     start_index: u64,
@@ -249,25 +187,6 @@ public machine add_refinement_chain_into(
     }
 }
 
-public machine add_refinement_chain(
-    nodes: @[DomainTheoryNode],
-    start_idx: u64,
-    initial: DomainSet4
-) -> RefinementResult {
-    mutable domain_buffer: [u64; 4] = [initial.d0, initial.d1, initial.d2, initial.d3];
-    let outcome: DomainSliceResult = add_refinement_chain_into(nodes, start_idx, @mutable domain_buffer[..], initial.len);
-    RefinementResult {
-        status: outcome.status,
-        domains: DomainSet4 {
-            len: outcome.count,
-            d0: domain_buffer[0u64],
-            d1: domain_buffer[1u64],
-            d2: domain_buffer[2u64],
-            d3: domain_buffer[3u64]
-        }
-    }
-}
-
 public machine check_scalar_domain_cast_slice(
     before_carrier: u64,
     after_carrier: u64,
@@ -300,20 +219,4 @@ public machine check_scalar_domain_cast_slice(
                 }
         }
     }
-}
-
-public machine check_scalar_domain_cast(
-    before_carrier: u64,
-    after_carrier: u64,
-    before_domains: DomainSet4,
-    after_ids: @[u64],
-    after_is_policy: @[bool8]
-) -> u64 {
-    let before_buffer: [u64; 4] = [
-        before_domains.d0,
-        before_domains.d1,
-        before_domains.d2,
-        before_domains.d3
-    ];
-    check_scalar_domain_cast_slice(before_carrier, after_carrier, @before_buffer[..], before_domains.len, after_ids, after_is_policy)
 }

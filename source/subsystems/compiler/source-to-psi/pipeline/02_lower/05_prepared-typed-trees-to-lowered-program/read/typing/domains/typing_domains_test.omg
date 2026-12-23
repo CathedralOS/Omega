@@ -145,27 +145,27 @@ public machine test_refinement_chain_and_scalar_domain_cast()
             is_core_policy: false
         }
     ];
-    let empty_set: |dom|::DomainSet4 = |dom|::DomainSet4 { len: 0u64, d0: 0u64, d1: 0u64, d2: 0u64, d3: 0u64 };
+    mutable dom_buf: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
     // Chain of 4 domains (40 -> 30 -> 20 -> 10) fits exactly.
-    let ok4: |dom|::RefinementResult = |dom|::add_refinement_chain(@nodes[..], 3u64, empty_set);
+    let ok4: |dom|::DomainSliceResult = |dom|::add_refinement_chain_into(@nodes[..], 3u64, @mutable dom_buf[..], 0u64);
     assert_eq_u64(ok4.status, |dom|::STATUS_OK);
-    assert_eq_u64(ok4.domains.len, 4u64);
-    assert_true(|dom|::domain_set_contains(ok4.domains, 10u64));
-    assert_true(|dom|::domain_set_contains(ok4.domains, 40u64));
+    assert_eq_u64(ok4.count, 4u64);
+    assert_true(|dom|::domain_set_contains_slice(@dom_buf[..], ok4.count, 10u64));
+    assert_true(|dom|::domain_set_contains_slice(@dom_buf[..], ok4.count, 40u64));
 
-    // Chain of 5 domains exceeds 4-domain cap -> Unsupported.
-    let over5: |dom|::RefinementResult = |dom|::add_refinement_chain(@nodes[..], 4u64, empty_set);
+    // Chain of 5 domains exceeds 4-slot caller slice -> Unsupported.
+    let over5: |dom|::DomainSliceResult = |dom|::add_refinement_chain_into(@nodes[..], 4u64, @mutable dom_buf[..], 0u64);
     assert_eq_u64(over5.status, |dom|::STATUS_UNSUPPORTED);
 
     // Scalar clause domain cast: adding a core policy marker passes; adding a declared domain refuses.
-    let before_dom: |dom|::DomainSet4 = |dom|::DomainSet4 { len: 1u64, d0: 10u64, d1: 0u64, d2: 0u64, d3: 0u64 };
+    let before_dom: [u64; 1] = [10u64];
     let after_ids: [u64; 2] = [10u64, 99u64];
     let after_pol_ok: [bool8; 2] = [false, true];
     let after_pol_bad: [bool8; 2] = [false, false];
-    assert_eq_u64(|dom|::check_scalar_domain_cast(1u64, 1u64, before_dom, @after_ids[..], @after_pol_ok[..]), |dom|::STATUS_OK);
-    assert_eq_u64(|dom|::check_scalar_domain_cast(1u64, 1u64, before_dom, @after_ids[..], @after_pol_bad[..]), |dom|::STATUS_VIOLATION);
-    assert_eq_u64(|dom|::check_scalar_domain_cast(1u64, 2u64, before_dom, @after_ids[..], @after_pol_ok[..]), |dom|::STATUS_VIOLATION);
+    assert_eq_u64(|dom|::check_scalar_domain_cast_slice(1u64, 1u64, @before_dom[..], 1u64, @after_ids[..], @after_pol_ok[..]), |dom|::STATUS_OK);
+    assert_eq_u64(|dom|::check_scalar_domain_cast_slice(1u64, 1u64, @before_dom[..], 1u64, @after_ids[..], @after_pol_bad[..]), |dom|::STATUS_VIOLATION);
+    assert_eq_u64(|dom|::check_scalar_domain_cast_slice(1u64, 2u64, @before_dom[..], 1u64, @after_ids[..], @after_pol_ok[..]), |dom|::STATUS_VIOLATION);
 }
 
 public machine test_parameter_storage_allocation_and_corrupt_identities()
@@ -299,11 +299,11 @@ public machine test_wired_all_typing_domains_entrypoints()
     // domains.omg through facade
     assert_eq_u64(|dom|::core_policy_of_vocab(|dom|::VOCAB_WRAPPING), |dom|::POLICY_WRAPPING);
     assert_eq_u64(|dom|::core_policy_of_vocab(|dom|::VOCAB_OTHER), |dom|::POLICY_NONE);
-    let empty_set: |dom|::DomainSet4 = |dom|::DomainSet4 { len: 0u64, d0: 0u64, d1: 0u64, d2: 0u64, d3: 0u64 };
-    let ins: |dom|::RefinementResult = |dom|::domain_set_insert(empty_set, 11u64);
+    mutable dom_buf: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let ins: |dom|::DomainSliceResult = |dom|::domain_set_insert_into(@mutable dom_buf[..], 0u64, 11u64);
     assert_eq_u64(ins.status, |dom|::STATUS_OK);
-    assert_true(|dom|::domain_set_contains(ins.domains, 11u64));
-    assert_true(!|dom|::domain_set_contains(ins.domains, 99u64));
+    assert_true(|dom|::domain_set_contains_slice(@dom_buf[..], ins.count, 11u64));
+    assert_true(!|dom|::domain_set_contains_slice(@dom_buf[..], ins.count, 99u64));
 
     // type_parameters.omg through facade
     assert_true(|tp|::can_check_implementation_parameter(|tp|::KIND_TYPE, false, false, false));
@@ -355,13 +355,9 @@ machine verify_domains_present(
 public machine test_domains_unbounded_slices_exceed_legacy_cap()
     satisfies Stage05TypingDomainsTests::run
     crashes? Trap {
-    // 16-node refinement chain (> legacy DomainSet4 4-domain ceiling).
+    // 16-node refinement chain across caller-owned slice storage.
     mutable nodes: [|dom|::DomainTheoryNode; 16];
     fill_domain_chain(@mutable nodes[..], 0u64);
-    let empty_legacy: |dom|::DomainSet4 = |dom|::DomainSet4 { len: 0u64, d0: 0u64, d1: 0u64, d2: 0u64, d3: 0u64 };
-
-    // Negative twin: legacy DomainSet4 wrapper refuses 16-node chain.
-    assert_eq_u64(|dom|::add_refinement_chain(@nodes[..], 15u64, empty_legacy).status, |dom|::STATUS_UNSUPPORTED);
 
     // Negative twin: undersized slice (15 slots for 16 domains) fails closed.
     mutable domain_buf: [u64; 16];

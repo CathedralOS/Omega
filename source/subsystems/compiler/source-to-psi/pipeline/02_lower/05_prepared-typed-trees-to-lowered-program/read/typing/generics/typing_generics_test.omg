@@ -383,7 +383,7 @@ public machine test_retained_binding_insert_and_keep_last_targets_fast_paths()
     assert_eq_u64(entries[1u64].binding_id, 15u64);
     assert_eq_u64(entries[2u64].binding_id, 25u64);
 
-    // dedup_keep_last_targets: unsorted with duplicates preserves the LAST callee for duplicate (machine, site).
+    // dedup_keep_last_targets_with_scratch: unsorted with duplicates preserves the LAST callee for duplicate (machine, site).
     mutable targets: [|sc|::CallSiteTargetRow; 5] = [
         |sc|::CallSiteTargetRow { machine_id: 2u64, site_id: 1u64, callee_id: 100u64 },
         |sc|::CallSiteTargetRow { machine_id: 1u64, site_id: 2u64, callee_id: 200u64 },
@@ -391,7 +391,14 @@ public machine test_retained_binding_insert_and_keep_last_targets_fast_paths()
         |sc|::CallSiteTargetRow { machine_id: 1u64, site_id: 1u64, callee_id: 300u64 },
         |sc|::CallSiteTargetRow { machine_id: 1u64, site_id: 2u64, callee_id: 201u64 }
     ];
-    let kept: u64 = |sc|::dedup_keep_last_targets(@mutable targets[..], 5u64);
+    mutable scratch: [|sc|::CallSiteTargetRow; 5] = [
+        |sc|::CallSiteTargetRow { machine_id: 0u64, site_id: 0u64, callee_id: 0u64 },
+        |sc|::CallSiteTargetRow { machine_id: 0u64, site_id: 0u64, callee_id: 0u64 },
+        |sc|::CallSiteTargetRow { machine_id: 0u64, site_id: 0u64, callee_id: 0u64 },
+        |sc|::CallSiteTargetRow { machine_id: 0u64, site_id: 0u64, callee_id: 0u64 },
+        |sc|::CallSiteTargetRow { machine_id: 0u64, site_id: 0u64, callee_id: 0u64 }
+    ];
+    let kept: u64 = |sc|::dedup_keep_last_targets_with_scratch(@mutable targets[..], 5u64, @mutable scratch[..]);
     assert_eq_u64(kept, 3u64);
     assert_eq_u64(targets[0u64].callee_id, 300u64);
     assert_eq_u64(targets[1u64].callee_id, 201u64);
