@@ -631,67 +631,98 @@ machine resolve_root_operands(
     }
 }
 
+// 0 = skip (trivia/ordinary punct), 1 = identifier, 2 = fixed keyword/`|`/`::`, 3 = numeric literal.
+const SPELLING_TOKEN_CLASS: [u8; 256] = [
+    1u8, 0u8, 0u8, 0u8, 0u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8,
+    2u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+];
+
 machine retain_spellings(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     index: u64,
     pool: @mutable |string_pool|::StringPool
 ) -> bool8
-    requires index <= |tokens|::COMPACT_MAX_TOKENS
-    terminates by |tokens|::COMPACT_MAX_TOKENS - index {
-    transition {
-        index == stream.token_len -> true,
-        index >= |tokens|::COMPACT_MAX_TOKENS -> false,
-        _ -> {
-            let code: u8 = stream.kinds[index];
-            let start_u32: u32 = stream.starts[index];
-            let end_u32: u32 = stream.starts[index + 1u64];
-            let start: u64 = start_u32 as u64;
-            let end: u64 = end_u32 as u64;
-            let is_path: bool8 = code == |tokens|::KIND_IDENTIFIER || (code >= |tokens|::KEYWORD_BASE && code < |tokens|::PUNCT_BASE) || code == |input|::PUNCT_PIPE
-                || code == |input|::PUNCT_COLON_COLON;
-            transition {
-                start >= end || end > source.length -> false,
-                is_path -> {
-                    let next_index: u64 = index + 1u64;
-                    let next_continues: bool8 = match next_index < stream.token_len && next_index < |tokens|::COMPACT_MAX_TOKENS {
-                        false -> false,
-                        true -> {
-                            let next_code: u8 = stream.kinds[next_index];
-                            next_code == |tokens|::KIND_IDENTIFIER || (next_code >= |tokens|::KEYWORD_BASE && next_code < |tokens|::PUNCT_BASE)
-                                || next_code == |input|::PUNCT_PIPE || next_code == |input|::PUNCT_COLON_COLON
-                        }
-                    };
-                    transition !next_continues {
-                        true -> {
-                            let interned: bool8 = match code >= |tokens|::KEYWORD_BASE {
-                                true -> |string_pool|::intern_fixed(pool, start_u32, code, @source[start..end]),
-                                false -> |string_pool|::intern(pool, start_u32, @source[start..end])
-                            };
-                            transition interned {
-                                false -> false,
-                                true -> retain_spellings(source, stream, next_index, pool)
-                            }
+    requires index <= |tokens|::COMPACT_MAX_TOKENS {
+    let token_len: u64 = stream.token_len;
+    transition token_len <= |tokens|::COMPACT_MAX_TOKENS {
+        false -> false,
+        true ->
+            match index < token_len {
+                false -> index == token_len,
+                true -> retain_spellings_loop(source, stream, token_len, index, stream.starts[index], pool, @SPELLING_TOKEN_CLASS)
+            }
+    }
+
+    machine retain_spellings_loop(
+        source: @[u8],
+        stream: @|tokens|::CompactTokenStream,
+        token_len: u64,
+        index: u64,
+        start_u32: u32,
+        pool: @mutable |string_pool|::StringPool,
+        classes: @[u8; 256]
+    ) -> bool8
+        requires token_len <= |tokens|::COMPACT_MAX_TOKENS && index <= |tokens|::COMPACT_MAX_TOKENS
+        terminates by |tokens|::COMPACT_MAX_TOKENS - index {
+        transition index >= token_len {
+            true -> index == token_len,
+            false -> {
+                let code: u8 = stream.kinds[index];
+                let kind_class: u8 = classes[code as u64];
+                let end_u32: u32 = stream.starts[index + 1u64];
+                let start: u64 = start_u32 as u64;
+                let end: u64 = end_u32 as u64;
+                transition {
+                    start >= end || end > source.length -> false,
+                    kind_class == 0u8 -> retain_spellings_loop(source, stream, token_len, index + 1u64, end_u32, pool, classes),
+                    kind_class == 3u8 ->
+                        match retain_number(source, stream, index, |tokens|::TokenSpan { start: start_u32, end: end_u32 }, pool) {
+                            true -> retain_spellings_loop(source, stream, token_len, index + 1u64, end_u32, pool, classes),
+                            false -> false
                         },
-                        false -> {
-                            let next: u64 = path_limit(stream, next_index, end_u32);
-                            transition {
-                                next <= index || next > stream.token_len || next > |tokens|::COMPACT_MAX_TOKENS -> false,
-                                _ -> {
-                                    let limit: u64 = stream.starts[next] as u64;
-                                    transition {
-                                        limit < end || limit > source.length -> false,
-                                        !|string_pool|::intern(pool, start_u32, @source[start..limit]) -> false,
-                                        _ -> retain_spellings(source, stream, next, pool)
+                    _ -> {
+                        let next_index: u64 = index + 1u64;
+                        let next_class: u8 = match next_index < token_len {
+                            true -> classes[stream.kinds[next_index] as u64],
+                            false -> 0u8
+                        };
+                        transition next_class == 1u8 || next_class == 2u8 {
+                            false -> {
+                                let interned: bool8 = match kind_class == 2u8 {
+                                    true -> |string_pool|::intern_fixed(pool, start_u32, code, @source[start..end]),
+                                    false -> |string_pool|::intern(pool, start_u32, @source[start..end])
+                                };
+                                transition interned {
+                                    false -> false,
+                                    true -> retain_spellings_loop(source, stream, token_len, next_index, end_u32, pool, classes)
+                                }
+                            },
+                            true -> {
+                                let next: u64 = path_limit(stream, next_index, end_u32);
+                                transition {
+                                    next <= index || next > token_len -> false,
+                                    _ -> {
+                                        let limit_u32: u32 = stream.starts[next];
+                                        let limit: u64 = limit_u32 as u64;
+                                        transition {
+                                            limit < end || limit > source.length -> false,
+                                            !|string_pool|::intern(pool, start_u32, @source[start..limit]) -> false,
+                                            _ -> retain_spellings_loop(source, stream, token_len, next, limit_u32, pool, classes)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                },
-                code >= |tokens|::INT_BASE && code < |tokens|::COMPACT_KIND_COUNT && !retain_number(source, stream, index, |tokens|::TokenSpan { start: start_u32, end: end_u32 }, pool) ->
-                    false,
-                _ -> retain_spellings(source, stream, index + 1u64, pool)
+                }
             }
         }
     }

@@ -244,7 +244,7 @@ machine begin_generic(
     transition {
         first > slot || slot > table.lifetimes.length -> Step::Stop { result: TypeResult::Incomplete },
         |input|::cursor_code(stream, cursor) == APOSTROPHE -> {
-            let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            let after: |input|::ParserCursor = simple_advance_cursor(stream, cursor);
             transition |input|::take_identifier(stream, after, generation) {
                 |input|::IdentifierResult::Refused { refusal } -> expected(after, |tokens|::KIND_IDENTIFIER),
                 |input|::IdentifierResult::Taken { member, rest } -> {
@@ -1056,6 +1056,12 @@ public data Stack {
     expressions: |expressions|::ExpressionStack;
 }
 
+public data SimpleTypeResult [copy] {
+    ok: bool8;
+    handle: |spans|::PageHandle;
+    rest: |input|::ParserCursor;
+}
+
 public data DomainArguments [copy] {
     case Parsed(arguments: |spans|::PageHandleSpan, rest: |input|::ParserCursor);
     case Refused(error: TypeError, site: |input|::ParserCursor);
@@ -1314,6 +1320,48 @@ machine is_in_domain_suffix(
     allows_domain_suffix && code == |tokens|::KIND_IDENTIFIER && |input|::at_contextual(source, stream, cursor, "in")
 }
 
+machine simple_advance_cursor(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> |input|::ParserCursor {
+    let limit: u64 = cursor.end;
+    let next_pos: u64 = match limit <= stream.token_len && limit <= |tokens|::COMPACT_MAX_TOKENS && cursor.pos < limit {
+        false -> |input|::cursor_advance(stream, cursor).pos,
+        true -> {
+            let step_one: u64 = cursor.pos + 1u64;
+            match step_one < limit {
+                false -> limit,
+                true -> {
+                    let kind_one: u8 = stream.kinds[step_one];
+                    match kind_one < 2u8 || kind_one > 4u8 {
+                        true -> step_one,
+                        false -> |input|::skip_trivia_within(stream, step_one + 1u64, limit)
+                    }
+                }
+            }
+        }
+    };
+    mutable out: |input|::ParserCursor = cursor;
+    out.pos = next_pos;
+    out
+}
+
+machine simple_type_miss(
+) -> SimpleTypeResult {
+    SimpleTypeResult {
+        ok: false,
+        handle: |spans|::PageHandle { .. },
+        rest: |input|::ParserCursor { .. }
+    }
+}
+
+machine simple_type_ok(
+    handle: |spans|::PageHandle,
+    rest: |input|::ParserCursor
+) -> SimpleTypeResult {
+    SimpleTypeResult { ok: true, handle: handle, rest: rest }
+}
+
 machine try_parse_contiguous_qualified_type(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -1321,23 +1369,23 @@ machine try_parse_contiguous_qualified_type(
     generation: u32,
     allows_domain_suffix: bool8,
     table: @mutable |types|::TypeReferenceTable
-) -> TypeResult {
+) -> SimpleTypeResult {
     let start_pos: u64 = cursor.pos;
     transition start_pos < |tokens|::COMPACT_MAX_TOKENS - 4u64 && start_pos + 4u64 < cursor.end && cursor.end <= stream.kinds.length && stream.kinds[start_pos + 1u64] == |tokens|::KIND_IDENTIFIER
             && stream.kinds[start_pos + 2u64] == |input|::PUNCT_PIPE && stream.kinds[start_pos + 3u64] == |input|::PUNCT_COLON_COLON && stream.kinds[start_pos + 4u64] == |tokens|::KIND_IDENTIFIER {
-        false -> TypeResult::Incomplete,
+        false -> simple_type_miss(),
         true -> {
             mutable name_cursor: |input|::ParserCursor = cursor;
             name_cursor.pos = start_pos + 4u64;
-            let after: |input|::ParserCursor = |input|::cursor_advance(stream, name_cursor);
+            let after: |input|::ParserCursor = simple_advance_cursor(stream, name_cursor);
             let next_code: u8 = |input|::cursor_code(stream, after);
             let name_slot: u64 = table.used;
             let node_slot: u64 = table.count;
             transition {
-                next_code == |input|::PUNCT_COLON_COLON || next_code == LESS || next_code == |input|::PUNCT_LEFT_BRACKET -> TypeResult::Incomplete,
-                is_in_domain_suffix(source, stream, after, next_code, allows_domain_suffix) -> TypeResult::Incomplete,
+                next_code == |input|::PUNCT_COLON_COLON || next_code == LESS || next_code == |input|::PUNCT_LEFT_BRACKET -> simple_type_miss(),
+                is_in_domain_suffix(source, stream, after, next_code, allows_domain_suffix) -> simple_type_miss(),
                 name_slot >= table.names.length || name_slot >= 4294967295u64 || node_slot >= table.nodes.length || node_slot >= 4294967295u64 ->
-                    TypeResult::Incomplete,
+                    simple_type_miss(),
                 _ -> {
                     let sid: u64 = cursor.source_id as u64;
                     let qual_loc: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
@@ -1372,35 +1420,81 @@ machine try_parse_contiguous_qualified_type(
                     };
                     table.count = node_slot + 1u64;
                     table.qualified_count = table.qualified_count +| 1u64;
-                    TypeResult::Parsed {
-                        handle: |spans|::PageHandle {
-                            arena_index: (node_slot + 1u64) as u32,
-                            generation: generation
-                        },
-                        rest: after
-                    }
+                    simple_type_ok(|spans|::PageHandle { arena_index: (node_slot + 1u64) as u32, generation: generation }, after)
                 }
             }
         }
     }
 }
 
-machine try_parse_simple_named_type(
+machine try_parse_simple_plain_type(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
     allows_domain_suffix: bool8,
     table: @mutable |types|::TypeReferenceTable
-) -> TypeResult {
-    let qualified: bool8 = |input|::cursor_code(stream, cursor) == |input|::PUNCT_PIPE;
-    let fast_qualified: TypeResult = match qualified {
-        true -> try_parse_contiguous_qualified_type(source, stream, cursor, generation, allows_domain_suffix, table),
-        false -> TypeResult::Incomplete
-    };
-    transition fast_qualified {
-        TypeResult::Parsed { .. } -> fast_qualified,
-        _ -> try_parse_simple_named_type_general(source, stream, cursor, generation, allows_domain_suffix, qualified, table)
+) -> SimpleTypeResult {
+    transition |input|::cursor_code(stream, cursor) == |tokens|::KIND_IDENTIFIER {
+        false -> simple_type_miss(),
+        true -> {
+            let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            let next_code: u8 = |input|::cursor_code(stream, after);
+            let name_slot: u64 = table.used;
+            let node_slot: u64 = table.count;
+            transition {
+                is_retired_plain_type_word(source, token_span) -> simple_type_miss(),
+                next_code == |input|::PUNCT_COLON_COLON || next_code == LESS || next_code == |input|::PUNCT_LEFT_BRACKET -> simple_type_miss(),
+                is_in_domain_suffix(source, stream, after, next_code, allows_domain_suffix) -> simple_type_miss(),
+                name_slot >= table.names.length || name_slot >= 4294967295u64 || node_slot >= table.nodes.length || node_slot >= 4294967295u64 ->
+                    simple_type_miss(),
+                _ -> {
+                    let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                        source_id: cursor.source_id as u64,
+                        span: |spans|::SyntaxSpan { start: token_span.start as u64, end: token_span.end as u64 }
+                    };
+                    table.names[name_slot] = |ids|::ident_source_backed(generation, location);
+                    table.used = name_slot + 1u64;
+                    let path: |spans|::PageHandleSpan = |spans|::PageHandleSpan {
+                        start: |spans|::PageHandle {
+                            arena_index: (name_slot + 1u64) as u32,
+                            generation: generation
+                        },
+                        count: 1u32
+                    };
+                    table.nodes[node_slot] = |types|::TypeReferenceNode::Named {
+                        name: |types|::StaticName {
+                            qualifier: |ids|::ident_missing(),
+                            qualifier_offset: 0u64,
+                            path: path
+                        }
+                    };
+                    table.count = node_slot + 1u64;
+                    simple_type_ok(|spans|::PageHandle { arena_index: (node_slot + 1u64) as u32, generation: generation }, after)
+                }
+            }
+        }
+    }
+}
+
+machine try_parse_simple_named_type_fast(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    allows_domain_suffix: bool8,
+    table: @mutable |types|::TypeReferenceTable
+) -> SimpleTypeResult {
+    transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_PIPE {
+        false -> try_parse_simple_plain_type(source, stream, cursor, generation, allows_domain_suffix, table),
+        true -> {
+            let fast_qualified: SimpleTypeResult = try_parse_contiguous_qualified_type(source, stream, cursor, generation, allows_domain_suffix, table);
+            transition fast_qualified.ok {
+                true -> fast_qualified,
+                false -> try_parse_simple_named_type_general(source, stream, cursor, generation, allows_domain_suffix, true, table)
+            }
+        }
     }
 }
 
@@ -1412,12 +1506,12 @@ machine try_parse_simple_named_type_general(
     allows_domain_suffix: bool8,
     qualified: bool8,
     table: @mutable |types|::TypeReferenceTable
-) -> TypeResult {
+) -> SimpleTypeResult {
     transition |input|::take_optional_file_qualifier(stream, cursor, generation) {
-        |input|::FileQualifierResult::Expected { .. } -> TypeResult::Incomplete,
+        |input|::FileQualifierResult::Expected { .. } -> simple_type_miss(),
         |input|::FileQualifierResult::Taken { qualifier, offset, rest as name_cursor } -> {
             transition |input|::cursor_code(stream, name_cursor) == |tokens|::KIND_IDENTIFIER {
-                false -> TypeResult::Incomplete,
+                false -> simple_type_miss(),
                 true -> {
                     let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, name_cursor.pos);
                     let after: |input|::ParserCursor = |input|::cursor_advance(stream, name_cursor);
@@ -1425,11 +1519,11 @@ machine try_parse_simple_named_type_general(
                     let name_slot: u64 = table.used;
                     let node_slot: u64 = table.count;
                     transition {
-                        !qualified && is_retired_plain_type_word(source, token_span) -> TypeResult::Incomplete,
-                        next_code == |input|::PUNCT_COLON_COLON || next_code == LESS || next_code == |input|::PUNCT_LEFT_BRACKET -> TypeResult::Incomplete,
-                        is_in_domain_suffix(source, stream, after, next_code, allows_domain_suffix) -> TypeResult::Incomplete,
+                        !qualified && is_retired_plain_type_word(source, token_span) -> simple_type_miss(),
+                        next_code == |input|::PUNCT_COLON_COLON || next_code == LESS || next_code == |input|::PUNCT_LEFT_BRACKET -> simple_type_miss(),
+                        is_in_domain_suffix(source, stream, after, next_code, allows_domain_suffix) -> simple_type_miss(),
                         name_slot >= table.names.length || name_slot >= 4294967295u64 || node_slot >= table.nodes.length || node_slot >= 4294967295u64 ->
-                            TypeResult::Incomplete,
+                            simple_type_miss(),
                         _ -> {
                             let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
                                 source_id: name_cursor.source_id as u64,
@@ -1454,13 +1548,7 @@ machine try_parse_simple_named_type_general(
                                 },
                                 false -> {}
                             };
-                            TypeResult::Parsed {
-                                handle: |spans|::PageHandle {
-                                    arena_index: (node_slot + 1u64) as u32,
-                                    generation: generation
-                                },
-                                rest: after
-                            }
+                            simple_type_ok(|spans|::PageHandle { arena_index: (node_slot + 1u64) as u32, generation: generation }, after)
                         }
                     }
                 }
@@ -1471,58 +1559,113 @@ machine try_parse_simple_named_type_general(
 
 // Borrowed and ordinary slices use the same element parser. Roll the
 // speculative pages back together if the general type parser must resume.
-machine simple_referee(
+machine simple_referee_fast(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
     allows_domain: bool8,
     table: @mutable |types|::TypeReferenceTable
-) -> TypeResult {
+) -> SimpleTypeResult {
     transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACKET {
-        false -> try_parse_simple_named_type(source, stream, cursor, generation, allows_domain, table),
+        false -> try_parse_simple_named_type_fast(source, stream, cursor, generation, allows_domain, table),
         true -> {
             let elem_cursor: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             let saved_used: u64 = table.used;
             let saved_count: u64 = table.count;
-            transition try_parse_simple_named_type(source, stream, elem_cursor, generation, true, table) {
-                TypeResult::Parsed { handle as elem_handle, rest as after_elem } -> {
-                    transition |input|::cursor_code(stream, after_elem) == |input|::PUNCT_RIGHT_BRACKET {
+            let elem: SimpleTypeResult = try_parse_simple_named_type_fast(source, stream, elem_cursor, generation, true, table);
+            transition elem.ok {
+                false -> simple_type_miss(),
+                true -> {
+                    transition |input|::cursor_code(stream, elem.rest) == |input|::PUNCT_RIGHT_BRACKET {
                         false -> {
                             table.used = saved_used;
                             table.count = saved_count;
-                            TypeResult::Incomplete
+                            simple_type_miss()
                         },
                         true -> {
-                            let after_bracket: |input|::ParserCursor = |input|::cursor_advance(stream, after_elem);
+                            let after_bracket: |input|::ParserCursor = |input|::cursor_advance(stream, elem.rest);
                             transition is_in_domain_suffix(source, stream, after_bracket, |input|::cursor_code(stream, after_bracket), allows_domain) {
                                 true -> {
                                     table.used = saved_used;
                                     table.count = saved_count;
-                                    TypeResult::Incomplete
+                                    simple_type_miss()
                                 },
                                 false -> {
                                     let slice_handle: |spans|::PageHandle = |types|::insert(
                                         table,
                                         generation,
-                                        |types|::TypeReferenceNode::Slice { element_type: elem_handle }
+                                        |types|::TypeReferenceNode::Slice { element_type: elem.handle }
                                     );
                                     transition slice_handle.arena_index == 0u32 {
                                         true -> {
                                             table.used = saved_used;
                                             table.count = saved_count;
-                                            TypeResult::Incomplete
+                                            simple_type_miss()
                                         },
-                                        false -> TypeResult::Parsed { handle: slice_handle, rest: after_bracket }
+                                        false -> simple_type_ok(slice_handle, after_bracket)
                                     }
                                 }
                             }
                         }
                     }
-                },
-                _ -> TypeResult::Incomplete
+                }
             }
         }
+    }
+}
+
+public machine try_parse_simple_type_compact(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    position: TypePosition,
+    table: @mutable |types|::TypeReferenceTable
+) -> SimpleTypeResult {
+    let allows_domain: bool8 = (position in TypePosition::Ordinary) || (position in TypePosition::BindingAnnotation);
+    let allows_borrow: bool8 = allows_domain || (position in TypePosition::WithoutDomainSuffix);
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition {
+        code == |tokens|::KIND_IDENTIFIER || code == |input|::PUNCT_PIPE ->
+            try_parse_simple_named_type_fast(source, stream, cursor, generation, allows_domain, table),
+        allows_borrow && code == |input|::PUNCT_LEFT_BRACKET -> simple_referee_fast(source, stream, cursor, generation, allows_domain, table),
+        allows_borrow && code == AT_CODE -> {
+            let after_at: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            transition |input|::cursor_code(stream, after_at) == APOSTROPHE {
+                true -> simple_type_miss(),
+                false -> {
+                    let parsed_access: |input|::ReferenceAccess = |input|::take_reference_access(source, stream, after_at);
+                    let target_cursor: |input|::ParserCursor = parsed_access.rest;
+                    let saved_used: u64 = table.used;
+                    let saved_count: u64 = table.count;
+                    let referee: SimpleTypeResult = simple_referee_fast(source, stream, target_cursor, generation, allows_domain, table);
+                    transition referee.ok {
+                        true -> {
+                            let ref_handle: |spans|::PageHandle = |types|::insert(
+                                table,
+                                generation,
+                                |types|::TypeReferenceNode::Reference {
+                                    referee: referee.handle,
+                                    access: parsed_access.mode,
+                                    lifetime: |ids|::ident_missing()
+                                }
+                            );
+                            transition ref_handle.arena_index == 0u32 {
+                                true -> {
+                                    table.used = saved_used;
+                                    table.count = saved_count;
+                                    simple_type_miss()
+                                },
+                                false -> simple_type_ok(ref_handle, referee.rest)
+                            }
+                        },
+                        false -> simple_type_miss()
+                    }
+                }
+            }
+        },
+        _ -> simple_type_miss()
     }
 }
 
@@ -1534,48 +1677,10 @@ public machine try_parse_simple_type(
     position: TypePosition,
     table: @mutable |types|::TypeReferenceTable
 ) -> TypeResult {
-    let allows_domain: bool8 = (position in TypePosition::Ordinary) || (position in TypePosition::BindingAnnotation);
-    let allows_borrow: bool8 = allows_domain || (position in TypePosition::WithoutDomainSuffix);
-    let code: u8 = |input|::cursor_code(stream, cursor);
-    transition {
-        code == |tokens|::KIND_IDENTIFIER || code == |input|::PUNCT_PIPE ->
-            try_parse_simple_named_type(source, stream, cursor, generation, allows_domain, table),
-        allows_borrow && code == |input|::PUNCT_LEFT_BRACKET -> simple_referee(source, stream, cursor, generation, allows_domain, table),
-        allows_borrow && code == AT_CODE -> {
-            let after_at: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition |input|::cursor_code(stream, after_at) == APOSTROPHE {
-                true -> TypeResult::Incomplete,
-                false -> {
-                    let parsed_access: |input|::ReferenceAccess = |input|::take_reference_access(source, stream, after_at);
-                    let target_cursor: |input|::ParserCursor = parsed_access.rest;
-                    let saved_used: u64 = table.used;
-                    let saved_count: u64 = table.count;
-                    transition simple_referee(source, stream, target_cursor, generation, allows_domain, table) {
-                        TypeResult::Parsed { handle as referee, rest } -> {
-                            let ref_handle: |spans|::PageHandle = |types|::insert(
-                                table,
-                                generation,
-                                |types|::TypeReferenceNode::Reference {
-                                    referee: referee,
-                                    access: parsed_access.mode,
-                                    lifetime: |ids|::ident_missing()
-                                }
-                            );
-                            transition ref_handle.arena_index == 0u32 {
-                                true -> {
-                                    table.used = saved_used;
-                                    table.count = saved_count;
-                                    TypeResult::Incomplete
-                                },
-                                false -> TypeResult::Parsed { handle: ref_handle, rest: rest }
-                            }
-                        },
-                        _ -> TypeResult::Incomplete
-                    }
-                }
-            }
-        },
-        _ -> TypeResult::Incomplete
+    let simple: SimpleTypeResult = try_parse_simple_type_compact(source, stream, cursor, generation, position, table);
+    transition simple.ok {
+        true -> TypeResult::Parsed { handle: simple.handle, rest: simple.rest },
+        false -> TypeResult::Incomplete
     }
 }
 
@@ -1588,9 +1693,10 @@ public machine parse_type_reference_handle_with_stack(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable Stack
 ) -> TypeResult {
-    transition try_parse_simple_type(source, stream, cursor, generation, position, @mutable tables.type_references) {
-        TypeResult::Parsed { handle, rest } -> TypeResult::Parsed { handle: handle, rest: rest },
-        _ -> {
+    let simple: SimpleTypeResult = try_parse_simple_type_compact(source, stream, cursor, generation, position, @mutable tables.type_references);
+    transition simple.ok {
+        true -> TypeResult::Parsed { handle: simple.handle, rest: simple.rest },
+        false -> {
             initialize(stack);
             parse_with_stack(source, stream, cursor, generation, Start::Type { position: position }, tables, stack)
         }
