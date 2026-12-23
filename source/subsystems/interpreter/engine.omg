@@ -595,6 +595,12 @@ machine index_field_list_loop(
                                 false -> INIT_ERR_CAPACITY,
                                 true -> {
                                     vm.field_case_ids[index] = case_id;
+                                    match case_id != 0u64 {
+                                        true -> {
+                                            vm.field_target_index_dirty = true;
+                                        },
+                                        false -> {}
+                                    };
                                     vm.field_zeros[index] = zero_field_scalar(@f);
                                     vm.field_shared_byte_types[index] = shared_byte_type(@f);
                                     index_field_list_loop(reader, semantic, owner_type_id, case_id, vm, remaining - 1u64)
@@ -1138,7 +1144,7 @@ machine parameter_type_matches(
                 // Fixed byte arrays retain their scalar cells. The byte
                 // descriptor has an implicit u8 element and shared access.
                 stypes[row.index].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE -> {
-                    let element: |st|::ScalarViewLayout = scalar_view_layout(semantic, stypes, binding.type_id);
+                    let element: |st|::ScalarViewLayout = scalar_view_layout(semantic, stypes, vm, binding.type_id);
                     row.index < vm.zero_shapes.length && vm.zero_shapes[row.index].shared_bytes && binding.access == |tags|::ACCESS_SHARED_BORROW
                         && element.tag == |places|::SCALAR_INTEGER && element.sub_tag == |places|::INT_WIRE_UNSIGNED && element.element_bytes == 1u8
                 },
@@ -1875,6 +1881,11 @@ machine index_entry(
                                         false -> st_idx_status,
                                         true -> {
                                             vm.structural_type_count = stypes.length;
+                                            |st|::rebuild_struct_row_slots(vm, stypes.length);
+                                            match vm.field_target_index_dirty || vm.field_target_indexed_count != vm.field_map_count {
+                                                true -> |st|::rebuild_field_target_slots(vm),
+                                                false -> {}
+                                            };
                                             mutable seen: u64 = 0;
                                             let idx_status: u8 = index_all_machines(semantic, machines, calls, @mutable seen, vm, 0u64);
                                             transition idx_status == INIT_OK {
@@ -5522,9 +5533,9 @@ machine establish_stored_reference(
                 multiplicity != |tags|::MULTIPLICITY_AFFINE || offset.val.tag != |vals|::VAL_INT || offset.val.sign != |places|::INT_WIRE_UNSIGNED -> invalid,
                 source.binding.access != |tags|::ACCESS_SHARED_BORROW || source.binding.kind != |st|::PLACE_HOME || offset.val.lo != 0 || offset.val.hi != 0 ->
                     yield_op(RunEvent::Unavailable),
-                !same_layout(stored, scalar_view_layout(semantic, stypes, source.binding.type_id)) -> invalid,
+                !same_layout(stored, scalar_view_layout(semantic, stypes, vm, source.binding.type_id)) -> invalid,
                 _ -> {
-                    let target: |st|::ScalarViewLayout = scalar_view_layout(semantic, stypes, stypes[row.index].target_type);
+                    let target: |st|::ScalarViewLayout = scalar_view_layout(semantic, stypes, vm, stypes[row.index].target_type);
                     let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, source.binding.root_id, source.binding.path);
                     transition {
                         target.element_bytes != stored.element_bytes || !cell.found || !same_scalar_type(cell.val, zero_scalar_for_type(operation.storage_view.stored_scalar)) ->
@@ -5668,12 +5679,30 @@ machine whole_collection_view(
     view
 }
 
+machine find_structural_row_fast(
+    vm: @|st|::InterpreterState,
+    stypes: @[|structural|::StructuralRow],
+    type_id: u64
+) -> |st|::IndexLookupResult {
+    transition type_id > 0u64 && type_id <= stypes.length && stypes[type_id - 1u64].header.type_id == type_id {
+        true -> |st|::IndexLookupResult { found: true, index: type_id - 1u64 },
+        false -> {
+            let indexed: |st|::IndexLookupResult = |st|::lookup_struct_row_indexed(vm, type_id, stypes.length);
+            match indexed.found && indexed.index < stypes.length && stypes[indexed.index].header.type_id == type_id {
+                true -> indexed,
+                false -> find_structural_row_loop(stypes, type_id, 0u64)
+            }
+        }
+    }
+}
+
 machine scalar_view_layout(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
     element: u64
 ) -> |st|::ScalarViewLayout {
-    let row: |st|::IndexLookupResult = find_structural_row_loop(stypes, element, 0u64);
+    let row: |st|::IndexLookupResult = find_structural_row_fast(vm, stypes, element);
     transition {
         !row.found || row.index >= stypes.length || stypes[row.index].header.shape.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR -> |st|::plain_layout(),
         _ -> {
@@ -5694,11 +5723,11 @@ machine representation_leaf_layout(
     element: u64,
     remaining: u64
 ) -> |st|::ScalarViewLayout {
-    let row: |st|::IndexLookupResult = find_structural_row_loop(stypes, element, 0u64);
+    let row: |st|::IndexLookupResult = find_structural_row_fast(vm, stypes, element);
     transition {
         !row.found || row.index >= stypes.length || stypes[row.index].header.shape.declares_requires -> |st|::plain_layout(),
         remaining > 1u64 && stypes[row.index].header.shape.shape_tag == |stype|::TAG_RECORD_PACKED -> |st|::packed_record_layout(vm, element),
-        _ -> scalar_view_layout(semantic, stypes, element)
+        _ -> scalar_view_layout(semantic, stypes, vm, element)
     }
 }
 
@@ -5756,37 +5785,88 @@ machine representation_backing_layout(
 // Resolve structural fields bottom up. A pass can expose one more level
 // of records, independent of declaration order. A cycle never acquires a
 // width. Avoid this work until a view needs a non-scalar field.
-machine resolve_field_layouts_loop(
+machine collect_unresolved_fields_loop(
+    vm: @|st|::InterpreterState,
+    pending: @mutable [u16],
+    scan_idx: u64,
+    pending_count: u64,
+    limit: u64
+) -> u64
+    requires limit <= |st|::MAX_FIELD_MAP && scan_idx <= limit && pending_count <= scan_idx && pending.length >= |st|::MAX_FIELD_MAP
+    ensures result <= limit
+    terminates by limit - scan_idx {
+    match scan_idx == limit {
+        true -> pending_count,
+        false ->
+            match vm.field_target_types[scan_idx] != 0u64 && vm.field_widths[scan_idx] == 0u64 {
+                true -> {
+                    pending[pending_count] = scan_idx as u16;
+                    collect_unresolved_fields_loop(vm, pending, scan_idx + 1u64, pending_count + 1u64, limit)
+                },
+                false -> collect_unresolved_fields_loop(vm, pending, scan_idx + 1u64, pending_count, limit)
+            }
+    }
+}
+
+machine resolve_pending_fields_pass_loop(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    idx: u64,
-    changed: bool8
-) -> bool8
-    requires idx <= |st|::MAX_FIELD_MAP
-    terminates by |st|::MAX_FIELD_MAP - idx {
-    transition idx >= vm.field_map_count || idx >= |st|::MAX_FIELD_MAP {
-        true -> changed,
+    pending: @mutable [u16],
+    cursor: u64,
+    kept: u64,
+    count: u64
+) -> u64
+    requires count <= |st|::MAX_FIELD_MAP && kept <= cursor && cursor <= count && pending.length >= |st|::MAX_FIELD_MAP
+    terminates by count - cursor {
+    match cursor == count {
+        true -> kept,
         false -> {
-            let target: u64 = vm.field_target_types[idx];
-            transition target == 0u64 || vm.field_widths[idx] != 0u64 {
-                true -> resolve_field_layouts_loop(semantic, stypes, vm, idx + 1u64, changed),
-                false -> {
+            let raw_idx: u64 = pending[cursor] as u64;
+            match raw_idx < |st|::MAX_FIELD_MAP {
+                false -> resolve_pending_fields_pass_loop(semantic, stypes, vm, pending, cursor + 1u64, kept, count),
+                true -> {
+                    let target: u64 = vm.field_target_types[raw_idx];
                     let child: |st|::ScalarViewLayout = representation_backing_layout(semantic, stypes, vm, target, target, 1u64, |st|::MAX_PATH_DEPTH);
                     let stride: u64 = match child.record_bytes == 0u64 {
                         true -> child.element_bytes as u64,
                         false -> child.record_bytes
                     };
                     let size: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, child.cells_per_element, stride, 1u64);
-                    transition size.ok && size.value != 0u64 {
-                        false -> resolve_field_layouts_loop(semantic, stypes, vm, idx + 1u64, changed),
+                    match size.ok && size.value != 0u64 {
                         true -> {
-                            vm.field_widths[idx] = size.value;
-                            vm.field_layouts[idx] = child;
-                            resolve_field_layouts_loop(semantic, stypes, vm, idx + 1u64, true)
+                            vm.field_widths[raw_idx] = size.value;
+                            vm.field_layouts[raw_idx] = child;
+                            resolve_pending_fields_pass_loop(semantic, stypes, vm, pending, cursor + 1u64, kept, count)
+                        },
+                        false -> {
+                            pending[kept] = pending[cursor];
+                            resolve_pending_fields_pass_loop(semantic, stypes, vm, pending, cursor + 1u64, kept + 1u64, count)
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+machine resolve_pending_fields_loop(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    pending: @mutable [u16],
+    count: u64,
+    remaining: u64
+)
+    requires count <= |st|::MAX_FIELD_MAP && pending.length >= |st|::MAX_FIELD_MAP
+    terminates by remaining {
+    match remaining == 0u64 || count == 0u64 {
+        true -> {},
+        false -> {
+            let kept: u64 = resolve_pending_fields_pass_loop(semantic, stypes, vm, pending, 0u64, 0u64, count);
+            match kept < count && kept <= |st|::MAX_FIELD_MAP {
+                true -> resolve_pending_fields_loop(semantic, stypes, vm, pending, kept, remaining - 1u64),
+                false -> {}
             }
         }
     }
@@ -5797,18 +5877,14 @@ machine resolve_field_layouts(
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     remaining: u64
-)
-    terminates by remaining {
-    transition remaining == 0u64 {
-        true -> {},
-        false -> {
-            let changed: bool8 = resolve_field_layouts_loop(semantic, stypes, vm, 0u64, false);
-            match changed {
-                false -> {},
-                true -> resolve_field_layouts(semantic, stypes, vm, remaining - 1u64)
-            }
-        }
-    }
+) {
+    let limit: u64 = match vm.field_map_count <= |st|::MAX_FIELD_MAP {
+        true -> vm.field_map_count,
+        false -> |st|::MAX_FIELD_MAP
+    };
+    mutable pending: [u16; |st|::MAX_FIELD_MAP];
+    let count: u64 = collect_unresolved_fields_loop(vm, @mutable pending[..], 0u64, 0u64, limit);
+    resolve_pending_fields_loop(semantic, stypes, vm, @mutable pending[..], count, remaining);
 }
 
 machine resolved_view_layout(
@@ -5937,10 +6013,10 @@ machine bind_byte_representation(
     window: |st|::PlaceBinding,
     access: u8
 ) -> OpOutcome {
-    let target: |st|::ScalarViewLayout = scalar_view_layout(semantic, stypes, window.type_id);
+    let target: |st|::ScalarViewLayout = scalar_view_layout(semantic, stypes, vm, window.type_id);
     let width: u64 = target.element_bytes as u64;
     let source_element: u64 = lookup_elem_target_type(stypes, source.type_id);
-    let original: |st|::ScalarViewLayout = scalar_view_layout(semantic, stypes, source_element);
+    let original: |st|::ScalarViewLayout = scalar_view_layout(semantic, stypes, vm, source_element);
     transition {
         width == 0u64 || window.len % width != 0u64 -> yield_op(RunEvent::Malformed { code: 142u8 }),
         source.kind == |st|::PLACE_HOME && (original.tag != |places|::SCALAR_INTEGER || original.sub_tag != |places|::INT_WIRE_UNSIGNED || original.element_bytes != 1u8) ->

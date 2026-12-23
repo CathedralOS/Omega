@@ -344,6 +344,244 @@ machine check_establishment_aliasing_inner_loop(
     }
 }
 
+const PLACE_BUCKET_SLOTS: u64 = 512u64;
+const PLACE_BUCKET_MASK: u64 = 511u64;
+const PLACE_BUCKET_LIMIT: u64 = 256u64;
+const PLACE_BUCKET_THRESHOLD: u64 = 12u64;
+
+machine place_hash_id(
+    opaque_id: u64
+) -> u64
+    ensures result < PLACE_BUCKET_SLOTS {
+    let limb0: u64 = opaque_id & 65535u64;
+    let limb1: u64 = (opaque_id >> 16u64) & 65535u64;
+    let limb2: u64 = (opaque_id >> 32u64) & 65535u64;
+    let limb3: u64 = (opaque_id >> 48u64) & 65535u64;
+    let folded: u64 = (limb0 + (limb1 * 37u64) + (limb2 * 131u64) + (limb3 * 257u64)) & 65535u64;
+    let mixed: u64 = folded * 40503u64;
+    (mixed ^ (mixed >> 16u64)) & PLACE_BUCKET_MASK
+}
+
+machine place_hash_id_seg(
+    opaque_id: u64,
+    first_seg: u32
+) -> u64
+    ensures result < PLACE_BUCKET_SLOTS {
+    let h0: u64 = place_hash_id(opaque_id);
+    let s0: u64 = (first_seg as u64) & 65535u64;
+    let s1: u64 = ((first_seg as u64) >> 16u64) & 65535u64;
+    let folded: u64 = (h0 ^ (s0 + (s1 * 37u64))) & 65535u64;
+    let mixed: u64 = folded * 40503u64;
+    (mixed ^ (mixed >> 16u64)) & PLACE_BUCKET_MASK
+}
+
+machine place_in_bounds(
+    segments: @[u32],
+    place: PathSliceRange
+) -> bool8 {
+    match place.segment_start_index <= segments.length {
+        false -> false,
+        true -> place.segment_length <= (segments.length - place.segment_start_index)
+    }
+}
+
+machine est_all_places_in_bounds_loop(
+    segments: @[u32],
+    establishments: @[AccessViewEstablishmentRow],
+    index: u64,
+    count: u64
+) -> bool8
+    requires count <= establishments.length && index <= count
+    terminates by count - index {
+    match index == count {
+        true -> true,
+        false ->
+            match place_in_bounds(segments, establishments[index].view_place) && place_in_bounds(segments, establishments[index].referent_place) {
+                false -> false,
+                true -> est_all_places_in_bounds_loop(segments, establishments, index + 1u64, count)
+            }
+    }
+}
+
+machine check_est_pair_conflict(
+    segments: @[u32],
+    current: AccessViewEstablishmentRow,
+    previous: AccessViewEstablishmentRow
+) -> bool8 {
+    let exclusive_conflict: bool8 = (access_is_exclusive_borrow(current.access) || access_is_exclusive_borrow(previous.access)) && places_overlap_without_cloning(
+        segments,
+        current.referent_place,
+        previous.referent_place
+    );
+    let same_view_conflict: bool8 = places_are_identical(segments, current.view_place, previous.view_place) && (!places_are_identical(
+        segments,
+        current.referent_place,
+        previous.referent_place
+    ) || current.metadata_fingerprint != previous.metadata_fingerprint);
+    exclusive_conflict || same_view_conflict
+}
+
+machine check_est_chain_loop(
+    segments: @[u32],
+    establishments: @[AccessViewEstablishmentRow],
+    current: AccessViewEstablishmentRow,
+    next_links: @[u16],
+    encoded: u64,
+    limit_index: u64,
+    fuel: u64
+) -> bool8
+    requires limit_index <= establishments.length && limit_index <= PLACE_BUCKET_LIMIT && next_links.length >= PLACE_BUCKET_LIMIT
+    terminates by fuel {
+    match fuel == 0u64 || encoded == 0u64 {
+        true -> false,
+        false -> {
+            let prev_idx: u64 = encoded - 1u64;
+            match prev_idx < limit_index && prev_idx < PLACE_BUCKET_LIMIT {
+                false -> false,
+                true ->
+                    match check_est_pair_conflict(segments, current, establishments[prev_idx]) {
+                        true -> true,
+                        false -> check_est_chain_loop(segments, establishments, current, next_links, next_links[prev_idx] as u64, limit_index, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine est_place_first_seg(
+    segments: @[u32],
+    place: PathSliceRange
+) -> u32 {
+    match place.segment_length > 0u64 && place.segment_start_index < segments.length {
+        true -> segments[place.segment_start_index],
+        false -> 0u32
+    }
+}
+
+machine check_establishment_aliasing_indexed_loop(
+    segments: @[u32],
+    establishments: @[AccessViewEstablishmentRow],
+    count: u64,
+    index: u64,
+    ref_id_head: @mutable [u16],
+    ref_id_next: @mutable [u16],
+    ref_root_head: @mutable [u16],
+    ref_root_next: @mutable [u16],
+    ref_empty_head: @mutable [u16],
+    ref_empty_next: @mutable [u16],
+    view_head: @mutable [u16],
+    view_next: @mutable [u16]
+) -> u8
+    requires count <= establishments.length && count <= PLACE_BUCKET_LIMIT && index <= count
+    requires ref_id_head.length >= PLACE_BUCKET_SLOTS && ref_id_next.length >= PLACE_BUCKET_LIMIT
+    requires ref_root_head.length >= PLACE_BUCKET_SLOTS && ref_root_next.length >= PLACE_BUCKET_LIMIT
+    requires ref_empty_head.length >= PLACE_BUCKET_SLOTS && ref_empty_next.length >= PLACE_BUCKET_LIMIT
+    requires view_head.length >= PLACE_BUCKET_SLOTS && view_next.length >= PLACE_BUCKET_LIMIT
+    terminates by count - index {
+    match index == count {
+        true -> ACCESS_VIEW_STATUS_OK,
+        false -> {
+            let cur: AccessViewEstablishmentRow = establishments[index];
+            let ref_id_b: u64 = place_hash_id(cur.referent_place.opaque_identity);
+            let ref_conflict: bool8 = match cur.referent_place.segment_length == 0u64 {
+                true -> check_est_chain_loop(segments, establishments, cur, @ref_id_next[..], ref_id_head[ref_id_b] as u64, index, index),
+                false -> {
+                    let ref_seg0: u32 = est_place_first_seg(segments, cur.referent_place);
+                    let ref_root_b: u64 = place_hash_id_seg(cur.referent_place.opaque_identity, ref_seg0);
+                    check_est_chain_loop(segments, establishments, cur, @ref_root_next[..], ref_root_head[ref_root_b] as u64, index, index) || check_est_chain_loop(
+                        segments,
+                        establishments,
+                        cur,
+                        @ref_empty_next[..],
+                        ref_empty_head[ref_id_b] as u64,
+                        index,
+                        index
+                    )
+                }
+            };
+            let view_seg0: u32 = est_place_first_seg(segments, cur.view_place);
+            let view_b: u64 = place_hash_id_seg(cur.view_place.opaque_identity, view_seg0);
+            let view_conflict: bool8 = check_est_chain_loop(segments, establishments, cur, @view_next[..], view_head[view_b] as u64, index, index);
+            match ref_conflict || view_conflict {
+                true -> ACCESS_VIEW_STATUS_ALIASING,
+                false -> {
+                    let encoded: u16 = (index + 1u64) as u16;
+                    ref_id_next[index] = ref_id_head[ref_id_b];
+                    ref_id_head[ref_id_b] = encoded;
+                    match cur.referent_place.segment_length == 0u64 {
+                        true -> {
+                            ref_empty_next[index] = ref_empty_head[ref_id_b];
+                            ref_empty_head[ref_id_b] = encoded;
+                        },
+                        false -> {
+                            let ref_seg0: u32 = est_place_first_seg(segments, cur.referent_place);
+                            let ref_root_b: u64 = place_hash_id_seg(cur.referent_place.opaque_identity, ref_seg0);
+                            ref_root_next[index] = ref_root_head[ref_root_b];
+                            ref_root_head[ref_root_b] = encoded;
+                        }
+                    };
+                    view_next[index] = view_head[view_b];
+                    view_head[view_b] = encoded;
+                    check_establishment_aliasing_indexed_loop(
+                        segments,
+                        establishments,
+                        count,
+                        index + 1u64,
+                        ref_id_head,
+                        ref_id_next,
+                        ref_root_head,
+                        ref_root_next,
+                        ref_empty_head,
+                        ref_empty_next,
+                        view_head,
+                        view_next
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine check_establishment_aliasing_dispatch(
+    segments: @[u32],
+    establishments: @[AccessViewEstablishmentRow],
+    establishment_count: u64
+) -> u8
+    requires establishment_count <= establishments.length {
+    match establishment_count > PLACE_BUCKET_THRESHOLD && establishment_count <= PLACE_BUCKET_LIMIT && est_all_places_in_bounds_loop(
+            segments,
+            establishments,
+            0u64,
+            establishment_count
+        ) {
+        true -> {
+            mutable ref_id_head: [u16; PLACE_BUCKET_SLOTS];
+            mutable ref_id_next: [u16; PLACE_BUCKET_LIMIT];
+            mutable ref_root_head: [u16; PLACE_BUCKET_SLOTS];
+            mutable ref_root_next: [u16; PLACE_BUCKET_LIMIT];
+            mutable ref_empty_head: [u16; PLACE_BUCKET_SLOTS];
+            mutable ref_empty_next: [u16; PLACE_BUCKET_LIMIT];
+            mutable view_head: [u16; PLACE_BUCKET_SLOTS];
+            mutable view_next: [u16; PLACE_BUCKET_LIMIT];
+            check_establishment_aliasing_indexed_loop(
+                segments,
+                establishments,
+                establishment_count,
+                0u64,
+                @mutable ref_id_head[..],
+                @mutable ref_id_next[..],
+                @mutable ref_root_head[..],
+                @mutable ref_root_next[..],
+                @mutable ref_empty_head[..],
+                @mutable ref_empty_next[..],
+                @mutable view_head[..],
+                @mutable view_next[..]
+            )
+        },
+        false -> check_establishment_aliasing_outer_loop(segments, establishments, establishment_count, 0u64)
+    }
+}
+
 machine check_establishment_aliasing_outer_loop(
     segments: @[u32],
     establishments: @[AccessViewEstablishmentRow],
@@ -400,7 +638,7 @@ public machine validate_access_view_establishments(
     let key_status: u8 = validate_establishment_keys_loop(sorted_expected_keys, expected_count, establishments, establishment_count, 0u64, handles);
     match key_status == ACCESS_VIEW_STATUS_OK {
         false -> key_status,
-        true -> check_establishment_aliasing_outer_loop(segments, establishments, establishment_count, 0u64)
+        true -> check_establishment_aliasing_dispatch(segments, establishments, establishment_count)
     }
 }
 
@@ -754,6 +992,382 @@ machine root_overlaps_prior_initializer_loop(
     }
 }
 
+machine places_all_in_bounds_loop(
+    segments: @[u32],
+    places: @[PathSliceRange],
+    index: u64,
+    count: u64
+) -> bool8
+    requires count <= places.length && index <= count
+    terminates by count - index {
+    match index == count {
+        true -> true,
+        false ->
+            match place_in_bounds(segments, places[index]) {
+                false -> false,
+                true -> places_all_in_bounds_loop(segments, places, index + 1u64, count)
+            }
+    }
+}
+
+machine place_chain_overlaps_loop(
+    segments: @[u32],
+    root_place: PathSliceRange,
+    places: @[PathSliceRange],
+    next_links: @[u16],
+    encoded: u64,
+    limit_count: u64,
+    fuel: u64
+) -> bool8
+    requires limit_count <= places.length && limit_count <= PLACE_BUCKET_LIMIT && next_links.length >= PLACE_BUCKET_LIMIT
+    terminates by fuel {
+    match fuel == 0u64 || encoded == 0u64 {
+        true -> false,
+        false -> {
+            let prev_idx: u64 = encoded - 1u64;
+            match prev_idx < limit_count && prev_idx < PLACE_BUCKET_LIMIT {
+                false -> false,
+                true ->
+                    match places_overlap_without_cloning(segments, root_place, places[prev_idx]) {
+                        true -> true,
+                        false -> place_chain_overlaps_loop(segments, root_place, places, next_links, next_links[prev_idx] as u64, limit_count, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine init_chain_overlaps_loop(
+    segments: @[u32],
+    argument_places: @[PathSliceRange],
+    argument_count: u64,
+    initializers: @[InitializerEntry],
+    root_place: PathSliceRange,
+    next_links: @[u16],
+    encoded: u64,
+    limit_index: u64,
+    fuel: u64
+) -> bool8
+    requires argument_count <= argument_places.length
+        && limit_index <= initializers.length
+        && limit_index <= PLACE_BUCKET_LIMIT
+        && next_links.length >= PLACE_BUCKET_LIMIT
+    terminates by fuel {
+    match fuel == 0u64 || encoded == 0u64 {
+        true -> false,
+        false -> {
+            let prev_idx: u64 = encoded - 1u64;
+            match prev_idx < limit_index && prev_idx < PLACE_BUCKET_LIMIT {
+                false -> false,
+                true -> {
+                    let arg_idx: u64 = initializers[prev_idx].argument_index;
+                    match arg_idx < argument_count {
+                        false -> true,
+                        true ->
+                            match places_overlap_without_cloning(segments, root_place, argument_places[arg_idx]) {
+                                true -> true,
+                                false ->
+                                    init_chain_overlaps_loop(
+                                        segments,
+                                        argument_places,
+                                        argument_count,
+                                        initializers,
+                                        root_place,
+                                        next_links,
+                                        next_links[prev_idx] as u64,
+                                        limit_index,
+                                        fuel - 1u64
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fill_other_place_buckets_loop(
+    segments: @[u32],
+    places: @[PathSliceRange],
+    count: u64,
+    index: u64,
+    id_head: @mutable [u16],
+    id_next: @mutable [u16],
+    root_head: @mutable [u16],
+    root_next: @mutable [u16],
+    empty_head: @mutable [u16],
+    empty_next: @mutable [u16]
+)
+    requires count <= places.length && count <= PLACE_BUCKET_LIMIT && index <= count
+    requires id_head.length >= PLACE_BUCKET_SLOTS && id_next.length >= PLACE_BUCKET_LIMIT
+    requires root_head.length >= PLACE_BUCKET_SLOTS && root_next.length >= PLACE_BUCKET_LIMIT
+    requires empty_head.length >= PLACE_BUCKET_SLOTS && empty_next.length >= PLACE_BUCKET_LIMIT
+    terminates by count - index {
+    match index == count {
+        true -> {},
+        false -> {
+            let p: PathSliceRange = places[index];
+            let encoded: u16 = (index + 1u64) as u16;
+            let id_b: u64 = place_hash_id(p.opaque_identity);
+            id_next[index] = id_head[id_b];
+            id_head[id_b] = encoded;
+            match p.segment_length == 0u64 {
+                true -> {
+                    empty_next[index] = empty_head[id_b];
+                    empty_head[id_b] = encoded;
+                },
+                false -> {
+                    let root_b: u64 = place_hash_id_seg(p.opaque_identity, est_place_first_seg(segments, p));
+                    root_next[index] = root_head[root_b];
+                    root_head[root_b] = encoded;
+                }
+            };
+            fill_other_place_buckets_loop(segments, places, count, index + 1u64, id_head, id_next, root_head, root_next, empty_head, empty_next)
+        }
+    }
+}
+
+machine validate_initializers_indexed_loop(
+    segments: @[u32],
+    argument_places: @[PathSliceRange],
+    argument_count: u64,
+    initializers: @[InitializerEntry],
+    initializer_count: u64,
+    index: u64,
+    other_input_places: @[PathSliceRange],
+    other_input_count: u64,
+    init_id_head: @mutable [u16],
+    init_id_next: @mutable [u16],
+    init_root_head: @mutable [u16],
+    init_root_next: @mutable [u16],
+    init_empty_head: @mutable [u16],
+    init_empty_next: @mutable [u16],
+    other_id_head: @[u16],
+    other_id_next: @[u16],
+    other_root_head: @[u16],
+    other_root_next: @[u16],
+    other_empty_head: @[u16],
+    other_empty_next: @[u16]
+) -> u8
+    requires argument_count <= argument_places.length
+    requires initializer_count <= initializers.length && initializer_count <= PLACE_BUCKET_LIMIT && index <= initializer_count
+    requires other_input_count <= other_input_places.length && other_input_count <= PLACE_BUCKET_LIMIT
+    requires init_id_head.length >= PLACE_BUCKET_SLOTS && init_id_next.length >= PLACE_BUCKET_LIMIT
+    requires init_root_head.length >= PLACE_BUCKET_SLOTS && init_root_next.length >= PLACE_BUCKET_LIMIT
+    requires init_empty_head.length >= PLACE_BUCKET_SLOTS && init_empty_next.length >= PLACE_BUCKET_LIMIT
+    requires other_id_head.length >= PLACE_BUCKET_SLOTS && other_id_next.length >= PLACE_BUCKET_LIMIT
+    requires other_root_head.length >= PLACE_BUCKET_SLOTS && other_root_next.length >= PLACE_BUCKET_LIMIT
+    requires other_empty_head.length >= PLACE_BUCKET_SLOTS && other_empty_next.length >= PLACE_BUCKET_LIMIT
+    terminates by initializer_count - index {
+    match index == initializer_count {
+        true -> INIT_STATUS_OK,
+        false -> {
+            let entry: InitializerEntry = initializers[index];
+            let failure_status: u8 = match entry.is_zero_initialized {
+                true -> INIT_STATUS_ZERO_INITIALIZED_INVALID,
+                false -> INIT_STATUS_CONTENTS_OVERLAP_OR_MISSING
+            };
+            match entry.argument_index < argument_count {
+                false -> failure_status,
+                true -> {
+                    let root_place: PathSliceRange = argument_places[entry.argument_index];
+                    let id_b: u64 = place_hash_id(root_place.opaque_identity);
+                    let prior_overlap: bool8 = match root_place.segment_length == 0u64 {
+                        true ->
+                            init_chain_overlaps_loop(
+                                segments,
+                                argument_places,
+                                argument_count,
+                                initializers,
+                                root_place,
+                                @init_id_next[..],
+                                init_id_head[id_b] as u64,
+                                index,
+                                index
+                            ),
+                        false -> {
+                            let root_b: u64 = place_hash_id_seg(root_place.opaque_identity, est_place_first_seg(segments, root_place));
+                            init_chain_overlaps_loop(
+                                segments,
+                                argument_places,
+                                argument_count,
+                                initializers,
+                                root_place,
+                                @init_root_next[..],
+                                init_root_head[root_b] as u64,
+                                index,
+                                index
+                            ) || init_chain_overlaps_loop(
+                                segments,
+                                argument_places,
+                                argument_count,
+                                initializers,
+                                root_place,
+                                @init_empty_next[..],
+                                init_empty_head[id_b] as u64,
+                                index,
+                                index
+                            )
+                        }
+                    };
+                    let other_overlap: bool8 = match other_input_count == 0u64 {
+                        true -> false,
+                        false ->
+                            match root_place.segment_length == 0u64 {
+                                true ->
+                                    place_chain_overlaps_loop(
+                                        segments,
+                                        root_place,
+                                        other_input_places,
+                                        other_id_next,
+                                        other_id_head[id_b] as u64,
+                                        other_input_count,
+                                        other_input_count
+                                    ),
+                                false -> {
+                                    let root_b: u64 = place_hash_id_seg(root_place.opaque_identity, est_place_first_seg(segments, root_place));
+                                    place_chain_overlaps_loop(
+                                        segments,
+                                        root_place,
+                                        other_input_places,
+                                        other_root_next,
+                                        other_root_head[root_b] as u64,
+                                        other_input_count,
+                                        other_input_count
+                                    ) || place_chain_overlaps_loop(
+                                        segments,
+                                        root_place,
+                                        other_input_places,
+                                        other_empty_next,
+                                        other_empty_head[id_b] as u64,
+                                        other_input_count,
+                                        other_input_count
+                                    )
+                                }
+                            }
+                    };
+                    match prior_overlap || other_overlap {
+                        true -> failure_status,
+                        false -> {
+                            let encoded: u16 = (index + 1u64) as u16;
+                            init_id_next[index] = init_id_head[id_b];
+                            init_id_head[id_b] = encoded;
+                            match root_place.segment_length == 0u64 {
+                                true -> {
+                                    init_empty_next[index] = init_empty_head[id_b];
+                                    init_empty_head[id_b] = encoded;
+                                },
+                                false -> {
+                                    let root_b: u64 = place_hash_id_seg(root_place.opaque_identity, est_place_first_seg(segments, root_place));
+                                    init_root_next[index] = init_root_head[root_b];
+                                    init_root_head[root_b] = encoded;
+                                }
+                            };
+                            validate_initializers_indexed_loop(
+                                segments,
+                                argument_places,
+                                argument_count,
+                                initializers,
+                                initializer_count,
+                                index + 1u64,
+                                other_input_places,
+                                other_input_count,
+                                init_id_head,
+                                init_id_next,
+                                init_root_head,
+                                init_root_next,
+                                init_empty_head,
+                                init_empty_next,
+                                other_id_head,
+                                other_id_next,
+                                other_root_head,
+                                other_root_next,
+                                other_empty_head,
+                                other_empty_next
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_initializers_dispatch(
+    segments: @[u32],
+    argument_places: @[PathSliceRange],
+    argument_count: u64,
+    initializers: @[InitializerEntry],
+    initializer_count: u64,
+    other_input_places: @[PathSliceRange],
+    other_input_count: u64
+) -> u8
+    requires argument_count <= argument_places.length
+    requires initializer_count <= initializers.length
+    requires other_input_count <= other_input_places.length {
+    match initializer_count > PLACE_BUCKET_THRESHOLD && initializer_count <= PLACE_BUCKET_LIMIT && other_input_count <= PLACE_BUCKET_LIMIT && places_all_in_bounds_loop(
+            segments,
+            argument_places,
+            0u64,
+            argument_count
+        ) && places_all_in_bounds_loop(segments, other_input_places, 0u64, other_input_count) {
+        true -> {
+            mutable init_id_head: [u16; PLACE_BUCKET_SLOTS];
+            mutable init_id_next: [u16; PLACE_BUCKET_LIMIT];
+            mutable init_root_head: [u16; PLACE_BUCKET_SLOTS];
+            mutable init_root_next: [u16; PLACE_BUCKET_LIMIT];
+            mutable init_empty_head: [u16; PLACE_BUCKET_SLOTS];
+            mutable init_empty_next: [u16; PLACE_BUCKET_LIMIT];
+            mutable other_id_head: [u16; PLACE_BUCKET_SLOTS];
+            mutable other_id_next: [u16; PLACE_BUCKET_LIMIT];
+            mutable other_root_head: [u16; PLACE_BUCKET_SLOTS];
+            mutable other_root_next: [u16; PLACE_BUCKET_LIMIT];
+            mutable other_empty_head: [u16; PLACE_BUCKET_SLOTS];
+            mutable other_empty_next: [u16; PLACE_BUCKET_LIMIT];
+            match other_input_count > 0u64 {
+                true ->
+                    fill_other_place_buckets_loop(
+                        segments,
+                        other_input_places,
+                        other_input_count,
+                        0u64,
+                        @mutable other_id_head[..],
+                        @mutable other_id_next[..],
+                        @mutable other_root_head[..],
+                        @mutable other_root_next[..],
+                        @mutable other_empty_head[..],
+                        @mutable other_empty_next[..]
+                    ),
+                false -> {}
+            };
+            validate_initializers_indexed_loop(
+                segments,
+                argument_places,
+                argument_count,
+                initializers,
+                initializer_count,
+                0u64,
+                other_input_places,
+                other_input_count,
+                @mutable init_id_head[..],
+                @mutable init_id_next[..],
+                @mutable init_root_head[..],
+                @mutable init_root_next[..],
+                @mutable init_empty_head[..],
+                @mutable init_empty_next[..],
+                @other_id_head[..],
+                @other_id_next[..],
+                @other_root_head[..],
+                @other_root_next[..],
+                @other_empty_head[..],
+                @other_empty_next[..]
+            )
+        },
+        false ->
+            validate_initializers_loop(segments, argument_places, argument_count, initializers, initializer_count, 0u64, other_input_places, other_input_count)
+    }
+}
+
 machine validate_initializers_loop(
     segments: @[u32],
     argument_places: @[PathSliceRange],
@@ -824,7 +1438,7 @@ public machine validate_structural_input_initialization(
     match erased_status == INIT_STATUS_OK {
         false -> erased_status,
         true ->
-            validate_initializers_loop(segments, argument_places, argument_count, initializers, initializer_count, 0u64, other_input_places, other_input_count)
+            validate_initializers_dispatch(segments, argument_places, argument_count, initializers, initializer_count, other_input_places, other_input_count)
     }
 }
 
