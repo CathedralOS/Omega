@@ -1096,6 +1096,24 @@ fn a_direct_initialization_store_transfers_the_omitted_field_to_the_destination(
         aggregate,
         store(2, StructuralStoreDisposition::ReplaceDiscardable, None, 4),
     ];
+    let publish = |machine: &TerminalMachine| {
+        analyze(
+            machine,
+            &types,
+            false,
+            None,
+            None,
+            Some(claims::Mode::Publish),
+        )
+    };
+    assert!(matches!(
+        publish(&machine),
+        Err(Error::Unavailable(Unavailable {
+            place,
+            site: Site::Edge(edge),
+            reason: UnavailableReason::Uninitialized,
+        })) if place == id(1) && edge == id(1)
+    ));
     let unfilled = plan(&machine, &types).unwrap();
     assert!(unfilled.unavailable.iter().any(|u| u.place == id(1)
         && u.site == Site::Edge(id(1))
@@ -1127,6 +1145,7 @@ fn a_direct_initialization_store_transfers_the_omitted_field_to_the_destination(
     machine.blocks[0]
         .operations
         .push(store(3, StructuralStoreDisposition::Vacant, Some(id(1)), 3));
+    assert!(publish(&machine).unwrap().claims.is_some());
     let filled = plan(&machine, &types).unwrap();
     assert!(filled.unavailable.is_empty(), "{:?}", filled.unavailable);
     assert!(
