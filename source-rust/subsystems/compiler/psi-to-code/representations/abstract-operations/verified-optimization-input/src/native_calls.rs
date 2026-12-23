@@ -47,7 +47,13 @@ impl VerifiedPsiOptimizationInput {
         let mut installed = installation
             .map(|selected| selected.installed_provider_calls())
             .unwrap_or_default();
-        installed.sort_unstable_by_key(|call| (call.caller, call.invocation_site, call.boundary));
+        if installed.len() > 1
+            && !installed
+                .is_sorted_by_key(|call| (call.caller, call.invocation_site, call.boundary))
+        {
+            installed
+                .sort_unstable_by_key(|call| (call.caller, call.invocation_site, call.boundary));
+        }
         let mut calls = NativeCalls {
             private_entries: self.collect_private_entries()?,
             ..NativeCalls::default()
@@ -64,6 +70,7 @@ impl VerifiedPsiOptimizationInput {
                     Vec<CallableBoundaryImplementation>,
                     Vec<CallResult>,
                     Vec<usize>,
+                    bool,
                 ),
                 String,
             > {
@@ -71,7 +78,12 @@ impl VerifiedPsiOptimizationInput {
                 let mut local_bodies = Vec::new();
                 let mut local_results = Vec::new();
                 let mut local_pending = Vec::new();
+                let mut local_has_borrow_at = false;
                 for operation in function.operations() {
+                    if matches!(operation, AbstractOperation::BorrowAt { .. }) {
+                        local_has_borrow_at = true;
+                        continue;
+                    }
                     let (site, result) = if let AbstractOperation::BoundaryCall {
                         psi_operation,
                         boundary,
@@ -135,9 +147,16 @@ impl VerifiedPsiOptimizationInput {
                         origins: Vec::new(),
                     });
                 }
-                Ok((local_bindings, local_bodies, local_results, local_pending))
+                Ok((
+                    local_bindings,
+                    local_bodies,
+                    local_results,
+                    local_pending,
+                    local_has_borrow_at,
+                ))
             };
         let mut pending = Vec::new();
+        let mut has_borrow_at = false;
         let scanned = if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
             use worker_budget::prelude::*;
             plan.functions
@@ -154,14 +173,19 @@ impl VerifiedPsiOptimizationInput {
                 .map(|function| scan_function(function, &mut inline_views_by_type))
                 .collect::<Result<Vec<_>, String>>()?
         };
-        for (local_bindings, local_bodies, local_results, local_pending) in scanned {
+        for (local_bindings, local_bodies, local_results, local_pending, local_has_borrow_at) in
+            scanned
+        {
+            has_borrow_at |= local_has_borrow_at;
             calls.bindings.extend(local_bindings);
             calls.bodies.extend(local_bodies);
             let result_base = calls.results.len();
             pending.extend(local_pending.into_iter().map(|offset| result_base + offset));
             calls.results.extend(local_results);
         }
-        calls.bindings.sort_unstable_by_key(|row| row.key);
+        if calls.bindings.len() > 1 && !calls.bindings.is_sorted_by_key(|row| row.key) {
+            calls.bindings.sort_unstable_by_key(|row| row.key);
+        }
         if calls
             .bindings
             .windows(2)
@@ -169,8 +193,12 @@ impl VerifiedPsiOptimizationInput {
         {
             return Err("duplicate checked boundary occurrence".into());
         }
-        calls.bodies.sort_unstable();
-        calls.bodies.dedup();
+        if calls.bodies.len() > 1 {
+            if !calls.bodies.is_sorted() {
+                calls.bodies.sort_unstable();
+            }
+            calls.bodies.dedup();
+        }
         let seed = self
             .reconstruct_unit_with_context_taking(terminal_work::WorkSchedule::CURRENT.identity())
             .map_err(str::to_owned)?;
@@ -184,6 +212,7 @@ impl VerifiedPsiOptimizationInput {
                 plan,
                 &calls,
                 pending.iter().map(|&index| calls.results[index].key.0),
+                Some(has_borrow_at),
             );
             let graph = match scoped.as_deref() {
                 Some(subset) => {
@@ -345,7 +374,9 @@ impl VerifiedPsiOptimizationInput {
         for (index, origins) in view_origins? {
             calls.results[index].origins = origins;
         }
-        calls.results.sort_unstable_by_key(|row| row.key);
+        if calls.results.len() > 1 && !calls.results.is_sorted_by_key(|row| row.key) {
+            calls.results.sort_unstable_by_key(|row| row.key);
+        }
         if calls
             .results
             .windows(2)
@@ -387,24 +418,27 @@ pub(super) fn reachable_descriptor_functions<'a>(
     plan: &abstract_operations::AbstractOperationPlan,
     calls: &NativeCalls,
     roots: impl IntoIterator<Item = MachineId>,
+    known_has_borrow_at: Option<bool>,
 ) -> Option<Vec<&'a optimization_unit::PsiOptimizationFunction>> {
     let functions = &seed.functions[..];
     if functions.is_empty() {
         return Some(Vec::new());
     }
-    let has_borrow_at = if worker_budget::current_workers() > 1 && functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        functions.par_iter().any(|function| {
+    let has_borrow_at = match known_has_borrow_at {
+        Some(known) => known,
+        None if worker_budget::current_workers() > 1 && functions.len() >= 2 => {
+            use worker_budget::prelude::*;
+            functions.par_iter().any(|function| {
+                function
+                    .block_nodes()
+                    .any(|node| matches!(node.operation, AbstractOperation::BorrowAt { .. }))
+            })
+        }
+        None => functions.iter().any(|function| {
             function
                 .block_nodes()
                 .any(|node| matches!(node.operation, AbstractOperation::BorrowAt { .. }))
-        })
-    } else {
-        functions.iter().any(|function| {
-            function
-                .block_nodes()
-                .any(|node| matches!(node.operation, AbstractOperation::BorrowAt { .. }))
-        })
+        }),
     };
     if has_borrow_at {
         return None;

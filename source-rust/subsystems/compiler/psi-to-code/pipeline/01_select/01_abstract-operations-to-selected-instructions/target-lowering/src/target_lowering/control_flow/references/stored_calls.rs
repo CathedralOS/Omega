@@ -196,13 +196,11 @@ pub(crate) fn stage(
                             "provider promise does not cover the destination reference",
                         ));
                     }
-                    invocations.insert(
-                        0,
-                        (
-                            function.machine,
-                            terminal_psi::InvocationOwner::Operation(operation),
-                        ),
-                    );
+                    invocations.push((
+                        function.machine,
+                        terminal_psi::InvocationOwner::Operation(operation),
+                    ));
+                    invocations.rotate_right(1);
                     ReferenceStorage {
                         root: ReferenceRoot::Alternatives(vec![origin]),
                         carrier_type,

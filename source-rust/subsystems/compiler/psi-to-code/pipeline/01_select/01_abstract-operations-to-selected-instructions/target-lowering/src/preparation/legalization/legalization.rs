@@ -282,14 +282,18 @@ pub fn prepare_execution_plan(
     )
 }
 
-/// Row projection needs closed types and admitted origins. It can finish
-/// before the callable solver publishes the program's execution roots.
-fn validate_target_for_rosters(
+/// Row projection needs closed types and admitted origins. It fuses interrupt,
+/// boundary-origin, and numeric-builtin validation into the single projection
+/// sweep so `target.functions` is scanned once instead of three times.
+pub(crate) fn prepare_function_rosters(
     target: &TargetOperationPlan,
+    evidence: PreparationEvidence<'_>,
     origins: crate::preparation::BoundaryOriginFacts<'_>,
     installed_interrupts: &provider_admission::AdmittedInstalledInterruptCohort,
     helpers: &provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers,
-) -> Result<(), LegalizationError> {
+    types: &crate::preparation::native_geometry::ModuleTypes,
+    eliminate_invariant_block_parameters: bool,
+) -> Result<source::SourceFunctionRosters, LegalizationError> {
     let interrupts =
         crate::preparation::installed_interrupts::TargetInterruptAuthorization::prepare(
             target,
@@ -301,62 +305,20 @@ fn validate_target_for_rosters(
             target,
             origins,
         )?;
-    let check_function = |function: &target_operations::TargetFunction| -> Result<
-        Vec<semantic_vocabulary::BoundaryMachineId>,
-        LegalizationError,
-    > {
-        let mut consumed = Vec::new();
-        let machine = function.machine;
-        for row in function.graph.operations() {
-            interrupts.check_operation(machine, row)?;
-            if let Some(boundary) = boundary_origins.check_operation(machine, row)? {
-                consumed.push(boundary);
-            }
-        }
-        boundary_origins.check_terminators(function)?;
-        Ok(consumed)
-    };
-    let consumed: Vec<semantic_vocabulary::BoundaryMachineId> =
-        if worker_budget::current_workers() > 1 && target.functions.len() >= 2 {
-            use worker_budget::prelude::*;
-            target
-                .functions
-                .par_iter()
-                .map(check_function)
-                .collect::<Result<Vec<_>, LegalizationError>>()?
-                .into_iter()
-                .flatten()
-                .collect()
-        } else {
-            let mut consumed = Vec::new();
-            for function in &target.functions {
-                consumed.extend(check_function(function)?);
-            }
-            consumed
-        };
-    crate::preparation::legalization::scalar_graph::call_origin::validate_qualified_numeric_executions_for(
-        target,
-        &origins.module.interfaces.boundary_machines,
-        Some(origins.module),
-        consumed,
-    )
-}
-
-pub(crate) fn prepare_function_rosters(
-    target: &TargetOperationPlan,
-    evidence: PreparationEvidence<'_>,
-    origins: crate::preparation::BoundaryOriginFacts<'_>,
-    installed_interrupts: &provider_admission::AdmittedInstalledInterruptCohort,
-    helpers: &provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers,
-    types: &crate::preparation::native_geometry::ModuleTypes,
-    eliminate_invariant_block_parameters: bool,
-) -> Result<source::SourceFunctionRosters, LegalizationError> {
-    validate_target_for_rosters(target, origins, installed_interrupts, helpers)?;
-    let rosters = source::derive_target_function_rosters(
+    let (rosters, numeric_rows) = source::derive_target_function_rosters_validated(
         target,
         evidence,
         types,
         eliminate_invariant_block_parameters,
+        Some(source::RosterValidation {
+            interrupts: &interrupts,
+            boundary_origins: &boundary_origins,
+        }),
+    )?;
+    crate::preparation::legalization::scalar_graph::call_origin::validate_qualified_numeric_executions_with_rows(
+        &origins.module.interfaces.boundary_machines,
+        Some(origins.module),
+        &numeric_rows,
     )?;
     if target.publication.functions().len() != target.functions.len()
         || target
@@ -384,12 +346,31 @@ pub(crate) fn prepare_function_rosters_taking(
     types: &crate::preparation::native_geometry::ModuleTypes,
     eliminate_invariant_block_parameters: bool,
 ) -> Result<source::SourceFunctionRosters, LegalizationError> {
-    validate_target_for_rosters(target, origins, installed_interrupts, helpers)?;
-    let rosters = source::derive_target_function_rosters_taking(
+    let interrupts =
+        crate::preparation::installed_interrupts::TargetInterruptAuthorization::prepare(
+            target,
+            helpers,
+            installed_interrupts,
+        )?;
+    let boundary_origins =
+        crate::preparation::legalization::scalar_graph::call_origin::BoundaryOriginValidation::prepare(
+            target,
+            origins,
+        )?;
+    let (rosters, numeric_rows) = source::derive_target_function_rosters_taking_validated(
         target,
         evidence,
         types,
         eliminate_invariant_block_parameters,
+        Some(source::RosterValidation {
+            interrupts: &interrupts,
+            boundary_origins: &boundary_origins,
+        }),
+    )?;
+    crate::preparation::legalization::scalar_graph::call_origin::validate_qualified_numeric_executions_with_rows(
+        &origins.module.interfaces.boundary_machines,
+        Some(origins.module),
+        &numeric_rows,
     )?;
     if target.publication.functions().len() != target.functions.len()
         || target
