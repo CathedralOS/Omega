@@ -3641,3 +3641,85 @@ public machine test_peer_window_endpoints()
         @mutable workspace
     );
 }
+
+public machine test_fixed_parameter_endpoints()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data Table { slots: [u8; 8]; } machine run(t: @mutable Table, s: @[u8], i: u64) requires i <= s.length && s.length <= t.slots.length { transition i == s.length { true -> {}, false -> { t.slots[i] = 1; } } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Table { slots: [u8; 8]; } machine run(t: @mutable Table, s: @[u8], i: u64) requires i <= s.length && s.length <= t.slots.length { transition i > s.length { true -> {}, false -> { t.slots[i] = 1; } } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Table { slots: [u8; 8]; } machine run(t: @mutable Table, s: @[u8], i: u64) requires s.length <= t.slots.length { transition i == s.length { true -> {}, false -> { t.slots[i] = 1; } } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Table { slots: [u8; 8]; } machine run(t: @mutable Table, s: @[u8], i: u64) requires i <= s.length && s.length <= 9 { transition i == s.length { true -> {}, false -> { t.slots[i] = 1; } } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Table { slots: [u8; 8]; } machine run(t: @mutable Table, s: @[u8], u: @[u8], i: u64) requires i <= s.length && u.length <= t.slots.length { transition i == s.length { true -> {}, false -> { t.slots[i] = 1; } } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Table { slots: [u8; 8]; } machine run(t: @mutable Table, s: @[u8], i: u64) requires i <= s.length && s.length <= t.slots.length { transition i == s.length { true -> {}, false -> { t.slots[i + 1] = 1; } } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "machine run(t: @[u8; 8], i: u64, n: u64) -> u8 requires n <= 8 { transition i < n { true -> t[i], false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine run(t: @[u8; 8], i: u64, n: u64) -> u8 requires n <= 9 { transition i < n { true -> t[i], false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "machine run(t: @[u8; 8], i: u64, n: u64) -> u8 requires n <= 8 { transition i <= n { true -> t[i], false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+}
+
+public machine test_constant_successor_bounds()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data Table { slots: [u8; 8]; } machine run(t: @mutable Table, i: u64, j: u64) requires i <= 100 && j <= 100 { transition i + 1 < t.slots.length { true -> { t.slots[i + 1] = 1; }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Table { slots: [u8; 8]; } machine run(t: @mutable Table, i: u64, j: u64) requires i <= 100 && j <= 100 { transition i + 1 <= t.slots.length { true -> { t.slots[i + 1] = 1; }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Table { slots: [u8; 8]; } machine run(t: @mutable Table, i: u64, j: u64) requires i <= 100 && j <= 100 { transition i + 1 < t.slots.length { true -> { t.slots[i + 2] = 1; }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Table { slots: [u8; 8]; } machine run(t: @mutable Table, i: u64, j: u64) requires i <= 100 && j <= 100 { transition i + 1 < t.slots.length { true -> { t.slots[j + 1] = 1; }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Table { slots: [u8; 8]; } machine run(t: @mutable Table, i: u64, j: u64) requires i <= 100 && j <= 100 { transition i + 1 < 9 { true -> { t.slots[i + 1] = 1; }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+}

@@ -787,6 +787,7 @@ machine guarded_index_below_length(
         program.insts[b - 1].type_id != |lowered_types|::TYPE_U64 -> false,
         _ -> {
             let ty: u32 = program.insts[a - 1].type_id;
+            let capacity: |cverdict|::Interval = declared_length(facts, ty);
             let slice: u32 = |lowered_types|::type_data_a(@facts.pool, ty);
             let access: u32 = |lowered_types|::type_data_b(@facts.pool, ty);
             let receiver: u32 = |branch_bounds|::stable_collection_local(program, facts, collection);
@@ -815,6 +816,8 @@ machine guarded_index_below_length(
                 false -> |lpir|::VALUE_NONE
             };
             transition {
+                width > 0 && capacity.known && capacity.minimum > 0 && capacity.minimum <= 18446744073709551615i128 && (directly_below(@workspace.branches[..], @workspace.dominators[block], index_op, capacity) || |order_proof|::below(program, machine_idx, |lowered_types|::TYPE_U64, index_op, |order_proof|::Limit::Constant { maximum: capacity.minimum as u64 }, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative)) ->
+                    true,
                 receiver == 0 || width == 0 -> false,
                 |lowered_types|::type_kind(@facts.pool, ty) != |lowered_types|::TY_KIND_REFERENCE || (access != |lowered_types|::REF_ACCESS_SHARED && access != |lowered_types|::REF_ACCESS_MUTABLE) ->
                     false,
@@ -850,6 +853,22 @@ machine guarded_index_below_length(
                 }
             }
         }
+    }
+
+    machine directly_below(
+        branches: @[|branch_bounds|::Branch],
+        dominators: @|check_workspace|::Dominators,
+        value: |branch_bounds|::Operand,
+        capacity: |cverdict|::Interval
+    ) -> bool8 {
+        let order: |branch_bounds|::Order = |branch_bounds|::relative(
+            branches,
+            @dominators.positive,
+            @dominators.negative,
+            value,
+            |branch_bounds|::Operand { range: capacity, .. }
+        );
+        order.less && !order.equal && !order.greater
     }
 
     // Resolve the producer once, before considering any intermediate limits.
