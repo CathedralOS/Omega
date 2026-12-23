@@ -191,16 +191,39 @@ machine check_instruction(
                 },
                 carrier.known && inst.imm_u64 <= carrier.maximum ->
                     |cverdict|::set_value_range(verdict, inst_id, |cverdict|::unsigned_interval(inst.imm_u64, inst.imm_u64)),
+                !carrier.known && bit_width == 128u32 && !is_signed ->
+                    |cverdict|::set_value_range(verdict, inst_id, |cverdict|::unsigned_interval(inst.imm_u64, inst.imm_u64)),
                 _ -> {}
             };
-            let const_kb: |s6_kb|::KnownBits = |s6_kb|::kb_constant(effective_width, inst.imm_u64);
-            |scalar_facts|::store_value_kb(workspace, verdict, inst_id, const_kb, false, is_signed);
+            match effective_width <= 64u32 {
+                true -> {
+                    let const_kb: |s6_kb|::KnownBits = |s6_kb|::kb_constant(effective_width, inst.imm_u64);
+                    |scalar_facts|::store_value_kb(workspace, verdict, inst_id, const_kb, false, is_signed);
+                },
+                false -> {}
+            };
         },
-        // Neither the magnitude nor its known bits fit the single-word
-        // proof facts. In particular, a zero low word is not proof of zero.
         op == |lpir|::OP_CONST_INTEGER128 -> {
             match bit_width == 128 && |lowered_types|::type_data_a(@facts.pool, inst.type_id) <= 1 {
-                true -> {},
+                true -> {
+                    let high: u64 = (inst.arg_a as u64) | ((inst.arg_b as u64) <<% 32u64);
+                    let low: u64 = inst.imm_u64;
+                    match high <= 9223372036854775807u64 {
+                        true -> {
+                            let val: i128 = ((high as i128) *% 18446744073709551616i128) +% (low as i128);
+                            |cverdict|::set_value_range(verdict, inst_id, |cverdict|::Interval { known: true, minimum: val, maximum: val });
+                        },
+                        false ->
+                            match is_signed {
+                                true -> {
+                                    let high_neg: i128 = ((high - 9223372036854775808u64) as i128) -% 9223372036854775808i128;
+                                    let val: i128 = (high_neg *% 18446744073709551616i128) +% (low as i128);
+                                    |cverdict|::set_value_range(verdict, inst_id, |cverdict|::Interval { known: true, minimum: val, maximum: val });
+                                },
+                                false -> {}
+                            }
+                    };
+                },
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.type_id)
             };
         },
@@ -784,7 +807,7 @@ machine check_instruction(
                                         false -> {}
                                     };
                                     |cverdict|::set_value_range(verdict, inst_id, result);
-                                    match result.minimum == result.maximum {
+                                    match result.minimum == result.maximum && effective_width <= 64u32 {
                                         true -> {
                                             let word: u64 = |integer_bounds|::low_word(result.minimum);
                                             let known: |s6_kb|::KnownBits = |s6_kb|::kb_constant(effective_width, word);
