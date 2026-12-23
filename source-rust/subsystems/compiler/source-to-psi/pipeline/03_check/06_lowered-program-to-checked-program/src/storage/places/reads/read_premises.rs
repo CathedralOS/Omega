@@ -1134,6 +1134,11 @@ impl<'a> Storage<'a> {
         else {
             return Ok(Vec::new());
         };
+        let (has_whole_quals, has_projected_quals, has_subtree_clauses) =
+            self.root_may_have_clauses_or_domains(arrived.root, concerns)?;
+        if !has_whole_quals && !has_projected_quals && !has_subtree_clauses {
+            return Ok(Vec::new());
+        }
         let mut premises = Vec::new();
         for length in (start..arrived.segments.len()).rev() {
             let owner = Lineage {
@@ -1143,6 +1148,12 @@ impl<'a> Storage<'a> {
             let Shape::Typed(structural_type) = self.shape(&owner, concerns)? else {
                 continue;
             };
+            let check_direct = self.plan.type_clauses.has_direct(structural_type);
+            let check_domain =
+                (has_whole_quals && length == 0) || (has_projected_quals && length > 0);
+            if !check_direct && !check_domain {
+                continue;
+            }
             // The same value of that type as the observation reaches it: the
             // prefix of `leaf` as far above it as `owner` is above `arrived`
             // (a copy keeps the path beneath the place it copies). Which
@@ -1158,7 +1169,11 @@ impl<'a> Storage<'a> {
                     root: leaf.root,
                     segments: leaf.segments[..kept].to_vec(),
                 });
-            for clause in self.clauses_of(structural_type, concerns)? {
+            for clause in if check_direct {
+                self.clauses_of(structural_type, concerns)?
+            } else {
+                &[][..]
+            } {
                 let mut bindings = Observed {
                     held: Held {
                         point: None,
@@ -1183,7 +1198,11 @@ impl<'a> Storage<'a> {
                     Err(unbound) => return Err(unbound.refusal(self.machine, concerns)),
                 }
             }
-            for predicate in self.declared_domain_predicates(&owner, structural_type, concerns)? {
+            for predicate in if check_domain {
+                self.declared_domain_predicates(&owner, structural_type, concerns)?
+            } else {
+                Vec::new()
+            } {
                 let mut bindings = Observed {
                     held: Held {
                         point: None,
@@ -1457,7 +1476,11 @@ impl<'a> Storage<'a> {
                     .shape
                     .sum_cases()
             {
-                let sum_clauses = self.clauses_of(sum_type, block_concerns)?;
+                let sum_clauses = if self.plan.type_clauses.has_direct(sum_type) {
+                    self.clauses_of(sum_type, block_concerns)?
+                } else {
+                    &[][..]
+                };
                 let (_, has_projected_quals) =
                     self.root_qualifications_presence(subject.root, block_concerns)?;
                 let mut clause_free_types = InlineBitset::new();
@@ -1476,13 +1499,18 @@ impl<'a> Storage<'a> {
                                 continue;
                             }
                             let has_field_clauses = match field.field_type {
-                                StructuralFieldType::Structural(field_ty) => self
-                                    .direct_fields_may_have_clauses(
-                                        field_ty,
-                                        edge_concerns,
-                                        &mut active_types,
-                                        &mut clause_free_types,
-                                    )?,
+                                StructuralFieldType::Structural(field_ty) => {
+                                    if !self.plan.type_clauses.has_subtree(field_ty) {
+                                        false
+                                    } else {
+                                        self.direct_fields_may_have_clauses(
+                                            field_ty,
+                                            edge_concerns,
+                                            &mut active_types,
+                                            &mut clause_free_types,
+                                        )?
+                                    }
+                                }
                                 StructuralFieldType::Scalar(_)
                                 | StructuralFieldType::Atomic(_)
                                 | StructuralFieldType::AtomicBoundedInteger(_)

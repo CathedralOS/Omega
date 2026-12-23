@@ -34,8 +34,13 @@ pub(crate) struct ModuleCheckContext<'r, 'm> {
     /// What the affine check received for each machine's claim walk, sorted
     /// by machine; empty when no affine check ran on this module.
     pub(super) received_claims: &'r [(MachineId, minted::ReceivedClaims)],
-    /// Shared per-module cache of `carried_writable_referents_indexed` results.
+    /// Shared per-module table of `carried_writable_referents_indexed` results.
     pub(super) carried_referents: places::CarriedReferentsTable,
+    /// Per-module field-overlap table derived once from `target_layout_applications`.
+    pub(super) field_overlaps:
+        Result<std::sync::Arc<terminal_psi::OverlappingFields>, &'static str>,
+    /// Per-module structural-type `requires` clause reachability bitsets.
+    pub(super) type_clauses: std::sync::Arc<places::ModuleTypeClauses>,
 }
 
 impl<'r, 'm> ModuleCheckContext<'r, 'm> {
@@ -436,6 +441,8 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 types,
                 type_index,
                 shared.map(|(_, summaries)| &summaries.carried_referents),
+                shared.map(|(_, summaries)| &summaries.field_overlaps),
+                shared.map(|(_, summaries)| &summaries.type_clauses),
                 &mut references,
                 storage_boundaries.clone()?,
             )?,

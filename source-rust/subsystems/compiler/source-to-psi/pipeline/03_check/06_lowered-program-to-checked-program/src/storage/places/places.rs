@@ -494,6 +494,158 @@ impl CarriedReferentsTable {
     }
 }
 
+/// Per-module dense bitsets summarizing which structural types declare
+/// `requires` clauses directly or anywhere in their transitively reachable
+/// field/case/referent/element subgraph. Unknown or missing type IDs fail
+/// closed (`true`).
+pub(crate) struct ModuleTypeClauses {
+    present: InlineBitset,
+    direct: InlineBitset,
+    subtree: InlineBitset,
+    type_count: usize,
+}
+
+impl ModuleTypeClauses {
+    pub(crate) fn new(structural_types: &[terminal_psi::StructuralTypeDeclaration]) -> Self {
+        let max_slot = structural_types
+            .iter()
+            .map(|decl| decl.id.get() as usize)
+            .max()
+            .unwrap_or(0);
+        // Guard against wildly sparse synthetic IDs: fail closed beyond 4x density.
+        let max_allowed = structural_types.len().saturating_mul(4).max(1024);
+        if max_slot == 0 || max_slot > max_allowed {
+            return Self {
+                present: InlineBitset::new(),
+                direct: InlineBitset::new(),
+                subtree: InlineBitset::new(),
+                type_count: 0,
+            };
+        }
+        let mut present = InlineBitset::new();
+        let mut direct = InlineBitset::new();
+        for decl in structural_types {
+            let slot = (decl.id.get() - 1) as usize;
+            present.insert(slot);
+            if !decl.requires.is_empty() {
+                direct.insert(slot);
+            }
+        }
+        let mut subtree = direct.clone();
+        let mut in_degree_counts = vec![0u32; max_slot];
+        fn visit_children(
+            decl: &terminal_psi::StructuralTypeDeclaration,
+            mut on_child: impl FnMut(StructuralTypeId),
+        ) {
+            let mut walk_fields = |fields: &[StructuralFieldDeclaration]| {
+                for field in fields {
+                    match field.field_type {
+                        StructuralFieldType::Structural(child) => on_child(child),
+                        StructuralFieldType::Scalar(_)
+                        | StructuralFieldType::Atomic(_)
+                        | StructuralFieldType::AtomicBoundedInteger(_)
+                        | StructuralFieldType::BoundedInteger(_)
+                        | StructuralFieldType::RefinedScalar(_)
+                        | StructuralFieldType::IeeeFloat(_)
+                        | StructuralFieldType::ByteSequence(_)
+                        | StructuralFieldType::PredicateByteSequence { .. }
+                        | StructuralFieldType::Erased { .. } => {}
+                    }
+                }
+            };
+            match &decl.shape {
+                StructuralTypeShape::Reference { referent, .. } => on_child(*referent),
+                StructuralTypeShape::ElementView { element, .. }
+                | StructuralTypeShape::FixedArray { element, .. } => on_child(*element),
+                StructuralTypeShape::Record { fields, .. } => walk_fields(fields),
+                StructuralTypeShape::Sum { cases } => {
+                    for case in cases {
+                        walk_fields(&case.fields);
+                    }
+                }
+                StructuralTypeShape::Mixed { fields, cases }
+                | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+                    walk_fields(fields);
+                    for case in cases {
+                        walk_fields(&case.fields);
+                    }
+                }
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::PrimitiveScalar(_)
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => {}
+            }
+        }
+        for decl in structural_types {
+            let parent_slot = (decl.id.get() - 1) as usize;
+            visit_children(decl, |child| {
+                let child_slot = usize::try_from(child.get() - 1).unwrap_or(usize::MAX);
+                if child_slot < max_slot && present.contains(child_slot) {
+                    in_degree_counts[child_slot] = in_degree_counts[child_slot].saturating_add(1);
+                } else {
+                    subtree.insert(parent_slot);
+                }
+            });
+        }
+        let mut rev_offsets = vec![0usize; max_slot + 1];
+        for slot in 0..max_slot {
+            rev_offsets[slot + 1] = rev_offsets[slot] + in_degree_counts[slot] as usize;
+        }
+        let mut rev_edges = vec![0u32; rev_offsets[max_slot]];
+        let mut write_cursors = rev_offsets[..max_slot].to_vec();
+        for decl in structural_types {
+            let parent_slot = (decl.id.get() - 1) as u32;
+            visit_children(decl, |child| {
+                let child_slot = usize::try_from(child.get() - 1).unwrap_or(usize::MAX);
+                if child_slot < max_slot && present.contains(child_slot) {
+                    let pos = write_cursors[child_slot];
+                    rev_edges[pos] = parent_slot;
+                    write_cursors[child_slot] = pos + 1;
+                }
+            });
+        }
+        let mut worklist: Vec<u32> = subtree
+            .iter_ones()
+            .filter_map(|slot| u32::try_from(slot).ok())
+            .collect();
+        while let Some(child_slot) = worklist.pop() {
+            let start = rev_offsets[child_slot as usize];
+            let end = rev_offsets[child_slot as usize + 1];
+            for &parent_slot in &rev_edges[start..end] {
+                if subtree.insert(parent_slot as usize) {
+                    worklist.push(parent_slot);
+                }
+            }
+        }
+        Self {
+            present,
+            direct,
+            subtree,
+            type_count: max_slot,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn has_direct(&self, id: StructuralTypeId) -> bool {
+        let slot = usize::try_from(id.get() - 1).unwrap_or(usize::MAX);
+        if slot >= self.type_count || !self.present.contains(slot) {
+            return true;
+        }
+        self.direct.contains(slot)
+    }
+
+    #[inline]
+    pub(crate) fn has_subtree(&self, id: StructuralTypeId) -> bool {
+        let slot = usize::try_from(id.get() - 1).unwrap_or(usize::MAX);
+        if slot >= self.type_count || !self.present.contains(slot) {
+            return true;
+        }
+        self.subtree.contains(slot)
+    }
+}
+
 /// Flat sorted table mapping `(BlockId, PlaceId)` to the last whole-root
 /// replacing write position in `StoragePlan::log` (replaces `BTreeMap`).
 struct LastRootWrites {
@@ -543,7 +695,8 @@ impl LastRootWrites {
 /// All indices depend on instructions, places, write frames and layout.
 /// Scalar entry requirements and result guarantees can change between phases.
 pub(crate) struct StoragePlan {
-    field_overlaps: terminal_psi::OverlappingFields,
+    field_overlaps: std::sync::Arc<terminal_psi::OverlappingFields>,
+    pub(crate) type_clauses: std::sync::Arc<ModuleTypeClauses>,
     boundaries: std::sync::Arc<StorageBoundaries>,
     log: Vec<Logged>, // Ordered by `(block, position)` once `record_retained_mutable_loan_writes` finishes.
     /// Captured write selectors whose SSA definitions identify one fixed cell.
@@ -571,42 +724,37 @@ pub(crate) struct StoragePlan {
 
 fn machine_has_type_clauses_or_domains(
     lowered: &TerminalMachine,
-    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    type_clauses: &ModuleTypeClauses,
 ) -> bool {
-    if lowered.structural_parameters.iter().any(|formal| {
-        !formal.qualifications.is_empty() || !formal.projected_qualifications.is_empty()
-    }) {
+    for formal in &lowered.structural_parameters {
+        if !formal.qualifications.is_empty()
+            || !formal.projected_qualifications.is_empty()
+            || type_clauses.has_subtree(formal.structural_type)
+        {
+            return true;
+        }
+    }
+    if let TerminalMachineResult::Structural(result) = &lowered.result
+        && type_clauses.has_subtree(result.structural_type)
+    {
         return true;
     }
     for block in &lowered.blocks {
-        if block.structural_parameters.iter().any(|formal| {
-            !formal.qualifications.is_empty() || !formal.projected_qualifications.is_empty()
-        }) {
-            return true;
-        }
-        for operation in &block.operations {
-            if let Some(result) = operation.result.as_structural()
-                && (!result.qualifications.is_empty()
-                    || !result.projected_qualifications.is_empty())
+        for formal in &block.structural_parameters {
+            if !formal.qualifications.is_empty()
+                || !formal.projected_qualifications.is_empty()
+                || type_clauses.has_subtree(formal.structural_type)
             {
                 return true;
             }
         }
-    }
-    let mut worklist: Vec<StructuralTypeId> = Vec::new();
-    for formal in &lowered.structural_parameters {
-        worklist.push(formal.structural_type);
-    }
-    if let TerminalMachineResult::Structural(result) = &lowered.result {
-        worklist.push(result.structural_type);
-    }
-    for block in &lowered.blocks {
-        for formal in &block.structural_parameters {
-            worklist.push(formal.structural_type);
-        }
         for operation in &block.operations {
-            if let Some(result) = operation.result.as_structural() {
-                worklist.push(result.structural_type);
+            if let Some(result) = operation.result.as_structural()
+                && (!result.qualifications.is_empty()
+                    || !result.projected_qualifications.is_empty()
+                    || type_clauses.has_subtree(result.structural_type))
+            {
+                return true;
             }
         }
     }
@@ -620,64 +768,15 @@ fn machine_has_type_clauses_or_domains(
             }
             | StructuralPlaceKind::TrivialAffineLocal {
                 structural_type, ..
-            } => worklist.push(structural_type),
+            } => {
+                if type_clauses.has_subtree(structural_type) {
+                    return true;
+                }
+            }
             StructuralPlaceKind::ProviderAttachment { .. } => return true,
             StructuralPlaceKind::Parameter { .. }
             | StructuralPlaceKind::BlockParameter { .. }
             | StructuralPlaceKind::Result => {}
-        }
-    }
-    let mut visited = InlineBitset::new();
-    while let Some(type_id) = worklist.pop() {
-        let type_slot = usize::try_from(type_id.get() - 1).unwrap_or(usize::MAX);
-        if !visited.insert(type_slot) {
-            continue;
-        }
-        let Some(declaration) = type_index.find(type_id) else {
-            return true;
-        };
-        if !declaration.requires.is_empty() {
-            return true;
-        }
-        let mut enqueue_fields = |fields: &[StructuralFieldDeclaration]| {
-            for field in fields {
-                match field.field_type {
-                    StructuralFieldType::Structural(child) => worklist.push(child),
-                    StructuralFieldType::Scalar(_)
-                    | StructuralFieldType::Atomic(_)
-                    | StructuralFieldType::AtomicBoundedInteger(_)
-                    | StructuralFieldType::BoundedInteger(_)
-                    | StructuralFieldType::RefinedScalar(_)
-                    | StructuralFieldType::IeeeFloat(_)
-                    | StructuralFieldType::ByteSequence(_)
-                    | StructuralFieldType::PredicateByteSequence { .. }
-                    | StructuralFieldType::Erased { .. } => {}
-                }
-            }
-        };
-        match &declaration.shape {
-            StructuralTypeShape::Reference { referent, .. } => worklist.push(*referent),
-            StructuralTypeShape::ElementView { element, .. }
-            | StructuralTypeShape::FixedArray { element, .. } => worklist.push(*element),
-            StructuralTypeShape::Record { fields, .. } => enqueue_fields(fields),
-            StructuralTypeShape::Sum { cases } => {
-                for case in cases {
-                    enqueue_fields(&case.fields);
-                }
-            }
-            StructuralTypeShape::Mixed { fields, cases }
-            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
-                enqueue_fields(fields);
-                for case in cases {
-                    enqueue_fields(&case.fields);
-                }
-            }
-            StructuralTypeShape::Opaque
-            | StructuralTypeShape::BorrowingOpaque { .. }
-            | StructuralTypeShape::PrimitiveScalar(_)
-            | StructuralTypeShape::ByteSequence(_)
-            | StructuralTypeShape::AtomicCell(_)
-            | StructuralTypeShape::TypeParameter => {}
         }
     }
     false
@@ -818,6 +917,8 @@ impl<'a> Storage<'a> {
             value_types,
             type_index,
             None,
+            None,
+            None,
             references,
             boundaries,
         )
@@ -833,6 +934,10 @@ impl<'a> Storage<'a> {
         value_types: &IdTable<ValueId, ScalarType>,
         type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
         carried_referents: Option<&'a CarriedReferentsTable>,
+        shared_field_overlaps: Option<
+            &'a Result<std::sync::Arc<terminal_psi::OverlappingFields>, &'static str>,
+        >,
+        shared_type_clauses: Option<&'a std::sync::Arc<ModuleTypeClauses>>,
         references: &mut DescriptorAnalysis<'a>,
         boundaries: std::sync::Arc<StorageBoundaries>,
     ) -> Checked<Self> {
@@ -884,19 +989,39 @@ impl<'a> Storage<'a> {
                 })? = required;
             }
         }
-        let field_overlaps = terminal_psi::OverlappingFields::from_applications(
-            &module.layouts.target_layout_applications,
-        )
-        .map_err(|reason| {
-            refusal(
-                RefusalReason::ForeignIdentity,
-                machine,
-                Construct::Machine,
-                reason,
-            )
-        })?;
+        let field_overlaps = match shared_field_overlaps {
+            Some(Ok(overlaps)) => overlaps.clone(),
+            Some(Err(reason)) => {
+                return Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    machine,
+                    Construct::Machine,
+                    reason,
+                ));
+            }
+            None => std::sync::Arc::new(
+                terminal_psi::OverlappingFields::from_applications(
+                    &module.layouts.target_layout_applications,
+                )
+                .map_err(|reason| {
+                    refusal(
+                        RefusalReason::ForeignIdentity,
+                        machine,
+                        Construct::Machine,
+                        reason,
+                    )
+                })?,
+            ),
+        };
+        let type_clauses = match shared_type_clauses {
+            Some(clauses) => clauses.clone(),
+            None => std::sync::Arc::new(ModuleTypeClauses::new(&module.types.structural_types)),
+        };
+        let has_type_clauses_or_domains =
+            machine_has_type_clauses_or_domains(lowered, &type_clauses);
         let plan = StoragePlan {
             field_overlaps,
+            type_clauses,
             boundaries,
             log: Vec::new(),
             fixed_write_indices: IdTable::default(),
@@ -909,7 +1034,7 @@ impl<'a> Storage<'a> {
                 .map(|_| BlockObservations::default())
                 .collect(),
             default_operations,
-            has_type_clauses_or_domains: machine_has_type_clauses_or_domains(lowered, type_index),
+            has_type_clauses_or_domains,
         };
         let mut storage = Self::for_plan(
             machine,

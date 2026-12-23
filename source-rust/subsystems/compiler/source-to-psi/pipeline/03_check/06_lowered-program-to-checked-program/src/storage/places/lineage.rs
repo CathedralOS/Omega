@@ -75,6 +75,27 @@ impl Lineage {
     }
 }
 
+pub(crate) fn root_of_place(
+    machine: MachineId,
+    places: &IdTable<ExactPlaceId, PlaceRow>,
+    place: ExactPlaceId,
+) -> Checked<PlaceId> {
+    let mut at = place;
+    for _ in 0..places.len() {
+        let row = terminal_check_tables::row(places, at, machine, Construct::Place(at))?;
+        match row.origin {
+            PlaceOrigin::Root(root) => return Ok(root),
+            PlaceOrigin::Projection { parent, .. } => at = parent,
+        }
+    }
+    Err(refusal(
+        RefusalReason::ForeignIdentity,
+        machine,
+        Construct::Place(place),
+        "a structural place lineage does not reach an owning root",
+    ))
+}
+
 pub(crate) fn lineage(
     machine: MachineId,
     places: &IdTable<ExactPlaceId, PlaceRow>,

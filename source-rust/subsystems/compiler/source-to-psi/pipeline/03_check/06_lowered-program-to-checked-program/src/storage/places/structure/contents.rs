@@ -164,11 +164,27 @@ impl<'a> Storage<'a> {
         })
     }
 
+    #[inline]
+    pub(in crate::storage::places) fn root_may_have_clauses_or_domains(
+        &self,
+        root: PlaceId,
+        concerns: Construct,
+    ) -> Checked<(bool, bool, bool)> {
+        let (has_whole, has_projected) = self.root_qualifications_presence(root, concerns)?;
+        let has_subtree = match self.root_type(root, concerns) {
+            Ok(root_type) => self.plan.type_clauses.has_subtree(root_type),
+            Err(_) => true,
+        };
+        Ok((has_whole, has_projected, has_subtree))
+    }
+
     pub(in crate::storage::places) fn initial_contents_are_declared(
         &mut self,
         references: &mut DescriptorAnalysis<'a>,
         tables: &MachineTables,
     ) -> Checked<()> {
+        let mut last_direct_call_root: Option<(OperationId, PlaceId)> = None;
+        let mut last_call_captured: Option<(OperationId, Lineage)> = None;
         for (value, row) in tables.values.iter() {
             if let ValueOrigin::StorageCase { place, case, after } = row.origin {
                 self.case_name_is_declared(tables, value, row.scalar_type, place, case, after)?;
@@ -212,7 +228,28 @@ impl<'a> Storage<'a> {
                     | StructuralPlaceKind::TrivialAffineLocal { .. } => (false, None),
                 },
                 Some(call) => {
-                    self.call_content_boundary(tables, call, &leaf, concerns)?;
+                    let already_checked = last_direct_call_root == Some((call, leaf.root))
+                        || last_call_captured
+                            .as_ref()
+                            .is_some_and(|(prev_call, prev)| {
+                                *prev_call == call
+                                    && prev.root == leaf.root
+                                    && leaf.segments.starts_with(&prev.segments)
+                            });
+                    if !already_checked {
+                        let captured = self.call_content_boundary(tables, call, &leaf, concerns)?;
+                        if captured.segments.is_empty()
+                            && matches!(
+                                owner,
+                                StructuralPlaceKind::OperationResult { producer, .. }
+                                    if producer == call
+                            )
+                        {
+                            last_direct_call_root = Some((call, leaf.root));
+                        } else {
+                            last_call_captured = Some((call, captured));
+                        }
+                    }
                     (true, None)
                 }
             };
@@ -359,96 +396,215 @@ impl<'a> Storage<'a> {
             )
             .then_some(result.place)
         });
-        let mut direct_result_checked = false;
         let mut last_captured: Option<Lineage> = None;
-        let mut owners = Vec::new();
-        for (place, _) in values {
-            let leaf = lineage(self.machine, &tables.places, *place)?;
-            let captured_len = if direct_result_root == Some(leaf.root) && direct_result_checked {
-                0
-            } else if let Some(prev) = last_captured.as_ref()
-                && prev.root == leaf.root
-                && leaf.segments.starts_with(&prev.segments)
-            {
-                prev.segments.len()
+        let mut last_root_info: Option<(PlaceId, bool, bool, bool)> = None;
+        let mut root_may_emit = |root: PlaceId| -> Checked<bool> {
+            let (has_whole, has_projected, has_subtree) = match last_root_info {
+                Some((prev, whole, projected, subtree)) if prev == root => {
+                    (whole, projected, subtree)
+                }
+                _ => {
+                    let info = self.root_may_have_clauses_or_domains(root, concerns)?;
+                    last_root_info = Some((root, info.0, info.1, info.2));
+                    info
+                }
+            };
+            Ok(has_whole || has_projected || has_subtree)
+        };
+        let mut seen_places = InlineBitset::new();
+        let mut owner_places: Vec<ExactPlaceId> = Vec::new();
+        let mut ancestors: Vec<ExactPlaceId> = Vec::new();
+        fn captured_prefix_len(
+            prev: Option<&Lineage>,
+            places: &terminal_check_tables::CheckingRows<
+                ExactPlaceId,
+                terminal_check_tables::bindings::PlaceRow,
+            >,
+            ancestors: &mut Vec<ExactPlaceId>,
+            place: ExactPlaceId,
+        ) -> Option<usize> {
+            let prev = prev?;
+            let mut depth = 0usize;
+            let mut at = place;
+            ancestors.clear();
+            for _ in 0..places.len() {
+                let row = places.get(at)?;
+                match row.origin {
+                    terminal_check_tables::bindings::PlaceOrigin::Root(root) => {
+                        if root != prev.root || depth < prev.segments.len() {
+                            return None;
+                        }
+                        let skip = depth - prev.segments.len();
+                        for (&seg, &anc) in prev.segments.iter().rev().zip(&ancestors[skip..]) {
+                            let Some(terminal_check_tables::bindings::PlaceOrigin::Projection {
+                                segment,
+                                ..
+                            }) = places.get(anc).map(|row| row.origin)
+                            else {
+                                return None;
+                            };
+                            if segment != seg {
+                                return None;
+                            }
+                        }
+                        return Some(prev.segments.len());
+                    }
+                    terminal_check_tables::bindings::PlaceOrigin::Projection { parent, .. } => {
+                        ancestors.push(at);
+                        at = parent;
+                        depth += 1;
+                    }
+                }
+            }
+            None
+        }
+        for &(place, _) in values {
+            let root = super::super::lineage::root_of_place(self.machine, &tables.places, place)?;
+            if !root_may_emit(root)? {
+                continue;
+            }
+            let row = terminal_check_tables::row(&tables.places, place, self.machine, concerns)?;
+            let terminal_check_tables::bindings::PlaceOrigin::Projection { mut parent, .. } =
+                row.origin
+            else {
+                continue;
+            };
+            if direct_result_root == Some(root) {
+                // Direct result roots have `captured_len == 0`; stop on first seen ancestor.
+                for _ in 0..tables.places.len() {
+                    let parent_slot = usize::try_from(parent.get() - 1).unwrap_or(usize::MAX);
+                    if !seen_places.insert(parent_slot) {
+                        break;
+                    }
+                    owner_places.push(parent);
+                    let parent_row =
+                        terminal_check_tables::row(&tables.places, parent, self.machine, concerns)?;
+                    match parent_row.origin {
+                        terminal_check_tables::bindings::PlaceOrigin::Root(_) => break,
+                        terminal_check_tables::bindings::PlaceOrigin::Projection {
+                            parent: next,
+                            ..
+                        } => parent = next,
+                    }
+                }
+                continue;
+            }
+            // Fast path: if `parent` is already seen (and at depth >= captured_len), skip!
+            let captured_len = if let Some(len) = captured_prefix_len(
+                last_captured.as_ref(),
+                &tables.places,
+                &mut ancestors,
+                place,
+            ) {
+                len
             } else {
+                let leaf = lineage(self.machine, &tables.places, place)?;
                 let captured = self.call_content_boundary(tables, operation.id, &leaf, concerns)?;
                 let len = captured.segments.len();
-                if direct_result_root == Some(leaf.root) {
-                    direct_result_checked = true;
-                } else {
-                    last_captured = Some(captured);
-                }
+                last_captured = Some(captured);
                 len
             };
-            for length in captured_len..leaf.segments.len() {
-                owners.push(Lineage {
-                    root: leaf.root,
-                    segments: leaf.segments[..length].to_vec(),
-                });
+            ancestors.clear();
+            let mut at = parent;
+            for _ in 0..tables.places.len() {
+                ancestors.push(at);
+                let at_row =
+                    terminal_check_tables::row(&tables.places, at, self.machine, concerns)?;
+                match at_row.origin {
+                    terminal_check_tables::bindings::PlaceOrigin::Root(_) => break,
+                    terminal_check_tables::bindings::PlaceOrigin::Projection {
+                        parent: next,
+                        ..
+                    } => at = next,
+                }
+            }
+            let keep = ancestors.len().saturating_sub(captured_len);
+            for &anc in &ancestors[..keep] {
+                let anc_slot = usize::try_from(anc.get() - 1).unwrap_or(usize::MAX);
+                if !seen_places.insert(anc_slot) {
+                    break;
+                }
+                owner_places.push(anc);
             }
         }
         for case in cases {
-            let sum = lineage(self.machine, &tables.places, case.place)?;
-            let captured_len = if direct_result_root == Some(sum.root) && direct_result_checked {
+            let root =
+                super::super::lineage::root_of_place(self.machine, &tables.places, case.place)?;
+            if !root_may_emit(root)? {
+                continue;
+            }
+            let captured_len = if direct_result_root == Some(root) {
                 0
-            } else if let Some(prev) = last_captured.as_ref()
-                && prev.root == sum.root
-                && sum.segments.starts_with(&prev.segments)
-            {
-                prev.segments.len()
+            } else if let Some(len) = captured_prefix_len(
+                last_captured.as_ref(),
+                &tables.places,
+                &mut ancestors,
+                case.place,
+            ) {
+                len
             } else {
+                let sum = lineage(self.machine, &tables.places, case.place)?;
                 let captured = self.call_content_boundary(tables, operation.id, &sum, concerns)?;
                 let len = captured.segments.len();
-                if direct_result_root == Some(sum.root) {
-                    direct_result_checked = true;
-                } else {
-                    last_captured = Some(captured);
-                }
+                last_captured = Some(captured);
                 len
             };
-            for length in captured_len..=sum.segments.len() {
-                if sum.segments[..length]
-                    .iter()
-                    .any(|segment| matches!(segment, Segment::Case(_)))
-                {
-                    break;
+            ancestors.clear();
+            let mut at = case.place;
+            for _ in 0..tables.places.len() {
+                ancestors.push(at);
+                let at_row =
+                    terminal_check_tables::row(&tables.places, at, self.machine, concerns)?;
+                match at_row.origin {
+                    terminal_check_tables::bindings::PlaceOrigin::Root(_) => break,
+                    terminal_check_tables::bindings::PlaceOrigin::Projection {
+                        parent: next,
+                        ..
+                    } => at = next,
                 }
-                owners.push(Lineage {
-                    root: sum.root,
-                    segments: sum.segments[..length].to_vec(),
-                });
+            }
+            for (depth, &anc) in ancestors.iter().rev().enumerate() {
+                if depth > 0 {
+                    let row =
+                        terminal_check_tables::row(&tables.places, anc, self.machine, concerns)?;
+                    if matches!(
+                        row.origin,
+                        terminal_check_tables::bindings::PlaceOrigin::Projection {
+                            segment: Segment::Case(_),
+                            ..
+                        }
+                    ) {
+                        break;
+                    }
+                }
+                if depth >= captured_len {
+                    let anc_slot = usize::try_from(anc.get() - 1).unwrap_or(usize::MAX);
+                    if seen_places.insert(anc_slot) {
+                        owner_places.push(anc);
+                    }
+                }
             }
         }
-        if owners.len() > 1 {
-            if !owners.is_sorted_by(|left, right| {
-                (left.root, &left.segments) <= (right.root, &right.segments)
-            }) {
-                owners.sort_by(|left, right| {
-                    (left.root, &left.segments).cmp(&(right.root, &right.segments))
-                });
-            }
-            owners.dedup();
+        if owner_places.is_empty() {
+            return Ok(Vec::new());
+        }
+        if owner_places.len() > 1 && !owner_places.is_sorted() {
+            owner_places.sort_unstable();
         }
         let (block, up_to) = self
             .graph
             .locate(ProgramPoint::AfterOperation(operation.id))?;
         let mut premises = Vec::new();
         let mut last_root_quals: Option<(PlaceId, bool, bool)> = None;
-        let mut clause_free_types = InlineBitset::new();
-        for owner in owners {
+        for owner_place in owner_places {
+            let owner = lineage(self.machine, &tables.places, owner_place)?;
             let Shape::Typed(data) = self.shape(&owner, concerns)? else {
                 continue;
             };
-            let data_slot = usize::try_from(data.get() - 1).unwrap_or(usize::MAX);
-            let clauses = if clause_free_types.contains(data_slot) {
-                &[][..]
+            let clauses = if self.plan.type_clauses.has_direct(data) {
+                self.clauses_of(data, concerns)?
             } else {
-                let found = self.clauses_of(data, concerns)?;
-                if found.is_empty() {
-                    clause_free_types.insert(data_slot);
-                }
-                found
+                &[][..]
             };
             let has_case_segment = owner
                 .segments
@@ -612,14 +768,34 @@ impl<'a> Storage<'a> {
         let concerns = Construct::Machine;
         let mut premises = Vec::new();
         let mut owners = Vec::new();
+        let mut seen_entry_places = InlineBitset::new();
+        let mut owner_places: Vec<(BlockId, ExactPlaceId)> = Vec::new();
+        let mut ancestors: Vec<ExactPlaceId> = Vec::new();
+        let mut last_root_info: Option<(PlaceId, bool, bool, bool)> = None;
+        let mut root_may_emit = |root: PlaceId| -> Checked<bool> {
+            let (has_whole, has_projected, has_subtree) = match last_root_info {
+                Some((prev, whole, projected, subtree)) if prev == root => {
+                    (whole, projected, subtree)
+                }
+                _ => {
+                    let info = self.root_may_have_clauses_or_domains(root, concerns)?;
+                    last_root_info = Some((root, info.0, info.1, info.2));
+                    info
+                }
+            };
+            Ok(has_whole || has_projected || has_subtree)
+        };
         for (slot, held) in self.boundaries.entry.iter().enumerate() {
             if held.is_none() {
                 continue;
             }
             let place = ExactPlaceId::new(slot as u64 + 1)
                 .ok_or_else(|| self.foreign(concerns, "a storage content identity overflow"))?;
-            let leaf = lineage(self.machine, &tables.places, place)?;
-            let (block, formals) = match self.root_kind(leaf.root, concerns)? {
+            let root = super::super::lineage::root_of_place(self.machine, &tables.places, place)?;
+            if !root_may_emit(root)? {
+                continue;
+            }
+            let (block, formals) = match self.root_kind(root, concerns)? {
                 StructuralPlaceKind::Parameter { .. } => (
                     self.lowered.entry,
                     self.lowered.structural_parameters.as_slice(),
@@ -633,38 +809,70 @@ impl<'a> Storage<'a> {
                 | StructuralPlaceKind::ProviderAttachment { .. }
                 | StructuralPlaceKind::TrivialAffineLocal { .. } => continue,
             };
-            if terminal_psi::StructuralParameterDeclaration::find_by_place(formals, leaf.root)
-                .is_none()
+            if terminal_psi::StructuralParameterDeclaration::find_by_place(formals, root).is_none()
             {
                 continue;
             }
-            for length in 0..leaf.segments.len() {
-                if leaf.segments[..length]
-                    .iter()
-                    .any(|segment| matches!(segment, Segment::Case(_)))
-                {
-                    break;
+            let leaf_row =
+                terminal_check_tables::row(&tables.places, place, self.machine, concerns)?;
+            let terminal_check_tables::bindings::PlaceOrigin::Projection { parent, .. } =
+                leaf_row.origin
+            else {
+                continue;
+            };
+            ancestors.clear();
+            let mut at = parent;
+            for _ in 0..tables.places.len() {
+                ancestors.push(at);
+                let row = terminal_check_tables::row(&tables.places, at, self.machine, concerns)?;
+                match row.origin {
+                    terminal_check_tables::bindings::PlaceOrigin::Root(_) => break,
+                    terminal_check_tables::bindings::PlaceOrigin::Projection {
+                        parent: next,
+                        ..
+                    } => at = next,
                 }
-                owners.push((
-                    block,
-                    Lineage {
-                        root: leaf.root,
-                        segments: leaf.segments[..length].to_vec(),
-                    },
-                ));
+            }
+            let is_entry = block == entry;
+            for (depth, &anc) in ancestors.iter().rev().enumerate() {
+                if depth > 0 {
+                    let row =
+                        terminal_check_tables::row(&tables.places, anc, self.machine, concerns)?;
+                    if matches!(
+                        row.origin,
+                        terminal_check_tables::bindings::PlaceOrigin::Projection {
+                            segment: Segment::Case(_),
+                            ..
+                        }
+                    ) {
+                        break;
+                    }
+                }
+                if is_entry {
+                    let anc_slot = usize::try_from(anc.get() - 1).unwrap_or(usize::MAX);
+                    if seen_entry_places.insert(anc_slot) {
+                        owner_places.push((block, anc));
+                    }
+                } else {
+                    owner_places.push((block, anc));
+                }
             }
         }
         for case in &self.boundaries.entry_cases {
-            let sum = lineage(self.machine, &tables.places, case.place)?;
+            let root =
+                super::super::lineage::root_of_place(self.machine, &tables.places, case.place)?;
+            if !root_may_emit(root)? {
+                continue;
+            }
             if !matches!(
-                self.root_kind(sum.root, concerns)?,
+                self.root_kind(root, concerns)?,
                 StructuralPlaceKind::Parameter { .. }
             ) {
                 continue;
             }
             if !terminal_psi::StructuralParameterDeclaration::find_by_place(
                 &self.lowered.structural_parameters,
-                sum.root,
+                root,
             )
             .is_some_and(|formal| {
                 terminal_psi::structural_access_covers(
@@ -674,20 +882,42 @@ impl<'a> Storage<'a> {
             }) {
                 continue;
             }
-            for length in 0..=sum.segments.len() {
-                if sum.segments[..length]
-                    .iter()
-                    .any(|segment| matches!(segment, Segment::Case(_)))
-                {
-                    break;
+            ancestors.clear();
+            let mut at = case.place;
+            for _ in 0..tables.places.len() {
+                ancestors.push(at);
+                let row = terminal_check_tables::row(&tables.places, at, self.machine, concerns)?;
+                match row.origin {
+                    terminal_check_tables::bindings::PlaceOrigin::Root(_) => break,
+                    terminal_check_tables::bindings::PlaceOrigin::Projection {
+                        parent: next,
+                        ..
+                    } => at = next,
                 }
-                owners.push((
-                    self.lowered.entry,
-                    Lineage {
-                        root: sum.root,
-                        segments: sum.segments[..length].to_vec(),
-                    },
-                ));
+            }
+            let is_entry = self.lowered.entry == entry;
+            for (depth, &anc) in ancestors.iter().rev().enumerate() {
+                if depth > 0 {
+                    let row =
+                        terminal_check_tables::row(&tables.places, anc, self.machine, concerns)?;
+                    if matches!(
+                        row.origin,
+                        terminal_check_tables::bindings::PlaceOrigin::Projection {
+                            segment: Segment::Case(_),
+                            ..
+                        }
+                    ) {
+                        break;
+                    }
+                }
+                if is_entry {
+                    let anc_slot = usize::try_from(anc.get() - 1).unwrap_or(usize::MAX);
+                    if seen_entry_places.insert(anc_slot) {
+                        owner_places.push((self.lowered.entry, anc));
+                    }
+                } else {
+                    owner_places.push((self.lowered.entry, anc));
+                }
             }
         }
         // A formal whose clauses observe non-scalar properties such as
@@ -695,7 +925,6 @@ impl<'a> Storage<'a> {
         // Seed every readable formal (and nested records or shared references)
         // that declares a data clause or domain predicate.
         let mut visited = Vec::new();
-        let mut clause_free_types = InlineBitset::new();
         for formal in &self.lowered.structural_parameters {
             if !terminal_psi::structural_access_covers(
                 formal.access,
@@ -707,9 +936,7 @@ impl<'a> Storage<'a> {
             let has_projected = !formal.projected_qualifications.is_empty();
             if !has_whole
                 && !has_projected
-                && clause_free_types.contains(
-                    usize::try_from(formal.structural_type.get() - 1).unwrap_or(usize::MAX),
-                )
+                && !self.plan.type_clauses.has_subtree(formal.structural_type)
             {
                 continue;
             }
@@ -717,7 +944,7 @@ impl<'a> Storage<'a> {
                 root: formal.place,
                 segments: Vec::new(),
             };
-            let _ = self.push_formal_clause_owners(
+            self.push_formal_clause_owners(
                 self.lowered.entry,
                 &mut place,
                 formal.structural_type,
@@ -726,7 +953,6 @@ impl<'a> Storage<'a> {
                 concerns,
                 &mut owners,
                 &mut visited,
-                &mut clause_free_types,
             )?;
         }
         for block in &self.lowered.blocks {
@@ -741,9 +967,7 @@ impl<'a> Storage<'a> {
                 let has_projected = !formal.projected_qualifications.is_empty();
                 if !has_whole
                     && !has_projected
-                    && clause_free_types.contains(
-                        usize::try_from(formal.structural_type.get() - 1).unwrap_or(usize::MAX),
-                    )
+                    && !self.plan.type_clauses.has_subtree(formal.structural_type)
                 {
                     continue;
                 }
@@ -751,7 +975,7 @@ impl<'a> Storage<'a> {
                     root: formal.place,
                     segments: Vec::new(),
                 };
-                let _ = self.push_formal_clause_owners(
+                self.push_formal_clause_owners(
                     block.id,
                     &mut place,
                     formal.structural_type,
@@ -760,19 +984,66 @@ impl<'a> Storage<'a> {
                     concerns,
                     &mut owners,
                     &mut visited,
-                    &mut clause_free_types,
                 )?;
             }
         }
-        if owners.len() > 1 {
-            if !owners.is_sorted_by(|(_, left), (_, right)| {
-                (left.root, &left.segments) <= (right.root, &right.segments)
-            }) {
-                owners.sort_by(|(_, left), (_, right)| {
-                    (left.root, &left.segments).cmp(&(right.root, &right.segments))
+        if !owners.is_empty() {
+            if owners.len() > 1 {
+                if !owners.is_sorted_by(|(_, left), (_, right)| {
+                    (left.root, &left.segments) <= (right.root, &right.segments)
+                }) {
+                    owners.sort_by(|(_, left), (_, right)| {
+                        (left.root, &left.segments).cmp(&(right.root, &right.segments))
+                    });
+                }
+                owners.dedup();
+            }
+            for (block, owner) in &owners {
+                if *block == entry
+                    && let Ok(Some(exact)) = self.interned(tables, owner, concerns)
+                {
+                    let slot = usize::try_from(exact.get() - 1).unwrap_or(usize::MAX);
+                    seen_entry_places.insert(slot);
+                }
+            }
+            // Drop any `owner_places` entry already pushed by `push_formal_clause_owners`
+            // (for `entry` block, check directly via `owners` small list if needed).
+            if owners.iter().any(|(b, _)| *b != entry) {
+                owner_places.retain(|(block, place)| {
+                    if *block == entry {
+                        return true;
+                    }
+                    let Ok(owner) = lineage(self.machine, &tables.places, *place) else {
+                        return true;
+                    };
+                    !owners.iter().any(|(b, o)| b == block && o == &owner)
                 });
             }
-            owners.dedup();
+        }
+        if owner_places.len() > 1 {
+            if !owner_places.is_sorted() {
+                owner_places.sort_unstable();
+            }
+            owner_places.dedup();
+        }
+        if !owners.is_empty() && owner_places.iter().any(|(b, _)| *b == entry) {
+            let mut formal_entry_places = InlineBitset::new();
+            for (block, owner) in &owners {
+                if *block == entry
+                    && let Ok(Some(exact)) = self.interned(tables, owner, concerns)
+                {
+                    formal_entry_places
+                        .insert(usize::try_from(exact.get() - 1).unwrap_or(usize::MAX));
+                }
+            }
+            owner_places.retain(|(block, place)| {
+                *block != entry
+                    || !formal_entry_places
+                        .contains(usize::try_from(place.get() - 1).unwrap_or(usize::MAX))
+            });
+        }
+        for (block, owner_place) in owner_places {
+            owners.push((block, lineage(self.machine, &tables.places, owner_place)?));
         }
         // Track only entry-block owners that hit an implication or an unresolved
         // binding during `EntryOwner` substitution. Leaves whose prefixes are all
@@ -796,7 +1067,11 @@ impl<'a> Storage<'a> {
             };
             let check_domain = (has_whole && owner.segments.is_empty())
                 || (has_projected && !owner.segments.is_empty());
-            let clauses = self.clauses_of(data, concerns)?;
+            let clauses = if self.plan.type_clauses.has_direct(data) {
+                self.clauses_of(data, concerns)?
+            } else {
+                &[][..]
+            };
             if clauses.is_empty() && !check_domain {
                 continue;
             }
@@ -868,17 +1143,24 @@ impl<'a> Storage<'a> {
             let ValueOrigin::StorageContent { place, after: None } = row.origin else {
                 continue;
             };
-            let leaf = lineage(self.machine, &tables.places, place)?;
+            let root = super::super::lineage::root_of_place(self.machine, &tables.places, place)?;
             // Every formal arrives with an established value. Its standing
             // predicates apply to those entry versions, including the untouched
             // siblings of a write-only replacement. Observing storage requires
             // separate executable read permission.
             let Some(formal) = terminal_psi::StructuralParameterDeclaration::find_by_place(
                 &self.lowered.structural_parameters,
-                leaf.root,
+                root,
             ) else {
                 continue;
             };
+            if formal.qualifications.is_empty()
+                && formal.projected_qualifications.is_empty()
+                && !self.plan.type_clauses.has_subtree(formal.structural_type)
+            {
+                continue;
+            }
+            let leaf = lineage(self.machine, &tables.places, place)?;
             if direct_entry_eligible
                 && !leaf.segments.is_empty()
                 && !leaf
@@ -922,8 +1204,6 @@ impl<'a> Storage<'a> {
         Ok(premises)
     }
 
-    /// Returns `(has_clauses_in_subtree, hit_active_cycle)` so callers can memoize
-    /// `clause_free_types` without losing paths through cyclic or qualified types.
     #[allow(clippy::too_many_arguments)]
     fn push_formal_clause_owners(
         &self,
@@ -935,19 +1215,18 @@ impl<'a> Storage<'a> {
         concerns: Construct,
         owners: &mut Vec<(BlockId, Lineage)>,
         visited: &mut Vec<StructuralTypeId>,
-        clause_free_types: &mut InlineBitset,
-    ) -> Checked<(bool, bool)> {
-        let type_slot = usize::try_from(structural_type.get() - 1).unwrap_or(usize::MAX);
+    ) -> Checked<()> {
         if visited.contains(&structural_type) {
-            return Ok((false, true));
+            return Ok(());
         }
         let check_domain = (has_whole_qualifications && place.segments.is_empty())
             || (has_projected_qualifications && !place.segments.is_empty());
-        if !check_domain && !has_projected_qualifications && clause_free_types.contains(type_slot) {
-            return Ok((false, false));
+        let subtree_has_clauses = self.plan.type_clauses.has_subtree(structural_type);
+        if !check_domain && !has_projected_qualifications && !subtree_has_clauses {
+            return Ok(());
         }
         visited.push(structural_type);
-        let has_clauses = !self.clauses_of(structural_type, concerns)?.is_empty();
+        let has_clauses = self.plan.type_clauses.has_direct(structural_type);
         let has_domains = check_domain
             && !self
                 .declared_domain_predicates(place, structural_type, concerns)?
@@ -955,9 +1234,7 @@ impl<'a> Storage<'a> {
         if has_clauses || has_domains {
             owners.push((block, place.clone()));
         }
-        let mut subtree_has_clauses = has_clauses;
-        let mut hit_cycle = false;
-        let skip_children = !has_projected_qualifications && clause_free_types.contains(type_slot);
+        let skip_children = !has_projected_qualifications && !subtree_has_clauses;
         if !skip_children {
             match &self.declaration(structural_type, concerns)?.shape {
                 StructuralTypeShape::Record { fields, .. } => {
@@ -967,7 +1244,7 @@ impl<'a> Storage<'a> {
                         }
                         if let StructuralFieldType::Structural(nested) = field.field_type {
                             place.segments.push(Segment::Field(field.id));
-                            let (child_clauses, child_cycle) = self.push_formal_clause_owners(
+                            self.push_formal_clause_owners(
                                 block,
                                 place,
                                 nested,
@@ -976,11 +1253,8 @@ impl<'a> Storage<'a> {
                                 concerns,
                                 owners,
                                 visited,
-                                clause_free_types,
                             )?;
                             place.segments.pop();
-                            subtree_has_clauses |= child_clauses;
-                            hit_cycle |= child_cycle;
                         }
                     }
                 }
@@ -991,7 +1265,7 @@ impl<'a> Storage<'a> {
                     ) =>
                 {
                     place.segments.push(Segment::Referent);
-                    let (child_clauses, child_cycle) = self.push_formal_clause_owners(
+                    self.push_formal_clause_owners(
                         block,
                         place,
                         *referent,
@@ -1000,11 +1274,8 @@ impl<'a> Storage<'a> {
                         concerns,
                         owners,
                         visited,
-                        clause_free_types,
                     )?;
                     place.segments.pop();
-                    subtree_has_clauses |= child_clauses;
-                    hit_cycle |= child_cycle;
                 }
                 StructuralTypeShape::Opaque
                 | StructuralTypeShape::BorrowingOpaque { .. }
@@ -1021,10 +1292,7 @@ impl<'a> Storage<'a> {
             }
         }
         visited.pop();
-        if !subtree_has_clauses && !hit_cycle && type_slot != usize::MAX {
-            clause_free_types.insert(type_slot);
-        }
-        Ok((subtree_has_clauses, hit_cycle))
+        Ok(())
     }
 }
 
