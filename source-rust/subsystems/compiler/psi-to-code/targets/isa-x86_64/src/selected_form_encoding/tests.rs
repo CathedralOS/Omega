@@ -614,6 +614,20 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             &[0xc4, 0x42, 0xa8, 0xf2, 0xcb],
         ),
         (
+            Kind::Bmi1BlsrI64,
+            Family::Bmi1BlsrI64,
+            0,
+            &["r14", "r14"],
+            &[0xc4, 0xc2, 0x88, 0xf3, 0xce],
+        ),
+        (
+            Kind::Bmi1BlsrI64,
+            Family::Bmi1BlsrI64,
+            0,
+            &["rcx", "rax"],
+            &[0xc4, 0xe2, 0xf8, 0xf3, 0xc9],
+        ),
+        (
             Kind::Bmi2BzhiU64,
             Family::Bmi2BzhiU64,
             0,

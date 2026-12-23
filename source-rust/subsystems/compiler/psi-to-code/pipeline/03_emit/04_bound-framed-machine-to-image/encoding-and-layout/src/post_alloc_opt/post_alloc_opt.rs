@@ -219,11 +219,24 @@ pub(crate) fn optimize_function_fragment_with_scratch(
             entry_avx_proven,
         );
     }
-    let live_out = if architecture == Architecture::X86_64 {
-        compute_x86_64_live_out(fragment)
+    let (live_in, mut live_out) = if architecture == Architecture::X86_64 {
+        let contracts = placement.as_ref().and_then(|context| context.contracts);
+        compute_x86_64_live_in_out(fragment, contracts)
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
+    if architecture == Architecture::X86_64
+        && spill_reload::promote_loop_invariant_reloads(
+            fragment,
+            frame_layout,
+            &successors,
+            &live_in,
+        )
+    {
+        changed = true;
+        let contracts = placement.as_ref().and_then(|context| context.contracts);
+        live_out = compute_x86_64_live_in_out(fragment, contracts).1;
+    }
     let deployment = placement
         .as_ref()
         .and_then(|context| context.contracts)
@@ -348,10 +361,13 @@ const LIVE_ALL_MASK: u32 = 0xffff | LIVE_FLAGS_BIT;
 /// Backward dataflow analysis computing conservative live-out bitmasks (`u32`)
 /// for each block in an x86-64 `FunctionFragment`: bits `0..15` are GPRs and
 /// bit `16` (`LIVE_FLAGS_BIT`) is `RFLAGS`.
-fn compute_x86_64_live_out(fragment: &FunctionFragment) -> Vec<u32> {
+fn compute_x86_64_live_in_out(
+    fragment: &FunctionFragment,
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
+) -> (Vec<u32>, Vec<u32>) {
     let n = fragment.blocks.len();
     if n == 0 {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     if n == 1 {
         let block = &fragment.blocks[0];
@@ -403,11 +419,11 @@ fn compute_x86_64_live_out(fragment: &FunctionFragment) -> Vec<u32> {
             if !terminated {
                 exit_mask = LIVE_ALL_MASK;
             }
-            return vec![exit_mask];
+            return (vec![LIVE_ALL_MASK], vec![exit_mask]);
         }
     }
     if n >= u32::MAX as usize {
-        return vec![LIVE_ALL_MASK; n];
+        return (vec![LIVE_ALL_MASK; n], vec![LIVE_ALL_MASK; n]);
     }
     let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
     let id_to_idx: Vec<(SelectedBlockId, u32)> = if blocks_sorted {
@@ -499,10 +515,37 @@ fn compute_x86_64_live_out(fragment: &FunctionFragment) -> Vec<u32> {
             if matches!(
                 row.control,
                 FunctionFragmentControlProvenance::Return { .. }
-                    | FunctionFragmentControlProvenance::TailCall { .. }
-                    | FunctionFragmentControlProvenance::EliminateEmpty { .. }
+            ) {
+                // x86-64 ABIs (System V and Win64) return integer values only in rax/rdx;
+                // keep callee-saved GPRs conservatively live, mark other caller-saved GPRs dead.
+                exit_live[src] |= (1u32 << 0)
+                    | (1u32 << 2)
+                    | (1u32 << 3)
+                    | (1u32 << 4)
+                    | (1u32 << 5)
+                    | (1u32 << 12)
+                    | (1u32 << 13)
+                    | (1u32 << 14)
+                    | (1u32 << 15);
+                terminated = true;
+            } else if matches!(
+                row.control,
+                FunctionFragmentControlProvenance::EliminateEmpty { .. }
                     | FunctionFragmentControlProvenance::OperationTrap { .. }
                     | FunctionFragmentControlProvenance::Crash { .. }
+            ) {
+                // Non-returning traps/crashes do not observe caller-saved GPRs.
+                exit_live[src] |= (1u32 << 3)
+                    | (1u32 << 4)
+                    | (1u32 << 5)
+                    | (1u32 << 12)
+                    | (1u32 << 13)
+                    | (1u32 << 14)
+                    | (1u32 << 15);
+                terminated = true;
+            } else if matches!(
+                row.control,
+                FunctionFragmentControlProvenance::TailCall { .. }
                     | FunctionFragmentControlProvenance::PrivilegeExit { .. }
                     | FunctionFragmentControlProvenance::HostedExitProcess { .. }
                     | FunctionFragmentControlProvenance::InternalCall {
@@ -526,14 +569,14 @@ fn compute_x86_64_live_out(fragment: &FunctionFragment) -> Vec<u32> {
             }
         }
         let Ok(edge_end) = u32::try_from(succ_targets.len()) else {
-            return vec![LIVE_ALL_MASK; n];
+            return (vec![LIVE_ALL_MASK; n], vec![LIVE_ALL_MASK; n]);
         };
         succ_offsets.push(edge_end);
 
         let mut pass = u32::MAX;
         let mut gen_mask = 0u32;
         for row in block.instructions.iter().rev() {
-            let (keep, use_mask) = x86_64_row_liveness_transfer(row);
+            let (keep, use_mask) = x86_64_row_liveness_transfer(row, contracts);
             pass &= keep;
             gen_mask = (gen_mask & keep) | use_mask;
         }
@@ -549,9 +592,9 @@ fn solve_x86_64_liveness_worklist(
     succ_targets: &[u32],
     exit_live: &[u32],
     block_transfer: &[(u32, u32)],
-) -> Vec<u32> {
+) -> (Vec<u32>, Vec<u32>) {
     if n == 0 {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let mut pred_offsets = vec![0u32; n + 1];
     for &dst in succ_targets {
@@ -604,13 +647,70 @@ fn solve_x86_64_liveness_worklist(
             }
         }
     }
-    live_out
+    (live_in, live_out)
 }
 
 /// Returns the affine backward liveness transfer `(keep, use_mask)` for one
 /// x86-64 instruction row so `live_before = (live_after & keep) | use_mask`.
+fn x86_64_call_arg_live_mask(
+    callee: semantic_vocabulary::MachineId,
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
+) -> u32 {
+    use calling_conventions::{MachineRegister, ValueLocation};
+    const CALLEE_SAVED_AND_RSP: u32 =
+        (1 << 3) | (1 << 4) | (1 << 5) | (1 << 12) | (1 << 13) | (1 << 14) | (1 << 15);
+    let Some(abi) = contracts.and_then(|c| c.function_abi(callee)) else {
+        return 0xffff;
+    };
+    if !abi.call_plan.callback_materializations.is_empty() {
+        return 0xffff;
+    }
+    let mut live = CALLEE_SAVED_AND_RSP;
+    for param in &abi.call_plan.parameters {
+        for loc in &param.locations {
+            match loc {
+                ValueLocation::Register { register, .. } => {
+                    let bit = match register {
+                        MachineRegister::X86Rax => Some(0),
+                        MachineRegister::X86Rcx => Some(1),
+                        MachineRegister::X86Rdx => Some(2),
+                        MachineRegister::X86Rbx => Some(3),
+                        MachineRegister::X86Rsp => Some(4),
+                        MachineRegister::X86Rbp => Some(5),
+                        MachineRegister::X86Rsi => Some(6),
+                        MachineRegister::X86Rdi => Some(7),
+                        MachineRegister::X86R8 => Some(8),
+                        MachineRegister::X86R9 => Some(9),
+                        MachineRegister::X86R10 => Some(10),
+                        MachineRegister::X86R11 => Some(11),
+                        MachineRegister::X86R12 => Some(12),
+                        MachineRegister::X86R13 => Some(13),
+                        MachineRegister::X86R14 => Some(14),
+                        MachineRegister::X86R15 => Some(15),
+                        MachineRegister::X86Xmm(_)
+                        | MachineRegister::Aarch64X(_)
+                        | MachineRegister::Aarch64V(_)
+                        | MachineRegister::Alpha(_)
+                        | MachineRegister::RiscvX(_)
+                        | MachineRegister::RiscvF(_) => None,
+                    };
+                    if let Some(index) = bit {
+                        live |= 1u32 << index;
+                    }
+                }
+                ValueLocation::Stack { .. } => {}
+                ValueLocation::Indirect { .. } => return 0xffff,
+            }
+        }
+    }
+    live
+}
+
 #[inline]
-fn x86_64_row_liveness_transfer(row: &FunctionFragmentInstructionSpan) -> (u32, u32) {
+fn x86_64_row_liveness_transfer(
+    row: &FunctionFragmentInstructionSpan,
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
+) -> (u32, u32) {
     if let Some(branch) = row.branch.as_deref() {
         let use_mask = if matches!(branch, FunctionFragmentBranchEvidence::Conditional(_)) {
             LIVE_FLAGS_BIT
@@ -623,16 +723,29 @@ fn x86_64_row_liveness_transfer(row: &FunctionFragmentInstructionSpan) -> (u32, 
         return (u32::MAX, 0);
     }
     if !matches!(row.control, FunctionFragmentControlProvenance::None) {
-        let live = if matches!(
-            row.control,
+        let live = match row.control {
+            FunctionFragmentControlProvenance::InternalCall {
+                target: selected_instructions::SelectedCallTarget::Machine(callee),
+                ..
+            } => x86_64_call_arg_live_mask(callee, contracts),
+            FunctionFragmentControlProvenance::NormalizedForeignCall { .. } => {
+                // System V AMD64 and Win64 C ABIs never pass arguments in r10/r11.
+                0xffff & !((1u32 << 10) | (1u32 << 11))
+            }
             FunctionFragmentControlProvenance::Return { .. }
-                | FunctionFragmentControlProvenance::TailCall { .. }
-                | FunctionFragmentControlProvenance::InternalCall { .. }
-                | FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
-        ) {
-            0xffff
-        } else {
-            LIVE_ALL_MASK
+            | FunctionFragmentControlProvenance::TailCall { .. }
+            | FunctionFragmentControlProvenance::InternalCall {
+                target: selected_instructions::SelectedCallTarget::Callable { .. },
+                ..
+            } => 0xffff,
+            FunctionFragmentControlProvenance::None
+            | FunctionFragmentControlProvenance::Jump { .. }
+            | FunctionFragmentControlProvenance::ConditionalBranch { .. }
+            | FunctionFragmentControlProvenance::EliminateEmpty { .. }
+            | FunctionFragmentControlProvenance::OperationTrap { .. }
+            | FunctionFragmentControlProvenance::Crash { .. }
+            | FunctionFragmentControlProvenance::PrivilegeExit { .. }
+            | FunctionFragmentControlProvenance::HostedExitProcess { .. } => LIVE_ALL_MASK,
         };
         return (0, live);
     }
@@ -670,7 +783,7 @@ fn x86_64_row_liveness_transfer(row: &FunctionFragmentInstructionSpan) -> (u32, 
 }
 
 fn step_backward_x86_64_liveness(row: &FunctionFragmentInstructionSpan, live: &mut u32) {
-    let (keep, use_mask) = x86_64_row_liveness_transfer(row);
+    let (keep, use_mask) = x86_64_row_liveness_transfer(row, None);
     *live = (*live & keep) | use_mask;
 }
 
@@ -1149,7 +1262,7 @@ mod worklist_liveness_tests {
             (u32::MAX, 1u32 << 3),
             (u32::MAX, 1u32 << 4),
         ];
-        let live_out = solve_x86_64_liveness_worklist(
+        let (_live_in, live_out) = solve_x86_64_liveness_worklist(
             4,
             &succ_offsets,
             &succ_targets,

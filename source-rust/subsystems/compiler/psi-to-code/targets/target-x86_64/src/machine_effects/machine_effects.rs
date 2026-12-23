@@ -256,6 +256,7 @@ fn declaration(
         | Semantic::SaturatingMultiply(_)
         | Semantic::TrappingInteger(_)
         | Semantic::Bmi1AndnI64
+        | Semantic::Bmi1BlsrI64
         | Semantic::Bmi2BzhiU64
         | Semantic::BitwiseAndI64
         | Semantic::BitwiseOrI64
@@ -605,6 +606,7 @@ fn encoded_effects(
         Semantic::ExtendIntegerWord
         | Semantic::Bmi1TrailingZerosU64
         | Semantic::Bmi1TrailingZerosU32
+        | Semantic::Bmi1BlsrI64
         | Semantic::Sse42CountOnesU64
         | Semantic::Sse42CountOnesU32
         | Semantic::TrailingZerosU64
@@ -1509,7 +1511,9 @@ fn size(semantic: Semantic) -> Size {
             Size::ExactBytes(saturating_form(semantic, carrier).byte_count())
         }
         Semantic::TrappingInteger(form) => Size::ExactBytes(TrappingShape::of(form).byte_count()),
-        Semantic::Bmi1AndnI64 | Semantic::Bmi2BzhiU64 => Size::ExactBytes(5),
+        Semantic::Bmi1AndnI64 | Semantic::Bmi1BlsrI64 | Semantic::Bmi2BzhiU64 => {
+            Size::ExactBytes(5)
+        }
         Semantic::Vpternlogd128 => crate::encoder_resolved(7, Some(13)),
         Semantic::Vpternlogd256 | Semantic::Vpternlogd512 => Size::ExactBytes(7),
         Semantic::BitwiseAndI64

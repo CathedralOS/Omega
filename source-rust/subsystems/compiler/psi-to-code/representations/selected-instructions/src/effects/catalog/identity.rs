@@ -998,6 +998,7 @@ macro_rules! effect_tag_arms {
             $enum::CallUnit => 19,
             $enum::ExactAddI64 => 3,
             $enum::Bmi1AndnI64 => 2022,
+            $enum::Bmi1BlsrI64 => 2031,
             $enum::Bmi2BzhiU64 => 2023,
             $enum::BitwiseAndI64 => 51,
             $enum::BitwiseXorI64 => 52,

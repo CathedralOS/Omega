@@ -456,6 +456,7 @@ impl SelectedInstructionKind {
             | Self::SaturatingAdd { .. }
             | Self::SaturatingSubtract { .. }
             | Self::Bmi1AndnI64
+            | Self::Bmi1BlsrI64
             | Self::Bmi2BzhiU64
             | Self::BitwiseAndI64
             | Self::BitwiseOrI64

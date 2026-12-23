@@ -839,6 +839,7 @@ impl SelectedConstraintKeys {
             }
             MachineSemanticKind::Bmi1TrailingZerosU64
             | MachineSemanticKind::Bmi1TrailingZerosU32
+            | MachineSemanticKind::Bmi1BlsrI64
             | MachineSemanticKind::Sse42CountOnesU64
             | MachineSemanticKind::Sse42CountOnesU32 => {
                 return match self.rows.packed_copy_256_reg {

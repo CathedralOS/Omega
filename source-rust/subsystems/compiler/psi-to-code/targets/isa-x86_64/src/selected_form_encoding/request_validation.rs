@@ -180,6 +180,7 @@ fn form_shape(kind: Kind) -> Result<(Family, usize, u32), Error> {
         Kind::ExactShiftRightI64 { .. } => (Family::ExactShiftRightI64, 3, 0),
         Kind::ExactShiftRightU64 { .. } => (Family::ExactShiftRightU64, 3, 0),
         Kind::Bmi1AndnI64 => (Family::Bmi1AndnI64, 3, 0),
+        Kind::Bmi1BlsrI64 => (Family::Bmi1BlsrI64, 2, 0),
         Kind::Bmi2BzhiU64 => (Family::Bmi2BzhiU64, 3, 0),
         Kind::Bmi2WrappingShiftI64 { .. } => (Family::Bmi2WrappingShiftI64, 3, 0),
         Kind::Bmi2ExactShiftI64 { .. } => (Family::Bmi2ExactShiftI64, 3, 0),

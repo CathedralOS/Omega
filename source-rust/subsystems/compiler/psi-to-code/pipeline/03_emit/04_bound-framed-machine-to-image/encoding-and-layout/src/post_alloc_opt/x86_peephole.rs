@@ -155,6 +155,31 @@ pub(super) fn optimize_with_branch(
             i += 5;
             continue;
         }
+        // Redundant `test r64, r64` after BMI1 `blsr r64, r64` (sets ZF = dst==0, SF = sign, OF = 0; PF/AF undefined).
+        if let Some(tested_reg) = match_test_r64_self(&region[i].bytes)
+            && i > 0
+            && let Some(blsr_dst) = {
+                let mut prev = i;
+                let mut found = None;
+                while prev > 0 {
+                    prev -= 1;
+                    if region[prev].bytes.is_empty() {
+                        continue;
+                    }
+                    found = match_bmi1_blsr_dst(&region[prev].bytes);
+                    break;
+                }
+                found
+            }
+            && blsr_dst == tested_reg
+            && blsr_zf_suffices(&region[i + 1..], flags_dead_at_end, final_branch)
+        {
+            region[i].bytes.clear();
+            changed = true;
+            flags_cursor.valid = false;
+            i += 1;
+            continue;
+        }
         // Redundant `cmp`/`test` elision across flag-preserving instructions.
         if let Some(dep_gprs) = match_pure_reg_cmp_or_test(&region[i].bytes) {
             let is_redundant = match known_flags {
@@ -983,6 +1008,62 @@ fn scalar_result_flags(bytes: &[u8]) -> Option<KnownFlagOp> {
         wide,
         logical,
     })
+}
+
+/// Match BMI1 `blsr dst, src` (`VEX.NDD.LZ.0F38.W1 F3 /1`) and return `dst`.
+fn match_bmi1_blsr_dst(bytes: &[u8]) -> Option<u8> {
+    let &[0xc4, map, control, 0xf3, operands] = bytes else {
+        return None;
+    };
+    if (map & 0x1f) == 2
+        && (control & 0x87) == 0x80
+        && (operands >> 6) == 3
+        && ((operands >> 3) & 7) == 1
+    {
+        Some((!control >> 3) & 15)
+    } else {
+        None
+    }
+}
+
+/// True iff all subsequent readers of `RFLAGS` read only `ZF` (`E`/`NE`),
+/// which BMI1 `blsr` sets identically to `test dst, dst` (leaving `PF` undefined).
+fn blsr_zf_suffices(
+    following: &[FunctionFragmentInstructionSpan],
+    flags_dead_at_end: bool,
+    final_branch: Option<&[u8]>,
+) -> bool {
+    let is_zf_only = |opcode: u8| matches!(opcode & 15, 4 | 5);
+    for row in following {
+        if row.bytes.is_empty() {
+            continue;
+        }
+        let decoded = decode_x86_64(&row.bytes);
+        if decoded.is_barrier {
+            return false;
+        }
+        if decoded.reads & REG_FLAGS != 0 {
+            let (_, instruction) = scalar_operands(&row.bytes);
+            if !matches!(instruction, [0x0f, condition @ (0x40..=0x4f | 0x90..=0x9f), _] if is_zf_only(*condition))
+            {
+                return false;
+            }
+        }
+        if decoded.writes & REG_FLAGS != 0 {
+            return true;
+        }
+    }
+    if flags_dead_at_end {
+        return true;
+    }
+    let Some(branch) = final_branch else {
+        return false;
+    };
+    match branch {
+        [condition @ 0x70..=0x7f, ..] => is_zf_only(*condition),
+        [0x0f, condition @ 0x80..=0x8f, ..] => is_zf_only(*condition),
+        _ => false,
+    }
 }
 
 /// Match `test r64, r64` (`REX.W 0x85 /r` with `mod == 3 && reg == rm`).

@@ -135,20 +135,71 @@ pub(crate) fn select_x86_forms_in_place(
 }
 
 fn has_x86_form_candidate(function: &SelectedFunction) -> bool {
-    function.instructions().any(|instruction| {
-        matches!(
-            instruction.kind,
-            Kind::TrailingZerosU64
-                | Kind::TrailingZerosU32
-                | Kind::CountOnesU64
-                | Kind::CountOnesU32
-                | Kind::PackedFromGpr64Pair
-                | Kind::PackedMaterializeZero
-                | Kind::PackedShiftLeftUniformI16x8Reg
-                | Kind::PackedShiftLeftU32x4Reg { .. }
-                | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
-        )
+    function.blocks.iter().any(|block| {
+        block_has_blsr_pair(block)
+            || block.instructions.iter().any(|instruction| {
+                matches!(
+                    instruction.kind,
+                    Kind::TrailingZerosU64
+                        | Kind::TrailingZerosU32
+                        | Kind::CountOnesU64
+                        | Kind::CountOnesU32
+                        | Kind::PackedFromGpr64Pair
+                        | Kind::PackedMaterializeZero
+                        | Kind::PackedShiftLeftUniformI16x8Reg
+                        | Kind::PackedShiftLeftU32x4Reg { .. }
+                        | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
+                )
+            })
     })
+}
+
+fn is_decrement_by_one(kind: &Kind) -> bool {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over 600+ variant SelectedInstructionKind"
+    )]
+    match *kind {
+        Kind::WrappingSubtractI64Immediate { immediate } => {
+            matches!(
+                immediate,
+                semantic_vocabulary::IntegerValue::Signed(1)
+                    | semantic_vocabulary::IntegerValue::Unsigned(1)
+            )
+        }
+        Kind::WrappingAddI64Immediate { offset } => offset == -1,
+        _ => false,
+    }
+}
+
+fn match_blsr_pair(
+    first: &selected_instructions::SelectedInstruction,
+    second: &selected_instructions::SelectedInstruction,
+) -> Option<(VirtualRegisterId, VirtualRegisterId, VirtualRegisterId)> {
+    if !is_decrement_by_one(&first.kind) || second.kind != Kind::BitwiseAndI64 {
+        return None;
+    }
+    let [dec_src, dec_dst] = first.operands.as_slice() else {
+        return None;
+    };
+    let [and_left, and_right, and_dst] = second.operands.as_slice() else {
+        return None;
+    };
+    let src = dec_src.virtual_register;
+    let temp = dec_dst.virtual_register;
+    if src == temp {
+        return None;
+    }
+    let matches_operands = (and_left.virtual_register == src && and_right.virtual_register == temp)
+        || (and_left.virtual_register == temp && and_right.virtual_register == src);
+    matches_operands.then_some((src, temp, and_dst.virtual_register))
+}
+
+fn block_has_blsr_pair(block: &selected_instructions::SelectedBlock) -> bool {
+    block
+        .instructions
+        .windows(2)
+        .any(|pair| match_blsr_pair(&pair[0], &pair[1]).is_some())
 }
 
 fn needs_sse2_fallback(
@@ -190,7 +241,8 @@ fn block_needs_x86_form_rewrite(
                     | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
             )
         });
-    use_tzcnt || use_popcnt || use_sse2 || use_vex_shift
+    let use_blsr = features.contains(X86TargetFeature::Bmi1) && block_has_blsr_pair(block);
+    use_tzcnt || use_blsr || use_popcnt || use_sse2 || use_vex_shift
 }
 
 fn apply_x86_forms_to_function(
@@ -223,8 +275,16 @@ fn apply_x86_forms_to_function(
                         | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
                 )
             });
+        let block_id = block.id;
+        let has_block_settlement = function
+            .boundary_settlements
+            .iter()
+            .any(|s| s.block == block_id);
+        let use_blsr = features.contains(X86TargetFeature::Bmi1)
+            && !has_block_settlement
+            && block_has_blsr_pair(block);
         let use_sse2 = needs_sse2_fallback(block, features);
-        if !use_tzcnt && !use_popcnt && !use_sse2 && !use_vex_shift {
+        if !use_tzcnt && !use_blsr && !use_popcnt && !use_sse2 && !use_vex_shift {
             continue;
         }
         changed = true;
@@ -264,6 +324,115 @@ fn apply_x86_forms_to_function(
                 } else if instruction.kind == Kind::TrailingZerosU32 {
                     instruction.kind = Kind::Bmi1TrailingZerosU32;
                 }
+            }
+        }
+        if use_blsr {
+            let key = environment.selected_keys().extend_integer_word;
+            let row_constraint = constraint_row(environment, key)?;
+            let vreg_count = function
+                .virtual_registers
+                .iter()
+                .map(|vr| vr.id.0 as usize + 1)
+                .max()
+                .unwrap_or(0);
+            let mut single_use_vreg = vec![0u32; vreg_count];
+            let mut single_def_vreg = vec![0u32; vreg_count];
+            let mut bump = |reg: VirtualRegisterId| {
+                if let Some(slot) = single_use_vreg.get_mut(reg.0 as usize) {
+                    *slot = slot.saturating_add(1);
+                }
+            };
+            let mut bump_def = |reg: VirtualRegisterId| {
+                if let Some(slot) = single_def_vreg.get_mut(reg.0 as usize) {
+                    *slot = slot.saturating_add(1);
+                }
+            };
+            for block in &function.blocks {
+                for inst in &block.instructions {
+                    for op in &inst.operands {
+                        if op.access.reads() {
+                            bump(op.virtual_register);
+                        }
+                        if op.access != register_model::RegisterOperandAccess::Use {
+                            bump_def(op.virtual_register);
+                        }
+                    }
+                }
+                for op in &selected_instructions::terminator_instruction(&block.terminator).operands
+                {
+                    if op.access.reads() {
+                        bump(op.virtual_register);
+                    }
+                    if op.access != register_model::RegisterOperandAccess::Use {
+                        bump_def(op.virtual_register);
+                    }
+                }
+                for succ in selected_instructions::terminator_successors(&block.terminator) {
+                    for binding in &succ.bindings {
+                        if let selected_instructions::SelectedValueTransport::Registers {
+                            argument,
+                            parameter,
+                        } = binding.transport
+                        {
+                            bump(argument);
+                            bump_def(parameter);
+                        }
+                    }
+                    for binding in &succ.structural_bindings {
+                        match binding.transport {
+                            selected_instructions::SelectedStructuralTransport::Unused => {}
+                            selected_instructions::SelectedStructuralTransport::WholeValue {
+                                argument,
+                                ..
+                            } => bump(argument),
+                            selected_instructions::SelectedStructuralTransport::ScalarReference {
+                                base: selected_instructions::SelectedAddressBase::Register(reg),
+                                ..
+                            }
+                            | selected_instructions::SelectedStructuralTransport::Address {
+                                base: selected_instructions::SelectedAddressBase::Register(reg),
+                                ..
+                            } => bump(reg),
+                            selected_instructions::SelectedStructuralTransport::ScalarReference {
+                                base: selected_instructions::SelectedAddressBase::Local(_),
+                                ..
+                            }
+                            | selected_instructions::SelectedStructuralTransport::Address {
+                                base: selected_instructions::SelectedAddressBase::Local(_),
+                                ..
+                            } => {}
+                        }
+                    }
+                }
+            }
+            let original = std::mem::take(&mut function.blocks[block_index].instructions);
+            let mut rewritten = Vec::with_capacity(original.len());
+            let mut iter = original.into_iter().peekable();
+            let mut folded_any = false;
+            while let Some(first) = iter.next() {
+                if let Some(second) = iter.peek()
+                    && let Some((src, temp, dst)) = match_blsr_pair(&first, second)
+                    && single_use_vreg.get(temp.0 as usize).copied() == Some(1)
+                    && single_def_vreg.get(temp.0 as usize).copied() == Some(1)
+                    && !first.operands.iter().any(|op| op.fixed_view.is_some())
+                    && !second.operands.iter().any(|op| op.fixed_view.is_some())
+                {
+                    let second = iter.next().expect("peeked");
+                    rewritten.push(instruction_from_row(
+                        second.id,
+                        Kind::Bmi1BlsrI64,
+                        &[src, dst],
+                        second.provenance,
+                        row_constraint,
+                    )?);
+                    folded_any = true;
+                    continue;
+                }
+                rewritten.push(first);
+            }
+            function.blocks[block_index].instructions = rewritten;
+            if folded_any {
+                next_instruction = next_instruction.or(Some(0));
             }
         }
         if use_popcnt {
@@ -317,6 +486,7 @@ fn apply_x86_forms_to_function(
         }
     }
     if next_instruction.is_some() {
+        selected_instructions::compaction::prune_dead_metadata(function);
         renumber_function(function);
     }
     Ok(changed)

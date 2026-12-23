@@ -42,6 +42,21 @@ pub(super) fn decode_liveness(bytes: &[u8]) -> DecodedInsn {
             4,
         );
     }
+    // `not r64` (`REX.W 0xf7 /2`) preserves flags; `neg r64` (`REX.W 0xf7 /3`) writes flags.
+    if let &[rex @ (0x48 | 0x49), 0xf7, m] = bytes
+        && (m >> 6) == 3
+    {
+        let reg = (m & 7) | ((rex & 1) << 3);
+        match (m >> 3) & 7 {
+            2 => return DecodedInsn::pure(x86_gpr(reg), x86_gpr(reg), 1),
+            3 => return DecodedInsn::pure(x86_gpr(reg), x86_gpr(reg) | REG_FLAGS, 1),
+            _ => {}
+        }
+    }
+    // Baseline bit-scan sequence: `[REX]? 0x0f (0xbc|0xbd) modrm 0x75 skip [REX]? 0xb8+r imm32 ([REX]? 0x83 0xf0+r imm8)?`.
+    if let Some((source, destination)) = baseline_bit_scan(bytes) {
+        return DecodedInsn::pure(x86_gpr(source), x86_gpr(destination) | REG_FLAGS, 5);
+    }
     if let &[0xc4, map, 0xfb, 0xf0, operands, _] = bytes
         && map & 0x5f == 0x43
         && operands >> 6 == 3
@@ -57,7 +72,83 @@ pub(super) fn decode_liveness(bytes: &[u8]) -> DecodedInsn {
             1,
         );
     }
+    // BMI1 `blsr dst, src`: VEX.NDD.LZ.0F38.W1 F3 /1 (reads src, writes dst + flags).
+    if let &[0xc4, map, control, 0xf3, operands] = bytes
+        && map & 0x1f == 2
+        && (control & 0x87) == 0x80
+        && (operands >> 6) == 3
+        && ((operands >> 3) & 7) == 1
+    {
+        let source = (operands & 7) | ((!map >> 2) & 8);
+        let destination = (!control >> 3) & 15;
+        return DecodedInsn::pure(x86_gpr(source), x86_gpr(destination) | REG_FLAGS, 1);
+    }
+    // BMI1 `tzcnt r64/r32, r64/r32`: F3 [REX]? 0F BC /r (reads src, writes dst + flags).
+    if let Some((source, destination)) = bmi1_tzcnt(bytes) {
+        return DecodedInsn::pure(x86_gpr(source), x86_gpr(destination) | REG_FLAGS, 3);
+    }
     decode_x86_64(bytes)
+}
+
+fn baseline_bit_scan(bytes: &[u8]) -> Option<(u8, u8)> {
+    let (prefix, instruction) = match bytes {
+        [prefix @ 0x40..=0x4f, tail @ ..] => (*prefix, tail),
+        _ => (0, bytes),
+    };
+    let &[
+        0x0f,
+        opcode @ (0xbc | 0xbd),
+        operands @ 0xc0..=0xff,
+        0x75,
+        skip @ (5 | 6),
+        ref tail @ ..,
+    ] = instruction
+    else {
+        return None;
+    };
+    let (fallback, suffix) = tail.split_at_checked(usize::from(skip))?;
+    let source = (operands & 7) | ((prefix & 1) << 3);
+    let destination = ((operands >> 3) & 7) | ((prefix & 4) << 1);
+    let mov_ok = match fallback {
+        [op @ 0xb8..=0xbf, _, _, _, _] => (*op & 7) == destination,
+        [0x41, op @ 0xb8..=0xbf, _, _, _, _] => ((*op & 7) | 8) == destination,
+        _ => false,
+    };
+    if !mov_ok {
+        return None;
+    }
+    if opcode == 0xbc {
+        if !suffix.is_empty() {
+            return None;
+        }
+    } else {
+        let xor_ok = match suffix {
+            [0x83, rm, _] => (rm & 0xf8) == 0xf0 && (rm & 7) == destination,
+            [0x41, 0x83, rm, _] => (rm & 0xf8) == 0xf0 && ((rm & 7) | 8) == destination,
+            _ => false,
+        };
+        if !xor_ok {
+            return None;
+        }
+    }
+    Some((source, destination))
+}
+
+fn bmi1_tzcnt(bytes: &[u8]) -> Option<(u8, u8)> {
+    let rest = bytes.strip_prefix(&[0xf3])?;
+    let (rex, body) = match rest {
+        [prefix @ 0x40..=0x4f, tail @ ..] => (*prefix, tail),
+        _ => (0, rest),
+    };
+    let &[0x0f, 0xbc, modrm] = body else {
+        return None;
+    };
+    if (modrm >> 6) != 3 {
+        return None;
+    }
+    let source = (modrm & 7) | ((rex & 1) << 3);
+    let destination = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
+    Some((source, destination))
 }
 
 pub(super) struct Bmi2Shift {
@@ -263,6 +354,19 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
         };
     }
 
+    // `not r64` (`REX.W 0xf7 /2`) preserves flags; `neg r64` (`REX.W 0xf7 /3`) writes flags.
+    if let &[rex @ (0x48 | 0x49), 0xf7, m] = bytes
+        && (m >> 6) == 3
+        && ((m >> 3) & 7) == 2
+    {
+        let reg = (m & 7) | ((rex & 1) << 3);
+        return DecodedInsn::pure_classed(
+            x86_gpr(reg),
+            x86_gpr(reg),
+            InstructionSchedulingClass::ScalarAlu,
+            model,
+        );
+    }
     // `mov r, r/m` (`0x8b`), `mov r/m, r` (`0x89`), `lea r, m` (`0x8d`)
     if matches!(op, 0x89 | 0x8b | 0x8d) {
         let size = if (rex & 0x08) != 0 { 8 } else { 4 };
@@ -309,14 +413,20 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
         };
     }
 
-    // `mov r/m8, r8` (`0x88`) / `mov r8, r/m8` (`0x8a`) — only when REX is present or regs < 4
+    // `mov r/m8, r8` (`0x88`) / `mov r8, r/m8` (`0x8a`) — only when REX is present or byte regs < 4
     // (avoiding high-byte AH/CH/DH/BH aliasing).
-    if matches!(op, 0x88 | 0x8a) && rex != 0 {
+    if matches!(op, 0x88 | 0x8a) {
         let Some((reg, rm, end)) = decode_modrm(bytes, idx, rex_r, rex_x, rex_b, 1) else {
             return DecodedInsn::BARRIER;
         };
         if end != bytes.len() {
             return DecodedInsn::BARRIER;
+        }
+        if rex == 0 {
+            let rm_high_byte = matches!(rm, RmOperand::Reg(other) if other >= 4);
+            if reg >= 4 || rm_high_byte {
+                return DecodedInsn::BARRIER;
+            }
         }
         return match (op, rm) {
             // 8-bit register writes preserve bits [63:8] of the destination register.

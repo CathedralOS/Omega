@@ -299,6 +299,512 @@ pub(super) fn forward_reloads(
     changed
 }
 
+/// Promote loop-invariant 8-byte x86-64 stack-slot reloads inside natural loops
+/// into caller-saved GPRs that are unused in the loop and dead on every loop exit.
+/// Hoists each slot load once into every non-loop predecessor of the loop header
+/// (and immediately after any rare internal/foreign call inside the loop when
+/// the slot is provably non-escaping).
+pub(super) fn promote_loop_invariant_reloads(
+    fragment: &mut FunctionFragment,
+    frame_layout: Option<&FunctionTargetFrameLayout>,
+    succs: &SuccessorGraph,
+    live_in: &[u32],
+) -> bool {
+    let block_count = fragment.blocks.len();
+    if !(2..=512).contains(&block_count) || live_in.len() != block_count {
+        return false;
+    }
+    let escape = StackEscapeInfo::build(fragment, Architecture::X86_64, frame_layout);
+    if escape.unknown_escape {
+        return false;
+    }
+
+    // Build flat predecessor CSR lists from `succs`.
+    let mut pred_offsets = vec![0u32; block_count + 1];
+    for src in 0..block_count {
+        for &dst in succs.of(src) {
+            pred_offsets[dst as usize + 1] += 1;
+        }
+    }
+    for index in 0..block_count {
+        pred_offsets[index + 1] += pred_offsets[index];
+    }
+    let mut pred_targets = vec![0u32; pred_offsets[block_count] as usize];
+    let mut pred_cursor = pred_offsets[..block_count].to_vec();
+    for src in 0..block_count {
+        for &dst in succs.of(src) {
+            let slot = pred_cursor[dst as usize] as usize;
+            pred_targets[slot] = src as u32;
+            pred_cursor[dst as usize] += 1;
+        }
+    }
+    let preds_of = |block: usize| -> &[u32] {
+        &pred_targets[pred_offsets[block] as usize..pred_offsets[block + 1] as usize]
+    };
+
+    // Bitset dominators (`words` * 64 >= block_count, at most 8 words for <= 512 blocks).
+    let words = block_count.div_ceil(64);
+    let mut dom = vec![u64::MAX; block_count * words];
+    let last_bits = block_count % 64;
+    let tail_mask = if last_bits == 0 {
+        u64::MAX
+    } else {
+        (1u64 << last_bits) - 1
+    };
+    for block in 0..block_count {
+        dom[block * words + (words - 1)] &= tail_mask;
+    }
+    // Entry block 0 is dominated only by itself.
+    dom[..words].fill(0);
+    dom[0] = 1;
+    let mut changed_dom = true;
+    while changed_dom {
+        changed_dom = false;
+        for block in 1..block_count {
+            let preds = preds_of(block);
+            if preds.is_empty() {
+                continue;
+            }
+            let mut next = [u64::MAX; 8];
+            for word in 0..words {
+                let mut value = u64::MAX;
+                for &pred in preds {
+                    value &= dom[pred as usize * words + word];
+                }
+                next[word] = value;
+            }
+            next[block / 64] |= 1u64 << (block % 64);
+            let base = block * words;
+            for word in 0..words {
+                if dom[base + word] != next[word] {
+                    dom[base + word] = next[word];
+                    changed_dom = true;
+                }
+            }
+        }
+    }
+    let dominates =
+        |a: usize, b: usize| -> bool { (dom[b * words + a / 64] & (1u64 << (a % 64))) != 0 };
+
+    // Caller-saved preference order keeps `rax`/`rcx`/`rdx` free for implicit ops.
+    const CALLER_SAVED_ORDER: [u8; 9] = [8, 9, 10, 11, 6, 7, 0, 1, 2];
+    const CALLER_SAVED_MASK: u32 = (1 << 0)
+        | (1 << 1)
+        | (1 << 2)
+        | (1 << 6)
+        | (1 << 7)
+        | (1 << 8)
+        | (1 << 9)
+        | (1 << 10)
+        | (1 << 11);
+
+    let mut next_inst_id = fragment
+        .blocks
+        .iter()
+        .flat_map(|b| b.instructions.iter().map(|r| r.instruction.0))
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    let mut claimed_blocks = vec![false; block_count];
+    let mut in_loop = vec![false; block_count];
+    let mut members: Vec<usize> = Vec::new();
+    let mut work: Vec<usize> = Vec::new();
+    let mut preheaders: Vec<usize> = Vec::new();
+    let mut slot_counts: Vec<(SlotKey, u32)> = Vec::new();
+    let mut changed = false;
+
+    for header in 0..block_count {
+        if claimed_blocks[header] {
+            continue;
+        }
+        let mut has_backedge = false;
+        work.clear();
+        for &pred_u32 in preds_of(header) {
+            let pred = pred_u32 as usize;
+            if dominates(header, pred) {
+                has_backedge = true;
+                work.push(pred);
+            }
+        }
+        if !has_backedge {
+            continue;
+        }
+
+        // Collect natural loop members.
+        members.clear();
+        members.push(header);
+        in_loop[header] = true;
+        let mut loop_ok = true;
+        while let Some(node) = work.pop() {
+            if in_loop[node] {
+                continue;
+            }
+            if !dominates(header, node) || claimed_blocks[node] {
+                loop_ok = false;
+                break;
+            }
+            in_loop[node] = true;
+            members.push(node);
+            if members.len() > 160 {
+                loop_ok = false;
+                break;
+            }
+            for &pred_u32 in preds_of(node) {
+                let pred = pred_u32 as usize;
+                if !in_loop[pred] {
+                    work.push(pred);
+                }
+            }
+        }
+
+        if loop_ok {
+            // Require 1..=4 clean single-successor non-loop predecessors for `header`.
+            preheaders.clear();
+            for &pred_u32 in preds_of(header) {
+                let pred = pred_u32 as usize;
+                if in_loop[pred] {
+                    continue;
+                }
+                let pred_succs = succs.of(pred);
+                if pred_succs.len() != 1 || pred_succs[0] != header as u32 {
+                    loop_ok = false;
+                    break;
+                }
+                let last_branch = fragment.blocks[pred]
+                    .instructions
+                    .iter()
+                    .rev()
+                    .find_map(|row| row.branch.as_deref());
+                if matches!(
+                    last_branch,
+                    Some(FunctionFragmentBranchEvidence::Conditional(_))
+                ) {
+                    loop_ok = false;
+                    break;
+                }
+                preheaders.push(pred);
+                if preheaders.len() > 4 {
+                    loop_ok = false;
+                    break;
+                }
+            }
+            if preheaders.is_empty() {
+                loop_ok = false;
+            }
+        }
+
+        let mut used_gprs: u32 = 1 << X86_RSP;
+        let mut exit_live_in: u32 = 0;
+        let mut has_call_in_loop = false;
+        let mut written_slots: Vec<SlotKey> = Vec::new();
+        let mut foreign_sites = ForeignSiteSet::default();
+        slot_counts.clear();
+
+        if loop_ok {
+            for &member in &members {
+                let block = &fragment.blocks[member];
+                foreign_sites.populate_from_rows(&block.instructions);
+                for &succ_u32 in succs.of(member) {
+                    let succ = succ_u32 as usize;
+                    if !in_loop[succ] {
+                        if let Some(ret_live) = pure_return_exit_live_in(&fragment.blocks[succ]) {
+                            exit_live_in |= ret_live;
+                        } else {
+                            exit_live_in |= live_in[succ];
+                        }
+                    }
+                }
+                for row in &block.instructions {
+                    if row.branch.is_some() {
+                        continue;
+                    }
+                    match row.control {
+                        FunctionFragmentControlProvenance::None => {}
+                        FunctionFragmentControlProvenance::InternalCall { .. }
+                        | FunctionFragmentControlProvenance::NormalizedForeignCall { .. } => {
+                            has_call_in_loop = true;
+                            continue;
+                        }
+                        FunctionFragmentControlProvenance::Jump { .. }
+                        | FunctionFragmentControlProvenance::ConditionalBranch { .. } => {
+                            continue;
+                        }
+                        FunctionFragmentControlProvenance::Return { .. }
+                        | FunctionFragmentControlProvenance::TailCall { .. }
+                        | FunctionFragmentControlProvenance::EliminateEmpty { .. }
+                        | FunctionFragmentControlProvenance::OperationTrap { .. }
+                        | FunctionFragmentControlProvenance::Crash { .. }
+                        | FunctionFragmentControlProvenance::PrivilegeExit { .. }
+                        | FunctionFragmentControlProvenance::HostedExitProcess { .. } => {
+                            loop_ok = false;
+                            break;
+                        }
+                    }
+                    if row.alternative.family.is_external_effect_barrier() {
+                        loop_ok = false;
+                        break;
+                    }
+                    if row.bytes.is_empty() || row.bytes.as_slice() == [0xc5, 0xf8, 0x77] {
+                        continue;
+                    }
+                    let decoded = super::x86_decode::decode_liveness(&row.bytes);
+                    if decoded.is_barrier {
+                        // Allow known pure register-only ops (`cmovcc`, `setcc`, `movsxd`).
+                        if let Some(written) = match_x86_64_reg_only_write(&row.bytes) {
+                            used_gprs |= 1u32 << (written & 15);
+                            if let Some(reads) = match_x86_64_cmov_source(&row.bytes) {
+                                used_gprs |= 1u32 << (reads & 15);
+                            }
+                            continue;
+                        }
+                        loop_ok = false;
+                        break;
+                    }
+                    used_gprs |= ((decoded.reads | decoded.writes) as u32) & 0xffff;
+                    if let Some(vex_reads) =
+                        super::x86_peephole::decode_vex_simd_gpr_reads(&row.bytes)
+                    {
+                        used_gprs |= u32::from(vex_reads);
+                    }
+                    if (decoded.writes & (1u128 << X86_RSP)) != 0 {
+                        loop_ok = false;
+                        break;
+                    }
+                    if matches!(decoded.mem, MemAccess::Store(_)) {
+                        if let Some((_, store_key)) = match_x86_64_stack_operand(&row.bytes, 0x89) {
+                            written_slots.push(store_key);
+                        } else if (decoded.reads & (1u128 << X86_RSP)) != 0 {
+                            // Unmatched SP-relative store (e.g., byte/imm/indexed): fail closed.
+                            loop_ok = false;
+                            break;
+                        }
+                    } else if is_rewritable_row(row, &foreign_sites)
+                        && let Some((_, key)) = match_x86_64_stack_operand(&row.bytes, 0x8b)
+                        && key.size.get() == 8
+                    {
+                        if let Some(entry) = slot_counts.iter_mut().find(|(k, _)| *k == key) {
+                            entry.1 = entry.1.saturating_add(1);
+                        } else {
+                            slot_counts.push((key, 1));
+                        }
+                    }
+                }
+                if !loop_ok {
+                    break;
+                }
+            }
+        }
+
+        if loop_ok && !slot_counts.is_empty() {
+            // Keep only invariant slots that are safe across calls (if any) and stores.
+            slot_counts.retain(|&(key, _)| {
+                let not_stored = !written_slots
+                    .iter()
+                    .any(|store| store.overlaps(i64::from(key.offset), key.size.get()));
+                let escape_safe = !escape.any_escape || escape.is_slot_non_escaping(key);
+                not_stored && escape_safe && (!has_call_in_loop || escape_safe)
+            });
+            let return_regs = if has_call_in_loop {
+                (1u32 << 0) | (1u32 << 2)
+            } else {
+                0
+            };
+            let available = CALLER_SAVED_MASK & !used_gprs & !exit_live_in & !return_regs;
+            if !slot_counts.is_empty() && available != 0 {
+                // Sort hottest first; break ties by offset for determinism.
+                slot_counts.sort_unstable_by(|a, b| {
+                    b.1.cmp(&a.1).then_with(|| a.0.offset.cmp(&b.0.offset))
+                });
+                let mut assignments: Vec<(SlotKey, u8)> = Vec::new();
+                for &reg in &CALLER_SAVED_ORDER {
+                    if (available & (1u32 << reg)) == 0 {
+                        continue;
+                    }
+                    let Some((key, _)) = slot_counts.get(assignments.len()) else {
+                        break;
+                    };
+                    assignments.push((*key, reg));
+                }
+                if !assignments.is_empty() {
+                    // 1. Emit hoisted loads in every non-loop predecessor of `header`.
+                    for &preheader in &preheaders {
+                        let block = &mut fragment.blocks[preheader];
+                        let trailing_jump = block
+                            .instructions
+                            .iter()
+                            .rposition(|row| {
+                                matches!(
+                                    row.branch.as_deref(),
+                                    Some(FunctionFragmentBranchEvidence::Jump(_))
+                                )
+                            })
+                            .unwrap_or(block.instructions.len());
+                        let original_len = block.instructions.len();
+                        let template = block.instructions.first().cloned();
+                        for &(key, reg) in &assignments {
+                            let bytes = encode_x86_64_stack_load(reg, key.offset);
+                            let id = selected_instructions::SelectedInstructionId(next_inst_id);
+                            next_inst_id = next_inst_id.saturating_add(1);
+                            let provenance = template
+                                .as_ref()
+                                .map(|row| row.provenance.clone())
+                                .unwrap_or_default();
+                            block.instructions.push(FunctionFragmentInstructionSpan {
+                                instruction: id,
+                                alternative: selected_instructions::MachineAlternativeKey {
+                                    family: MachineAlternativeFamily::CopyI64,
+                                    variant: 0,
+                                },
+                                offset: 0,
+                                bytes,
+                                branch: None,
+                                internal_machine_fixup: None,
+                                normalized_foreign_call_fixup: None,
+                                image_address_fixup: None,
+                                provenance,
+                                control: FunctionFragmentControlProvenance::None,
+                            });
+                        }
+                        if trailing_jump < original_len {
+                            block.instructions[trailing_jump..].rotate_right(assignments.len());
+                        }
+                    }
+
+                    // 2. Rewrite reloads inside `L` into 1-cycle register copies, and
+                    //    reload after any rare call inside `L`.
+                    for &member in &members {
+                        claimed_blocks[member] = true;
+                        let block = &mut fragment.blocks[member];
+                        foreign_sites.populate_from_rows(&block.instructions);
+                        let mut rebuilt = Vec::with_capacity(
+                            block.instructions.len()
+                                + if has_call_in_loop {
+                                    assignments.len()
+                                } else {
+                                    0
+                                },
+                        );
+                        for mut row in block.instructions.drain(..) {
+                            let is_call = matches!(
+                                row.control,
+                                FunctionFragmentControlProvenance::InternalCall { .. }
+                                    | FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
+                            );
+                            if is_rewritable_row(&row, &foreign_sites)
+                                && let Some((dst, key)) =
+                                    match_x86_64_stack_operand(&row.bytes, 0x8b)
+                                && key.size.get() == 8
+                                && let Some(&(_, reg)) =
+                                    assignments.iter().find(|&&(k, _)| k == key)
+                            {
+                                encode_x86_64_copy(reg, dst, 8, &mut row.bytes);
+                            }
+                            let provenance_for_reload = is_call.then(|| row.provenance.clone());
+                            rebuilt.push(row);
+                            if let Some(provenance) = provenance_for_reload {
+                                for &(key, reg) in &assignments {
+                                    let bytes = encode_x86_64_stack_load(reg, key.offset);
+                                    let id =
+                                        selected_instructions::SelectedInstructionId(next_inst_id);
+                                    next_inst_id = next_inst_id.saturating_add(1);
+                                    rebuilt.push(FunctionFragmentInstructionSpan {
+                                        instruction: id,
+                                        alternative: selected_instructions::MachineAlternativeKey {
+                                            family: MachineAlternativeFamily::CopyI64,
+                                            variant: 0,
+                                        },
+                                        offset: 0,
+                                        bytes,
+                                        branch: None,
+                                        internal_machine_fixup: None,
+                                        normalized_foreign_call_fixup: None,
+                                        image_address_fixup: None,
+                                        provenance: provenance.clone(),
+                                        control: FunctionFragmentControlProvenance::None,
+                                    });
+                                }
+                            }
+                        }
+                        block.instructions = rebuilt;
+                    }
+                    changed = true;
+                }
+            }
+        }
+
+        for &member in &members {
+            in_loop[member] = false;
+        }
+    }
+
+    changed
+}
+
+fn pure_return_exit_live_in(block: &machine_code::FunctionFragmentBlockSpan) -> Option<u32> {
+    let mut saw_return = false;
+    let mut live: u32 = (1u32 << 0) | (1u32 << 2);
+    for row in block.instructions.iter().rev() {
+        if row.branch.is_some() {
+            return None;
+        }
+        match row.control {
+            FunctionFragmentControlProvenance::None => {}
+            FunctionFragmentControlProvenance::Return { .. } => {
+                saw_return = true;
+                continue;
+            }
+            FunctionFragmentControlProvenance::InternalCall { .. }
+            | FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
+            | FunctionFragmentControlProvenance::TailCall { .. }
+            | FunctionFragmentControlProvenance::Jump { .. }
+            | FunctionFragmentControlProvenance::ConditionalBranch { .. }
+            | FunctionFragmentControlProvenance::EliminateEmpty { .. }
+            | FunctionFragmentControlProvenance::OperationTrap { .. }
+            | FunctionFragmentControlProvenance::Crash { .. }
+            | FunctionFragmentControlProvenance::PrivilegeExit { .. }
+            | FunctionFragmentControlProvenance::HostedExitProcess { .. } => return None,
+        }
+        if !saw_return || row.bytes.is_empty() {
+            continue;
+        }
+        let decoded = super::x86_decode::decode_liveness(&row.bytes);
+        if decoded.is_barrier {
+            return None;
+        }
+        let writes = (decoded.writes as u32) & 0xffff;
+        let reads = (decoded.reads as u32) & 0xffff;
+        live = (live & !writes) | reads;
+    }
+    saw_return.then_some(live)
+}
+
+fn encode_x86_64_stack_load(reg: u8, offset: i32) -> machine_code::InstructionBytes {
+    let rex = 0x48 | ((reg >> 3) << 2);
+    let mut bytes = [0u8; 8];
+    let len = if offset == 0 {
+        bytes[..4].copy_from_slice(&[rex, 0x8b, ((reg & 7) << 3) | 0x04, 0x24]);
+        4
+    } else if let Ok(disp8) = i8::try_from(offset) {
+        bytes[..5].copy_from_slice(&[rex, 0x8b, 0x44 | ((reg & 7) << 3), 0x24, disp8 as u8]);
+        5
+    } else {
+        bytes[..4].copy_from_slice(&[rex, 0x8b, 0x84 | ((reg & 7) << 3), 0x24]);
+        bytes[4..8].copy_from_slice(&offset.to_le_bytes());
+        8
+    };
+    machine_code::InstructionBytes::from_slice(&bytes[..len])
+}
+
+fn match_x86_64_cmov_source(bytes: &[u8]) -> Option<u8> {
+    match bytes {
+        [0x0f, 0x40..=0x4f, modrm] if (*modrm >> 6) == 3 => Some(*modrm & 7),
+        [rex, 0x0f, 0x40..=0x4f, modrm] if (*rex & 0xf2) == 0x40 && (*modrm >> 6) == 3 => {
+            Some((*modrm & 7) | ((*rex & 1) << 3))
+        }
+        _ => None,
+    }
+}
+
 // Flat CSR adjacency list over block indices (`0..fragment.blocks.len()`).
 pub(super) struct SuccessorGraph {
     offsets: Vec<u32>, // Length `block_count + 1`; block `b` owns `targets[offsets[b]..offsets[b + 1]]`.
@@ -465,7 +971,7 @@ impl StackEscapeInfo {
                     break;
                 }
                 if row.alternative.family == MachineAlternativeFamily::FrameAddress {
-                    if row.bytes.is_empty() {
+                    if row.bytes.is_empty() || row.bytes.as_slice() == [0xc5, 0xf8, 0x77] {
                         continue;
                     }
                     any_escape = true;
@@ -1329,5 +1835,54 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn x86_decode_handles_bmi1_not_neg_and_low_byte_store() {
+        use super::super::x86_decode::decode_liveness;
+        // `blsr r14, r14`
+        let blsr = decode_liveness(&[0xc4, 0xc2, 0x88, 0xf3, 0xce]);
+        assert!(!blsr.is_barrier);
+        assert_eq!(blsr.reads, 1u128 << 14);
+        assert_eq!(blsr.writes & 0xffff, 1u128 << 14);
+        // `tzcnt rax, r14`
+        let tzcnt = decode_liveness(&[0xf3, 0x49, 0x0f, 0xbc, 0xc6]);
+        assert!(!tzcnt.is_barrier);
+        assert_eq!(tzcnt.reads, 1u128 << 14);
+        assert_eq!(tzcnt.writes & 0xffff, 1u128 << 0);
+        // `mov rcx, r14; not rcx`
+        let mov_not = decode_liveness(&[0x4c, 0x89, 0xf1, 0x48, 0xf7, 0xd1]);
+        assert!(!mov_not.is_barrier);
+        assert_eq!(mov_not.reads, 1u128 << 14);
+        assert_eq!(mov_not.writes, 1u128 << 1);
+        // `bsf rdi, rcx; jne +5; mov edi, 0x40`
+        let bsf = decode_liveness(&[0x48, 0x0f, 0xbc, 0xf9, 0x75, 0x05, 0xbf, 0x40, 0, 0, 0]);
+        assert!(!bsf.is_barrier);
+        assert_eq!(bsf.reads, 1u128 << 1);
+        assert_eq!(bsf.writes & 0xffff, 1u128 << 7);
+        // `mov byte [rbx+rcx], al` (no REX, low byte reg `al`)
+        let store_al = decode_liveness(&[0x88, 0x04, 0x0b]);
+        assert!(!store_al.is_barrier);
+        assert_eq!(store_al.writes, 0);
+        assert_eq!(store_al.reads, (1u128 << 0) | (1u128 << 1) | (1u128 << 3));
+        // `mov byte [rbx+rcx], ah` (no REX, high byte reg `ah` -> barrier)
+        let store_ah = decode_liveness(&[0x88, 0x24, 0x0b]);
+        assert!(store_ah.is_barrier);
+    }
+
+    #[test]
+    fn encode_x86_64_stack_load_matches_expected_encodings() {
+        assert_eq!(
+            encode_x86_64_stack_load(8, 0).as_slice(),
+            &[0x4c, 0x8b, 0x04, 0x24]
+        );
+        assert_eq!(
+            encode_x86_64_stack_load(9, 16).as_slice(),
+            &[0x4c, 0x8b, 0x4c, 0x24, 0x10]
+        );
+        assert_eq!(
+            encode_x86_64_stack_load(10, 256).as_slice(),
+            &[0x4c, 0x8b, 0x94, 0x24, 0x00, 0x01, 0x00, 0x00]
+        );
     }
 }
