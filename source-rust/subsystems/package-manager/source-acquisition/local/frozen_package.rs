@@ -41,7 +41,7 @@ impl CapturedLocalSource {
         {
             return Err(SourceResolveError::NotDirectory { path: root });
         }
-        let entries = self.tree.entries().filter_map(|(path, node)| {
+        let entries = self.tree.entries_under(member).filter_map(|(path, node)| {
             let path = path.strip_prefix(member).ok()?;
             let name = path.components().next()?;
             (!excluded_from_capture(

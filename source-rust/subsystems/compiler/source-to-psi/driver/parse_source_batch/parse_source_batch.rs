@@ -321,6 +321,25 @@ impl SourceInput {
             Fresh,
         }
         let files = self.0.sources.span_or_empty(self.0.batch);
+        if files.len() > 1 && worker_budget::current_workers() > 1 {
+            let to_decode: Vec<&RetainedSourceParse> = files
+                .iter()
+                .zip(&units)
+                .filter_map(|(file, unit)| {
+                    let arc = unit.as_ref()?;
+                    (same_source(arc.source(), &file.source) && !arc.is_decoded())
+                        .then_some(arc.as_ref())
+                })
+                .collect();
+            if to_decode.len() > 1 {
+                use worker_budget::prelude::*;
+                worker_budget::within_budget(|| {
+                    to_decode.par_iter().for_each(|unit| {
+                        let _ = unit.parsed_unit();
+                    });
+                });
+            }
+        }
         let mut shared_keepalive: Vec<std::sync::Arc<RetainedSourceParse>> = Vec::new();
         let mut slots: Vec<EagerSlot> = Vec::with_capacity(files.len());
         for (file, unit) in files.iter().zip(units) {
