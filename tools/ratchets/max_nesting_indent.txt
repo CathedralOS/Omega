@@ -218,7 +218,6 @@
 136 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/scalars_and_bitfields/packed/packed_int256_lowering.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/scalars_and_bitfields/packed/packed_integer_lowering.omg
 96 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/scalars_and_bitfields/scalars/fragmented_and_scalar_lowering.omg
-216 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/static_interrupts_and_foreign_abi/static_interrupts_and_installation_lowering.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/storage_aliasing_and_leaf_copy/leaf_copy_lowering.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/storage_aliasing_and_leaf_copy/storage_aliasing_and_leaf_copy.omg
 72 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/storage_and_activation/activation/activation_and_local_storage_lowering.omg

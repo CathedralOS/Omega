@@ -453,6 +453,64 @@ machine bit_flag_u64(
     }
 }
 
+machine scan_single_fragment_bit(
+    container: u64,
+    dst_lsb: u64,
+    src_lsb: u64,
+    bit: u64,
+    covered: u64,
+    has_gate: bool8,
+    gate_bit_base: u64,
+    has_env: bool8,
+    min_container: u64
+) -> GateScanState {
+    let bad: GateScanState = GateScanState {
+        ok: false,
+        covered: 0u64,
+        has_gate: false,
+        gate_bit_base: 0u64,
+        has_envelope: false,
+        min_container: 0u64
+    };
+    match src_lsb > 63u64 || bit > 63u64 - src_lsb || dst_lsb > 63u64 || bit > 63u64 - dst_lsb || container >(MAX_U64 / 8u64) {
+        true -> bad,
+        false -> {
+            let source_bit: u64 = src_lsb + bit;
+            let flag: u64 = bit_flag_u64(source_bit);
+            let hw_bit: u64 = match source_bit <= 15u64 {
+                true -> source_bit,
+                false -> source_bit + 32u64
+            };
+            let base_bits: u64 = container * 8u64;
+            let local_bit: u64 = dst_lsb + bit;
+            match (covered & flag) != 0u64 || base_bits > MAX_U64 - local_bit {
+                true -> bad,
+                false -> {
+                    let physical: u64 = base_bits + local_bit;
+                    match physical < hw_bit {
+                        true -> bad,
+                        false -> {
+                            let gate_base: u64 = physical - hw_bit;
+                            match (gate_base % 128u64) != 0u64 || (has_gate && gate_bit_base != gate_base) {
+                                true -> bad,
+                                false ->
+                                    GateScanState {
+                                        ok: true,
+                                        covered: covered | flag,
+                                        has_gate: true,
+                                        gate_bit_base: gate_base,
+                                        has_envelope: has_env,
+                                        min_container: min_container
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine scan_fragment_bits_loop(
     container: u64,
     dst_lsb: u64,
@@ -468,14 +526,6 @@ machine scan_fragment_bits_loop(
     requires width <= 64u64
     requires bit <= width
     terminates by width - bit {
-    let bad: GateScanState = GateScanState {
-        ok: false,
-        covered: 0u64,
-        has_gate: false,
-        gate_bit_base: 0u64,
-        has_envelope: false,
-        min_container: 0u64
-    };
     match bit >= width {
         true ->
             GateScanState {
@@ -486,54 +536,25 @@ machine scan_fragment_bits_loop(
                 has_envelope: has_env,
                 min_container: min_container
             },
-        false ->
-            match src_lsb > 63u64 || bit > 63u64 - src_lsb || dst_lsb > 63u64 || bit > 63u64 - dst_lsb {
-                true -> bad,
-                false -> {
-                    let source_bit: u64 = src_lsb + bit;
-                    let flag: u64 = bit_flag_u64(source_bit);
-                    match (covered & flag) != 0u64 || container >(MAX_U64 / 8u64) {
-                        true -> bad,
-                        false -> {
-                            let next_cov: u64 = covered | flag;
-                            let hw_bit: u64 = match source_bit <= 15u64 {
-                                true -> source_bit,
-                                false -> source_bit + 32u64
-                            };
-                            let base_bits: u64 = container * 8u64;
-                            let local_bit: u64 = dst_lsb + bit;
-                            match base_bits > MAX_U64 - local_bit {
-                                true -> bad,
-                                false -> {
-                                    let physical: u64 = base_bits + local_bit;
-                                    match physical < hw_bit {
-                                        true -> bad,
-                                        false -> {
-                                            let gate_base: u64 = physical - hw_bit;
-                                            match (gate_base % 128u64) != 0u64 || (has_gate && gate_bit_base != gate_base) {
-                                                true -> bad,
-                                                false ->
-                                                    scan_fragment_bits_loop(
-                                                        container,
-                                                        dst_lsb,
-                                                        src_lsb,
-                                                        width,
-                                                        bit + 1u64,
-                                                        next_cov,
-                                                        true,
-                                                        gate_base,
-                                                        has_env,
-                                                        min_container
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+        false -> {
+            let step: GateScanState = scan_single_fragment_bit(container, dst_lsb, src_lsb, bit, covered, has_gate, gate_bit_base, has_env, min_container);
+            match step.ok {
+                false -> step,
+                true ->
+                    scan_fragment_bits_loop(
+                        container,
+                        dst_lsb,
+                        src_lsb,
+                        width,
+                        bit + 1u64,
+                        step.covered,
+                        step.has_gate,
+                        step.gate_bit_base,
+                        step.has_envelope,
+                        step.min_container
+                    )
             }
+        }
     }
 }
 
@@ -885,6 +906,349 @@ machine emit_require_equal(
     }
 }
 
+machine emit_require_token_matches_root_field(
+    st: @mutable SiState,
+    insts: @mutable [SiInst],
+    blocks: @mutable [SiBlock],
+    footprints: @mutable [SiFootprint],
+    spec: StaticInterruptSpec,
+    inst_reg: u32,
+    token_field_offset: u32,
+    root_field_offset: u32,
+    require_nonzero: bool8
+) -> SiRegResult {
+    let token_val: SiRegResult = emit_si_load64(
+        st,
+        insts,
+        footprints,
+        spec.operation_id,
+        spec.token_place,
+        spec.token_pointer_reg,
+        token_field_offset,
+        spec.token_offset,
+        SiMemoryRole::ReadPlace
+    );
+    match si_status_is_ok(token_val.status) {
+        false -> token_val,
+        true -> {
+            let nz_status: SiStatus = match require_nonzero {
+                true -> emit_require_nonzero_target(st, insts, blocks, spec.operation_id, token_val.reg, st.trap_block_id),
+                false -> SiStatus::Ok
+            };
+            match si_status_is_ok(nz_status) {
+                false -> SiRegResult { status: nz_status, has_reg: false, reg: 0u32 },
+                true -> {
+                    let root_val: SiRegResult = emit_si_load64(
+                        st,
+                        insts,
+                        footprints,
+                        spec.operation_id,
+                        spec.token_place,
+                        inst_reg,
+                        root_field_offset,
+                        0u32,
+                        SiMemoryRole::ReadBacking
+                    );
+                    match si_status_is_ok(root_val.status) {
+                        false -> root_val,
+                        true -> {
+                            let eq_status: SiStatus = emit_require_equal(st, insts, blocks, spec.operation_id, token_val.reg, root_val.reg);
+                            SiRegResult {
+                                status: eq_status,
+                                has_reg: si_status_is_ok(eq_status),
+                                reg: token_val.reg
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_verify_active_root(
+    st: @mutable SiState,
+    insts: @mutable [SiInst],
+    blocks: @mutable [SiBlock],
+    footprints: @mutable [SiFootprint],
+    spec: StaticInterruptSpec
+) -> SiRegResult {
+    let inst_r: SiRegResult = emit_si_load64(
+        st,
+        insts,
+        footprints,
+        spec.operation_id,
+        spec.token_place,
+        spec.token_pointer_reg,
+        0u32,
+        spec.token_offset,
+        SiMemoryRole::ReadPlace
+    );
+    match si_status_is_ok(inst_r.status) {
+        false -> inst_r,
+        true -> {
+            let nz_s: SiStatus = emit_require_nonzero_target(st, insts, blocks, spec.operation_id, inst_r.reg, st.trap_block_id);
+            match si_status_is_ok(nz_s) {
+                false -> SiRegResult { status: nz_s, has_reg: false, reg: 0u32 },
+                true -> {
+                    let act_r: SiRegResult = emit_si_load64(
+                        st,
+                        insts,
+                        footprints,
+                        spec.operation_id,
+                        spec.token_place,
+                        inst_r.reg,
+                        ROOT_STATE,
+                        0u32,
+                        SiMemoryRole::ReadBacking
+                    );
+                    match si_status_is_ok(act_r.status) {
+                        false -> act_r,
+                        true -> {
+                            let exp_act: SiRegResult = emit_si_constant(st, insts, spec.operation_id, ROOT_ACTIVE);
+                            match si_status_is_ok(exp_act.status) {
+                                false -> exp_act,
+                                true -> {
+                                    let eq_s: SiStatus = emit_require_equal(st, insts, blocks, spec.operation_id, act_r.reg, exp_act.reg);
+                                    SiRegResult {
+                                        status: eq_s,
+                                        has_reg: si_status_is_ok(eq_s),
+                                        reg: inst_r.reg
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_clear_debt_and_arrival_frame(
+    st: @mutable SiState,
+    insts: @mutable [SiInst],
+    footprints: @mutable [SiFootprint],
+    spec: StaticInterruptSpec,
+    inst_reg: u32
+) -> SiStatus {
+    let zr: SiRegResult = emit_si_constant(st, insts, spec.operation_id, 0u64);
+    match si_status_is_ok(zr.status) {
+        false -> zr.status,
+        true -> {
+            let w1: SiStatus = emit_si_store64(
+                st,
+                insts,
+                footprints,
+                spec.operation_id,
+                spec.token_place,
+                inst_reg,
+                ROOT_DEBT,
+                SiMemoryRole::WriteBacking,
+                zr.reg
+            );
+            match si_status_is_ok(w1) {
+                false -> w1,
+                true ->
+                    emit_si_store64(
+                        st,
+                        insts,
+                        footprints,
+                        spec.operation_id,
+                        spec.token_place,
+                        inst_reg,
+                        ROOT_ARRIVAL_FRAME,
+                        SiMemoryRole::WriteBacking,
+                        zr.reg
+                    )
+            }
+        }
+    }
+}
+
+machine emit_load_nonzero_backing_to_result(
+    st: @mutable SiState,
+    insts: @mutable [SiInst],
+    blocks: @mutable [SiBlock],
+    footprints: @mutable [SiFootprint],
+    spec: StaticInterruptSpec,
+    inst_reg: u32,
+    root_field_offset: u32,
+    result_ptr_reg: u32
+) -> SiStatus {
+    let loaded: SiRegResult = emit_si_load64(
+        st,
+        insts,
+        footprints,
+        spec.operation_id,
+        spec.token_place,
+        inst_reg,
+        root_field_offset,
+        0u32,
+        SiMemoryRole::ReadBacking
+    );
+    match si_status_is_ok(loaded.status) {
+        false -> loaded.status,
+        true -> {
+            let nz: SiStatus = emit_require_nonzero_target(st, insts, blocks, spec.operation_id, loaded.reg, st.trap_block_id);
+            match si_status_is_ok(nz) {
+                false -> nz,
+                true -> emit_si_store64(st, insts, footprints, spec.operation_id, spec.result_place, result_ptr_reg, 0u32, SiMemoryRole::WritePlace, loaded.reg)
+            }
+        }
+    }
+}
+
+machine emit_store_completion_permit_result(
+    st: @mutable SiState,
+    insts: @mutable [SiInst],
+    footprints: @mutable [SiFootprint],
+    spec: StaticInterruptSpec,
+    result_ptr_reg: u32,
+    inst_reg: u32,
+    inv_reg: u32,
+    debt_reg: u32
+) -> SiStatus {
+    let p1: SiStatus = emit_si_store64(
+        st,
+        insts,
+        footprints,
+        spec.operation_id,
+        spec.result_place,
+        result_ptr_reg,
+        PERMIT_ROOT,
+        SiMemoryRole::WritePlace,
+        inst_reg
+    );
+    let p2: SiStatus = match si_status_is_ok(p1) {
+        true ->
+            emit_si_store64(st, insts, footprints, spec.operation_id, spec.result_place, result_ptr_reg, PERMIT_INVOCATION, SiMemoryRole::WritePlace, inv_reg),
+        false -> p1
+    };
+    match si_status_is_ok(p2) {
+        true -> emit_si_store64(st, insts, footprints, spec.operation_id, spec.result_place, result_ptr_reg, PERMIT_DEBT, SiMemoryRole::WritePlace, debt_reg),
+        false -> p2
+    }
+}
+
+machine emit_static_interrupt_ack_result(
+    st: @mutable SiState,
+    insts: @mutable [SiInst],
+    blocks: @mutable [SiBlock],
+    footprints: @mutable [SiFootprint],
+    slots: @mutable [SiLocalSlot],
+    pointers: @mutable [SiPlacePointer],
+    spec: StaticInterruptSpec,
+    inst_reg: u32,
+    inv_reg: u32,
+    debt_reg: u32
+) -> SiStatus {
+    let prov_r: SiRegResult = emit_require_token_matches_root_field(st, insts, blocks, footprints, spec, inst_reg, ACK_PROVIDER, ROOT_PROVIDER, false);
+    match si_status_is_ok(prov_r.status) {
+        false -> prov_r.status,
+        true -> {
+            let comp_r: SiRegResult = emit_require_token_matches_root_field(
+                st,
+                insts,
+                blocks,
+                footprints,
+                spec,
+                inst_reg,
+                ACK_COMPLETION,
+                ROOT_COMPLETION,
+                false
+            );
+            match si_status_is_ok(comp_r.status) {
+                false -> comp_r.status,
+                true -> emit_static_interrupt_result_slot(st, insts, blocks, footprints, slots, pointers, spec, inst_reg, inv_reg, debt_reg)
+            }
+        }
+    }
+}
+
+machine emit_static_interrupt_result_slot(
+    st: @mutable SiState,
+    insts: @mutable [SiInst],
+    blocks: @mutable [SiBlock],
+    footprints: @mutable [SiFootprint],
+    slots: @mutable [SiLocalSlot],
+    pointers: @mutable [SiPlacePointer],
+    spec: StaticInterruptSpec,
+    inst_reg: u32,
+    inv_reg: u32,
+    debt_reg: u32
+) -> SiStatus {
+    let shape_ok: bool8 = match spec.op_kind {
+        |sifa|::StaticInterruptOpKind::Context -> spec.result_is_shared_borrow_ref,
+        |sifa|::StaticInterruptOpKind::ArrivalFrame ->
+            |sifa|::is_shared_arrival_frame_reference(
+                spec.result_is_shared_borrow_ref,
+                spec.result_referent_is_fixed_array,
+                spec.result_array_literal_len,
+                spec.result_element_is_u64
+            ),
+        |sifa|::StaticInterruptOpKind::BeginCompletion -> true,
+        _ -> false
+    };
+    let slot_idx: u64 = st.slot_len;
+    match !shape_ok || slot_idx >= slots.length || spec.result_bytes > MAX_U32_U64 || spec.result_alignment > MAX_U32_U64 {
+        true -> SiStatus::Custody,
+        false -> {
+            slots[slot_idx] = SiLocalSlot {
+                is_boundary: false,
+                operation: spec.operation_id,
+                place: spec.result_place,
+                byte_size: spec.result_bytes as u32,
+                alignment: spec.result_alignment as u32
+            };
+            st.slot_len = slot_idx + 1u64;
+            let ptr_r: SiRegResult = alloc_reg(st);
+            match si_status_is_ok(ptr_r.status) {
+                false -> ptr_r.status,
+                true -> {
+                    let keys: SiConstraintKeys = st.keys;
+                    let fa_s: SiStatus = push_inst(
+                        st,
+                        insts,
+                        SiInst {
+                            kind: SiInstKind::FrameAddress,
+                            constraint_key: keys.frame_address,
+                            op0: ptr_r.reg,
+                            op1: 0u32,
+                            op2: 0u32,
+                            op_count: 1u8,
+                            byte_offset: 0u32,
+                            width_bytes: 0u8,
+                            imm_u64: spec.result_bytes,
+                            target_id: 0u32,
+                            frag_dst_lsb: 0u8,
+                            frag_src_lsb: 0u8,
+                            frag_width_bits: 0u8,
+                            provenance_op: spec.operation_id
+                        }
+                    );
+                    match si_status_is_ok(fa_s) {
+                        false -> fa_s,
+                        true -> {
+                            let write_s: SiStatus = match spec.op_kind {
+                                |sifa|::StaticInterruptOpKind::Context ->
+                                    emit_load_nonzero_backing_to_result(st, insts, blocks, footprints, spec, inst_reg, ROOT_CONTEXT, ptr_r.reg),
+                                |sifa|::StaticInterruptOpKind::ArrivalFrame ->
+                                    emit_load_nonzero_backing_to_result(st, insts, blocks, footprints, spec, inst_reg, ROOT_ARRIVAL_FRAME, ptr_r.reg),
+                                _ -> emit_store_completion_permit_result(st, insts, footprints, spec, ptr_r.reg, inst_reg, inv_reg, debt_reg)
+                            };
+                            match si_status_is_ok(write_s) {
+                                false -> write_s,
+                                true -> push_pointer(st, pointers, spec.result_place, ptr_r.reg)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine emit_static_interrupt(
     st: @mutable SiState,
     insts: @mutable [SiInst],
@@ -908,509 +1272,62 @@ public machine emit_static_interrupt(
     match !plan.valid || !spec.installation_admitted {
         true -> SiStatus::Custody,
         false -> {
-            let trap_blk: u32 = st.trap_block_id;
-            let inst_r: SiRegResult = emit_si_load64(
-                st,
-                insts,
-                footprints,
-                spec.operation_id,
-                spec.token_place,
-                spec.token_pointer_reg,
-                0u32,
-                spec.token_offset,
-                SiMemoryRole::ReadPlace
-            );
+            let inst_r: SiRegResult = emit_verify_active_root(st, insts, blocks, footprints, spec);
             match si_status_is_ok(inst_r.status) {
                 false -> inst_r.status,
                 true -> {
-                    let s1: SiStatus = emit_require_nonzero_target(st, insts, blocks, spec.operation_id, inst_r.reg, trap_blk);
-                    match si_status_is_ok(s1) {
-                        false -> s1,
+                    let inv_off: u32 = match plan.clears_debt_and_frame {
+                        true -> PERMIT_INVOCATION,
+                        false -> ACK_INVOCATION
+                    };
+                    let inv_r: SiRegResult = emit_require_token_matches_root_field(
+                        st,
+                        insts,
+                        blocks,
+                        footprints,
+                        spec,
+                        inst_r.reg,
+                        inv_off,
+                        ROOT_INVOCATION,
+                        false
+                    );
+                    match si_status_is_ok(inv_r.status) {
+                        false -> inv_r.status,
                         true -> {
-                            let act_r: SiRegResult = emit_si_load64(
+                            let debt_off: u32 = match plan.clears_debt_and_frame {
+                                true -> PERMIT_DEBT,
+                                false -> ACK_DEBT
+                            };
+                            let debt_r: SiRegResult = emit_require_token_matches_root_field(
                                 st,
                                 insts,
+                                blocks,
                                 footprints,
-                                spec.operation_id,
-                                spec.token_place,
+                                spec,
                                 inst_r.reg,
-                                ROOT_STATE,
-                                0u32,
-                                SiMemoryRole::ReadBacking
+                                debt_off,
+                                ROOT_DEBT,
+                                true
                             );
-                            match si_status_is_ok(act_r.status) {
-                                false -> act_r.status,
-                                true -> {
-                                    let exp_act: SiRegResult = emit_si_constant(st, insts, spec.operation_id, ROOT_ACTIVE);
-                                    match si_status_is_ok(exp_act.status) {
-                                        false -> exp_act.status,
-                                        true -> {
-                                            let s2: SiStatus = emit_require_equal(st, insts, blocks, spec.operation_id, act_r.reg, exp_act.reg);
-                                            match si_status_is_ok(s2) {
-                                                false -> s2,
-                                                true -> {
-                                                    let inv_off: u32 = match plan.clears_debt_and_frame {
-                                                        true -> PERMIT_INVOCATION,
-                                                        false -> ACK_INVOCATION
-                                                    };
-                                                    let inv_r: SiRegResult = emit_si_load64(
-                                                        st,
-                                                        insts,
-                                                        footprints,
-                                                        spec.operation_id,
-                                                        spec.token_place,
-                                                        spec.token_pointer_reg,
-                                                        inv_off,
-                                                        spec.token_offset,
-                                                        SiMemoryRole::ReadPlace
-                                                    );
-                                                    match si_status_is_ok(inv_r.status) {
-                                                        false -> inv_r.status,
-                                                        true -> {
-                                                            let cur_inv: SiRegResult = emit_si_load64(
-                                                                st,
-                                                                insts,
-                                                                footprints,
-                                                                spec.operation_id,
-                                                                spec.token_place,
-                                                                inst_r.reg,
-                                                                ROOT_INVOCATION,
-                                                                0u32,
-                                                                SiMemoryRole::ReadBacking
-                                                            );
-                                                            match si_status_is_ok(cur_inv.status) {
-                                                                false -> cur_inv.status,
-                                                                true -> {
-                                                                    let s3: SiStatus = emit_require_equal(
-                                                                        st,
-                                                                        insts,
-                                                                        blocks,
-                                                                        spec.operation_id,
-                                                                        inv_r.reg,
-                                                                        cur_inv.reg
-                                                                    );
-                                                                    match si_status_is_ok(s3) {
-                                                                        false -> s3,
-                                                                        true -> {
-                                                                            let debt_off: u32 = match plan.clears_debt_and_frame {
-                                                                                true -> PERMIT_DEBT,
-                                                                                false -> ACK_DEBT
-                                                                            };
-                                                                            let debt_r: SiRegResult = emit_si_load64(
-                                                                                st,
-                                                                                insts,
-                                                                                footprints,
-                                                                                spec.operation_id,
-                                                                                spec.token_place,
-                                                                                spec.token_pointer_reg,
-                                                                                debt_off,
-                                                                                spec.token_offset,
-                                                                                SiMemoryRole::ReadPlace
-                                                                            );
-                                                                            match si_status_is_ok(debt_r.status) {
-                                                                                false -> debt_r.status,
-                                                                                true -> {
-                                                                                    let s4: SiStatus = emit_require_nonzero_target(
-                                                                                        st,
-                                                                                        insts,
-                                                                                        blocks,
-                                                                                        spec.operation_id,
-                                                                                        debt_r.reg,
-                                                                                        trap_blk
-                                                                                    );
-                                                                                    match si_status_is_ok(s4) {
-                                                                                        false -> s4,
-                                                                                        true -> {
-                                                                                            let cur_debt: SiRegResult = emit_si_load64(
-                                                                                                st,
-                                                                                                insts,
-                                                                                                footprints,
-                                                                                                spec.operation_id,
-                                                                                                spec.token_place,
-                                                                                                inst_r.reg,
-                                                                                                ROOT_DEBT,
-                                                                                                0u32,
-                                                                                                SiMemoryRole::ReadBacking
-                                                                                            );
-                                                                                            match si_status_is_ok(cur_debt.status) {
-                                                                                                false -> cur_debt.status,
-                                                                                                true -> {
-                                                                                                    let s5: SiStatus = emit_require_equal(
-                                                                                                        st,
-                                                                                                        insts,
-                                                                                                        blocks,
-                                                                                                        spec.operation_id,
-                                                                                                        debt_r.reg,
-                                                                                                        cur_debt.reg
-                                                                                                    );
-                                                                                                    match si_status_is_ok(s5) {
-                                                                                                        false -> s5,
-                                                                                                        true ->
-                                                                                                            match plan.clears_debt_and_frame {
-                                                                                                                true -> {
-                                                                                                                    let zr: SiRegResult = emit_si_constant(
-                                                                                                                        st,
-                                                                                                                        insts,
-                                                                                                                        spec.operation_id,
-                                                                                                                        0u64
-                                                                                                                    );
-                                                                                                                    match si_status_is_ok(zr.status) {
-                                                                                                                        false -> zr.status,
-                                                                                                                        true -> {
-                                                                                                                            let w1: SiStatus = emit_si_store64(
-                                                                                                                                st,
-                                                                                                                                insts,
-                                                                                                                                footprints,
-                                                                                                                                spec.operation_id,
-                                                                                                                                spec.token_place,
-                                                                                                                                inst_r.reg,
-                                                                                                                                ROOT_DEBT,
-                                                                                                                                SiMemoryRole::WriteBacking,
-                                                                                                                                zr.reg
-                                                                                                                            );
-                                                                                                                            match si_status_is_ok(w1) {
-                                                                                                                                false -> w1,
-                                                                                                                                true ->
-                                                                                                                                    emit_si_store64(
-                                                                                                                                        st,
-                                                                                                                                        insts,
-                                                                                                                                        footprints,
-                                                                                                                                        spec.operation_id,
-                                                                                                                                        spec.token_place,
-                                                                                                                                        inst_r.reg,
-                                                                                                                                        ROOT_ARRIVAL_FRAME,
-                                                                                                                                        SiMemoryRole::WriteBacking,
-                                                                                                                                        zr.reg
-                                                                                                                                    )
-                                                                                                                            }
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                },
-                                                                                                                false -> {
-                                                                                                                    let prov_r: SiRegResult = emit_si_load64(
-                                                                                                                        st,
-                                                                                                                        insts,
-                                                                                                                        footprints,
-                                                                                                                        spec.operation_id,
-                                                                                                                        spec.token_place,
-                                                                                                                        spec.token_pointer_reg,
-                                                                                                                        ACK_PROVIDER,
-                                                                                                                        spec.token_offset,
-                                                                                                                        SiMemoryRole::ReadPlace
-                                                                                                                    );
-                                                                                                                    match si_status_is_ok(prov_r.status) {
-                                                                                                                        false -> prov_r.status,
-                                                                                                                        true -> {
-                                                                                                                            let cur_prov: SiRegResult = emit_si_load64(
-                                                                                                                                st,
-                                                                                                                                insts,
-                                                                                                                                footprints,
-                                                                                                                                spec.operation_id,
-                                                                                                                                spec.token_place,
-                                                                                                                                inst_r.reg,
-                                                                                                                                ROOT_PROVIDER,
-                                                                                                                                0u32,
-                                                                                                                                SiMemoryRole::ReadBacking
-                                                                                                                            );
-                                                                                                                            match si_status_is_ok(cur_prov.status) {
-                                                                                                                                false -> cur_prov.status,
-                                                                                                                                true -> {
-                                                                                                                                    let s6: SiStatus = emit_require_equal(
-                                                                                                                                        st,
-                                                                                                                                        insts,
-                                                                                                                                        blocks,
-                                                                                                                                        spec.operation_id,
-                                                                                                                                        prov_r.reg,
-                                                                                                                                        cur_prov.reg
-                                                                                                                                    );
-                                                                                                                                    match si_status_is_ok(s6) {
-                                                                                                                                        false -> s6,
-                                                                                                                                        true -> {
-                                                                                                                                            let comp_r: SiRegResult = emit_si_load64(
-                                                                                                                                                st,
-                                                                                                                                                insts,
-                                                                                                                                                footprints,
-                                                                                                                                                spec.operation_id,
-                                                                                                                                                spec.token_place,
-                                                                                                                                                spec.token_pointer_reg,
-                                                                                                                                                ACK_COMPLETION,
-                                                                                                                                                spec.token_offset,
-                                                                                                                                                SiMemoryRole::ReadPlace
-                                                                                                                                            );
-                                                                                                                                            match si_status_is_ok(comp_r.status) {
-                                                                                                                                                false ->
-                                                                                                                                                    comp_r.status,
-                                                                                                                                                true -> {
-                                                                                                                                                    let cur_comp: SiRegResult = emit_si_load64(
-                                                                                                                                                        st,
-                                                                                                                                                        insts,
-                                                                                                                                                        footprints,
-                                                                                                                                                        spec.operation_id,
-                                                                                                                                                        spec.token_place,
-                                                                                                                                                        inst_r.reg,
-                                                                                                                                                        ROOT_COMPLETION,
-                                                                                                                                                        0u32,
-                                                                                                                                                        SiMemoryRole::ReadBacking
-                                                                                                                                                    );
-                                                                                                                                                    match si_status_is_ok(cur_comp.status) {
-                                                                                                                                                        false ->
-                                                                                                                                                            cur_comp.status,
-                                                                                                                                                        true -> {
-                                                                                                                                                            let s7: SiStatus = emit_require_equal(
-                                                                                                                                                                st,
-                                                                                                                                                                insts,
-                                                                                                                                                                blocks,
-                                                                                                                                                                spec.operation_id,
-                                                                                                                                                                comp_r.reg,
-                                                                                                                                                                cur_comp.reg
-                                                                                                                                                            );
-                                                                                                                                                            match si_status_is_ok(s7) {
-                                                                                                                                                                false ->
-                                                                                                                                                                    s7,
-                                                                                                                                                                true -> {
-                                                                                                                                                                    let shape_ok: bool8 = match spec.op_kind {
-                                                                                                                                                                        |sifa|::StaticInterruptOpKind::Context ->
-                                                                                                                                                                            spec.result_is_shared_borrow_ref,
-                                                                                                                                                                        |sifa|::StaticInterruptOpKind::ArrivalFrame ->
-                                                                                                                                                                            |sifa|::is_shared_arrival_frame_reference(
-                                                                                                                                                                                spec.result_is_shared_borrow_ref,
-                                                                                                                                                                                spec.result_referent_is_fixed_array,
-                                                                                                                                                                                spec.result_array_literal_len,
-                                                                                                                                                                                spec.result_element_is_u64
-                                                                                                                                                                            ),
-                                                                                                                                                                        |sifa|::StaticInterruptOpKind::BeginCompletion ->
-                                                                                                                                                                            true,
-                                                                                                                                                                        _ ->
-                                                                                                                                                                            false
-                                                                                                                                                                    };
-                                                                                                                                                                    match !shape_ok
-                                                                                                                                                                            || st.slot_len >= slots.length
-                                                                                                                                                                            || spec.result_bytes > MAX_U32_U64
-                                                                                                                                                                            || spec.result_alignment > MAX_U32_U64 {
-                                                                                                                                                                        true ->
-                                                                                                                                                                            SiStatus::Custody,
-                                                                                                                                                                        false -> {
-                                                                                                                                                                            let slot_idx: u64 = st.slot_len;
-                                                                                                                                                                            slots[slot_idx] = SiLocalSlot {
-                                                                                                                                                                                is_boundary: false,
-                                                                                                                                                                                operation: spec.operation_id,
-                                                                                                                                                                                place: spec.result_place,
-                                                                                                                                                                                byte_size: spec.result_bytes as u32,
-                                                                                                                                                                                alignment: spec.result_alignment as u32
-                                                                                                                                                                            };
-                                                                                                                                                                            st.slot_len = slot_idx + 1u64;
-                                                                                                                                                                            let ptr_r: SiRegResult = alloc_reg(st);
-                                                                                                                                                                            match si_status_is_ok(ptr_r.status) {
-                                                                                                                                                                                false ->
-                                                                                                                                                                                    ptr_r.status,
-                                                                                                                                                                                true -> {
-                                                                                                                                                                                    let keys: SiConstraintKeys = st.keys;
-                                                                                                                                                                                    let fa_s: SiStatus = push_inst(
-                                                                                                                                                                                        st,
-                                                                                                                                                                                        insts,
-                                                                                                                                                                                        SiInst {
-                                                                                                                                                                                            kind: SiInstKind::FrameAddress,
-                                                                                                                                                                                            constraint_key: keys.frame_address,
-                                                                                                                                                                                            op0: ptr_r.reg,
-                                                                                                                                                                                            op1: 0u32,
-                                                                                                                                                                                            op2: 0u32,
-                                                                                                                                                                                            op_count: 1u8,
-                                                                                                                                                                                            byte_offset: 0u32,
-                                                                                                                                                                                            width_bytes: 0u8,
-                                                                                                                                                                                            imm_u64: spec.result_bytes,
-                                                                                                                                                                                            target_id: 0u32,
-                                                                                                                                                                                            frag_dst_lsb: 0u8,
-                                                                                                                                                                                            frag_src_lsb: 0u8,
-                                                                                                                                                                                            frag_width_bits: 0u8,
-                                                                                                                                                                                            provenance_op: spec.operation_id
-                                                                                                                                                                                        }
-                                                                                                                                                                                    );
-                                                                                                                                                                                    match si_status_is_ok(fa_s) {
-                                                                                                                                                                                        false ->
-                                                                                                                                                                                            fa_s,
-                                                                                                                                                                                        true -> {
-                                                                                                                                                                                            let write_s: SiStatus = match spec.op_kind {
-                                                                                                                                                                                                |sifa|::StaticInterruptOpKind::Context -> {
-                                                                                                                                                                                                    let ctx_r: SiRegResult = emit_si_load64(
-                                                                                                                                                                                                        st,
-                                                                                                                                                                                                        insts,
-                                                                                                                                                                                                        footprints,
-                                                                                                                                                                                                        spec.operation_id,
-                                                                                                                                                                                                        spec.token_place,
-                                                                                                                                                                                                        inst_r.reg,
-                                                                                                                                                                                                        ROOT_CONTEXT,
-                                                                                                                                                                                                        0u32,
-                                                                                                                                                                                                        SiMemoryRole::ReadBacking
-                                                                                                                                                                                                    );
-                                                                                                                                                                                                    match si_status_is_ok(ctx_r.status) {
-                                                                                                                                                                                                        false ->
-                                                                                                                                                                                                            ctx_r.status,
-                                                                                                                                                                                                        true -> {
-                                                                                                                                                                                                            let nz: SiStatus = emit_require_nonzero_target(
-                                                                                                                                                                                                                st,
-                                                                                                                                                                                                                insts,
-                                                                                                                                                                                                                blocks,
-                                                                                                                                                                                                                spec.operation_id,
-                                                                                                                                                                                                                ctx_r.reg,
-                                                                                                                                                                                                                trap_blk
-                                                                                                                                                                                                            );
-                                                                                                                                                                                                            match si_status_is_ok(nz) {
-                                                                                                                                                                                                                false ->
-                                                                                                                                                                                                                    nz,
-                                                                                                                                                                                                                true ->
-                                                                                                                                                                                                                    emit_si_store64(
-                                                                                                                                                                                                                        st,
-                                                                                                                                                                                                                        insts,
-                                                                                                                                                                                                                        footprints,
-                                                                                                                                                                                                                        spec.operation_id,
-                                                                                                                                                                                                                        spec.result_place,
-                                                                                                                                                                                                                        ptr_r.reg,
-                                                                                                                                                                                                                        0u32,
-                                                                                                                                                                                                                        SiMemoryRole::WritePlace,
-                                                                                                                                                                                                                        ctx_r.reg
-                                                                                                                                                                                                                    )
-                                                                                                                                                                                                            }
-                                                                                                                                                                                                        }
-                                                                                                                                                                                                    }
-                                                                                                                                                                                                },
-                                                                                                                                                                                                |sifa|::StaticInterruptOpKind::ArrivalFrame -> {
-                                                                                                                                                                                                    let af_r: SiRegResult = emit_si_load64(
-                                                                                                                                                                                                        st,
-                                                                                                                                                                                                        insts,
-                                                                                                                                                                                                        footprints,
-                                                                                                                                                                                                        spec.operation_id,
-                                                                                                                                                                                                        spec.token_place,
-                                                                                                                                                                                                        inst_r.reg,
-                                                                                                                                                                                                        ROOT_ARRIVAL_FRAME,
-                                                                                                                                                                                                        0u32,
-                                                                                                                                                                                                        SiMemoryRole::ReadBacking
-                                                                                                                                                                                                    );
-                                                                                                                                                                                                    match si_status_is_ok(af_r.status) {
-                                                                                                                                                                                                        false ->
-                                                                                                                                                                                                            af_r.status,
-                                                                                                                                                                                                        true -> {
-                                                                                                                                                                                                            let nz: SiStatus = emit_require_nonzero_target(
-                                                                                                                                                                                                                st,
-                                                                                                                                                                                                                insts,
-                                                                                                                                                                                                                blocks,
-                                                                                                                                                                                                                spec.operation_id,
-                                                                                                                                                                                                                af_r.reg,
-                                                                                                                                                                                                                trap_blk
-                                                                                                                                                                                                            );
-                                                                                                                                                                                                            match si_status_is_ok(nz) {
-                                                                                                                                                                                                                false ->
-                                                                                                                                                                                                                    nz,
-                                                                                                                                                                                                                true ->
-                                                                                                                                                                                                                    emit_si_store64(
-                                                                                                                                                                                                                        st,
-                                                                                                                                                                                                                        insts,
-                                                                                                                                                                                                                        footprints,
-                                                                                                                                                                                                                        spec.operation_id,
-                                                                                                                                                                                                                        spec.result_place,
-                                                                                                                                                                                                                        ptr_r.reg,
-                                                                                                                                                                                                                        0u32,
-                                                                                                                                                                                                                        SiMemoryRole::WritePlace,
-                                                                                                                                                                                                                        af_r.reg
-                                                                                                                                                                                                                    )
-                                                                                                                                                                                                            }
-                                                                                                                                                                                                        }
-                                                                                                                                                                                                    }
-                                                                                                                                                                                                },
-                                                                                                                                                                                                _ -> {
-                                                                                                                                                                                                    let p1: SiStatus = emit_si_store64(
-                                                                                                                                                                                                        st,
-                                                                                                                                                                                                        insts,
-                                                                                                                                                                                                        footprints,
-                                                                                                                                                                                                        spec.operation_id,
-                                                                                                                                                                                                        spec.result_place,
-                                                                                                                                                                                                        ptr_r.reg,
-                                                                                                                                                                                                        PERMIT_ROOT,
-                                                                                                                                                                                                        SiMemoryRole::WritePlace,
-                                                                                                                                                                                                        inst_r.reg
-                                                                                                                                                                                                    );
-                                                                                                                                                                                                    let p2: SiStatus = match si_status_is_ok(p1) {
-                                                                                                                                                                                                        true ->
-                                                                                                                                                                                                            emit_si_store64(
-                                                                                                                                                                                                                st,
-                                                                                                                                                                                                                insts,
-                                                                                                                                                                                                                footprints,
-                                                                                                                                                                                                                spec.operation_id,
-                                                                                                                                                                                                                spec.result_place,
-                                                                                                                                                                                                                ptr_r.reg,
-                                                                                                                                                                                                                PERMIT_INVOCATION,
-                                                                                                                                                                                                                SiMemoryRole::WritePlace,
-                                                                                                                                                                                                                inv_r.reg
-                                                                                                                                                                                                            ),
-                                                                                                                                                                                                        false ->
-                                                                                                                                                                                                            p1
-                                                                                                                                                                                                    };
-                                                                                                                                                                                                    match si_status_is_ok(p2) {
-                                                                                                                                                                                                        true ->
-                                                                                                                                                                                                            emit_si_store64(
-                                                                                                                                                                                                                st,
-                                                                                                                                                                                                                insts,
-                                                                                                                                                                                                                footprints,
-                                                                                                                                                                                                                spec.operation_id,
-                                                                                                                                                                                                                spec.result_place,
-                                                                                                                                                                                                                ptr_r.reg,
-                                                                                                                                                                                                                PERMIT_DEBT,
-                                                                                                                                                                                                                SiMemoryRole::WritePlace,
-                                                                                                                                                                                                                debt_r.reg
-                                                                                                                                                                                                            ),
-                                                                                                                                                                                                        false ->
-                                                                                                                                                                                                            p2
-                                                                                                                                                                                                    }
-                                                                                                                                                                                                }
-                                                                                                                                                                                            };
-                                                                                                                                                                                            match si_status_is_ok(write_s) {
-                                                                                                                                                                                                false ->
-                                                                                                                                                                                                    write_s,
-                                                                                                                                                                                                true ->
-                                                                                                                                                                                                    push_pointer(
-                                                                                                                                                                                                        st,
-                                                                                                                                                                                                        pointers,
-                                                                                                                                                                                                        spec.result_place,
-                                                                                                                                                                                                        ptr_r.reg
-                                                                                                                                                                                                    )
-                                                                                                                                                                                            }
-                                                                                                                                                                                        }
-                                                                                                                                                                                    }
-                                                                                                                                                                                }
-                                                                                                                                                                            }
-                                                                                                                                                                        }
-                                                                                                                                                                    }
-                                                                                                                                                                }
-                                                                                                                                                            }
-                                                                                                                                                        }
-                                                                                                                                                    }
-                                                                                                                                                }
-                                                                                                                                            }
-                                                                                                                                        }
-                                                                                                                                    }
-                                                                                                                                }
-                                                                                                                            }
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+                            match si_status_is_ok(debt_r.status) {
+                                false -> debt_r.status,
+                                true ->
+                                    match plan.clears_debt_and_frame {
+                                        true -> emit_clear_debt_and_arrival_frame(st, insts, footprints, spec, inst_r.reg),
+                                        false ->
+                                            emit_static_interrupt_ack_result(
+                                                st,
+                                                insts,
+                                                blocks,
+                                                footprints,
+                                                slots,
+                                                pointers,
+                                                spec,
+                                                inst_r.reg,
+                                                inv_r.reg,
+                                                debt_r.reg
+                                            )
                                     }
-                                }
                             }
                         }
                     }
@@ -1632,6 +1549,96 @@ data EntriesLoopResult [copy] {
     ack_addr_reg: u32;
 }
 
+machine emit_single_install_entry(
+    st: @mutable SiState,
+    insts: @mutable [SiInst],
+    footprints: @mutable [SiFootprint],
+    spec: InstallPreludeSpec,
+    entry: InstallEntrySpec,
+    fragments: @[GateBitFragment],
+    admitted: @mutable [AdmittedGuardEntry],
+    admitted_len: u64
+) -> SiRegResult
+    requires admitted_len < admitted.length {
+    let custody_err: SiRegResult = SiRegResult { status: SiStatus::Custody, has_reg: false, reg: 0u32 };
+    match entry.req_psi != spec.installations_psi || !entry.has_table_placements || !entry.entry_plan_matches_expected || (entry.application == spec.anchor_application
+            && !entry.anchor_matches_if_anchor) || entry.frag_start > fragments.length || entry.frag_len > fragments.length - entry.frag_start {
+        true -> custody_err,
+        false -> {
+            let ga: GateAddressResult = prepare_interrupt_gate_address(fragments, entry.frag_start, entry.frag_len, spec.table_byte_size);
+            let keys: SiConstraintKeys = st.keys;
+            match !si_status_is_ok(ga.status) || !keys.has_byte_literal_image_address || has_duplicate_admitted_entry_loop(
+                    @admitted[..],
+                    admitted_len,
+                    0u64,
+                    entry.application,
+                    entry.placement_index,
+                    ga.gate_byte_offset
+                ) {
+                true -> custody_err,
+                false -> {
+                    let ptr_r: SiRegResult = alloc_reg(st);
+                    match !si_status_is_ok(ptr_r.status) {
+                        true -> ptr_r,
+                        false -> {
+                            let ia_s: SiStatus = push_inst(
+                                st,
+                                insts,
+                                SiInst {
+                                    kind: SiInstKind::ImageAddressPrivateFunction,
+                                    constraint_key: keys.byte_literal_image_address,
+                                    op0: ptr_r.reg,
+                                    op1: 0u32,
+                                    op2: 0u32,
+                                    op_count: 1u8,
+                                    byte_offset: 0u32,
+                                    width_bytes: 8u8,
+                                    imm_u64: 0u64,
+                                    target_id: entry.callback_function,
+                                    frag_dst_lsb: 0u8,
+                                    frag_src_lsb: 0u8,
+                                    frag_width_bits: 0u8,
+                                    provenance_op: spec.operation_id
+                                }
+                            );
+                            match !si_status_is_ok(ia_s) {
+                                true -> SiRegResult { status: ia_s, has_reg: false, reg: 0u32 },
+                                false -> {
+                                    let fw_s: SiStatus = emit_gate_fragment_writes_loop(
+                                        st,
+                                        insts,
+                                        footprints,
+                                        spec.operation_id,
+                                        spec.table_place,
+                                        spec.table_reg,
+                                        ptr_r.reg,
+                                        fragments,
+                                        entry.frag_start + entry.frag_len,
+                                        entry.frag_start
+                                    );
+                                    match !si_status_is_ok(fw_s) {
+                                        true -> SiRegResult { status: fw_s, has_reg: false, reg: 0u32 },
+                                        false -> {
+                                            admitted[admitted_len] = AdmittedGuardEntry {
+                                                application: entry.application,
+                                                placement_index: entry.placement_index,
+                                                gate_byte_offset: ga.gate_byte_offset,
+                                                envelope_offset: ga.envelope_offset,
+                                                address_reg: ptr_r.reg
+                                            };
+                                            SiRegResult { status: SiStatus::Ok, has_reg: true, reg: ptr_r.reg }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine emit_install_entries_loop(
     st: @mutable SiState,
     insts: @mutable [SiInst],
@@ -1650,12 +1657,6 @@ machine emit_install_entries_loop(
     requires idx <= count
     requires admitted_len <= admitted.length
     terminates by count - idx {
-    let bad: EntriesLoopResult = EntriesLoopResult {
-        status: SiStatus::Custody,
-        admitted_count: 0u64,
-        has_ack: false,
-        ack_addr_reg: 0u32
-    };
     match idx >= count {
         true -> EntriesLoopResult {
                 status: SiStatus::Ok,
@@ -1663,130 +1664,182 @@ machine emit_install_entries_loop(
                 has_ack: has_ack,
                 ack_addr_reg: ack_addr_reg
             },
-        false -> {
-            let e: InstallEntrySpec = entries[idx];
-            match e.req_psi != spec.installations_psi || !e.has_table_placements || !e.entry_plan_matches_expected || (e.application == spec.anchor_application
-                    && !e.anchor_matches_if_anchor) || e.frag_start > fragments.length || e.frag_len > fragments.length - e.frag_start {
-                true -> bad,
+        false ->
+            match admitted_len >= admitted.length {
+                true -> EntriesLoopResult {
+                        status: SiStatus::CapacityExceeded,
+                        admitted_count: 0u64,
+                        has_ack: false,
+                        ack_addr_reg: 0u32
+                    },
                 false -> {
-                    let ga: GateAddressResult = prepare_interrupt_gate_address(fragments, e.frag_start, e.frag_len, spec.table_byte_size);
-                    match !si_status_is_ok(ga.status) {
-                        true -> bad,
-                        false ->
-                            match has_duplicate_admitted_entry_loop(@admitted[..], admitted_len, 0u64, e.application, e.placement_index, ga.gate_byte_offset) {
-                                true -> bad,
-                                false ->
-                                    match admitted_len >= admitted.length {
-                                        true ->
-                                            EntriesLoopResult {
-                                                status: SiStatus::CapacityExceeded,
-                                                admitted_count: 0u64,
-                                                has_ack: false,
-                                                ack_addr_reg: 0u32
-                                            },
-                                        false -> {
-                                            let keys: SiConstraintKeys = st.keys;
-                                            match !keys.has_byte_literal_image_address {
-                                                true -> bad,
-                                                false -> {
-                                                    let ptr_r: SiRegResult = alloc_reg(st);
-                                                    match !si_status_is_ok(ptr_r.status) {
-                                                        true ->
-                                                            EntriesLoopResult {
-                                                                status: ptr_r.status,
-                                                                admitted_count: 0u64,
-                                                                has_ack: false,
-                                                                ack_addr_reg: 0u32
-                                                            },
-                                                        false -> {
-                                                            let ia_s: SiStatus = push_inst(
-                                                                st,
-                                                                insts,
-                                                                SiInst {
-                                                                    kind: SiInstKind::ImageAddressPrivateFunction,
-                                                                    constraint_key: keys.byte_literal_image_address,
-                                                                    op0: ptr_r.reg,
-                                                                    op1: 0u32,
-                                                                    op2: 0u32,
-                                                                    op_count: 1u8,
-                                                                    byte_offset: 0u32,
-                                                                    width_bytes: 8u8,
-                                                                    imm_u64: 0u64,
-                                                                    target_id: e.callback_function,
-                                                                    frag_dst_lsb: 0u8,
-                                                                    frag_src_lsb: 0u8,
-                                                                    frag_width_bits: 0u8,
-                                                                    provenance_op: spec.operation_id
-                                                                }
-                                                            );
-                                                            match !si_status_is_ok(ia_s) {
-                                                                true ->
-                                                                    EntriesLoopResult {
-                                                                        status: ia_s,
-                                                                        admitted_count: 0u64,
-                                                                        has_ack: false,
-                                                                        ack_addr_reg: 0u32
-                                                                    },
-                                                                false -> {
-                                                                    let fw_s: SiStatus = emit_gate_fragment_writes_loop(
-                                                                        st,
-                                                                        insts,
-                                                                        footprints,
-                                                                        spec.operation_id,
-                                                                        spec.table_place,
-                                                                        spec.table_reg,
-                                                                        ptr_r.reg,
-                                                                        fragments,
-                                                                        e.frag_start + e.frag_len,
-                                                                        e.frag_start
-                                                                    );
-                                                                    match !si_status_is_ok(fw_s) {
-                                                                        true ->
-                                                                            EntriesLoopResult {
-                                                                                status: fw_s,
-                                                                                admitted_count: 0u64,
-                                                                                has_ack: false,
-                                                                                ack_addr_reg: 0u32
-                                                                            },
-                                                                        false -> {
-                                                                            admitted[admitted_len] = AdmittedGuardEntry {
-                                                                                application: e.application,
-                                                                                placement_index: e.placement_index,
-                                                                                gate_byte_offset: ga.gate_byte_offset,
-                                                                                envelope_offset: ga.envelope_offset,
-                                                                                address_reg: ptr_r.reg
-                                                                            };
-                                                                            let is_anchor: bool8 = e.application == spec.anchor_application;
-                                                                            let next_has_ack: bool8 = has_ack || is_anchor;
-                                                                            let next_ack_reg: u32 = match is_anchor {
-                                                                                true -> ptr_r.reg,
-                                                                                false -> ack_addr_reg
-                                                                            };
-                                                                            emit_install_entries_loop(
-                                                                                st,
-                                                                                insts,
-                                                                                footprints,
-                                                                                spec,
-                                                                                entries,
-                                                                                count,
-                                                                                idx + 1u64,
-                                                                                fragments,
-                                                                                admitted,
-                                                                                admitted_len + 1u64,
-                                                                                next_has_ack,
-                                                                                next_ack_reg
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                    let e: InstallEntrySpec = entries[idx];
+                    let step_r: SiRegResult = emit_single_install_entry(st, insts, footprints, spec, e, fragments, admitted, admitted_len);
+                    match !si_status_is_ok(step_r.status) {
+                        true -> EntriesLoopResult {
+                                status: step_r.status,
+                                admitted_count: 0u64,
+                                has_ack: false,
+                                ack_addr_reg: 0u32
+                            },
+                        false -> {
+                            let is_anchor: bool8 = e.application == spec.anchor_application;
+                            let next_has_ack: bool8 = has_ack || is_anchor;
+                            let next_ack_reg: u32 = match is_anchor {
+                                true -> step_r.reg,
+                                false -> ack_addr_reg
+                            };
+                            emit_install_entries_loop(
+                                st,
+                                insts,
+                                footprints,
+                                spec,
+                                entries,
+                                count,
+                                idx + 1u64,
+                                fragments,
+                                admitted,
+                                admitted_len + 1u64,
+                                next_has_ack,
+                                next_ack_reg
+                            )
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine alloc_installation_control_home(
+    st: @mutable SiState,
+    insts: @mutable [SiInst],
+    slots: @mutable [SiLocalSlot],
+    spec: InstallPreludeSpec
+) -> SiRegResult {
+    let cur_slots: u64 = st.slot_len;
+    match cur_slots >= slots.length {
+        true -> SiRegResult {
+                status: SiStatus::CapacityExceeded,
+                has_reg: false,
+                reg: 0u32
+            },
+        false ->
+            match has_duplicate_boundary_slot_loop(@slots[..], cur_slots, 0u64, spec.operation_id) {
+                true -> SiRegResult { status: SiStatus::Custody, has_reg: false, reg: 0u32 },
+                false -> {
+                    slots[cur_slots] = SiLocalSlot {
+                        is_boundary: true,
+                        operation: spec.operation_id,
+                        place: spec.table_place,
+                        byte_size: CONTROL_BYTES,
+                        alignment: CONTROL_ALIGNMENT
+                    };
+                    st.slot_len = cur_slots + 1u64;
+                    let home_r: SiRegResult = alloc_reg(st);
+                    match !si_status_is_ok(home_r.status) {
+                        true -> SiRegResult { status: SiStatus::Custody, has_reg: false, reg: 0u32 },
+                        false -> {
+                            let keys: SiConstraintKeys = st.keys;
+                            let fa_s: SiStatus = push_inst(
+                                st,
+                                insts,
+                                SiInst {
+                                    kind: SiInstKind::FrameAddress,
+                                    constraint_key: keys.frame_address,
+                                    op0: home_r.reg,
+                                    op1: 0u32,
+                                    op2: 0u32,
+                                    op_count: 1u8,
+                                    byte_offset: 0u32,
+                                    width_bytes: 0u8,
+                                    imm_u64: CONTROL_BYTES as u64,
+                                    target_id: 0u32,
+                                    frag_dst_lsb: 0u8,
+                                    frag_src_lsb: 0u8,
+                                    frag_width_bits: 0u8,
+                                    provenance_op: spec.operation_id
+                                }
+                            );
+                            SiRegResult {
+                                status: fa_s,
+                                has_reg: si_status_is_ok(fa_s),
+                                reg: home_r.reg
                             }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine finish_installation_prelude(
+    st: @mutable SiState,
+    insts: @mutable [SiInst],
+    blocks: @mutable [SiBlock],
+    footprints: @mutable [SiFootprint],
+    spec: InstallPreludeSpec,
+    entries: @[InstallEntrySpec],
+    entry_count: u64,
+    fragments: @[GateBitFragment],
+    admitted_out: @mutable [AdmittedGuardEntry],
+    output_reg: u32,
+    control_home_reg: u32
+) -> InstallPreludeResult
+    requires entry_count <= entries.length {
+    let bad: InstallPreludeResult = InstallPreludeResult {
+        status: SiStatus::Custody,
+        output_reg: 0u32,
+        control_home_reg: 0u32,
+        refusal_block_id: 0u32,
+        ack_address_reg: 0u32,
+        admitted_count: 0u64
+    };
+    let ref_b: SiRegResult = alloc_block(st);
+    match !si_status_is_ok(ref_b.status) {
+        true -> bad,
+        false -> {
+            let el: EntriesLoopResult = emit_install_entries_loop(
+                st,
+                insts,
+                footprints,
+                spec,
+                entries,
+                entry_count,
+                0u64,
+                fragments,
+                admitted_out,
+                0u64,
+                false,
+                0u32
+            );
+            match !si_status_is_ok(el.status) || !el.has_ack {
+                true ->
+                    InstallPreludeResult {
+                        status: match si_status_is_ok(el.status) {
+                            true -> SiStatus::Custody,
+                            false -> el.status
+                        },
+                        output_reg: 0u32,
+                        control_home_reg: 0u32,
+                        refusal_block_id: 0u32,
+                        ack_address_reg: 0u32,
+                        admitted_count: 0u64
+                    },
+                false -> {
+                    let val_r: SiRegResult = emit_installation_call(st, insts, blocks, spec.validate_call);
+                    match !si_status_is_ok(val_r.status) || !val_r.has_reg {
+                        true -> bad,
+                        false -> {
+                            let ref_s: SiStatus = emit_require_nonzero_target(st, insts, blocks, spec.operation_id, val_r.reg, ref_b.reg);
+                            InstallPreludeResult {
+                                status: ref_s,
+                                output_reg: output_reg,
+                                control_home_reg: control_home_reg,
+                                refusal_block_id: ref_b.reg,
+                                ack_address_reg: el.ack_addr_reg,
+                                admitted_count: el.admitted_count
+                            }
+                        }
                     }
                 }
             }
@@ -1832,11 +1885,11 @@ public machine emit_interrupt_installation_prelude(
                         admitted_count: 0u64
                     },
                 false -> {
-                    let cur_slots: u64 = st.slot_len;
-                    match cur_slots > slots.length || cur_slots >= slots.length {
+                    let home_r: SiRegResult = alloc_installation_control_home(st, insts, slots, spec);
+                    match !si_status_is_ok(home_r.status) {
                         true ->
                             InstallPreludeResult {
-                                status: SiStatus::CapacityExceeded,
+                                status: home_r.status,
                                 output_reg: 0u32,
                                 control_home_reg: 0u32,
                                 refusal_block_id: 0u32,
@@ -1844,117 +1897,19 @@ public machine emit_interrupt_installation_prelude(
                                 admitted_count: 0u64
                             },
                         false ->
-                            match has_duplicate_boundary_slot_loop(@slots[..], cur_slots, 0u64, spec.operation_id) {
-                                true -> bad,
-                                false -> {
-                                    slots[cur_slots] = SiLocalSlot {
-                                        is_boundary: true,
-                                        operation: spec.operation_id,
-                                        place: spec.table_place,
-                                        byte_size: CONTROL_BYTES,
-                                        alignment: CONTROL_ALIGNMENT
-                                    };
-                                    st.slot_len = cur_slots + 1u64;
-                                    let home_r: SiRegResult = alloc_reg(st);
-                                    match !si_status_is_ok(home_r.status) {
-                                        true -> bad,
-                                        false -> {
-                                            let keys: SiConstraintKeys = st.keys;
-                                            let fa_s: SiStatus = push_inst(
-                                                st,
-                                                insts,
-                                                SiInst {
-                                                    kind: SiInstKind::FrameAddress,
-                                                    constraint_key: keys.frame_address,
-                                                    op0: home_r.reg,
-                                                    op1: 0u32,
-                                                    op2: 0u32,
-                                                    op_count: 1u8,
-                                                    byte_offset: 0u32,
-                                                    width_bytes: 0u8,
-                                                    imm_u64: CONTROL_BYTES as u64,
-                                                    target_id: 0u32,
-                                                    frag_dst_lsb: 0u8,
-                                                    frag_src_lsb: 0u8,
-                                                    frag_width_bits: 0u8,
-                                                    provenance_op: spec.operation_id
-                                                }
-                                            );
-                                            match !si_status_is_ok(fa_s) {
-                                                true ->
-                                                    InstallPreludeResult {
-                                                        status: fa_s,
-                                                        output_reg: 0u32,
-                                                        control_home_reg: 0u32,
-                                                        refusal_block_id: 0u32,
-                                                        ack_address_reg: 0u32,
-                                                        admitted_count: 0u64
-                                                    },
-                                                false -> {
-                                                    let ref_b: SiRegResult = alloc_block(st);
-                                                    match !si_status_is_ok(ref_b.status) {
-                                                        true -> bad,
-                                                        false -> {
-                                                            let el: EntriesLoopResult = emit_install_entries_loop(
-                                                                st,
-                                                                insts,
-                                                                footprints,
-                                                                spec,
-                                                                entries,
-                                                                entry_count,
-                                                                0u64,
-                                                                fragments,
-                                                                admitted_out,
-                                                                0u64,
-                                                                false,
-                                                                0u32
-                                                            );
-                                                            match !si_status_is_ok(el.status) || !el.has_ack {
-                                                                true ->
-                                                                    InstallPreludeResult {
-                                                                        status: match si_status_is_ok(el.status) {
-                                                                            true -> SiStatus::Custody,
-                                                                            false -> el.status
-                                                                        },
-                                                                        output_reg: 0u32,
-                                                                        control_home_reg: 0u32,
-                                                                        refusal_block_id: 0u32,
-                                                                        ack_address_reg: 0u32,
-                                                                        admitted_count: 0u64
-                                                                    },
-                                                                false -> {
-                                                                    let val_r: SiRegResult = emit_installation_call(st, insts, blocks, spec.validate_call);
-                                                                    match !si_status_is_ok(val_r.status) || !val_r.has_reg {
-                                                                        true -> bad,
-                                                                        false -> {
-                                                                            let ref_s: SiStatus = emit_require_nonzero_target(
-                                                                                st,
-                                                                                insts,
-                                                                                blocks,
-                                                                                spec.operation_id,
-                                                                                val_r.reg,
-                                                                                ref_b.reg
-                                                                            );
-                                                                            InstallPreludeResult {
-                                                                                status: ref_s,
-                                                                                output_reg: out_r.reg,
-                                                                                control_home_reg: home_r.reg,
-                                                                                refusal_block_id: ref_b.reg,
-                                                                                ack_address_reg: el.ack_addr_reg,
-                                                                                admitted_count: el.admitted_count
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            finish_installation_prelude(
+                                st,
+                                insts,
+                                blocks,
+                                footprints,
+                                spec,
+                                entries,
+                                entry_count,
+                                fragments,
+                                admitted_out,
+                                out_r.reg,
+                                home_r.reg
+                            )
                     }
                 }
             }
