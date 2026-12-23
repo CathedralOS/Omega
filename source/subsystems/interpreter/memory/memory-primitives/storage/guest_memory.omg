@@ -3,6 +3,7 @@
 // range read/write mechanics.
 // Mirrors `source-rust/subsystems/interpreter/memory/primitives/guest_memory.rs`.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use storage/storage_addresses.omg as sa;
 
 public const UNALLOCATED_GUEST_MACHINE: u64 = 0u64;
@@ -455,12 +456,27 @@ machine zero_fill_slice_loop(
     requires write_index <= write_end
     requires write_end <= out.length
     terminates by write_end - write_index {
-    transition (write_index >= write_end) {
-        true -> {},
-        false -> {
+    transition {
+        (write_end - write_index >= 32u64 && out.length >= 32u64 && write_index <= out.length - 32u64) -> {
+            |byte_obs|::store_u64_le(out, write_index, 0u64);
+            |byte_obs|::store_u64_le(out, write_index + 8u64, 0u64);
+            |byte_obs|::store_u64_le(out, write_index + 16u64, 0u64);
+            |byte_obs|::store_u64_le(out, write_index + 24u64, 0u64);
+            zero_fill_slice_loop(out, write_index + 32u64, write_end)
+        },
+        (write_end - write_index >= 8u64 && out.length >= 8u64 && write_index <= out.length - 8u64) -> {
+            |byte_obs|::store_u64_le(out, write_index, 0u64);
+            zero_fill_slice_loop(out, write_index + 8u64, write_end)
+        },
+        (write_end - write_index >= 4u64 && out.length >= 4u64 && write_index <= out.length - 4u64) -> {
+            |byte_obs|::store_u32_le(out, write_index, 0u32);
+            zero_fill_slice_loop(out, write_index + 4u64, write_end)
+        },
+        (write_index < write_end) -> {
             out[write_index] = 0u8;
             zero_fill_slice_loop(out, write_index + 1u64, write_end)
-        }
+        },
+        _ -> {}
     }
 }
 
@@ -1773,13 +1789,7 @@ machine zero_bytes_loop(
     requires len <= out.length
     requires idx <= len
     terminates by len - idx {
-    transition (idx >= len) {
-        true -> {},
-        false -> {
-            out[idx] = 0u8;
-            zero_bytes_loop(out, len, idx + 1u64)
-        }
-    }
+    zero_fill_slice_loop(out, idx, len);
 }
 
 machine write_u64_le_offset_loop(
@@ -1789,9 +1799,15 @@ machine write_u64_le_offset_loop(
     remaining: u64
 )
     terminates by remaining {
-    transition (remaining == 0u64 || offset >= out.length) {
-        true -> {},
-        false -> {
+    transition {
+        (remaining == 8u64 && out.length >= 8u64 && offset <= out.length - 8u64) -> {
+            |byte_obs|::store_u64_le(out, offset, raw);
+        },
+        (remaining == 4u64 && out.length >= 4u64 && offset <= out.length - 4u64) -> {
+            |byte_obs|::store_u32_le(out, offset, (raw & 4294967295u64) as u32);
+        },
+        (remaining == 0u64 || offset >= out.length) -> {},
+        _ -> {
             out[offset] = (raw % 256u64) as u8;
             write_u64_le_offset_loop(raw / 256u64, out, offset + 1u64, remaining - 1u64)
         }
@@ -1821,9 +1837,11 @@ machine read_u64_le_offset_rev_loop(
     remaining: u64,
     acc: u64
 ) -> u64 {
-    transition (offset > bytes.length || remaining > bytes.length - offset) {
-        true -> acc,
-        false -> read_u64_le_end_rev_loop(bytes, offset + remaining, remaining, acc)
+    transition {
+        (offset > bytes.length || remaining > bytes.length - offset) -> acc,
+        (acc == 0u64 && remaining == 8u64 && bytes.length >= 8u64 && offset <= bytes.length - 8u64) -> |byte_obs|::load_u64_le(bytes, offset),
+        (acc == 0u64 && remaining == 4u64 && bytes.length >= 4u64 && offset <= bytes.length - 4u64) -> |byte_obs|::load_u32_le(bytes, offset) as u64,
+        _ -> read_u64_le_end_rev_loop(bytes, offset + remaining, remaining, acc)
     }
 }
 
@@ -2204,6 +2222,57 @@ public machine compute_scalar_array_path_slice(
     scalar_array_path_slice_loop(step_indices, step_lengths, step_count, 0u64, 0u64, array_len)
 }
 
+machine copy_region_words(
+    dst: @mutable [u8],
+    dst_off: u64,
+    src: @[u8],
+    src_off: u64,
+    remaining: u64
+)
+    requires dst_off <= dst.length, remaining <= dst.length - dst_off, src_off <= src.length, remaining <= src.length - src_off
+    terminates by remaining {
+    transition remaining >= 32u64 && dst.length >= 32u64 && dst_off <= dst.length - 32u64 && src.length >= 32u64 && src_off <= src.length - 32u64 {
+        true -> {
+            let word0: u64 = |byte_obs|::load_u64_le(src, src_off);
+            let word1: u64 = |byte_obs|::load_u64_le(src, src_off + 8u64);
+            let word2: u64 = |byte_obs|::load_u64_le(src, src_off + 16u64);
+            let word3: u64 = |byte_obs|::load_u64_le(src, src_off + 24u64);
+            |byte_obs|::store_u64_le(dst, dst_off, word0);
+            |byte_obs|::store_u64_le(dst, dst_off + 8u64, word1);
+            |byte_obs|::store_u64_le(dst, dst_off + 16u64, word2);
+            |byte_obs|::store_u64_le(dst, dst_off + 24u64, word3);
+            copy_region_words(dst, dst_off + 32u64, src, src_off + 32u64, remaining - 32u64)
+        },
+        false -> copy_region_tail(dst, dst_off, src, src_off, remaining)
+    }
+
+    machine copy_region_tail(
+        dst: @mutable [u8],
+        dst_off: u64,
+        src: @[u8],
+        src_off: u64,
+        remaining: u64
+    )
+        requires dst_off <= dst.length, remaining <= dst.length - dst_off, src_off <= src.length, remaining <= src.length - src_off
+        terminates by remaining {
+        transition {
+            remaining >= 8u64 && dst.length >= 8u64 && dst_off <= dst.length - 8u64 && src.length >= 8u64 && src_off <= src.length - 8u64 -> {
+                |byte_obs|::store_u64_le(dst, dst_off, |byte_obs|::load_u64_le(src, src_off));
+                copy_region_tail(dst, dst_off + 8u64, src, src_off + 8u64, remaining - 8u64)
+            },
+            remaining >= 4u64 && dst.length >= 4u64 && dst_off <= dst.length - 4u64 && src.length >= 4u64 && src_off <= src.length - 4u64 -> {
+                |byte_obs|::store_u32_le(dst, dst_off, |byte_obs|::load_u32_le(src, src_off));
+                copy_region_tail(dst, dst_off + 4u64, src, src_off + 4u64, remaining - 4u64)
+            },
+            remaining > 0u64 && dst_off < dst.length && src_off < src.length -> {
+                dst[dst_off] = src[src_off];
+                copy_region_tail(dst, dst_off + 1u64, src, src_off + 1u64, remaining - 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
 machine copy_byte_slice_loop(
     dst: @mutable [u8],
     dst_start: u64,
@@ -2214,14 +2283,13 @@ machine copy_byte_slice_loop(
 )
     requires idx <= len
     requires dst_start <= dst.length && len <= dst.length - dst_start
-    requires src_start <= src.length && len <= src.length - src_start
-    terminates by len - idx {
-    transition (idx >= len) {
-        true -> {},
-        false -> {
-            dst[dst_start + idx] = src[src_start + idx];
-            copy_byte_slice_loop(dst, dst_start, src, src_start, len, idx + 1u64)
-        }
+    requires src_start <= src.length && len <= src.length - src_start {
+    let dst_off: u64 = dst_start + idx;
+    let src_off: u64 = src_start + idx;
+    let rem: u64 = len - idx;
+    transition dst_off <= dst.length && rem <= dst.length - dst_off && src_off <= src.length && rem <= src.length - src_off {
+        true -> copy_region_words(dst, dst_off, src, src_off, rem),
+        false -> {}
     }
 }
 
