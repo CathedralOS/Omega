@@ -98,6 +98,85 @@ pub fn parse_non_trivia_with_shared_source(
     )
 }
 
+// Thread-local pool of cleared parser scratch stacks so multi-file builds
+// recycle expression and type parser capacities instead of allocating ~20 Vecs
+// per source file.
+type ReusableParserScratch = (
+    Option<Box<expressions::parse::Machine>>,
+    Vec<Box<expressions::parse::Machine>>,
+    Vec<ExpressionHandle>,
+    Vec<Machine>,
+    Option<Box<types::references::TypeParser>>,
+    Vec<Box<types::references::TypeParser>>,
+);
+
+thread_local! {
+    static THREAD_PARSER_SCRATCH: std::cell::Cell<Option<ReusableParserScratch>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn take_thread_scratch() -> ReusableParserScratch {
+    THREAD_PARSER_SCRATCH
+        .with(std::cell::Cell::take)
+        .unwrap_or_else(|| {
+            (
+                Some(Box::new(expressions::parse::Machine::default())),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Some(Box::new(types::references::TypeParser::default())),
+                Vec::new(),
+            )
+        })
+}
+
+fn return_thread_scratch(mut scratch: ReusableParserScratch) {
+    if let Some(machine) = scratch.0.as_mut() {
+        machine.clear_scratch();
+    } else {
+        scratch.0 = Some(Box::new(expressions::parse::Machine::default()));
+    }
+    for machine in &mut scratch.1 {
+        machine.clear_scratch();
+    }
+    scratch.2.clear();
+    scratch.3.clear();
+    if let Some(types) = scratch.4.as_mut() {
+        types.clear_scratch();
+    } else {
+        scratch.4 = Some(Box::new(types::references::TypeParser::default()));
+    }
+    for types in &mut scratch.5 {
+        types.clear_scratch();
+    }
+    THREAD_PARSER_SCRATCH.with(|cell| cell.set(Some(scratch)));
+}
+
+impl<'tokens> FileContext<'tokens> {
+    fn from_scratch(scratch: ReusableParserScratch) -> Self {
+        Self {
+            qualifiers: Default::default(),
+            expression: std::cell::Cell::new(scratch.0),
+            nested_expressions: std::cell::RefCell::new(scratch.1),
+            transition_subjects: std::cell::Cell::new(scratch.2),
+            pending_machines: std::cell::RefCell::new(scratch.3),
+            types: std::cell::Cell::new(scratch.4),
+            nested_types: std::cell::RefCell::new(scratch.5),
+        }
+    }
+
+    fn take_scratch(&self) -> ReusableParserScratch {
+        (
+            self.expression.take(),
+            self.nested_expressions.take(),
+            self.transition_subjects.take(),
+            self.pending_machines.take(),
+            self.types.take(),
+            self.nested_types.take(),
+        )
+    }
+}
+
 /// Pull-parses one source file directly from declaration-sized token chunks produced on demand
 /// by `next_chunk` (e.g. `PullTokenCursor::next_declaration_stream`), pre-sizing `syntax_trees`
 /// from `shared_source.len()` and recycling a single [`TokenScratch`] across declarations with
@@ -116,26 +195,17 @@ where
     let mut roots = ParsedRootItems::for_source_bytes(shared_source.len());
     let source_owner = syntax_trees.text.retain(Arc::clone(&shared_source));
     let mut packed_instruction = None;
-    let mut expression_machine = Some(Box::new(expressions::parse::Machine::default()));
-    let mut nested_expression_machines = Vec::new();
-    let mut transition_subjects = Vec::new();
-    let mut pending_machines = Vec::new();
-    let mut type_parser = Some(Box::new(types::references::TypeParser::default()));
-    let mut nested_type_parsers = Vec::new();
+    let mut parser_scratch = take_thread_scratch();
 
-    while let Some(chunk) = next_chunk(scratch).map_err(ParallelIngestError::Producer)? {
+    while let Some(chunk) = match next_chunk(scratch) {
+        Ok(chunk) => chunk,
+        Err(error) => {
+            return_thread_scratch(parser_scratch);
+            return Err(ParallelIngestError::Producer(error));
+        }
+    } {
         let parse_result = {
-            let file = FileContext {
-                qualifiers: Default::default(),
-                expression: std::cell::Cell::new(expression_machine.take()),
-                nested_expressions: std::cell::RefCell::new(std::mem::take(
-                    &mut nested_expression_machines,
-                )),
-                transition_subjects: std::cell::Cell::new(std::mem::take(&mut transition_subjects)),
-                pending_machines: std::cell::RefCell::new(std::mem::take(&mut pending_machines)),
-                types: std::cell::Cell::new(type_parser.take()),
-                nested_types: std::cell::RefCell::new(std::mem::take(&mut nested_type_parsers)),
-            };
+            let file = FileContext::from_scratch(parser_scratch);
             let mut input = Input::with_source_owner(source_id, &chunk, None, source_owner);
             input.file = Some(&file);
             let result = parse_chunk_items(syntax_trees, input, &file, &mut roots);
@@ -149,17 +219,16 @@ where
                     &file.qualifiers,
                 );
             }
-            expression_machine = file.expression.take();
-            nested_expression_machines = file.nested_expressions.take();
-            transition_subjects = file.transition_subjects.take();
-            pending_machines = file.pending_machines.take();
-            type_parser = file.types.take();
-            nested_type_parsers = file.nested_types.take();
+            parser_scratch = file.take_scratch();
             result
         };
         chunk.recycle(scratch);
-        parse_result.map_err(ParallelIngestError::Parse)?;
+        if let Err(error) = parse_result {
+            return_thread_scratch(parser_scratch);
+            return Err(ParallelIngestError::Parse(error));
+        }
     }
+    return_thread_scratch(parser_scratch);
 
     crate::declarations::imports::reject_packed_contract_imports(syntax_trees, &roots)
         .map_err(ParallelIngestError::Parse)?;
@@ -179,10 +248,15 @@ fn parse_stream_items(
     ends: Option<&[u32]>,
 ) -> Result<ParsedRootItems, ParseError> {
     syntax_trees.reserve_for_source_bytes(tokens.source_text().len());
-    let file = FileContext::default();
-    let mut input = Input::with_shared_source(source_id, tokens, shared_source, ends, syntax_trees);
-    input.file = Some(&file);
-    parse_input_items(syntax_trees, input, &file, tokens.source_text())
+    let file = FileContext::from_scratch(take_thread_scratch());
+    let result = {
+        let mut input =
+            Input::with_shared_source(source_id, tokens, shared_source, ends, syntax_trees);
+        input.file = Some(&file);
+        parse_input_items(syntax_trees, input, &file, tokens.source_text())
+    };
+    return_thread_scratch(file.take_scratch());
+    result
 }
 
 fn parse_chunk_items<'tokens, 'source>(

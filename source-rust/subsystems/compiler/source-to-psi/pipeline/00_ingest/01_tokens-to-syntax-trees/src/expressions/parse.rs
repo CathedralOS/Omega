@@ -568,6 +568,29 @@ const FLAG_SAVED_CONSTANT: u8 = 1 << 1;
 const FLAG_ONLY_LOGICAL: u8 = 1 << 2;
 
 impl Machine {
+    pub(crate) fn clear_scratch(&mut self) {
+        self.frames.clear();
+        self.operators.clear();
+        self.prefixes.clear();
+        self.pending_values.clear();
+        self.pending_calls.clear();
+        self.pending_indexes.clear();
+        self.pending_structs.clear();
+        self.pending_matches.clear();
+        self.pending_destructure_members.clear();
+        self.inline_op_base = 0;
+        self.pending_fields.clear();
+        self.pending_match_fields.clear();
+        self.match_has_rest = false;
+        self.pending_subjects.clear();
+        self.pending_patterns.clear();
+        self.pending_bindings.clear();
+        self.pending_arms.clear();
+        self.error = None;
+        self.inline_parent = InlineParent::None;
+        self.inline_depth = 0;
+    }
+
     #[cold]
     #[inline(never)]
     fn fail(&mut self, error: ParseError) -> InlineStep {
