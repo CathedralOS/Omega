@@ -225,12 +225,14 @@ pub(crate) fn block_containing_operation(
 mod wide_features;
 pub(crate) use wide_features::{WideFeatures, wide_x86_feature};
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_with_environment(
     function: usize,
     source: &legalized_operations::LegalizedScalarFunction,
     geometry: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
     constraints: &SelectedConstraintKeys,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    call_key_index: &crate::instruction_selection::selection::call_abi::key_index::CallKeyIndex,
     backings: &crate::instruction_selection::selection::foreign_scalar_backings::ForeignScalarBackings<'_>,
     input: &crate::input::BoundExecutionPlan<'_>,
     wide_features: Option<WideFeatures<'_>>,
@@ -243,6 +245,7 @@ pub(crate) fn build_with_environment(
         &source,
         constraints,
         environment,
+        call_key_index,
         &mut current_operation,
         backings,
         input,
@@ -252,11 +255,13 @@ pub(crate) fn build_with_environment(
     .map_err(|error| error.attributed(source.machine, current_operation))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn select_function(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     constraints: &SelectedConstraintKeys,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    call_key_index: &crate::instruction_selection::selection::call_abi::key_index::CallKeyIndex,
     current_operation: &mut Option<semantic_vocabulary::OperationId>,
     backings: &crate::instruction_selection::selection::foreign_scalar_backings::ForeignScalarBackings<'_>,
     input: &crate::input::BoundExecutionPlan<'_>,
@@ -334,6 +339,7 @@ pub(crate) fn select_function(
     );
     let mut builder = Builder {
         environment,
+        call_key_index,
         backings,
         publication,
         installations: input.installations(),
@@ -1438,6 +1444,7 @@ pub(crate) fn select_function(
             source,
             hardware_entry,
             environment,
+            call_key_index,
             &mut fact_tracking.canonical_registers,
         )?;
     }
@@ -1718,6 +1725,8 @@ pub(crate) struct Builder<'a> {
             'a,
         >,
     pub(crate) environment: &'a register_environment::ValidatedTargetRegisterEnvironment,
+    pub(crate) call_key_index:
+        &'a crate::instruction_selection::selection::call_abi::key_index::CallKeyIndex,
     pub(crate) scaled_loads: bool,
     pub(crate) allow_vector128_copy: bool,
     pub(crate) x86_deployment_features: target::X86FeatureSet,

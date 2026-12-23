@@ -62,6 +62,10 @@ pub(crate) fn with_builder(
         &callable_invocations,
     )
     .expect("the instruction fixture has no foreign scalar call backings");
+    let call_key_index =
+        crate::instruction_selection::selection::call_abi::key_index::CallKeyIndex::new(
+            &environment,
+        );
     let installations = bound_installations::BoundInstallations::empty(program.psi);
     let mut builder = Builder {
         installations: &installations,
@@ -78,6 +82,7 @@ pub(crate) fn with_builder(
         x86_wide_compare_exchange: false,
         backings: &backings,
         environment: &environment,
+        call_key_index: &call_key_index,
         pending_provenance: SelectedInstructionProvenance::default(),
         current_invocation_provenance: None,
         current_value_provenance: None,

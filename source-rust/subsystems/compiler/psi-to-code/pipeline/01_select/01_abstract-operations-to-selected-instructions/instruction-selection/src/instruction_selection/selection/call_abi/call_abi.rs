@@ -26,6 +26,7 @@ use semantic_vocabulary::{IntegerSign, ScalarType, ValueId};
 use terminal_psi::StructuralAccess;
 pub(crate) mod borrowed_argument;
 pub(crate) mod input_site;
+pub(crate) mod key_index;
 pub(crate) mod normalized_foreign;
 pub(crate) mod owned_argument;
 use borrowed_argument::validate_borrowed_argument;
@@ -113,6 +114,53 @@ pub(crate) fn register_argument_count(call: &LegalizedScalarCall) -> usize {
 // Constraint catalog rows list all integer/pointer register inputs before
 // floating-point and 128-bit vector register inputs, regardless of source
 // parameter order, so we partition argument indices into those two passes.
+const INLINE_ARG_CAP: usize = 16;
+
+enum SmallArgOrder {
+    Inline {
+        items: [usize; INLINE_ARG_CAP],
+        len: usize,
+    },
+    Heap(Vec<usize>),
+}
+
+impl SmallArgOrder {
+    fn as_slice(&self) -> &[usize] {
+        match self {
+            Self::Inline { items, len } => &items[..*len],
+            Self::Heap(items) => items.as_slice(),
+        }
+    }
+}
+
+fn collect_register_argument_order(call: &LegalizedScalarCall) -> SmallArgOrder {
+    let is_fp_or_vec = |argument: &LegalizedScalarArgument| {
+        matches!(
+            argument.placement().shape.class,
+            calling_conventions::ValueClass::Float | calling_conventions::ValueClass::Vector128
+        )
+    };
+    if call.arguments.len() <= INLINE_ARG_CAP {
+        let mut items = [0usize; INLINE_ARG_CAP];
+        let mut len = 0usize;
+        for (index, argument) in call.arguments.iter().enumerate() {
+            if placement_register_count(argument.placement()) != 0 && !is_fp_or_vec(argument) {
+                items[len] = index;
+                len += 1;
+            }
+        }
+        for (index, argument) in call.arguments.iter().enumerate() {
+            if placement_register_count(argument.placement()) != 0 && is_fp_or_vec(argument) {
+                items[len] = index;
+                len += 1;
+            }
+        }
+        SmallArgOrder::Inline { items, len }
+    } else {
+        SmallArgOrder::Heap(register_argument_order(call))
+    }
+}
+
 pub(crate) fn register_argument_order(call: &LegalizedScalarCall) -> Vec<usize> {
     let mut order = Vec::with_capacity(call.arguments.len());
     let is_fp_or_vec = |argument: &LegalizedScalarArgument| {
@@ -209,23 +257,39 @@ fn placement_register(
     }
 }
 
-pub(crate) fn unit_key(
+pub(crate) fn unit_key_indexed(
     call: &LegalizedScalarCall,
     environment: &ValidatedTargetRegisterEnvironment,
+    key_index: &key_index::CallKeyIndex,
 ) -> Option<RegisterConstraintKey> {
-    invocation_key(call, None, environment)
+    invocation_key_indexed(call, None, environment, key_index)
 }
 
-/// Unique unit-call register constraint key matching only the call's register
-/// inputs (`Use` operands) with no result `Def` operand, for sibling tail calls.
-pub(crate) fn tail_call_key(
+pub(crate) fn tail_call_key_indexed(
     call: &LegalizedScalarCall,
     environment: &ValidatedTargetRegisterEnvironment,
+    key_index: &key_index::CallKeyIndex,
 ) -> Option<RegisterConstraintKey> {
-    let order = register_argument_order(call);
+    let order = collect_register_argument_order(call);
     let use_vector128_bank = call_uses_vector128_arg_bank(call);
-    let mut views = Vec::with_capacity(register_argument_count(call));
-    for index in &order {
+    let mut inline_views = [register_model::RegisterViewId(0); INLINE_ARG_CAP];
+    let mut inline_len = 0usize;
+    let mut overflow_views = Vec::new();
+    let push_view = |view: register_model::RegisterViewId,
+                     inline_views: &mut [register_model::RegisterViewId; INLINE_ARG_CAP],
+                     inline_len: &mut usize,
+                     overflow_views: &mut Vec<register_model::RegisterViewId>| {
+        if overflow_views.is_empty() && *inline_len < INLINE_ARG_CAP {
+            inline_views[*inline_len] = view;
+            *inline_len += 1;
+        } else {
+            if overflow_views.is_empty() {
+                overflow_views.extend_from_slice(&inline_views[..*inline_len]);
+            }
+            overflow_views.push(view);
+        }
+    };
+    for index in order.as_slice() {
         let placement = call.arguments[*index].placement();
         if matches!(&call.arguments[*index], LegalizedScalarArgument::Structural { semantic, .. } if semantic.access == StructuralAccess::Owned)
             || placement.shape.byte_size > 8
@@ -234,60 +298,68 @@ pub(crate) fn tail_call_key(
                 let Some(register) = location.direct_register() else {
                     continue;
                 };
-                views.push(argument_fixed_view(
-                    environment,
-                    register,
-                    placement,
-                    use_vector128_bank,
-                )?);
+                let view =
+                    argument_fixed_view(environment, register, placement, use_vector128_bank)?;
+                push_view(
+                    view,
+                    &mut inline_views,
+                    &mut inline_len,
+                    &mut overflow_views,
+                );
             }
         } else {
-            views.push(argument_fixed_view(
+            let view = argument_fixed_view(
                 environment,
                 placement_register(placement)?,
                 placement,
                 use_vector128_bank,
-            )?);
+            )?;
+            push_view(
+                view,
+                &mut inline_views,
+                &mut inline_len,
+                &mut overflow_views,
+            );
         }
     }
+    let views = if overflow_views.is_empty() {
+        &inline_views[..inline_len]
+    } else {
+        overflow_views.as_slice()
+    };
     let keys = environment.call_keys(call.call_plan.policy, call.target.machine().is_some())?;
-    let mut matches = keys
-        .call_unit
-        .iter()
-        .chain(&keys.call_unit_mixed)
-        .filter(|key| {
-            environment.constraint(**key).is_some_and(|row| {
-                row.operands.len() == views.len()
-                    && row.operands.iter().zip(&views).all(|(operand, view)| {
-                        operand.access == RegisterOperandAccess::Use
-                            && operand.fixed_view == Some(*view)
-                    })
-            })
-        });
-    let result = *matches.next()?;
-    matches.next().is_none().then_some(result)
+    key_index.lookup(
+        keys,
+        key_index::CallKeyFamily::TailCall,
+        views.len(),
+        views,
+        false,
+    )
 }
 
-pub(crate) fn no_normal_key(
+pub(crate) fn no_normal_key_indexed(
     call: &LegalizedScalarCall,
     declared_result: &operation_operands::values::AbstractFunctionResult,
     environment: &ValidatedTargetRegisterEnvironment,
+    key_index: &key_index::CallKeyIndex,
 ) -> Option<RegisterConstraintKey> {
-    invocation_key(
+    invocation_key_indexed(
         call,
         Some(matches!(
             declared_result,
             operation_operands::values::AbstractFunctionResult::Structural(_)
         )),
         environment,
+        key_index,
     )
 }
 
-pub(crate) fn work_no_normal_key(
+pub(crate) fn work_no_normal_key_indexed(
     call: &LegalizedScalarCall,
     environment: &ValidatedTargetRegisterEnvironment,
+    key_index: &key_index::CallKeyIndex,
 ) -> Option<RegisterConstraintKey> {
-    invocation_key(
+    invocation_key_indexed(
         call,
         Some(
             call.result_placement
@@ -295,22 +367,36 @@ pub(crate) fn work_no_normal_key(
                 .is_some_and(empty_aggregate_placement),
         ),
         environment,
+        key_index,
     )
 }
 
-fn invocation_key(
+fn invocation_key_indexed(
     call: &LegalizedScalarCall,
     declared_no_normal_structural: Option<bool>,
     environment: &ValidatedTargetRegisterEnvironment,
+    key_index: &key_index::CallKeyIndex,
 ) -> Option<RegisterConstraintKey> {
-    let order = register_argument_order(call);
+    let order = collect_register_argument_order(call);
     let use_vector128_bank = call_uses_vector128_arg_bank(call);
-    let result_views = call
-        .result_placement
-        .as_ref()
-        .map_or(0, |placement| placement.locations.len().max(1));
-    let mut views = Vec::with_capacity(register_argument_count(call) + result_views);
-    for index in &order {
+    let mut inline_views = [register_model::RegisterViewId(0); INLINE_ARG_CAP];
+    let mut inline_len = 0usize;
+    let mut overflow_views = Vec::new();
+    let push_view = |view: register_model::RegisterViewId,
+                     inline_views: &mut [register_model::RegisterViewId; INLINE_ARG_CAP],
+                     inline_len: &mut usize,
+                     overflow_views: &mut Vec<register_model::RegisterViewId>| {
+        if overflow_views.is_empty() && *inline_len < INLINE_ARG_CAP {
+            inline_views[*inline_len] = view;
+            *inline_len += 1;
+        } else {
+            if overflow_views.is_empty() {
+                overflow_views.extend_from_slice(&inline_views[..*inline_len]);
+            }
+            overflow_views.push(view);
+        }
+    };
+    for index in order.as_slice() {
         let placement = call.arguments[*index].placement();
         if matches!(&call.arguments[*index], LegalizedScalarArgument::Structural { semantic, .. } if semantic.access == StructuralAccess::Owned)
             || placement.shape.byte_size > 8
@@ -319,35 +405,64 @@ fn invocation_key(
                 let Some(register) = location.direct_register() else {
                     continue;
                 };
-                views.push(argument_fixed_view(
-                    environment,
-                    register,
-                    placement,
-                    use_vector128_bank,
-                )?);
+                let view =
+                    argument_fixed_view(environment, register, placement, use_vector128_bank)?;
+                push_view(
+                    view,
+                    &mut inline_views,
+                    &mut inline_len,
+                    &mut overflow_views,
+                );
             }
         } else {
-            views.push(argument_fixed_view(
+            let view = argument_fixed_view(
                 environment,
                 placement_register(placement)?,
                 placement,
                 use_vector128_bank,
-            )?);
+            )?;
+            push_view(
+                view,
+                &mut inline_views,
+                &mut inline_len,
+                &mut overflow_views,
+            );
         }
     }
-    let mut inputs = views.len();
+    let mut inputs = if overflow_views.is_empty() {
+        inline_len
+    } else {
+        overflow_views.len()
+    };
     let hidden = call.result_placement.as_ref().and_then(indirect_result);
     if let Some(hidden) = hidden {
-        views.push(environment.fixed_register_view(hidden)?);
+        let view = environment.fixed_register_view(hidden)?;
+        push_view(
+            view,
+            &mut inline_views,
+            &mut inline_len,
+            &mut overflow_views,
+        );
         inputs += 1;
     } else if let Some(result) = &call.result_placement {
         for location in &result.locations {
             let ValueLocation::Register { register, .. } = location else {
                 return None;
             };
-            views.push(result_fixed_view(environment, *register, result)?);
+            let view = result_fixed_view(environment, *register, result)?;
+            push_view(
+                view,
+                &mut inline_views,
+                &mut inline_len,
+                &mut overflow_views,
+            );
         }
     }
+    let views = if overflow_views.is_empty() {
+        &inline_views[..inline_len]
+    } else {
+        overflow_views.as_slice()
+    };
     let keys = environment.call_keys(call.call_plan.policy, call.target.machine().is_some())?;
     let wide_scalar_result = call
         .result_placement
@@ -361,37 +476,20 @@ fn invocation_key(
             .as_ref()
             .is_some_and(empty_aggregate_placement)
         && call.result_placement == call.call_plan.result;
-    let (primary_keys, secondary_keys): (&[RegisterConstraintKey], &[RegisterConstraintKey]) =
-        if structural_result && !empty_result {
-            (keys.call_aggregate.as_slice(), &[])
-        } else if call.result_placement.is_some() && !empty_result {
-            (keys.call_scalar.as_slice(), &[])
-        } else {
-            (keys.call_unit.as_slice(), keys.call_unit_mixed.as_slice())
-        };
-    let mut matches =
-        primary_keys.iter().chain(secondary_keys).filter(|key| {
-            environment.constraint(**key).is_some_and(|row| {
-                row.operands.len() == views.len()
-                    && row.operands.iter().zip(&views).enumerate().all(
-                        |(position, (operand, view))| {
-                            operand.access
-                                == if position < inputs {
-                                    RegisterOperandAccess::Use
-                                } else {
-                                    RegisterOperandAccess::Def
-                                }
-                                && operand.fixed_view == Some(*view)
-                        },
-                    )
-            })
-        });
-    // Require a unique matching constraint row; zero matches means the ABI
-    // shape is unsupported, and multiple matches would make encoding ambiguous.
-    let result = *matches.next()?;
-    (matches.next().is_none()
-        && (declared_no_normal_structural.is_none() || keys.invoke_no_normal.contains(&result)))
-    .then_some(result)
+    let family = if structural_result && !empty_result {
+        key_index::CallKeyFamily::Aggregate
+    } else if call.result_placement.is_some() && !empty_result {
+        key_index::CallKeyFamily::Scalar
+    } else {
+        key_index::CallKeyFamily::Unit
+    };
+    key_index.lookup(
+        keys,
+        family,
+        inputs,
+        views,
+        declared_no_normal_structural.is_some(),
+    )
 }
 
 pub(crate) fn empty_aggregate_placement(placement: &calling_conventions::ValuePlacement) -> bool {
@@ -399,7 +497,8 @@ pub(crate) fn empty_aggregate_placement(placement: &calling_conventions::ValuePl
         && placement.locations.is_empty()
 }
 
-pub(crate) fn validate(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn validate_with_resolved_key(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     call: &LegalizedScalarCall,
@@ -407,6 +506,8 @@ pub(crate) fn validate(
     key: RegisterConstraintKey,
     row: &RegisterInstructionConstraint,
     environment: &ValidatedTargetRegisterEnvironment,
+    key_index: &key_index::CallKeyIndex,
+    key_already_verified: bool,
 ) -> Result<(), SelectedInstructionError> {
     let invalid = || SelectedInstructionError::unsupported_shape(function);
     let installation_role = if let target_vocabulary::CallSiteOwner::Installation {
@@ -523,36 +624,40 @@ pub(crate) fn validate(
         }
     }
     if no_normal {
-        let expected = match owner {
-            target_vocabulary::CallSiteOwner::Installation {
-                role: target_vocabulary::InstallationCallRole::Work,
-                ..
-            } => work_no_normal_key(call, environment),
-            target_vocabulary::CallSiteOwner::InvokeNoNormal(edge) => {
-                let declared_result = input_site::no_normal_result(
-                    source,
-                    semantic_vocabulary::InvocationSite::InvokeNoNormal(edge),
-                    call,
-                )
-                .ok_or_else(|| {
-                    SelectedInstructionError::custody_because(
-                        "no-normal call has no exact retained edge and declared result",
+        if !key_already_verified {
+            let expected = match owner {
+                target_vocabulary::CallSiteOwner::Installation {
+                    role: target_vocabulary::InstallationCallRole::Work,
+                    ..
+                } => work_no_normal_key_indexed(call, environment, key_index),
+                target_vocabulary::CallSiteOwner::InvokeNoNormal(edge) => {
+                    let declared_result = input_site::no_normal_result(
+                        source,
+                        semantic_vocabulary::InvocationSite::InvokeNoNormal(edge),
+                        call,
                     )
-                })?;
-                no_normal_key(call, declared_result, environment)
+                    .ok_or_else(|| {
+                        SelectedInstructionError::custody_because(
+                            "no-normal call has no exact retained edge and declared result",
+                        )
+                    })?;
+                    no_normal_key_indexed(call, declared_result, environment, key_index)
+                }
+                target_vocabulary::CallSiteOwner::Operation(_)
+                | target_vocabulary::CallSiteOwner::ExternalCompletion(_)
+                | target_vocabulary::CallSiteOwner::CleanupAction { .. }
+                | target_vocabulary::CallSiteOwner::Installation { .. } => return Err(invalid()),
             }
-            target_vocabulary::CallSiteOwner::Operation(_)
-            | target_vocabulary::CallSiteOwner::ExternalCompletion(_)
-            | target_vocabulary::CallSiteOwner::CleanupAction { .. }
-            | target_vocabulary::CallSiteOwner::Installation { .. } => return Err(invalid()),
+            .ok_or_else(|| {
+                SelectedInstructionError::custody_because(
+                    "no-normal declared ABI has no unique canonical constraint in its result family",
+                )
+            })?;
+            if expected != key {
+                return Err(invalid());
+            }
         }
-        .ok_or_else(|| {
-            SelectedInstructionError::custody_because(
-                "no-normal declared ABI has no unique canonical constraint in its result family",
-            )
-        })?;
-        if expected != key
-            || row.key != key
+        if row.key != key
             || environment.constraint(key) != Some(row)
             || call.structural_result.is_some()
             || !call.descriptor_origins.is_empty()
@@ -573,7 +678,7 @@ pub(crate) fn validate(
             )
             .ok_or_else(invalid)?;
         }
-        if unit_key(call, environment) != Some(key)
+        if (!key_already_verified && unit_key_indexed(call, environment, key_index) != Some(key))
             || environment.constraint(key) != Some(row)
             || row.key != key
         {
@@ -599,7 +704,7 @@ pub(crate) fn validate(
     } else {
         None
     };
-    if unit_key(call, environment) != Some(key)
+    if (!key_already_verified && unit_key_indexed(call, environment, key_index) != Some(key))
         || environment.constraint(key) != Some(row)
         || row.key != key
         || call.call_plan.parameters.len() != count
@@ -611,10 +716,17 @@ pub(crate) fn validate(
     if result != call.result_placement.as_ref() {
         return Err(invalid());
     }
-    let order = register_argument_order(call);
-    let mut operand_starts = vec![None; count];
+    let order = collect_register_argument_order(call);
+    let mut inline_starts = [None; INLINE_ARG_CAP];
+    let mut overflow_starts = Vec::new();
+    let operand_starts: &mut [Option<usize>] = if count <= INLINE_ARG_CAP {
+        &mut inline_starts[..count]
+    } else {
+        overflow_starts.resize(count, None);
+        overflow_starts.as_mut_slice()
+    };
     let mut running_operand = 0usize;
-    for &argument_index in &order {
+    for &argument_index in order.as_slice() {
         operand_starts[argument_index] = Some(running_operand);
         running_operand += placement_register_count(call.arguments[argument_index].placement());
     }

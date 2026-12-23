@@ -6,7 +6,7 @@
 
 use super::super::{SelectedFunction, SelectedInstructionKind, ValueLocation, row};
 use crate::instruction_selection::SelectedInstructionError;
-use crate::instruction_selection::selection::scalar_call_abi::tail_call_key;
+use crate::instruction_selection::selection::scalar_call_abi::tail_call_key_indexed;
 use calling_conventions::{IndirectPointerLocation, ValuePlacement};
 use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
 use register_model::RegisterOperandAccess;
@@ -275,6 +275,7 @@ pub(crate) fn promote_with_register_flags(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     hardware_entry: Option<terminal_psi::AssemblyHardwareEntry>,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    call_key_index: &crate::instruction_selection::selection::call_abi::key_index::CallKeyIndex,
     register_flags: &mut Vec<bool>,
 ) -> Result<(), SelectedInstructionError> {
     if hardware_entry.is_some()
@@ -543,7 +544,7 @@ pub(crate) fn promote_with_register_flags(
             continue;
         }
 
-        let Some(tail_key) = tail_call_key(call, environment) else {
+        let Some(tail_key) = tail_call_key_indexed(call, environment, call_key_index) else {
             continue;
         };
         let Ok(base_row) = row(catalog, tail_key) else {

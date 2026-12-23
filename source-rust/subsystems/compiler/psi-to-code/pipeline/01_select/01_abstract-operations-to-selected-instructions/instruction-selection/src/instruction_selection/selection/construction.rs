@@ -70,36 +70,118 @@ pub(super) fn build_plan(
         target.target,
     )
     .map_err(|_| SelectedInstructionError::custody())?;
-    let backings_index = super::foreign_scalar_backings::ForeignScalarBackingsIndex::new(
-        target,
-        legalized.callable_invocations(),
-    )?;
-    let (dispatch, external_entries) = scan_entry_and_dispatch_facts(legalized);
-    let base_contracts = selected_instructions::SelectedProgramContracts::new(
-        target.borrowed_storage_layouts.clone(),
-        target.profile,
-        std::sync::Arc::clone(&target.function_abis),
-        target.publication.clone(),
-        target.execution.clone(),
-    )
-    .map_err(SelectedInstructionError::custody_because)?
-    .with_opportunistic_vector_registers(legalized.allow_opportunistic_vector_registers)
-    .with_x86_deployment_features(legalized.x86_deployment_features)
-    .with_auto_vectorization(legalized.allow_auto_vectorize)
-    .with_proved_value_ranges(target.proved_value_ranges.clone())
-    .with_entry_exclusions(external_entries, legalized.callable_invocations());
+    let ((backings_result, call_key_index), ((dispatch, external_entries), contracts_result)) =
+        if worker_budget::current_workers() > 1 && target.scalar_functions.len() >= 128 {
+            worker_budget::join(
+                || {
+                    worker_budget::join(
+                        || {
+                            super::foreign_scalar_backings::ForeignScalarBackingsIndex::new(
+                                target,
+                                legalized.callable_invocations(),
+                            )
+                        },
+                        || super::call_abi::key_index::CallKeyIndex::new(environment),
+                    )
+                },
+                || {
+                    worker_budget::join(
+                        || scan_entry_and_dispatch_facts(legalized),
+                        || {
+                            selected_instructions::SelectedProgramContracts::new(
+                                target.borrowed_storage_layouts.clone(),
+                                target.profile,
+                                std::sync::Arc::clone(&target.function_abis),
+                                target.publication.clone(),
+                                target.execution.clone(),
+                            )
+                            .map_err(SelectedInstructionError::custody_because)
+                        },
+                    )
+                },
+            )
+        } else {
+            (
+                (
+                    super::foreign_scalar_backings::ForeignScalarBackingsIndex::new(
+                        target,
+                        legalized.callable_invocations(),
+                    ),
+                    super::call_abi::key_index::CallKeyIndex::new(environment),
+                ),
+                (
+                    scan_entry_and_dispatch_facts(legalized),
+                    selected_instructions::SelectedProgramContracts::new(
+                        target.borrowed_storage_layouts.clone(),
+                        target.profile,
+                        std::sync::Arc::clone(&target.function_abis),
+                        target.publication.clone(),
+                        target.execution.clone(),
+                    )
+                    .map_err(SelectedInstructionError::custody_because),
+                ),
+            )
+        };
+    let backings_index = backings_result?;
+    let base_contracts = contracts_result?
+        .with_opportunistic_vector_registers(legalized.allow_opportunistic_vector_registers)
+        .with_x86_deployment_features(legalized.x86_deployment_features)
+        .with_auto_vectorization(legalized.allow_auto_vectorize)
+        .with_proved_value_ranges(target.proved_value_ranges.clone())
+        .with_entry_exclusions(external_entries, legalized.callable_invocations());
     let mut selection = *legalized;
     let defer_loops = dispatch
         && legalized.allow_auto_vectorize
         && legalized.allow_opportunistic_vector_registers;
     selection.allow_auto_vectorize &= !defer_loops;
-    let mut bundles = if worker_budget::current_workers() > 1 && target.scalar_functions.len() >= 2
-    {
+    let workers = worker_budget::current_workers();
+    let mut bundles = if workers > 1 && target.scalar_functions.len() >= 2 {
         use worker_budget::prelude::*;
-        target
+        let mut ranked: Vec<(usize, usize)> = target
             .scalar_functions
-            .par_iter()
+            .iter()
             .enumerate()
+            .map(|(index, source)| {
+                let weight: usize = source
+                    .blocks
+                    .iter()
+                    .map(|block| block.instructions.len() + 1)
+                    .sum();
+                (weight, index)
+            })
+            .collect();
+        ranked.sort_unstable_by(|left, right| {
+            right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
+        });
+        let total_weight: usize = ranked.iter().map(|&(weight, _)| weight).sum();
+        let batch_target = (total_weight / (workers * 16)).max(64);
+        let mut batches: Vec<Vec<usize>> = Vec::new();
+        let mut current_batch: Vec<usize> = Vec::new();
+        let mut current_weight = 0usize;
+        for (weight, index) in ranked {
+            if weight >= batch_target {
+                if !current_batch.is_empty() {
+                    batches.push(std::mem::take(&mut current_batch));
+                    current_weight = 0;
+                }
+                batches.push(vec![index]);
+                continue;
+            }
+            if !current_batch.is_empty()
+                && (current_weight + weight > batch_target || current_batch.len() >= 64)
+            {
+                batches.push(std::mem::take(&mut current_batch));
+                current_weight = 0;
+            }
+            current_batch.push(index);
+            current_weight += weight;
+        }
+        if !current_batch.is_empty() {
+            batches.push(current_batch);
+        }
+        let nested = batches
+            .into_par_iter()
+            .with_max_len(1)
             .map_init(
                 || {
                     crate::instruction_selection::native_geometry::NativeGeometries::new(
@@ -108,31 +190,42 @@ pub(super) fn build_plan(
                     )
                     .expect("native geometries already validated")
                 },
-                |geometries, (index, source)| {
+                |geometries, batch| {
                     let backings =
                         super::foreign_scalar_backings::ForeignScalarBackings::with_index(
                             std::sync::Arc::clone(&backings_index),
                             geometries,
                         );
-                    let (declarations, inputs) = source.native_layout_inputs();
-                    let normalize_entry_integers =
-                        base_contracts.requires_entry_integer_normalization(source.machine);
-                    scalar_graph::build_with_environment(
-                        index,
-                        source,
-                        geometries
-                            .get(declarations, inputs)
-                            .ok_or_else(SelectedInstructionError::custody)?,
-                        constraints,
-                        environment,
-                        &backings,
-                        &selection,
-                        None,
-                        normalize_entry_integers,
-                    )
+                    let mut out = Vec::with_capacity(batch.len());
+                    for index in batch {
+                        let source = &target.scalar_functions[index];
+                        let (declarations, inputs) = source.native_layout_inputs();
+                        let normalize_entry_integers =
+                            base_contracts.requires_entry_integer_normalization(source.machine);
+                        out.push(scalar_graph::build_with_environment(
+                            index,
+                            source,
+                            geometries
+                                .get(declarations, inputs)
+                                .ok_or_else(SelectedInstructionError::custody)?,
+                            constraints,
+                            environment,
+                            &call_key_index,
+                            &backings,
+                            &selection,
+                            None,
+                            normalize_entry_integers,
+                        )?);
+                    }
+                    Ok::<_, SelectedInstructionError>(out)
                 },
             )
-            .collect::<Result<Vec<_>, _>>()?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut flat = Vec::with_capacity(target.scalar_functions.len());
+        for mut part in nested {
+            flat.append(&mut part);
+        }
+        flat
     } else {
         let backings = super::foreign_scalar_backings::ForeignScalarBackings::with_index(
             std::sync::Arc::clone(&backings_index),
@@ -154,6 +247,7 @@ pub(super) fn build_plan(
                         .ok_or_else(SelectedInstructionError::custody)?,
                     constraints,
                     environment,
+                    &call_key_index,
                     &backings,
                     &selection,
                     None,
@@ -221,6 +315,7 @@ pub(super) fn build_plan(
                     .ok_or_else(SelectedInstructionError::custody)?,
                 constraints,
                 environment,
+                &call_key_index,
                 &backings,
                 &selection,
                 Some(proof),
