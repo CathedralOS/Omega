@@ -1,4 +1,5 @@
 use proofs/bounds/argument_order.omg;
+use proofs/bounds/record_limits.omg;
 use proofs/bounds/parameter_order.omg as order_proof;
 use entry_guards.omg as guards;
 use proofs/bounds/branch_bounds.omg;
@@ -1196,6 +1197,10 @@ machine comparison_holds_direct(
             true,
         same_measured_eq -> !(relation in |lpir|::ParameterRelation::Less),
         sum_le_right || sub_le_right -> true,
+        // Passing the field instead of its record preserves the very same
+        // ordered pair. Match the original receiver and the actual upper argument.
+        carrier == |lowered_types|::TYPE_U64 && !eff_left_length && relation in |lpir|::ParameterRelation::LessOrEqual && block < workspace.dominators.length && a_init > 0 && a_init <= (program.inst_count as u64) && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_FIELD_READ && program.insts[a_init - 1].imm_u64 == 0 && program.insts[a_init - 1].type_id == carrier && program.insts[a_init - 1].arg_b < 4294967295 && |record_limits|::proves(program, facts, verdict, caller_machine_idx, program.insts[a_init - 1].arg_a, program.insts[a_init - 1].arg_b + 1, 0, eff_right, eff_right_length, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) ->
+            true,
         carrier == |lowered_types|::TYPE_U64 && !eff_left_length && !eff_right_length && relation in |lpir|::ParameterRelation::LessOrEqual && |argument_order|::at_most(program, facts, @workspace.val_def_block[..], @workspace.pred_offsets[..], @workspace.pred_sources[..], verdict, caller_machine_idx, a_init, b_init) ->
             true,
         relation in |lpir|::ParameterRelation::LessOrEqual && !eff_left_length && !eff_right_length && exact_sum_contains(program, verdict, carrier, b_init, left_local) ->
