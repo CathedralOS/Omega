@@ -1465,6 +1465,14 @@ machine get_counts_ref<'a>(
         7 -> @all.patterns.fail_open_patterns,
         8 -> @all.patterns.fail_open_silent_drops,
         9 -> @all.patterns.wildcard_defaults,
+        10 -> @all.nesting_indents,
+        11 -> @all.patterns.data_layout.vec_insert,
+        12 -> @all.patterns.data_layout.bare_vec_fields,
+        13 -> @all.patterns.data_layout.box_recursive_trees,
+        14 -> @all.patterns.data_layout.ir_owned_strings,
+        15 -> @all.patterns.data_layout.hash_and_btree_sets,
+        16 -> @all.patterns.data_layout.lock_and_atomic_ledgers,
+        17 -> @all.patterns.data_layout.hot_dyn_dispatch,
         _ -> @all.nesting_indents
     }
 }
