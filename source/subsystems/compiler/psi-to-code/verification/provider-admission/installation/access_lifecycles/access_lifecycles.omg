@@ -1,12 +1,9 @@
+use {descriptor_results_core}/payload/versions.omg;
 use {psi_semantics_access_lifecycles}/access_lifecycles.omg as vc;
 
 // Native provider installation for access views, empty releases and accessors.
 // Schema and field rows belong to PSI semantics. Each call supplies its own
-// descriptor spans into the machine's provenance tables.
-
-public const MAX_PATH_SEGMENTS: u64 = 8;
-public const MAX_BOUNDARIES: u64 = 16;
-public const MAX_ACCESS_VIEW_PLANS: u64 = 16;
+// graph entry, operation positions and arguments.
 
 // Lifecycle execution modes.
 public const LIFECYCLE_EXECUTION_PROVIDER: u64 = 0;
@@ -115,7 +112,6 @@ public data InstalledProviderCallRow [copy] {
     invocation_site_kind: u64;
     invocation_site_id: u64;
     boundary_id: u64;
-    result_matches_producer: bool8;
     result_is_structural: bool8;
     result_place_id: u64;
     result_structural_type_id: u64;
@@ -124,55 +120,39 @@ public data InstalledProviderCallRow [copy] {
     scalar_argument_count: u64;
     supplied_storage_root: u64;
     supplied_storage_path_len: u64;
-    supplied_storage_path: [u64; 8];
+    supplied_storage_path_start: u64;
 }
 
 public data StructuralArgumentRow [copy] {
     place_id: u64;
     access_kind: u8;
     path_len: u64;
-    path: [u64; 8];
+    path_start: u64;
 }
 
-public data MoveStagingStepRow [copy] {
-    destination_place_id: u64;
-    has_unique_producer: bool8;
-    is_owned_move: bool8;
-    source_place_id: u64;
-    source_path_len: u64;
-    source_path: [u64; 8];
-    move_position_id: u64;
-    unchanged_since_move: bool8;
+// Positions share the descriptor graph's dense numbering. A definition
+// produces place_id. A store names its destination in that same column.
+public data PayloadAction [copy] {
+    case Other;
+    case Supply(operation_id: u64, structural_type_id: u64);
+    case Local;
+    case Move(source: StructuralArgumentRow);
+    case Store(vacant: bool8, has_field: bool8, path_len: u64, value: StructuralArgumentRow);
 }
 
-public data ConsumedStorageTraceResult [copy] {
+public data PayloadOperation [copy] {
+    machine_id: u64;
+    position: u64;
+    place_id: u64;
+    action: PayloadAction;
+}
+
+data ProfileOrigin [copy] {
     status: u64;
-    resolved_place_id: u64;
-    resolved_path_len: u64;
-    resolved_path: [u64; 8];
-    observed_position_id: u64;
-    steps_taken: u64;
-}
-
-public data LocalStoreInitStepRow [copy] {
-    local_place_id: u64;
-    direct_producer_operation_id: u64;
-    direct_producer_position_id: u64;
-    direct_payload_root: u64;
-    store_position_id: u64;
-    source_place_id: u64;
-    direct_producer_ok: bool8;
-    is_unique_structural_local: bool8;
-    has_unique_vacant_whole_store: bool8;
-    unchanged_since_store: bool8;
-}
-
-public data ProfileProducerTraceResult [copy] {
-    status: u64;
-    producer_operation_id: u64;
-    producer_position_id: u64;
-    payload_root: u64;
-    steps_taken: u64;
+    operation_id: u64;
+    position: u64;
+    root: u64;
+    structural_type_id: u64;
 }
 
 public data SelectedCallLookupResult [copy] {
@@ -192,11 +172,7 @@ public data LifecycleCallSiteRow [copy] {
     reached: bool8;
     argument_start: u64;
     argument_count: u64;
-    local_start: u64;
-    local_end: u64;
-    move_start: u64;
-    move_end: u64;
-    unchanged_from_producer_to_observed: bool8;
+    entry_position: u64;
 }
 
 public data EmptyReleaseBoundaryRow [copy] {
@@ -206,13 +182,6 @@ public data EmptyReleaseBoundaryRow [copy] {
     contract_ok: bool8;
     policy_allowed: bool8;
     catalog_present: bool8;
-}
-
-public data EmptyReleaseSettlementResult [copy] {
-    status: u64;
-    settlement_count: u64;
-    settlements: [BoundarySettlementRow; 16];
-    error_boundary_id: u64;
 }
 
 public data GeneratedAccessorRow [copy] {
@@ -226,100 +195,52 @@ public data GeneratedAccessorRow [copy] {
     catalog_present: bool8;
 }
 
-public data AccessorSettlementResult [copy] {
-    status: u64;
-    settlement_count: u64;
-    settlements: [BoundarySettlementRow; 16];
-    error_boundary_id: u64;
-    skipped_empty_plans_fast_path: bool8;
-}
-
-data DedupedIdList [copy] {
-    count: u64;
-    values: [u64; 16];
-}
-
 // =========================================================================
 // Profile binding, selected-call matching & unchanged provenance tracing
 // =========================================================================
 
-machine selected_profile_call_loop(
-    calls: @[InstalledProviderCallRow],
-    call_count: u64,
-    caller_machine_id: u64,
-    producer_operation_id: u64,
-    requirement_boundary_id: u64,
-    call_index: u64,
-    match_count: u64,
-    matched_index: u64
-) -> SelectedCallLookupResult
-    requires call_index <= call_count && call_count <= calls.length
-    requires match_count <= call_index
-    requires matched_index <= call_count
-    terminates by call_count - call_index {
-    transition call_index < call_count {
-        true -> {
-            let entry: InstalledProviderCallRow = calls[call_index];
-            let is_match: bool8 = entry.caller_machine_id == caller_machine_id && entry.invocation_site_kind == INVOCATION_SITE_OPERATION && entry.invocation_site_id == producer_operation_id;
-            match is_match {
-                true ->
-                    selected_profile_call_loop(
-                        calls,
-                        call_count,
-                        caller_machine_id,
-                        producer_operation_id,
-                        requirement_boundary_id,
-                        call_index + 1,
-                        match_count + 1,
-                        call_index
-                    ),
-                _ ->
-                    selected_profile_call_loop(
-                        calls,
-                        call_count,
-                        caller_machine_id,
-                        producer_operation_id,
-                        requirement_boundary_id,
-                        call_index + 1,
-                        match_count,
-                        matched_index
-                    )
-            }
-        },
-        _ ->
-            match match_count == 0 {
-                true -> SelectedCallLookupResult {
-                        status: STATUS_ERR_PROFILE_CALL_MISSING,
-                        call_index: call_count
-                    },
-                _ ->
-                    match match_count > 1 || matched_index >= call_count || matched_index >= calls.length {
-                        true -> SelectedCallLookupResult {
-                                status: STATUS_ERR_PROFILE_CALL_MISMATCH,
-                                call_index: call_count
-                            },
-                        _ ->
-                            match calls[matched_index].boundary_id == requirement_boundary_id {
-                                true -> SelectedCallLookupResult { status: STATUS_OK, call_index: matched_index },
-                                _ -> SelectedCallLookupResult {
-                                        status: STATUS_ERR_PROFILE_CALL_MISMATCH,
-                                        call_index: call_count
-                                    }
-                            }
-                    }
-            }
-    }
-}
-
 public machine selected_profile_call(
     calls: @[InstalledProviderCallRow],
-    call_count: u64,
     caller_machine_id: u64,
     producer_operation_id: u64,
     requirement_boundary_id: u64
+) -> SelectedCallLookupResult {
+    find_call(calls, caller_machine_id, producer_operation_id, requirement_boundary_id, 0, calls.length)
+}
+
+machine find_call(
+    calls: @[InstalledProviderCallRow],
+    caller: u64,
+    producer: u64,
+    boundary: u64,
+    i: u64,
+    found: u64
 ) -> SelectedCallLookupResult
-    requires call_count <= calls.length {
-    selected_profile_call_loop(calls, call_count, caller_machine_id, producer_operation_id, requirement_boundary_id, 0, 0, call_count)
+    requires i <= calls.length
+    terminates by calls.length - i {
+    transition i < calls.length {
+        false ->
+            SelectedCallLookupResult {
+                status: match found < calls.length {
+                    true -> STATUS_OK,
+                    false -> STATUS_ERR_PROFILE_CALL_MISSING
+                },
+                call_index: found
+            },
+        true -> {
+            let call: InstalledProviderCallRow = calls[i];
+            transition {
+                call.caller_machine_id != caller || call.invocation_site_kind != INVOCATION_SITE_OPERATION || call.invocation_site_id != producer ->
+                    find_call(calls, caller, producer, boundary, i + 1, found),
+                found < calls.length || call.boundary_id != boundary ->
+                    SelectedCallLookupResult {
+                        status: STATUS_ERR_PROFILE_CALL_MISMATCH,
+                        call_index: calls.length
+                    },
+                _ -> find_call(calls, caller, producer, boundary, i + 1, i)
+            }
+        }
+    }
 }
 
 machine paths_equal_loop(
@@ -340,423 +261,235 @@ machine paths_equal_loop(
     }
 }
 
-machine paths_equal(
-    left_path: @[u64],
-    left_len: u64,
-    right_path: @[u64],
-    right_len: u64
-) -> bool8
-    requires left_len <= left_path.length
-    requires right_len <= right_path.length {
-    match left_len == right_len {
-        true -> paths_equal_loop(left_path, right_path, left_len, 0),
-        _ -> false
-    }
-}
-
-machine place_in_visited_loop(
-    visited: @[u64],
-    visited_count: u64,
-    place_id: u64,
-    visit_index: u64
-) -> bool8
-    requires visit_index <= visited_count && visited_count <= visited.length
-    terminates by visited_count - visit_index {
-    transition visit_index < visited_count {
-        true ->
-            match visited[visit_index] == place_id {
-                true -> true,
-                _ -> place_in_visited_loop(visited, visited_count, place_id, visit_index + 1)
-            },
-        _ -> false
-    }
-}
-
-machine find_move_step_loop(
-    move_steps: @[MoveStagingStepRow],
-    move_step_count: u64,
-    destination_place_id: u64,
-    step_index: u64
+// A profile can pass through an owned whole-value initialization. Reject
+// duplicate producers and competing vacant stores before following a source.
+machine unique_operation(
+    operations: @[PayloadOperation],
+    caller: u64,
+    place: u64,
+    initializer: bool8,
+    i: u64,
+    found: u64
 ) -> u64
-    requires step_index <= move_step_count && move_step_count <= move_steps.length
-    ensures result <= move_step_count
-    terminates by move_step_count - step_index {
-    transition step_index < move_step_count {
-        true ->
-            match move_steps[step_index].destination_place_id == destination_place_id {
-                true -> step_index,
-                _ -> find_move_step_loop(move_steps, move_step_count, destination_place_id, step_index + 1)
-            },
-        _ -> move_step_count
-    }
-}
-
-machine copy_prefix_loop(
-    source_path: @[u64],
-    prefix_len: u64,
-    dest_path: @mutable [u64],
-    copy_index: u64
-)
-    requires copy_index <= prefix_len && prefix_len <= source_path.length && prefix_len <= dest_path.length
-    terminates by prefix_len - copy_index {
-    transition copy_index < prefix_len {
+    requires i <= operations.length
+    terminates by operations.length - i {
+    transition i < operations.length {
+        false -> found,
         true -> {
-            dest_path[copy_index] = source_path[copy_index];
-            copy_prefix_loop(source_path, prefix_len, dest_path, copy_index + 1)
-        },
-        _ -> {}
-    }
-}
-
-machine copy_suffix_loop(
-    suffix_path: @[u64],
-    suffix_len: u64,
-    prefix_len: u64,
-    dest_path: @mutable [u64],
-    copy_index: u64
-)
-    requires copy_index <= suffix_len
-    requires suffix_len <= suffix_path.length && prefix_len <= dest_path.length
-    requires suffix_len <= dest_path.length - prefix_len
-    terminates by suffix_len - copy_index {
-    transition copy_index < suffix_len {
-        true -> {
-            dest_path[prefix_len + copy_index] = suffix_path[copy_index];
-            copy_suffix_loop(suffix_path, suffix_len, prefix_len, dest_path, copy_index + 1)
-        },
-        _ -> {}
-    }
-}
-
-machine trace_consumed_storage_loop(
-    visited: @mutable [u64],
-    visited_count: u64,
-    current_place_id: u64,
-    current_path_len: u64,
-    current_path: [u64; 8],
-    current_position_id: u64,
-    supplied_root: u64,
-    supplied_path_len: u64,
-    supplied_path: @[u64],
-    move_steps: @[MoveStagingStepRow],
-    move_step_count: u64,
-    step_count: u64
-) -> ConsumedStorageTraceResult
-    requires visited_count <= step_count && step_count <= visited.length
-    requires current_path_len <= MAX_PATH_SEGMENTS
-    requires supplied_path_len <= supplied_path.length
-    requires move_step_count <= move_steps.length
-    terminates by visited.length - step_count {
-    transition step_count < visited.length {
-        true -> {
-            let matches_supplied: bool8 = current_place_id == supplied_root && paths_equal(
-                @current_path[..],
-                current_path_len,
-                supplied_path,
-                supplied_path_len
-            );
-            match matches_supplied {
-                true ->
-                    ConsumedStorageTraceResult {
-                        status: STATUS_OK,
-                        resolved_place_id: current_place_id,
-                        resolved_path_len: current_path_len,
-                        resolved_path: current_path,
-                        observed_position_id: current_position_id,
-                        steps_taken: step_count
-                    },
-                _ ->
-                    match place_in_visited_loop(visited, visited_count, current_place_id, 0) {
-                        true ->
-                            ConsumedStorageTraceResult {
-                                status: STATUS_OK,
-                                resolved_place_id: current_place_id,
-                                resolved_path_len: current_path_len,
-                                resolved_path: current_path,
-                                observed_position_id: current_position_id,
-                                steps_taken: step_count
-                            },
-                        _ -> {
-                            visited[visited_count] = current_place_id;
-                            let step_index: u64 = find_move_step_loop(move_steps, move_step_count, current_place_id, 0);
-                            match step_index >= move_step_count || step_index >= move_steps.length {
-                                true ->
-                                    ConsumedStorageTraceResult {
-                                        status: STATUS_OK,
-                                        resolved_place_id: current_place_id,
-                                        resolved_path_len: current_path_len,
-                                        resolved_path: current_path,
-                                        observed_position_id: current_position_id,
-                                        steps_taken: step_count
-                                    },
-                                _ -> {
-                                    let duplicate_move: bool8 = find_move_step_loop(move_steps, move_step_count, current_place_id, step_index + 1) < move_step_count;
-                                    let step: MoveStagingStepRow = move_steps[step_index];
-                                    match duplicate_move || !step.has_unique_producer || !step.is_owned_move {
-                                        true ->
-                                            ConsumedStorageTraceResult {
-                                                status: STATUS_OK,
-                                                resolved_place_id: current_place_id,
-                                                resolved_path_len: current_path_len,
-                                                resolved_path: current_path,
-                                                observed_position_id: current_position_id,
-                                                steps_taken: step_count
-                                            },
-                                        _ ->
-                                            match !step.unchanged_since_move {
-                                                true ->
-                                                    ConsumedStorageTraceResult {
-                                                        status: STATUS_ERR_STORAGE_CHANGED,
-                                                        resolved_place_id: current_place_id,
-                                                        resolved_path_len: current_path_len,
-                                                        resolved_path: current_path,
-                                                        observed_position_id: current_position_id,
-                                                        steps_taken: step_count
-                                                    },
-                                                _ ->
-                                                    match step.source_path_len <= MAX_PATH_SEGMENTS && step.source_path_len + current_path_len <= MAX_PATH_SEGMENTS {
-                                                        false ->
-                                                            ConsumedStorageTraceResult {
-                                                                status: STATUS_ERR_EXTENT_MISMATCH,
-                                                                resolved_place_id: current_place_id,
-                                                                resolved_path_len: current_path_len,
-                                                                resolved_path: current_path,
-                                                                observed_position_id: current_position_id,
-                                                                steps_taken: step_count
-                                                            },
-                                                        true -> {
-                                                            mutable merged_path: [u64; 8];
-                                                            copy_prefix_loop(@step.source_path[..], step.source_path_len, @mutable merged_path[..], 0);
-                                                            copy_suffix_loop(
-                                                                @current_path[..],
-                                                                current_path_len,
-                                                                step.source_path_len,
-                                                                @mutable merged_path[..],
-                                                                0
-                                                            );
-                                                            trace_consumed_storage_loop(
-                                                                visited,
-                                                                visited_count + 1,
-                                                                step.source_place_id,
-                                                                step.source_path_len + current_path_len,
-                                                                merged_path,
-                                                                step.move_position_id,
-                                                                supplied_root,
-                                                                supplied_path_len,
-                                                                supplied_path,
-                                                                move_steps,
-                                                                move_step_count,
-                                                                step_count + 1
-                                                            )
-                                                        }
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
-            }
-        },
-        _ ->
-            ConsumedStorageTraceResult {
-                status: STATUS_OK,
-                resolved_place_id: current_place_id,
-                resolved_path_len: current_path_len,
-                resolved_path: current_path,
-                observed_position_id: current_position_id,
-                steps_taken: step_count
-            }
-    }
-}
-
-public machine resolve_unchanged_consumed_storage(
-    initial_place_id: u64,
-    initial_path_len: u64,
-    initial_path: @[u64],
-    initial_position_id: u64,
-    supplied_root: u64,
-    supplied_path_len: u64,
-    supplied_path: @[u64],
-    move_steps: @[MoveStagingStepRow],
-    visited: @mutable [u64]
-) -> ConsumedStorageTraceResult
-    requires initial_path_len <= MAX_PATH_SEGMENTS && initial_path_len <= initial_path.length
-    requires supplied_path_len <= supplied_path.length {
-    mutable starting_path: [u64; 8];
-    copy_prefix_loop(initial_path, initial_path_len, @mutable starting_path[..], 0);
-    trace_consumed_storage_loop(
-        visited,
-        0,
-        initial_place_id,
-        initial_path_len,
-        starting_path,
-        initial_position_id,
-        supplied_root,
-        supplied_path_len,
-        supplied_path,
-        move_steps,
-        move_steps.length,
-        0
-    )
-}
-
-machine find_local_step_loop(
-    local_steps: @[LocalStoreInitStepRow],
-    local_step_count: u64,
-    local_place_id: u64,
-    step_index: u64
-) -> u64
-    requires step_index <= local_step_count && local_step_count <= local_steps.length
-    ensures result <= local_step_count
-    terminates by local_step_count - step_index {
-    transition step_index < local_step_count {
-        true ->
-            match local_steps[step_index].local_place_id == local_place_id {
-                true -> step_index,
-                _ -> find_local_step_loop(local_steps, local_step_count, local_place_id, step_index + 1)
-            },
-        _ -> local_step_count
-    }
-}
-
-machine trace_profile_producer_loop(
-    visited: @mutable [u64],
-    visited_count: u64,
-    current_place_id: u64,
-    local_steps: @[LocalStoreInitStepRow],
-    local_step_count: u64,
-    step_count: u64
-) -> ProfileProducerTraceResult
-    requires visited_count <= step_count && step_count <= visited.length
-    requires local_step_count <= local_steps.length
-    terminates by visited.length - step_count {
-    transition step_count < visited.length {
-        true -> {
-            let step_index: u64 = find_local_step_loop(local_steps, local_step_count, current_place_id, 0);
-            match step_index >= local_step_count || step_index >= local_steps.length {
-                true ->
-                    ProfileProducerTraceResult {
-                        status: STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED,
-                        producer_operation_id: 0,
-                        producer_position_id: 0,
-                        payload_root: 0,
-                        steps_taken: step_count
-                    },
-                _ ->
-                    match find_local_step_loop(local_steps, local_step_count, current_place_id, step_index + 1) < local_step_count {
-                        true ->
-                            ProfileProducerTraceResult {
-                                status: STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED,
-                                producer_operation_id: 0,
-                                producer_position_id: 0,
-                                payload_root: 0,
-                                steps_taken: step_count
-                            },
-                        _ -> {
-                            let step: LocalStoreInitStepRow = local_steps[step_index];
-                            match step.direct_producer_ok {
-                                true ->
-                                    ProfileProducerTraceResult {
-                                        status: STATUS_OK,
-                                        producer_operation_id: step.direct_producer_operation_id,
-                                        producer_position_id: step.direct_producer_position_id,
-                                        payload_root: step.direct_payload_root,
-                                        steps_taken: step_count
-                                    },
-                                _ ->
-                                    match place_in_visited_loop(visited, visited_count, current_place_id, 0) || !step.is_unique_structural_local
-                                            || !step.has_unique_vacant_whole_store {
-                                        true ->
-                                            ProfileProducerTraceResult {
-                                                status: STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED,
-                                                producer_operation_id: 0,
-                                                producer_position_id: 0,
-                                                payload_root: 0,
-                                                steps_taken: step_count
-                                            },
-                                        _ ->
-                                            match !step.unchanged_since_store {
-                                                true ->
-                                                    ProfileProducerTraceResult {
-                                                        status: STATUS_ERR_STORAGE_CHANGED,
-                                                        producer_operation_id: 0,
-                                                        producer_position_id: 0,
-                                                        payload_root: 0,
-                                                        steps_taken: step_count
-                                                    },
-                                                _ -> {
-                                                    visited[visited_count] = current_place_id;
-                                                    trace_profile_producer_loop(
-                                                        visited,
-                                                        visited_count + 1,
-                                                        step.source_place_id,
-                                                        local_steps,
-                                                        local_step_count,
-                                                        step_count + 1
-                                                    )
-                                                }
-                                            }
-                                    }
-                            }
-                        }
-                    }
-            }
-        },
-        _ ->
-            ProfileProducerTraceResult {
-                status: STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED,
-                producer_operation_id: 0,
-                producer_position_id: 0,
-                payload_root: 0,
-                steps_taken: step_count
-            }
-    }
-}
-
-public machine resolve_unchanged_profile_producer(
-    initial_place_id: u64,
-    local_steps: @[LocalStoreInitStepRow],
-    visited: @mutable [u64]
-) -> ProfileProducerTraceResult {
-    trace_profile_producer_loop(visited, 0, initial_place_id, local_steps, local_steps.length, 0)
-}
-
-// A view borrows storage and the profile supplied for that same extent.
-// Each span belongs to this invocation's descriptor graph.
-public machine bind_profile(
-    plan: @AccessLifecyclePlanRow,
-    site: @LifecycleCallSiteRow,
-    arguments: @[StructuralArgumentRow],
-    requirements: @[u64],
-    calls: @[InstalledProviderCallRow],
-    locals: @[LocalStoreInitStepRow],
-    moves: @[MoveStagingStepRow],
-    visited: @mutable [u64]
-) -> u64 {
-    let access: u8 = plan.boundary_first_param_access;
-    transition {
-        plan.operation_kind != |vc|::OP_VIEW -> STATUS_ERR_CONTRACT_REFUSED,
-        plan.execution_kind != LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE || plan.profile_type_id == 0 -> STATUS_ERR_MISSING_PROFILE_REQUIREMENT,
-        plan.requirement_count != 1 || plan.requirement_start >= requirements.length -> STATUS_ERR_INCOMPLETE_SUPPLY_ROSTER,
-        site.argument_count != 2 || site.argument_start >= arguments.length -> STATUS_ERR_MISSING_OPERAND_ARGUMENT,
-        site.argument_start + 1 >= arguments.length -> STATUS_ERR_MISSING_OPERAND_ARGUMENT,
-        !|vc|::is_reading_borrow(access) -> STATUS_ERR_STORAGE_LOAN_MISSING,
-        site.local_start > site.local_end || site.local_end > locals.length -> STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED,
-        site.move_start > site.move_end || site.move_end > moves.length -> STATUS_ERR_EXTENT_MISMATCH,
-        _ -> {
-            let storage: StructuralArgumentRow = arguments[site.argument_start];
-            let profile: StructuralArgumentRow = arguments[site.argument_start + 1];
-            let local_steps: @[LocalStoreInitStepRow] = @locals[site.local_start..site.local_end];
-            let move_steps: @[MoveStagingStepRow] = @moves[site.move_start..site.move_end];
+            let op: PayloadOperation = operations[i];
+            let candidate: bool8 = op.machine_id == caller && op.place_id == place && match op.action {
+                PayloadAction::Store { vacant, has_field, path_len, value } ->
+                    initializer && vacant && !has_field && path_len == 0 && value.access_kind == |vc|::ACCESS_OWNED && value.path_len == 0,
+                _ -> !initializer
+            };
             transition {
-                storage.access_kind != access || profile.access_kind != |vc|::ACCESS_SHARED_BORROW -> STATUS_ERR_ACCESS_MISMATCH,
-                local_steps.length > visited.length || move_steps.length > visited.length -> STATUS_ERR_CAPACITY,
+                candidate && found < operations.length -> operations.length,
+                _ ->
+                    unique_operation(
+                        operations,
+                        caller,
+                        place,
+                        initializer,
+                        i + 1,
+                        match candidate {
+                            true -> i,
+                            false -> found
+                        }
+                    )
+            }
+        }
+    }
+}
+
+machine unchanged(
+    entry: u64,
+    completed: u64,
+    observed: u64,
+    root: u64,
+    projection: @[u64],
+    offsets: @[u64],
+    targets: @[u64],
+    mask: @[u64],
+    writes: @[|versions|::Write],
+    paths: @[u64],
+    nodes: @mutable [|versions|::VersionNode],
+    replaced: @mutable [bool8]
+) -> bool8 {
+    |versions|::version_flow(
+        offsets,
+        targets,
+        mask,
+        writes,
+        paths,
+        entry,
+        |versions|::VersionStart::Completed { position: completed },
+        observed,
+        |versions|::Observation::Storage { root: root },
+        projection,
+        nodes,
+        replaced
+    ) == |versions|::PRESERVED
+}
+
+machine refused_origin(
+    status: u64
+) -> ProfileOrigin {
+    ProfileOrigin {
+        status: status,
+        operation_id: 0,
+        position: 0,
+        root: 0,
+        structural_type_id: 0
+    }
+}
+
+// An unambiguous chain can visit at most one definition per operation.
+// Its next observation is the store that read the previous place.
+machine profile_origin(
+    site: @LifecycleCallSiteRow,
+    operations: @[PayloadOperation],
+    place: u64,
+    observed: u64,
+    depth: u64,
+    offsets: @[u64],
+    targets: @[u64],
+    mask: @[u64],
+    writes: @[|versions|::Write],
+    paths: @[u64],
+    nodes: @mutable [|versions|::VersionNode],
+    replaced: @mutable [bool8]
+) -> ProfileOrigin
+    requires depth <= operations.length
+    terminates by operations.length - depth {
+    let i: u64 = unique_operation(operations, site.machine_id, place, false, 0, operations.length);
+    transition {
+        depth >= operations.length || i >= operations.length -> refused_origin(STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED),
+        _ -> {
+            let op: PayloadOperation = operations[i];
+            transition op.action {
+                PayloadAction::Supply { operation_id, structural_type_id } ->
+                    match unchanged(site.entry_position, op.position, observed, place, @paths[..0], offsets, targets, mask, writes, paths, nodes, replaced) {
+                        true ->
+                            ProfileOrigin {
+                                status: STATUS_OK,
+                                operation_id: operation_id,
+                                position: op.position,
+                                root: place,
+                                structural_type_id: structural_type_id
+                            },
+                        false -> refused_origin(STATUS_ERR_STORAGE_CHANGED)
+                    },
+                PayloadAction::Local -> {
+                    let init: u64 = unique_operation(operations, site.machine_id, place, true, 0, operations.length);
+                    transition {
+                        init >= operations.length -> refused_origin(STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED),
+                        _ -> {
+                            let initializer: PayloadOperation = operations[init];
+                            transition {
+                                !unchanged(site.entry_position, initializer.position, observed, place, @paths[..0], offsets, targets, mask, writes, paths, nodes, replaced) ->
+                                    refused_origin(STATUS_ERR_STORAGE_CHANGED),
+                                _ ->
+                                    match initializer.action {
+                                        PayloadAction::Store { vacant, has_field, path_len, value } ->
+                                            profile_origin(
+                                                site,
+                                                operations,
+                                                value.place_id,
+                                                initializer.position,
+                                                depth + 1,
+                                                offsets,
+                                                targets,
+                                                mask,
+                                                writes,
+                                                paths,
+                                                nodes,
+                                                replaced
+                                            ),
+                                        _ -> refused_origin(STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED)
+                                    }
+                            }
+                        }
+                    }
+                },
+                _ -> refused_origin(STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED)
+            }
+        }
+    }
+}
+
+// An owned move prepends its source projection. Each intermediate path
+// must therefore match a suffix of the supplied extent. Compare each new
+// segment in place without copying or bounding the projection depth.
+machine trace_storage(
+    site: @LifecycleCallSiteRow,
+    operations: @[PayloadOperation],
+    producer: u64,
+    supplied_root: u64,
+    supplied: @[u64],
+    current: StructuralArgumentRow,
+    observed: u64,
+    remaining: u64,
+    depth: u64,
+    offsets: @[u64],
+    targets: @[u64],
+    mask: @[u64],
+    writes: @[|versions|::Write],
+    paths: @[u64],
+    nodes: @mutable [|versions|::VersionNode],
+    replaced: @mutable [bool8]
+) -> u64
+    requires remaining <= supplied.length && depth <= operations.length
+    terminates by operations.length - depth {
+    let start: u64 = current.path_start;
+    let count: u64 = current.path_len;
+    transition {
+        start > paths.length || count > paths.length - start || count > remaining -> STATUS_ERR_EXTENT_MISMATCH,
+        _ -> {
+            let next: u64 = remaining - count;
+            let root: u64 = current.place_id;
+            transition {
+                !paths_equal_loop(@paths[start..start + count], @supplied[next..remaining], count, 0) -> STATUS_ERR_EXTENT_MISMATCH,
+                root == supplied_root && next == 0 ->
+                    match unchanged(site.entry_position, producer, observed, root, supplied, offsets, targets, mask, writes, paths, nodes, replaced) {
+                        true -> STATUS_OK,
+                        false -> STATUS_ERR_STORAGE_CHANGED
+                    },
+                depth >= operations.length -> STATUS_ERR_EXTENT_MISMATCH,
                 _ -> {
-                    let producer: ProfileProducerTraceResult = resolve_unchanged_profile_producer(profile.place_id, local_steps, visited);
-                    transition producer.status == STATUS_OK {
-                        false -> producer.status,
-                        true -> bind_producer(plan, site, calls, move_steps, storage, producer, requirements[plan.requirement_start], visited)
+                    let i: u64 = unique_operation(operations, site.machine_id, root, false, 0, operations.length);
+                    transition i < operations.length {
+                        false -> STATUS_ERR_EXTENT_MISMATCH,
+                        true -> {
+                            let op: PayloadOperation = operations[i];
+                            transition op.action {
+                                PayloadAction::Move { source } ->
+                                    match {
+                                        source.access_kind != |vc|::ACCESS_OWNED -> STATUS_ERR_EXTENT_MISMATCH,
+                                        !unchanged(site.entry_position, op.position, observed, root, @supplied[next..], offsets, targets, mask, writes, paths, nodes, replaced) ->
+                                            STATUS_ERR_STORAGE_CHANGED,
+                                        _ ->
+                                            trace_storage(
+                                                site,
+                                                operations,
+                                                producer,
+                                                supplied_root,
+                                                supplied,
+                                                source,
+                                                op.position,
+                                                next,
+                                                depth + 1,
+                                                offsets,
+                                                targets,
+                                                mask,
+                                                writes,
+                                                paths,
+                                                nodes,
+                                                replaced
+                                            )
+                                    },
+                                _ -> STATUS_ERR_EXTENT_MISMATCH
+                            }
+                        }
                     }
                 }
             }
@@ -768,43 +501,119 @@ machine bind_producer(
     plan: @AccessLifecyclePlanRow,
     site: @LifecycleCallSiteRow,
     calls: @[InstalledProviderCallRow],
-    move_steps: @[MoveStagingStepRow],
     storage: StructuralArgumentRow,
-    producer: ProfileProducerTraceResult,
+    producer: ProfileOrigin,
     requirement: u64,
-    visited: @mutable [u64]
+    operations: @[PayloadOperation],
+    offsets: @[u64],
+    targets: @[u64],
+    mask: @[u64],
+    writes: @[|versions|::Write],
+    paths: @[u64],
+    nodes: @mutable [|versions|::VersionNode],
+    replaced: @mutable [bool8]
 ) -> u64 {
-    let selected: SelectedCallLookupResult = selected_profile_call(calls, calls.length, site.machine_id, producer.producer_operation_id, requirement);
+    let selected: SelectedCallLookupResult = selected_profile_call(calls, site.machine_id, producer.operation_id, requirement);
     transition {
         selected.status != STATUS_OK -> selected.status,
         selected.call_index >= calls.length -> STATUS_ERR_PROFILE_CALL_MISSING,
         _ -> {
             let call: InstalledProviderCallRow = calls[selected.call_index];
+            let start: u64 = call.supplied_storage_path_start;
+            let count: u64 = call.supplied_storage_path_len;
             transition {
-                !call.result_matches_producer || !call.result_is_structural || call.result_place_id != producer.payload_root || call.result_structural_type_id != plan.profile_type_id ->
+                !call.result_is_structural || call.result_place_id != producer.root || call.result_structural_type_id != producer.structural_type_id || producer.structural_type_id != plan.profile_type_id ->
                     STATUS_ERR_PROFILE_RESULT_MISMATCH,
                 call.structural_argument_count != 1 || call.first_structural_argument_access != |vc|::ACCESS_SHARED_BORROW || call.scalar_argument_count != 0 ->
                     STATUS_ERR_PROFILE_CALL_ARGS_INVALID,
-                storage.path_len > MAX_PATH_SEGMENTS -> STATUS_ERR_EXTENT_MISMATCH,
-                call.supplied_storage_path_len > MAX_PATH_SEGMENTS -> STATUS_ERR_EXTENT_MISMATCH,
-                _ -> {
-                    let consumed: ConsumedStorageTraceResult = resolve_unchanged_consumed_storage(
-                        storage.place_id,
-                        storage.path_len,
-                        @storage.path[..],
-                        site.call_position_id,
+                start > paths.length || count > paths.length - start -> STATUS_ERR_EXTENT_MISMATCH,
+                _ ->
+                    trace_storage(
+                        site,
+                        operations,
+                        producer.position,
                         call.supplied_storage_root,
-                        call.supplied_storage_path_len,
-                        @call.supplied_storage_path[..],
-                        move_steps,
-                        visited
+                        @paths[start..start + count],
+                        storage,
+                        site.call_position_id,
+                        count,
+                        0,
+                        offsets,
+                        targets,
+                        mask,
+                        writes,
+                        paths,
+                        nodes,
+                        replaced
+                    )
+            }
+        }
+    }
+}
+
+public machine bind_profile(
+    plan: @AccessLifecyclePlanRow,
+    site: @LifecycleCallSiteRow,
+    arguments: @[StructuralArgumentRow],
+    requirements: @[u64],
+    calls: @[InstalledProviderCallRow],
+    operations: @[PayloadOperation],
+    offsets: @[u64],
+    targets: @[u64],
+    mask: @[u64],
+    writes: @[|versions|::Write],
+    paths: @[u64],
+    nodes: @mutable [|versions|::VersionNode],
+    replaced: @mutable [bool8]
+) -> u64 {
+    let access: u8 = plan.boundary_first_param_access;
+    transition {
+        plan.operation_kind != |vc|::OP_VIEW -> STATUS_ERR_CONTRACT_REFUSED,
+        plan.execution_kind != LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE || plan.profile_type_id == 0 -> STATUS_ERR_MISSING_PROFILE_REQUIREMENT,
+        plan.requirement_count != 1 || plan.requirement_start >= requirements.length -> STATUS_ERR_INCOMPLETE_SUPPLY_ROSTER,
+        site.argument_count != 2 || site.argument_start >= arguments.length -> STATUS_ERR_MISSING_OPERAND_ARGUMENT,
+        site.argument_start + 1 >= arguments.length -> STATUS_ERR_MISSING_OPERAND_ARGUMENT,
+        !|vc|::is_reading_borrow(access) -> STATUS_ERR_STORAGE_LOAN_MISSING,
+        _ -> {
+            let storage: StructuralArgumentRow = arguments[site.argument_start];
+            let profile: StructuralArgumentRow = arguments[site.argument_start + 1];
+            transition {
+                storage.access_kind != access || profile.access_kind != |vc|::ACCESS_SHARED_BORROW -> STATUS_ERR_ACCESS_MISMATCH,
+                profile.path_len != 0 -> STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED,
+                _ -> {
+                    let producer: ProfileOrigin = profile_origin(
+                        site,
+                        operations,
+                        profile.place_id,
+                        site.call_position_id,
+                        0,
+                        offsets,
+                        targets,
+                        mask,
+                        writes,
+                        paths,
+                        nodes,
+                        replaced
                     );
-                    transition {
-                        consumed.status != STATUS_OK -> consumed.status,
-                        consumed.resolved_place_id != call.supplied_storage_root || consumed.resolved_path_len > MAX_PATH_SEGMENTS || !paths_equal(@consumed.resolved_path[..], consumed.resolved_path_len, @call.supplied_storage_path[..], call.supplied_storage_path_len) ->
-                            STATUS_ERR_EXTENT_MISMATCH,
-                        !site.unchanged_from_producer_to_observed -> STATUS_ERR_STORAGE_CHANGED,
-                        _ -> STATUS_OK
+                    transition producer.status == STATUS_OK {
+                        false -> producer.status,
+                        true ->
+                            bind_producer(
+                                plan,
+                                site,
+                                calls,
+                                storage,
+                                producer,
+                                requirements[plan.requirement_start],
+                                operations,
+                                offsets,
+                                targets,
+                                mask,
+                                writes,
+                                paths,
+                                nodes,
+                                replaced
+                            )
                     }
                 }
             }
@@ -850,41 +659,6 @@ machine u64_list_is_sorted(
     }
 }
 
-machine insert_u64_step(
-    values: @mutable [u64],
-    shift_index: u64,
-    key_value: u64
-)
-    requires shift_index < values.length
-    terminates by shift_index {
-    transition shift_index > 0 && key_value < values[shift_index - 1] {
-        true -> {
-            values[shift_index] = values[shift_index - 1];
-            insert_u64_step(values, shift_index - 1, key_value)
-        },
-        _ -> {
-            values[shift_index] = key_value;
-        }
-    }
-}
-
-machine sort_u64_loop(
-    values: @mutable [u64],
-    outer_index: u64,
-    value_count: u64
-)
-    requires outer_index <= value_count && value_count <= values.length
-    terminates by value_count - outer_index {
-    transition outer_index < value_count {
-        true -> {
-            let key_value: u64 = values[outer_index];
-            insert_u64_step(values, outer_index, key_value);
-            sort_u64_loop(values, outer_index + 1, value_count)
-        },
-        _ -> {}
-    }
-}
-
 machine dedup_u64_loop(
     values: @mutable [u64],
     value_count: u64,
@@ -910,7 +684,7 @@ machine dedup_u64_loop(
     }
 }
 
-machine copy_u64_16_loop(
+machine copy_ids(
     source_values: @[u64],
     value_count: u64,
     dest_values: @mutable [u64],
@@ -921,54 +695,9 @@ machine copy_u64_16_loop(
     transition copy_index < value_count {
         true -> {
             dest_values[copy_index] = source_values[copy_index];
-            copy_u64_16_loop(source_values, value_count, dest_values, copy_index + 1)
+            copy_ids(source_values, value_count, dest_values, copy_index + 1)
         },
         _ -> {}
-    }
-}
-
-machine sort_and_dedup_u64(
-    input_values: @[u64],
-    value_count: u64
-) -> DedupedIdList
-    requires value_count <= MAX_BOUNDARIES && value_count <= input_values.length
-    ensures result.count <= MAX_BOUNDARIES {
-    mutable out: DedupedIdList;
-    copy_u64_16_loop(input_values, value_count, @mutable out.values[..], 0);
-    match value_count <= 1 {
-        true -> {
-            out.count = value_count;
-            out
-        },
-        _ -> {
-            match u64_list_is_sorted(@out.values[..], 0, value_count) {
-                true -> {},
-                _ -> {
-                    sort_u64_loop(@mutable out.values[..], 1, value_count);
-                }
-            };
-            out.count = dedup_u64_loop(@mutable out.values[..], value_count, 0, 0);
-            out
-        }
-    }
-}
-
-machine find_empty_release_boundary_loop(
-    boundaries: @[EmptyReleaseBoundaryRow],
-    boundary_count: u64,
-    boundary_id: u64,
-    boundary_index: u64
-) -> u64
-    requires boundary_index <= boundary_count && boundary_count <= boundaries.length
-    ensures result <= boundary_count
-    terminates by boundary_count - boundary_index {
-    transition boundary_index < boundary_count {
-        true ->
-            match boundaries[boundary_index].boundary_id == boundary_id {
-                true -> boundary_index,
-                _ -> find_empty_release_boundary_loop(boundaries, boundary_count, boundary_id, boundary_index + 1)
-            },
-        _ -> boundary_count
     }
 }
 
@@ -1021,124 +750,6 @@ public machine admit_alpha_console_contract(
     }
 }
 
-machine settle_empty_releases_loop(
-    unique_reached: @[u64],
-    unique_count: u64,
-    boundaries: @[EmptyReleaseBoundaryRow],
-    boundary_count: u64,
-    reached_index: u64,
-    result: @mutable EmptyReleaseSettlementResult
-)
-    requires reached_index <= unique_count && unique_count <= MAX_BOUNDARIES && unique_count <= unique_reached.length
-    requires boundary_count <= boundaries.length
-    requires result.settlement_count <= reached_index
-    terminates by unique_count - reached_index {
-    transition reached_index < unique_count {
-        true -> {
-            let boundary_id: u64 = unique_reached[reached_index];
-            let decl_index: u64 = find_empty_release_boundary_loop(boundaries, boundary_count, boundary_id, 0);
-            match decl_index >= boundary_count || decl_index >= boundaries.length || !boundaries[decl_index].declared {
-                true -> {
-                    result.status = STATUS_ERR_BOUNDARY_ABSENT;
-                    result.error_boundary_id = boundary_id;
-                },
-                _ -> {
-                    let row: EmptyReleaseBoundaryRow = boundaries[decl_index];
-                    match row.execution_kind == CHECKED_EXECUTION_OTHER {
-                        true -> settle_empty_releases_loop(unique_reached, unique_count, boundaries, boundary_count, reached_index + 1, result),
-                        _ ->
-                            match !is_settled_core_or_alpha_execution(row.execution_kind) || !row.contract_ok {
-                                true -> {
-                                    result.status = STATUS_ERR_CONTRACT_REFUSED;
-                                    result.error_boundary_id = boundary_id;
-                                },
-                                _ ->
-                                    match !row.policy_allowed {
-                                        true -> {
-                                            result.status = STATUS_ERR_POLICY_REFUSED;
-                                            result.error_boundary_id = boundary_id;
-                                        },
-                                        _ ->
-                                            match !row.catalog_present {
-                                                true -> {
-                                                    result.status = STATUS_ERR_CATALOG_MISSING;
-                                                    result.error_boundary_id = boundary_id;
-                                                },
-                                                _ -> {
-                                                    let write_slot: u64 = result.settlement_count;
-                                                    result.settlements[write_slot] = BoundarySettlementRow {
-                                                        boundary_id: boundary_id,
-                                                        mechanism_kind: row.execution_kind
-                                                    };
-                                                    result.settlement_count = write_slot + 1;
-                                                    settle_empty_releases_loop(
-                                                        unique_reached,
-                                                        unique_count,
-                                                        boundaries,
-                                                        boundary_count,
-                                                        reached_index + 1,
-                                                        result
-                                                    )
-                                                }
-                                            }
-                                    }
-                            }
-                    }
-                }
-            }
-        },
-        _ -> {}
-    }
-}
-
-machine find_duplicate_empty_release_boundary_loop(
-    boundaries: @[EmptyReleaseBoundaryRow],
-    boundary_count: u64,
-    scan_index: u64
-) -> u64
-    requires scan_index <= boundary_count && boundary_count <= boundaries.length
-    ensures result <= boundary_count
-    terminates by boundary_count - scan_index {
-    transition scan_index < boundary_count {
-        true ->
-            match find_empty_release_boundary_loop(boundaries, boundary_count, boundaries[scan_index].boundary_id, scan_index + 1) < boundary_count {
-                true -> scan_index,
-                _ -> find_duplicate_empty_release_boundary_loop(boundaries, boundary_count, scan_index + 1)
-            },
-        _ -> boundary_count
-    }
-}
-
-public machine settle_empty_releases(
-    reached_boundary_ids: @[u64],
-    reached_count: u64,
-    boundaries: @[EmptyReleaseBoundaryRow],
-    boundary_count: u64
-) -> EmptyReleaseSettlementResult
-    requires reached_count <= MAX_BOUNDARIES && reached_count <= reached_boundary_ids.length
-    requires boundary_count <= boundaries.length {
-    mutable settled: EmptyReleaseSettlementResult;
-    let dup_index: u64 = find_duplicate_empty_release_boundary_loop(boundaries, boundary_count, 0);
-    match dup_index < boundary_count && dup_index < boundaries.length {
-        true -> {
-            settled.status = STATUS_ERR_CONTRACT_REFUSED;
-            settled.error_boundary_id = boundaries[dup_index].boundary_id;
-            settled
-        },
-        _ -> {
-            let unique_reached: DedupedIdList = sort_and_dedup_u64(reached_boundary_ids, reached_count);
-            settle_empty_releases_loop(@unique_reached.values[..], unique_reached.count, boundaries, boundary_count, 0, @mutable settled);
-            match settled.status != STATUS_OK {
-                true -> {
-                    settled.settlement_count = 0;
-                },
-                _ -> {}
-            };
-            settled
-        }
-    }
-}
-
 machine find_accessor_row_loop(
     accessor_rows: @[GeneratedAccessorRow],
     accessor_count: u64,
@@ -1158,437 +769,45 @@ machine find_accessor_row_loop(
     }
 }
 
-machine find_duplicate_accessor_boundary_loop(
-    accessor_rows: @[GeneratedAccessorRow],
-    accessor_count: u64,
-    scan_index: u64
-) -> u64
-    requires scan_index <= accessor_count && accessor_count <= accessor_rows.length
-    ensures result <= accessor_count
-    terminates by accessor_count - scan_index {
-    transition scan_index < accessor_count {
-        true ->
-            match find_accessor_row_loop(accessor_rows, accessor_count, accessor_rows[scan_index].boundary_id, scan_index + 1) < accessor_count {
-                true -> scan_index,
-                _ -> find_duplicate_accessor_boundary_loop(accessor_rows, accessor_count, scan_index + 1)
-            },
-        _ -> accessor_count
-    }
-}
-
 public machine is_generated_accessor_boundary(
     accessor_rows: @[GeneratedAccessorRow],
-    accessor_count: u64,
     boundary_id: u64
-) -> bool8
-    requires accessor_count <= accessor_rows.length {
-    find_accessor_row_loop(accessor_rows, accessor_count, boundary_id, 0) < accessor_count
+) -> bool8 {
+    find_accessor_row_loop(accessor_rows, accessor_rows.length, boundary_id, 0) < accessor_rows.length
 }
-
-machine u64_list_contains_loop(
-    values: @[u64],
-    value_count: u64,
-    target: u64,
-    scan_index: u64
-) -> bool8
-    requires scan_index <= value_count && value_count <= values.length
-    terminates by value_count - scan_index {
-    transition scan_index < value_count {
-        true ->
-            match values[scan_index] == target {
-                true -> true,
-                _ -> u64_list_contains_loop(values, value_count, target, scan_index + 1)
-            },
-        _ -> false
-    }
-}
-
-machine collect_unsettled_accessors_loop(
-    accessor_rows: @[GeneratedAccessorRow],
-    accessor_count: u64,
-    already_settled: @[u64],
-    already_settled_count: u64,
-    collect_index: u64,
-    out_values: @mutable [u64],
-    out_count: u64
-) -> u64
-    requires collect_index <= accessor_count && accessor_count <= accessor_rows.length && accessor_count <= out_values.length
-    requires already_settled_count <= already_settled.length
-    requires out_count <= collect_index
-    ensures result <= accessor_count
-    terminates by accessor_count - collect_index {
-    transition collect_index < accessor_count {
-        true -> {
-            let candidate_id: u64 = accessor_rows[collect_index].boundary_id;
-            match u64_list_contains_loop(already_settled, already_settled_count, candidate_id, 0) {
-                true ->
-                    collect_unsettled_accessors_loop(
-                        accessor_rows,
-                        accessor_count,
-                        already_settled,
-                        already_settled_count,
-                        collect_index + 1,
-                        out_values,
-                        out_count
-                    ),
-                _ -> {
-                    out_values[out_count] = candidate_id;
-                    collect_unsettled_accessors_loop(
-                        accessor_rows,
-                        accessor_count,
-                        already_settled,
-                        already_settled_count,
-                        collect_index + 1,
-                        out_values,
-                        out_count + 1
-                    )
-                }
-            }
-        },
-        _ -> out_count
-    }
-}
-
-machine filter_reached_accessors_loop(
-    reached_boundary_ids: @[u64],
-    reached_count: u64,
-    unsettled_ids: @[u64],
-    unsettled_count: u64,
-    reached_index: u64,
-    out_candidates: @mutable [u64],
-    out_count: u64
-) -> u64
-    requires reached_index <= reached_count && reached_count <= reached_boundary_ids.length && reached_count <= out_candidates.length
-    requires unsettled_count <= unsettled_ids.length
-    requires out_count <= reached_index
-    ensures result <= reached_count
-    terminates by reached_count - reached_index {
-    transition reached_index < reached_count {
-        true -> {
-            let boundary_id: u64 = reached_boundary_ids[reached_index];
-            match u64_list_contains_loop(unsettled_ids, unsettled_count, boundary_id, 0) {
-                true -> {
-                    out_candidates[out_count] = boundary_id;
-                    filter_reached_accessors_loop(
-                        reached_boundary_ids,
-                        reached_count,
-                        unsettled_ids,
-                        unsettled_count,
-                        reached_index + 1,
-                        out_candidates,
-                        out_count + 1
-                    )
-                },
-                _ ->
-                    filter_reached_accessors_loop(
-                        reached_boundary_ids,
-                        reached_count,
-                        unsettled_ids,
-                        unsettled_count,
-                        reached_index + 1,
-                        out_candidates,
-                        out_count
-                    )
-            }
-        },
-        _ -> out_count
-    }
-}
-
-machine settle_accessors_loop(
-    accessor_rows: @[GeneratedAccessorRow],
-    accessor_count: u64,
-    candidates: @[u64],
-    candidate_count: u64,
-    candidate_index: u64,
-    result: @mutable AccessorSettlementResult
-)
-    requires accessor_count <= accessor_rows.length
-    requires candidate_index <= candidate_count && candidate_count <= MAX_BOUNDARIES && candidate_count <= candidates.length
-    requires result.settlement_count <= candidate_index
-    terminates by candidate_count - candidate_index {
-    transition candidate_index < candidate_count {
-        true -> {
-            let boundary_id: u64 = candidates[candidate_index];
-            let row_index: u64 = find_accessor_row_loop(accessor_rows, accessor_count, boundary_id, 0);
-            match row_index >= accessor_count || row_index >= accessor_rows.length {
-                true -> {
-                    result.status = STATUS_ERR_CONTRACT_REFUSED;
-                    result.error_boundary_id = boundary_id;
-                },
-                _ -> {
-                    let row: GeneratedAccessorRow = accessor_rows[row_index];
-                    let valid_kind: bool8 = row.accessor_kind >= ACCESSOR_KIND_READ && row.accessor_kind <= ACCESSOR_KIND_SWAP;
-                    let requires_stable: bool8 = row.accessor_kind == ACCESSOR_KIND_TAKE || row.accessor_kind == ACCESSOR_KIND_SWAP;
-                    match !valid_kind || !row.demand_valid {
-                        true -> {
-                            result.status = STATUS_ERR_CONTRACT_REFUSED;
-                            result.error_boundary_id = boundary_id;
-                        },
-                        _ ->
-                            match requires_stable && !row.uses_stable_observation {
-                                true -> {
-                                    result.status = STATUS_ERR_ACCESSOR_UNSTABLE_CUSTODY;
-                                    result.error_boundary_id = boundary_id;
-                                },
-                                _ ->
-                                    match !row.container_complete {
-                                        true -> {
-                                            result.status = STATUS_ERR_ACCESSOR_CONTAINER_INCOMPLETE;
-                                            result.error_boundary_id = boundary_id;
-                                        },
-                                        _ ->
-                                            match !row.backing_origins_ok {
-                                                true -> {
-                                                    result.status = STATUS_ERR_ACCESSOR_BACKING_ORIGIN;
-                                                    result.error_boundary_id = boundary_id;
-                                                },
-                                                _ ->
-                                                    match !row.policy_allowed {
-                                                        true -> {
-                                                            result.status = STATUS_ERR_POLICY_REFUSED;
-                                                            result.error_boundary_id = boundary_id;
-                                                        },
-                                                        _ ->
-                                                            match !row.catalog_present {
-                                                                true -> {
-                                                                    result.status = STATUS_ERR_CATALOG_MISSING;
-                                                                    result.error_boundary_id = boundary_id;
-                                                                },
-                                                                _ -> {
-                                                                    let write_slot: u64 = result.settlement_count;
-                                                                    result.settlements[write_slot] = BoundarySettlementRow {
-                                                                        boundary_id: boundary_id,
-                                                                        mechanism_kind: row.accessor_kind
-                                                                    };
-                                                                    result.settlement_count = write_slot + 1;
-                                                                    settle_accessors_loop(
-                                                                        accessor_rows,
-                                                                        accessor_count,
-                                                                        candidates,
-                                                                        candidate_count,
-                                                                        candidate_index + 1,
-                                                                        result
-                                                                    )
-                                                                }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-                }
-            }
-        },
-        _ -> {}
-    }
-}
-
-public machine settle_native_accessors(
-    accessor_rows: @[GeneratedAccessorRow],
-    accessor_count: u64,
-    already_settled_boundaries: @[u64],
-    already_settled_count: u64,
-    reached_boundary_ids: @[u64],
-    reached_count: u64
-) -> AccessorSettlementResult
-    requires accessor_count <= MAX_ACCESS_VIEW_PLANS && accessor_count <= accessor_rows.length
-    requires already_settled_count <= already_settled_boundaries.length
-    requires reached_count <= MAX_BOUNDARIES && reached_count <= reached_boundary_ids.length {
-    mutable settled: AccessorSettlementResult;
-    match accessor_count == 0 {
-        true -> {
-            settled.skipped_empty_plans_fast_path = true;
-            settled
-        },
-        _ -> {
-            let dup_index: u64 = find_duplicate_accessor_boundary_loop(accessor_rows, accessor_count, 0);
-            match dup_index < accessor_count && dup_index < accessor_rows.length {
-                true -> {
-                    settled.status = STATUS_ERR_CONTRACT_REFUSED;
-                    settled.error_boundary_id = accessor_rows[dup_index].boundary_id;
-                    settled
-                },
-                _ -> {
-                    mutable unsettled_raw: [u64; 16];
-                    let unsettled_count: u64 = collect_unsettled_accessors_loop(
-                        accessor_rows,
-                        accessor_count,
-                        already_settled_boundaries,
-                        already_settled_count,
-                        0,
-                        @mutable unsettled_raw[..],
-                        0
-                    );
-                    let unique_unsettled: DedupedIdList = sort_and_dedup_u64(@unsettled_raw[..], unsettled_count);
-                    match unique_unsettled.count == 0 {
-                        true -> {
-                            settled.skipped_empty_plans_fast_path = true;
-                            settled
-                        },
-                        _ -> {
-                            mutable candidates_raw: [u64; 16];
-                            let candidate_count: u64 = filter_reached_accessors_loop(
-                                reached_boundary_ids,
-                                reached_count,
-                                @unique_unsettled.values[..],
-                                unique_unsettled.count,
-                                0,
-                                @mutable candidates_raw[..],
-                                0
-                            );
-                            let unique_candidates: DedupedIdList = sort_and_dedup_u64(@candidates_raw[..], candidate_count);
-                            settle_accessors_loop(accessor_rows, accessor_count, @unique_candidates.values[..], unique_candidates.count, 0, @mutable settled);
-                            match settled.status != STATUS_OK {
-                                true -> {
-                                    settled.settlement_count = 0;
-                                },
-                                _ -> {}
-                            };
-                            settled
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// 1:1 mirror of `access_lifecycles.rs`'s `arena::IdSet` & `static_interrupts.rs`'s `DenseOrdinalSet`:
-// 256-bit inline bitset (4 x u64 words) for dense IDs 0..256, with 16-entry sparse overflow.
-public const DENSE_PLACE_INLINE_BITS: u64 = 256u64;
-public const DENSE_PLACE_OVERFLOW_LIMIT: u64 = 16u64;
-
-public data DensePlaceIdSet [copy] {
-    words: [u64; 4];
-    overflow: [u64; 16];
-    overflow_count: u64;
-    overflowed: bool8;
-}
-
-public machine dense_place_id_set_empty(
-) -> DensePlaceIdSet
-    reaches none {
-    zero_value::<DensePlaceIdSet>()
-}
-
-public machine dense_place_id_set_overflowed(
-    set: @DensePlaceIdSet
-) -> bool8
-    reaches none {
-    set.overflowed || set.overflow_count > DENSE_PLACE_OVERFLOW_LIMIT
-}
-
-machine dense_place_overflow_contains(
-    set: @DensePlaceIdSet,
-    target_id: u64,
-    entry_index: u64,
-    limit: u64
-) -> bool8
-    requires limit <= DENSE_PLACE_OVERFLOW_LIMIT
-    requires entry_index <= limit
-    reaches none
-    terminates by limit - entry_index {
-    match entry_index == limit {
-        true -> false,
-        false ->
-            match set.overflow[entry_index] == target_id {
-                true -> true,
-                false -> dense_place_overflow_contains(set, target_id, entry_index + 1u64, limit)
-            }
-    }
-}
-
-public machine dense_place_id_set_contains(
-    set: @DensePlaceIdSet,
-    place_id: u64
-) -> bool8
-    reaches none {
-    match place_id < DENSE_PLACE_INLINE_BITS {
-        true -> {
-            let word_index: u64 = place_id >> 6u64;
-            let bit_mask: u64 = 1u64 << (place_id & 63u64);
-            (set.words[word_index] & bit_mask) != 0u64
-        },
-        false ->
-            match set.overflow_count > DENSE_PLACE_OVERFLOW_LIMIT {
-                true -> false,
-                false -> dense_place_overflow_contains(set, place_id, 0u64, set.overflow_count)
-            }
-    }
-}
-
-public machine dense_place_id_set_insert(
-    set: @mutable DensePlaceIdSet,
-    place_id: u64
-) -> bool8
-    reaches none {
-    match place_id < DENSE_PLACE_INLINE_BITS {
-        true -> {
-            let word_index: u64 = place_id >> 6u64;
-            let bit_mask: u64 = 1u64 << (place_id & 63u64);
-            let prior: u64 = set.words[word_index];
-            match (prior & bit_mask) != 0u64 {
-                true -> false,
-                false -> {
-                    set.words[word_index] = prior | bit_mask;
-                    true
-                }
-            }
-        },
-        false ->
-            match set.overflow_count > DENSE_PLACE_OVERFLOW_LIMIT {
-                true -> {
-                    set.overflowed = true;
-                    false
-                },
-                false ->
-                    match dense_place_overflow_contains(set, place_id, 0u64, set.overflow_count) {
-                        true -> false,
-                        false ->
-                            match set.overflow_count >= DENSE_PLACE_OVERFLOW_LIMIT {
-                                true -> {
-                                    set.overflowed = true;
-                                    false
-                                },
-                                false -> {
-                                    let slot: u64 = set.overflow_count;
-                                    set.overflow[slot] = place_id;
-                                    set.overflow_count = slot + 1u64;
-                                    true
-                                }
-                            }
-                    }
-            }
-    }
-}
-
-// =========================================================================
-// Unbounded O(n log n) flat-slice settlement APIs (zero fixed ceilings)
-// =========================================================================
 
 public const STATUS_ERR_CAPACITY: u64 = 28;
-
-public const AL_FLAG_EMPTY_FAST_PATH: u64 = 1;
-public const AL_FLAG_EARLY_EXIT: u64 = 2;
-public const AL_FLAG_DIRECT_LOOKUP: u64 = 4;
 
 public data AlKeyIndex [copy] {
     key: u64;
     row_idx: u64;
 }
 
-public data LifecycleSettlementSummary [copy] {
+public data SettlementSummary [copy] {
     status: u64;
     settlement_count: u64;
     error_boundary_id: u64;
 }
 
-public data UnboundedBoundarySettlementSummary [copy] {
-    status: u64;
-    settlement_count: u64;
-    error_boundary_id: u64;
-    flags: u64;
+machine record_settlement(
+    boundary: u64,
+    mechanism: u64,
+    policy_allowed: bool8,
+    catalog_present: bool8,
+    out: @mutable [BoundarySettlementRow],
+    summary: @mutable SettlementSummary
+) -> u64 {
+    let slot: u64 = summary.settlement_count;
+    transition {
+        !policy_allowed -> STATUS_ERR_POLICY_REFUSED,
+        !catalog_present -> STATUS_ERR_CATALOG_MISSING,
+        slot >= out.length -> STATUS_ERR_CAPACITY,
+        _ -> {
+            out[slot] = BoundarySettlementRow { boundary_id: boundary, mechanism_kind: mechanism };
+            summary.settlement_count = slot + 1;
+            STATUS_OK
+        }
+    }
 }
 
 // --- Shared 16-byte stable AlKeyIndex heapsort, dedup, and binary search ---
@@ -1713,28 +932,6 @@ machine al_dedup_key_last_wins(
                 _ -> {
                     arr[write] = arr[read];
                     al_dedup_key_last_wins(arr, read + 1, write + 1, n)
-                }
-            },
-        _ -> write
-    }
-}
-
-machine al_dedup_key_first_wins(
-    arr: @mutable [AlKeyIndex],
-    read: u64,
-    write: u64,
-    n: u64
-) -> u64
-    requires read <= n && write <= read && n <= arr.length
-    ensures result <= n
-    terminates by n - read {
-    transition read < n {
-        true ->
-            match write > 0 && arr[read].key == arr[write - 1].key {
-                true -> al_dedup_key_first_wins(arr, read + 1, write, n),
-                _ -> {
-                    arr[write] = arr[read];
-                    al_dedup_key_first_wins(arr, read + 1, write + 1, n)
                 }
             },
         _ -> write
@@ -1978,13 +1175,18 @@ machine settle_site(
     requirements: @[u64],
     has_installation: bool8,
     calls: @[InstalledProviderCallRow],
-    locals: @[LocalStoreInitStepRow],
-    moves: @[MoveStagingStepRow],
-    visited: @mutable [u64],
+    operations: @[PayloadOperation],
+    offsets: @[u64],
+    targets: @[u64],
+    mask: @[u64],
+    writes: @[|versions|::Write],
+    paths: @[u64],
+    nodes: @mutable [|versions|::VersionNode],
+    replaced: @mutable [bool8],
     schema_flags: @mutable [u8],
     stack: @mutable [|vc|::VcFrame],
     out_settlements: @mutable [BoundarySettlementRow],
-    summary: @mutable LifecycleSettlementSummary
+    summary: @mutable SettlementSummary
 ) -> u64 {
     let content: u8 = match settled {
         true -> |vc|::VC_OK,
@@ -1996,21 +1198,10 @@ machine settle_site(
         content != |vc|::VC_OK -> STATUS_ERR_VIEW_CONTENT_INVALID,
         !has_installation -> STATUS_ERR_NO_INSTALLATION,
         _ -> {
-            let status: u64 = bind_profile(plan, site, arguments, requirements, calls, locals, moves, visited);
-            let w: u64 = summary.settlement_count;
-            transition {
-                status != STATUS_OK || settled -> status,
-                !plan.policy_allowed -> STATUS_ERR_POLICY_REFUSED,
-                !plan.catalog_present -> STATUS_ERR_CATALOG_MISSING,
-                w >= out_settlements.length -> STATUS_ERR_CAPACITY,
-                _ -> {
-                    out_settlements[w] = BoundarySettlementRow {
-                        boundary_id: plan.boundary_id,
-                        mechanism_kind: plan.operation_kind as u64
-                    };
-                    summary.settlement_count = w + 1;
-                    STATUS_OK
-                }
+            let status: u64 = bind_profile(plan, site, arguments, requirements, calls, operations, offsets, targets, mask, writes, paths, nodes, replaced);
+            transition status != STATUS_OK || settled {
+                true -> status,
+                false -> record_settlement(plan.boundary_id, plan.operation_kind as u64, plan.policy_allowed, plan.catalog_present, out_settlements, summary)
             }
         }
     }
@@ -2025,16 +1216,21 @@ machine settle_lifecycle_sites(
     requirements: @[u64],
     has_installation: bool8,
     calls: @[InstalledProviderCallRow],
-    locals: @[LocalStoreInitStepRow],
-    moves: @[MoveStagingStepRow],
-    visited: @mutable [u64],
+    operations: @[PayloadOperation],
+    offsets: @[u64],
+    targets: @[u64],
+    mask: @[u64],
+    writes: @[|versions|::Write],
+    paths: @[u64],
+    nodes: @mutable [|versions|::VersionNode],
+    replaced: @mutable [bool8],
     plan_flags: @mutable [u8],
     schema_flags: @mutable [u8],
     stack: @mutable [|vc|::VcFrame],
     out_settlements: @mutable [BoundarySettlementRow],
     index: @[AlKeyIndex],
     i: u64,
-    summary: @mutable LifecycleSettlementSummary
+    summary: @mutable SettlementSummary
 )
     requires index.length <= plan_flags.length
     requires i <= call_sites.length
@@ -2062,9 +1258,14 @@ machine settle_lifecycle_sites(
                                 requirements,
                                 has_installation,
                                 calls,
-                                locals,
-                                moves,
-                                visited,
+                                operations,
+                                offsets,
+                                targets,
+                                mask,
+                                writes,
+                                paths,
+                                nodes,
+                                replaced,
                                 schema_flags,
                                 stack,
                                 out_settlements,
@@ -2086,9 +1287,14 @@ machine settle_lifecycle_sites(
                         requirements,
                         has_installation,
                         calls,
-                        locals,
-                        moves,
-                        visited,
+                        operations,
+                        offsets,
+                        targets,
+                        mask,
+                        writes,
+                        paths,
+                        nodes,
+                        replaced,
                         plan_flags,
                         schema_flags,
                         stack,
@@ -2116,16 +1322,21 @@ public machine settle_native_lifecycles(
     requirements: @[u64],
     has_installation: bool8,
     calls: @[InstalledProviderCallRow],
-    locals: @[LocalStoreInitStepRow],
-    moves: @[MoveStagingStepRow],
-    visited: @mutable [u64],
+    operations: @[PayloadOperation],
+    offsets: @[u64],
+    targets: @[u64],
+    mask: @[u64],
+    writes: @[|versions|::Write],
+    paths: @[u64],
+    nodes: @mutable [|versions|::VersionNode],
+    replaced: @mutable [bool8],
     plan_flags: @mutable [u8],
     schema_flags: @mutable [u8],
     stack: @mutable [|vc|::VcFrame],
     out_settlements: @mutable [BoundarySettlementRow],
     plan_index: @mutable [AlKeyIndex]
-) -> LifecycleSettlementSummary {
-    mutable summary: LifecycleSettlementSummary;
+) -> SettlementSummary {
+    mutable summary: SettlementSummary;
     let n: u64 = raw_plans.length;
     let invalid: u64 = find_invalid_plan_execution_loop(raw_plans, n, 0);
     transition {
@@ -2159,9 +1370,14 @@ public machine settle_native_lifecycles(
                         requirements,
                         has_installation,
                         calls,
-                        locals,
-                        moves,
-                        visited,
+                        operations,
+                        offsets,
+                        targets,
+                        mask,
+                        writes,
+                        paths,
+                        nodes,
+                        replaced,
                         plan_flags,
                         schema_flags,
                         stack,
@@ -2177,7 +1393,7 @@ public machine settle_native_lifecycles(
     }
 }
 
-// --- Unbounded settle_empty_releases_unbounded ---
+// Settle reached core and platform boundaries.
 
 machine al_er_boundaries_strictly_sorted(
     arr: @[EmptyReleaseBoundaryRow],
@@ -2272,87 +1488,50 @@ machine al_settle_empty_releases_loop(
     b_idx: @[AlKeyIndex],
     b_idx_n: u64,
     out_settlements: @mutable [BoundarySettlementRow],
-    summary: @mutable UnboundedBoundarySettlementSummary
+    summary: @mutable SettlementSummary
 )
     requires i <= unique_n && unique_n <= unique_reached.length && b_idx_n <= b_idx.length
     terminates by unique_n - i {
     transition i < unique_n {
+        false -> {},
         true -> {
             let bid: u64 = unique_reached[i];
-            let b_row: u64 = al_lookup_er_boundary(boundaries, b_direct, b_idx, b_idx_n, bid);
-            match b_row >= boundaries.length || !boundaries[b_row].declared {
-                true -> {
-                    summary.status = STATUS_ERR_BOUNDARY_ABSENT;
-                    summary.error_boundary_id = bid;
-                },
+            let slot: u64 = al_lookup_er_boundary(boundaries, b_direct, b_idx, b_idx_n, bid);
+            let status: u64 = match {
+                slot >= boundaries.length -> STATUS_ERR_BOUNDARY_ABSENT,
                 _ -> {
-                    let row: EmptyReleaseBoundaryRow = boundaries[b_row];
-                    match row.execution_kind == CHECKED_EXECUTION_OTHER {
-                        true -> al_settle_empty_releases_loop(unique_reached, i + 1, unique_n, boundaries, b_direct, b_idx, b_idx_n, out_settlements, summary),
-                        _ ->
-                            match !is_settled_core_or_alpha_execution(row.execution_kind) || !row.contract_ok {
-                                true -> {
-                                    summary.status = STATUS_ERR_CONTRACT_REFUSED;
-                                    summary.error_boundary_id = bid;
-                                },
-                                _ ->
-                                    match !row.policy_allowed {
-                                        true -> {
-                                            summary.status = STATUS_ERR_POLICY_REFUSED;
-                                            summary.error_boundary_id = bid;
-                                        },
-                                        _ ->
-                                            match !row.catalog_present {
-                                                true -> {
-                                                    summary.status = STATUS_ERR_CATALOG_MISSING;
-                                                    summary.error_boundary_id = bid;
-                                                },
-                                                _ ->
-                                                    match summary.settlement_count >= out_settlements.length {
-                                                        true -> {
-                                                            summary.status = STATUS_ERR_CAPACITY;
-                                                            summary.error_boundary_id = bid;
-                                                        },
-                                                        _ -> {
-                                                            let w: u64 = summary.settlement_count;
-                                                            out_settlements[w] = BoundarySettlementRow { boundary_id: bid, mechanism_kind: row.execution_kind };
-                                                            summary.settlement_count = w + 1;
-                                                            al_settle_empty_releases_loop(
-                                                                unique_reached,
-                                                                i + 1,
-                                                                unique_n,
-                                                                boundaries,
-                                                                b_direct,
-                                                                b_idx,
-                                                                b_idx_n,
-                                                                out_settlements,
-                                                                summary
-                                                            )
-                                                        }
-                                                    }
-                                            }
-                                    }
-                            }
+                    let row: EmptyReleaseBoundaryRow = boundaries[slot];
+                    match {
+                        !row.declared -> STATUS_ERR_BOUNDARY_ABSENT,
+                        row.execution_kind == CHECKED_EXECUTION_OTHER -> STATUS_OK,
+                        !is_settled_core_or_alpha_execution(row.execution_kind) || !row.contract_ok -> STATUS_ERR_CONTRACT_REFUSED,
+                        _ -> record_settlement(bid, row.execution_kind, row.policy_allowed, row.catalog_present, out_settlements, summary)
                     }
                 }
+            };
+            transition status == STATUS_OK {
+                true -> al_settle_empty_releases_loop(unique_reached, i + 1, unique_n, boundaries, b_direct, b_idx, b_idx_n, out_settlements, summary),
+                false -> {
+                    summary.status = status;
+                    summary.error_boundary_id = bid;
+                    summary.settlement_count = 0;
+                }
             }
-        },
-        _ -> {}
+        }
     }
 }
 
-public machine settle_empty_releases_unbounded(
+public machine settle_empty_releases(
     reached_boundary_ids: @[u64],
     boundaries: @[EmptyReleaseBoundaryRow],
     reached_scratch: @mutable [u64],
     boundary_idx_scratch: @mutable [AlKeyIndex],
     out_settlements: @mutable [BoundarySettlementRow]
-) -> UnboundedBoundarySettlementSummary {
-    mutable summary: UnboundedBoundarySettlementSummary;
+) -> SettlementSummary {
+    mutable summary: SettlementSummary;
     let reached_n: u64 = reached_boundary_ids.length;
     transition reached_n == 0 {
         true -> {
-            summary.flags = AL_FLAG_EMPTY_FAST_PATH;
             summary
         },
         _ -> {
@@ -2368,7 +1547,7 @@ public machine settle_empty_releases_unbounded(
                     mutable unique_n: u64 = reached_n;
                     match !reached_direct {
                         true -> {
-                            copy_u64_16_loop(reached_boundary_ids, reached_n, reached_scratch, 0);
+                            copy_ids(reached_boundary_ids, reached_n, reached_scratch, 0);
                             al_heapsort_u64(reached_scratch, reached_n);
                             unique_n = dedup_u64_loop(reached_scratch, reached_n, 0, 0);
                         },
@@ -2379,17 +1558,25 @@ public machine settle_empty_releases_unbounded(
                         true -> {
                             al_fill_er_boundary_index(boundaries, boundary_idx_scratch, 0, b_n);
                             al_heapsort_key(boundary_idx_scratch, b_n);
-                            b_idx_n = al_dedup_key_first_wins(boundary_idx_scratch, 0, 0, b_n);
+                            let dup: u64 = al_key_find_dup_adj(@boundary_idx_scratch[..], 0, b_n);
+                            match dup < b_n {
+                                true -> {
+                                    summary.status = STATUS_ERR_CONTRACT_REFUSED;
+                                    summary.error_boundary_id = boundary_idx_scratch[dup].key;
+                                },
+                                false -> {}
+                            };
+                            b_idx_n = b_n;
                         },
                         _ -> {}
                     };
                     let final_unique_n: u64 = unique_n;
                     let final_b_idx_n: u64 = b_idx_n;
-                    match final_b_idx_n <= boundary_idx_scratch.length {
-                        true -> {
+                    match {
+                        summary.status != STATUS_OK -> summary,
+                        final_b_idx_n <= boundary_idx_scratch.length -> {
                             match reached_direct {
                                 true -> {
-                                    summary.flags = AL_FLAG_DIRECT_LOOKUP;
                                     al_settle_empty_releases_loop(
                                         reached_boundary_ids,
                                         0,
@@ -2422,12 +1609,6 @@ public machine settle_empty_releases_unbounded(
                                         }
                                     }
                             };
-                            match summary.status != STATUS_OK {
-                                true -> {
-                                    summary.settlement_count = 0;
-                                },
-                                _ -> {}
-                            };
                             summary
                         },
                         _ -> {
@@ -2441,7 +1622,7 @@ public machine settle_empty_releases_unbounded(
     }
 }
 
-// --- Unbounded settle_native_accessors_unbounded (O(n log n) + early exit) ---
+// Select the reached accessors from the remaining unsettled boundaries.
 
 machine al_fill_accessor_index(
     rows: @[GeneratedAccessorRow],
@@ -2526,100 +1707,42 @@ machine al_emit_seen_accessors_loop(
     i: u64,
     unsettled_n: u64,
     out_settlements: @mutable [BoundarySettlementRow],
-    summary: @mutable UnboundedBoundarySettlementSummary
+    summary: @mutable SettlementSummary
 )
     requires i <= unsettled_n && unsettled_n <= unsettled.length && unsettled_n <= seen_flags.length
     terminates by unsettled_n - i {
     transition i < unsettled_n {
-        true ->
-            match seen_flags[i] == 0u8 {
-                true -> al_emit_seen_accessors_loop(accessor_rows, unsettled, seen_flags, i + 1, unsettled_n, out_settlements, summary),
+        false -> {},
+        true -> {
+            let entry: AlKeyIndex = unsettled[i];
+            let status: u64 = match {
+                seen_flags[i] == 0u8 -> STATUS_OK,
+                entry.row_idx >= accessor_rows.length -> STATUS_ERR_CONTRACT_REFUSED,
                 _ -> {
-                    let entry: AlKeyIndex = unsettled[i];
-                    let bid: u64 = entry.key;
-                    match entry.row_idx >= accessor_rows.length {
-                        true -> {
-                            summary.status = STATUS_ERR_CONTRACT_REFUSED;
-                            summary.error_boundary_id = bid;
-                        },
-                        _ -> {
-                            let row: GeneratedAccessorRow = accessor_rows[entry.row_idx];
-                            let valid_kind: bool8 = row.accessor_kind >= ACCESSOR_KIND_READ && row.accessor_kind <= ACCESSOR_KIND_SWAP;
-                            let requires_stable: bool8 = row.accessor_kind == ACCESSOR_KIND_TAKE || row.accessor_kind == ACCESSOR_KIND_SWAP;
-                            match !valid_kind || !row.demand_valid {
-                                true -> {
-                                    summary.status = STATUS_ERR_CONTRACT_REFUSED;
-                                    summary.error_boundary_id = bid;
-                                },
-                                _ ->
-                                    match requires_stable && !row.uses_stable_observation {
-                                        true -> {
-                                            summary.status = STATUS_ERR_ACCESSOR_UNSTABLE_CUSTODY;
-                                            summary.error_boundary_id = bid;
-                                        },
-                                        _ ->
-                                            match !row.container_complete {
-                                                true -> {
-                                                    summary.status = STATUS_ERR_ACCESSOR_CONTAINER_INCOMPLETE;
-                                                    summary.error_boundary_id = bid;
-                                                },
-                                                _ ->
-                                                    match !row.backing_origins_ok {
-                                                        true -> {
-                                                            summary.status = STATUS_ERR_ACCESSOR_BACKING_ORIGIN;
-                                                            summary.error_boundary_id = bid;
-                                                        },
-                                                        _ ->
-                                                            match !row.policy_allowed {
-                                                                true -> {
-                                                                    summary.status = STATUS_ERR_POLICY_REFUSED;
-                                                                    summary.error_boundary_id = bid;
-                                                                },
-                                                                _ ->
-                                                                    match !row.catalog_present {
-                                                                        true -> {
-                                                                            summary.status = STATUS_ERR_CATALOG_MISSING;
-                                                                            summary.error_boundary_id = bid;
-                                                                        },
-                                                                        _ ->
-                                                                            match summary.settlement_count >= out_settlements.length {
-                                                                                true -> {
-                                                                                    summary.status = STATUS_ERR_CAPACITY;
-                                                                                    summary.error_boundary_id = bid;
-                                                                                },
-                                                                                _ -> {
-                                                                                    let w: u64 = summary.settlement_count;
-                                                                                    out_settlements[w] = BoundarySettlementRow {
-                                                                                        boundary_id: bid,
-                                                                                        mechanism_kind: row.accessor_kind
-                                                                                    };
-                                                                                    summary.settlement_count = w + 1;
-                                                                                    al_emit_seen_accessors_loop(
-                                                                                        accessor_rows,
-                                                                                        unsettled,
-                                                                                        seen_flags,
-                                                                                        i + 1,
-                                                                                        unsettled_n,
-                                                                                        out_settlements,
-                                                                                        summary
-                                                                                    )
-                                                                                }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                        }
+                    let row: GeneratedAccessorRow = accessor_rows[entry.row_idx];
+                    let stable: bool8 = row.accessor_kind == ACCESSOR_KIND_TAKE || row.accessor_kind == ACCESSOR_KIND_SWAP;
+                    match {
+                        !row.demand_valid || row.accessor_kind < ACCESSOR_KIND_READ || row.accessor_kind > ACCESSOR_KIND_SWAP -> STATUS_ERR_CONTRACT_REFUSED,
+                        stable && !row.uses_stable_observation -> STATUS_ERR_ACCESSOR_UNSTABLE_CUSTODY,
+                        !row.container_complete -> STATUS_ERR_ACCESSOR_CONTAINER_INCOMPLETE,
+                        !row.backing_origins_ok -> STATUS_ERR_ACCESSOR_BACKING_ORIGIN,
+                        _ -> record_settlement(entry.key, row.accessor_kind, row.policy_allowed, row.catalog_present, out_settlements, summary)
                     }
                 }
-            },
-        _ -> {}
+            };
+            transition status == STATUS_OK {
+                true -> al_emit_seen_accessors_loop(accessor_rows, unsettled, seen_flags, i + 1, unsettled_n, out_settlements, summary),
+                false -> {
+                    summary.status = status;
+                    summary.error_boundary_id = entry.key;
+                    summary.settlement_count = 0;
+                }
+            }
+        }
     }
 }
 
-public machine settle_native_accessors_unbounded(
+public machine settle_native_accessors(
     accessor_rows: @[GeneratedAccessorRow],
     already_settled_boundaries: @[u64],
     reached_boundary_ids: @[u64],
@@ -2628,118 +1751,79 @@ public machine settle_native_accessors_unbounded(
     settled_ids_scratch: @mutable [u64],
     seen_flags: @mutable [u8],
     out_settlements: @mutable [BoundarySettlementRow]
-) -> UnboundedBoundarySettlementSummary {
-    mutable summary: UnboundedBoundarySettlementSummary;
+) -> SettlementSummary {
+    mutable summary: SettlementSummary;
     let acc_n: u64 = accessor_rows.length;
-    transition acc_n == 0 {
-        true -> {
-            summary.flags = AL_FLAG_EMPTY_FAST_PATH;
+    let settled_count: u64 = already_settled_boundaries.length;
+    let sorted: bool8 = settled_count <= 1 || u64_list_is_sorted(already_settled_boundaries, 1, settled_count);
+    transition {
+        acc_n == 0 -> summary,
+        accessor_idx_scratch.length < acc_n || unsettled_idx_scratch.length < acc_n || seen_flags.length < acc_n || (!sorted && settled_ids_scratch.length < settled_count) -> {
+            summary.status = STATUS_ERR_CAPACITY;
             summary
         },
-        _ ->
-            match accessor_idx_scratch.length < acc_n || unsettled_idx_scratch.length < acc_n || seen_flags.length < acc_n {
+        _ -> {
+            al_fill_accessor_index(accessor_rows, accessor_idx_scratch, 0, acc_n);
+            al_heapsort_key(accessor_idx_scratch, acc_n);
+            let duplicate: u64 = al_key_find_dup_adj(@accessor_idx_scratch[..], 1, acc_n);
+            transition duplicate < acc_n {
                 true -> {
-                    summary.status = STATUS_ERR_CAPACITY;
+                    summary.status = STATUS_ERR_CONTRACT_REFUSED;
+                    summary.error_boundary_id = accessor_idx_scratch[duplicate].key;
                     summary
                 },
-                _ -> {
-                    al_fill_accessor_index(accessor_rows, accessor_idx_scratch, 0, acc_n);
-                    al_heapsort_key(accessor_idx_scratch, acc_n);
-                    let dup_pos: u64 = al_key_find_dup_adj(@accessor_idx_scratch[..], 1, acc_n);
-                    match dup_pos < acc_n {
-                        true -> {
-                            summary.status = STATUS_ERR_CONTRACT_REFUSED;
-                            summary.error_boundary_id = accessor_idx_scratch[dup_pos].key;
-                            summary
-                        },
-                        _ -> {
-                            let s_n: u64 = already_settled_boundaries.length;
-                            let s_direct: bool8 = s_n <= 1 || u64_list_is_sorted(already_settled_boundaries, 1, s_n);
-                            match !s_direct && settled_ids_scratch.length < s_n {
-                                true -> {
-                                    summary.status = STATUS_ERR_CAPACITY;
-                                    summary
-                                },
-                                _ -> {
-                                    match !s_direct {
-                                        true -> {
-                                            copy_u64_16_loop(already_settled_boundaries, s_n, settled_ids_scratch, 0);
-                                            al_heapsort_u64(settled_ids_scratch, s_n);
-                                        },
-                                        _ -> {}
-                                    };
-                                    let unsettled_n: u64 = match s_direct {
-                                        true ->
-                                            al_filter_unsettled_accessor_indices(
-                                                @accessor_idx_scratch[..],
-                                                0,
-                                                acc_n,
-                                                already_settled_boundaries,
-                                                s_n,
-                                                unsettled_idx_scratch,
-                                                0
-                                            ),
-                                        _ ->
-                                            al_filter_unsettled_accessor_indices(
-                                                @accessor_idx_scratch[..],
-                                                0,
-                                                acc_n,
-                                                @settled_ids_scratch[..],
-                                                s_n,
-                                                unsettled_idx_scratch,
-                                                0
-                                            )
-                                    };
-                                    match unsettled_n == 0 {
-                                        true -> {
-                                            summary.flags = AL_FLAG_EMPTY_FAST_PATH;
-                                            summary
-                                        },
-                                        _ -> {
-                                            al_zero_u8_loop(seen_flags, 0, unsettled_n);
-                                            let seen_n: u64 = al_scan_reached_accessors_early_exit(
-                                                reached_boundary_ids,
-                                                0,
-                                                reached_boundary_ids.length,
-                                                @unsettled_idx_scratch[..],
-                                                unsettled_n,
-                                                seen_flags,
-                                                0
-                                            );
-                                            match seen_n == unsettled_n && reached_boundary_ids.length > unsettled_n {
-                                                true -> {
-                                                    summary.flags = AL_FLAG_EARLY_EXIT;
-                                                },
-                                                _ -> {}
-                                            };
-                                            match seen_n == 0 {
-                                                true -> summary,
-                                                _ -> {
-                                                    al_emit_seen_accessors_loop(
-                                                        accessor_rows,
-                                                        @unsettled_idx_scratch[..],
-                                                        @seen_flags[..],
-                                                        0,
-                                                        unsettled_n,
-                                                        out_settlements,
-                                                        @mutable summary
-                                                    );
-                                                    match summary.status != STATUS_OK {
-                                                        true -> {
-                                                            summary.settlement_count = 0;
-                                                        },
-                                                        _ -> {}
-                                                    };
-                                                    summary
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                false -> {
+                    let unsettled: u64 = match sorted {
+                        true ->
+                            al_filter_unsettled_accessor_indices(
+                                @accessor_idx_scratch[..],
+                                0,
+                                acc_n,
+                                already_settled_boundaries,
+                                settled_count,
+                                unsettled_idx_scratch,
+                                0
+                            ),
+                        false -> {
+                            copy_ids(already_settled_boundaries, settled_count, settled_ids_scratch, 0);
+                            al_heapsort_u64(settled_ids_scratch, settled_count);
+                            al_filter_unsettled_accessor_indices(
+                                @accessor_idx_scratch[..],
+                                0,
+                                acc_n,
+                                @settled_ids_scratch[..],
+                                settled_count,
+                                unsettled_idx_scratch,
+                                0
+                            )
                         }
-                    }
+                    };
+                    al_zero_u8_loop(seen_flags, 0, unsettled);
+                    let seen: u64 = al_scan_reached_accessors_early_exit(
+                        reached_boundary_ids,
+                        0,
+                        reached_boundary_ids.length,
+                        @unsettled_idx_scratch[..],
+                        unsettled,
+                        seen_flags,
+                        0
+                    );
+                    match seen > 0 {
+                        true ->
+                            al_emit_seen_accessors_loop(
+                                accessor_rows,
+                                @unsettled_idx_scratch[..],
+                                @seen_flags[..],
+                                0,
+                                unsettled,
+                                out_settlements,
+                                @mutable summary
+                            ),
+                        false -> {}
+                    };
+                    summary
                 }
             }
+        }
     }
 }
