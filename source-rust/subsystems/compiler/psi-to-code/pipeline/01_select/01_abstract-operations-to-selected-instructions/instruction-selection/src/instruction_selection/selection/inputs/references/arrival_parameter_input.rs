@@ -40,6 +40,35 @@ pub(crate) fn parameter<'input>(
     place: PlaceId,
 ) -> Option<&'input StructuralParameterDeclaration> {
     let signature = source.structural.as_ref()?;
+    if let Some((places_unique, parameters_unique)) =
+        crate::instruction_selection::selection::place_declaration::active_place_uniqueness(source)
+        && places_unique
+        && parameters_unique
+    {
+        let declaration = signature.structural_place(place)?;
+        return match declaration.kind {
+            StructuralPlaceKind::Parameter { position } => {
+                let row = signature.parameters.get(position as usize)?;
+                (row.semantic.place == place && row.semantic.position == position)
+                    .then_some(&row.semantic)
+            }
+            StructuralPlaceKind::BlockParameter { block, position } => {
+                if block == source.entry_block {
+                    return None;
+                }
+                let row = source
+                    .block(block)?
+                    .structural_parameters
+                    .get(position as usize)?;
+                (row.place == place && row.position == position).then_some(row)
+            }
+            StructuralPlaceKind::Result
+            | StructuralPlaceKind::OperationResult { .. }
+            | StructuralPlaceKind::ByteSequenceLiteral { .. }
+            | StructuralPlaceKind::ProviderAttachment { .. }
+            | StructuralPlaceKind::TrivialAffineLocal { .. } => None,
+        };
+    }
     let mut places = signature
         .structural_places
         .iter()

@@ -263,6 +263,8 @@ pub(crate) fn select_function(
     wide_features: Option<WideFeatures<'_>>,
     normalize_entry_integers: bool,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
+    let _verified_places =
+        crate::instruction_selection::selection::place_declaration::verify_function_places(source);
     let invalid = || SelectedInstructionError::unsupported_shape(function);
     let order = crate::instruction_selection::selection::block_order::derive(source)?;
     let mut selected_positions = vec![0; order.len()];
