@@ -223,4 +223,16 @@ public machine test_domain_membership_and_satisfies()
         token(|s|::TOKEN_WORD_VIA)
     ];
     assert_true(|s|::validate_satisfies_clause(@via_sat[..], 0u64).status == |s|::SATISFIES_STATUS_ERR_RETIRED_VIA);
+
+    // Unclosed `<` before `}` must stop at `}` instead of scanning past the enclosing block.
+    // With `::` after a later `>`, stopping at `}` returns `true` (unclosed defer); crossing `}` returns `false`.
+    let unclosed_rbrace: [|s|::ClauseToken; 6] = [
+        token(|s|::TOKEN_IDENTIFIER),
+        token(|s|::TOKEN_LESS),
+        token(|s|::TOKEN_IDENTIFIER),
+        token(|s|::TOKEN_RIGHT_BRACE),
+        token(|s|::TOKEN_GREATER),
+        token(|s|::TOKEN_COLON_COLON)
+    ];
+    assert_true(|s|::begins_domain_membership(@unclosed_rbrace[..], 0u64));
 }

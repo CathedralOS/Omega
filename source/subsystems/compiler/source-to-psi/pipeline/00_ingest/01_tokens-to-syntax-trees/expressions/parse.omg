@@ -5177,10 +5177,17 @@ public machine accepts_type_operand(
         code == |input|::PUNCT_LEFT_BRACE -> !allows_constructor(stack, depth),
         |tokens|::compact_is_identifier_for_parser(code) -> {
             let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, rest.pos));
-            |keywords|::lexeme_equals(word, "requires") || |keywords|::lexeme_equals(word, "ensures") || |keywords|::lexeme_equals(word, "terminates")
-                || |keywords|::lexeme_equals(word, "decreases") || |keywords|::lexeme_equals(word, "reaches") || |keywords|::lexeme_equals(word, "effects")
-                || |keywords|::lexeme_equals(word, "invokes") || |keywords|::lexeme_equals(word, "suspends") || |keywords|::lexeme_equals(word, "blocks")
-                || |keywords|::lexeme_equals(word, "crashes") || |keywords|::lexeme_equals(word, "boundary") || |keywords|::lexeme_equals(word, "satisfies")
+            match word.length {
+                6u64 -> |keywords|::lexeme_equals(word, "blocks"),
+                7u64 ->
+                    |keywords|::lexeme_equals(word, "ensures") || |keywords|::lexeme_equals(word, "reaches") || |keywords|::lexeme_equals(word, "effects")
+                        || |keywords|::lexeme_equals(word, "invokes") || |keywords|::lexeme_equals(word, "crashes"),
+                8u64 ->
+                    |keywords|::lexeme_equals(word, "requires") || |keywords|::lexeme_equals(word, "suspends") || |keywords|::lexeme_equals(word, "boundary"),
+                9u64 -> |keywords|::lexeme_equals(word, "decreases") || |keywords|::lexeme_equals(word, "satisfies"),
+                10u64 -> |keywords|::lexeme_equals(word, "terminates"),
+                _ -> false
+            }
         },
         _ ->
             code == ARROW || code == |input|::PUNCT_RIGHT_PAREN || code == |input|::PUNCT_RIGHT_BRACE || code == |input|::PUNCT_COMMA || code == |input|::PUNCT_SEMICOLON
@@ -5213,6 +5220,81 @@ public machine finish_type_operand(
     }
 }
 
+// Zero-allocation pre-check for `in <domain><...>`: skips optional `|alias|::`,
+// head identifier, and `::member` segments over compact token kinds and returns
+// `true` only when `<` immediately follows. Avoids speculative
+// `checkpoint`/`parse_path_handle_span`/`rewind` on ordinary `x in Foo` / `x in 0..10`.
+machine in_domain_may_have_type_args(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    less_code: u8
+) -> bool8 {
+    let after_qualifier: |input|::ParserCursor = match |input|::cursor_code(stream, cursor) == |input|::PUNCT_PIPE {
+        false -> cursor,
+        true -> {
+            let alias: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            let close_pipe: |input|::ParserCursor = |input|::cursor_advance(stream, alias);
+            let sep: |input|::ParserCursor = |input|::cursor_advance(stream, close_pipe);
+            match |input|::cursor_code(stream, alias) == |tokens|::KIND_IDENTIFIER && |input|::cursor_code(stream, close_pipe) == |input|::PUNCT_PIPE
+                    && |input|::cursor_code(stream, sep) == |input|::PUNCT_COLON_COLON {
+                true -> |input|::cursor_advance(stream, sep),
+                false -> cursor
+            }
+        }
+    };
+    transition |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, after_qualifier)) {
+        false -> false,
+        true -> {
+            let tail: |input|::ParserCursor = |input|::cursor_advance(stream, after_qualifier);
+            skip_members_to_less(stream, tail, less_code, |tokens|::COMPACT_MAX_TOKENS)
+        }
+    }
+
+    machine skip_members_to_less(
+        stream: @|tokens|::CompactTokenStream,
+        cursor: |input|::ParserCursor,
+        less_code: u8,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        let code: u8 = |input|::cursor_code(stream, cursor);
+        transition {
+            code == less_code -> true,
+            remaining == 0u64 || code != |input|::PUNCT_COLON_COLON -> false,
+            _ -> {
+                let member: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+                transition |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, member)) {
+                    false -> false,
+                    true -> skip_members_to_less(stream, |input|::cursor_advance(stream, member), less_code, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine probe_in_domain_opening(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    rest: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    less_code: u8
+) -> |input|::ParserCursor {
+    let after_in: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+    match in_domain_may_have_type_args(stream, after_in, less_code) {
+        false -> rest,
+        true -> {
+            let before: |values|::ExpressionCheckpoint = |values|::checkpoint(table);
+            let domain: |paths|::PathResult = |paths|::parse_path_handle_span(source, stream, after_in, generation, table, |paths|::PathSpelling::FullName);
+            |values|::rewind(table, before);
+            match domain {
+                |paths|::PathResult::Parsed { rest as suffix,.. } -> suffix,
+                _ -> rest
+            }
+        }
+    }
+}
+
 machine primary_name_value(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -5240,22 +5322,7 @@ machine primary_name_value(
                     // Leave ranges, case paths and ordinary domains to the fact parser.
                     let opening: |input|::ParserCursor = match is_in_keyword {
                         false -> rest,
-                        true -> {
-                            let before: |values|::ExpressionCheckpoint = |values|::checkpoint(table);
-                            let domain: |paths|::PathResult = |paths|::parse_path_handle_span(
-                                source,
-                                stream,
-                                |input|::cursor_advance(stream, rest),
-                                generation,
-                                table,
-                                |paths|::PathSpelling::FullName
-                            );
-                            |values|::rewind(table, before);
-                            match domain {
-                                |paths|::PathResult::Parsed { rest as suffix,.. } -> suffix,
-                                _ -> rest
-                            }
-                        }
+                        true -> probe_in_domain_opening(source, stream, rest, generation, table, less_code)
                     };
                     let candidate: bool8 = match |input|::cursor_code(stream, opening) == less_code {
                         false -> false,

@@ -944,6 +944,7 @@ machine skip_angle_arguments_loop(
                 },
                 1u32 -> AngleSkipResult { closed: false, next_index: token_index }, // TOKEN_SEMICOLON
                 2u32 -> AngleSkipResult { closed: false, next_index: token_index }, // TOKEN_LEFT_BRACE
+                3u32 -> AngleSkipResult { closed: false, next_index: token_index }, // TOKEN_RIGHT_BRACE
                 _ -> skip_angle_arguments_loop(tokens, token_index + 1u64, depth)
             }
         }
