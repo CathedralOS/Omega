@@ -1,0 +1,106 @@
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+
+// The XSETTINGS property uses the manager's byte order. Validate every
+// record before publishing a value, including records after the match.
+public data Integer [copy] {
+    case Missing;
+    case Value(number: i32);
+}
+
+public machine integer(
+    snapshot: @[u8],
+    name: @[u8]
+) -> Integer {
+    transition {
+        snapshot.length < 12 || name.length == 0 -> Integer::Missing,
+        snapshot[0] == 0 || snapshot[0] == 108 ->
+            records(@snapshot[12..snapshot.length], name, false, word(|bytes|::load_u32_le(snapshot, 8), false), Integer::Missing),
+        snapshot[0] == 1 || snapshot[0] == 66 ->
+            records(@snapshot[12..snapshot.length], name, true, word(|bytes|::load_u32_le(snapshot, 8), true), Integer::Missing),
+        _ -> Integer::Missing
+    }
+}
+
+machine word(
+    value: u32,
+    big: bool8
+) -> u32 {
+    transition big {
+        true -> (value <<% 24) | ((value & 0xFF00) <<% 8) | ((value >> 8) & 0xFF00) | (value >> 24),
+        false -> value
+    }
+}
+
+// A four-byte boundary, with the possible carry out of a CARD32.
+machine padded(
+    length: u32
+) -> u64 {
+    ((length as u64) + 3) & 0x1FFFFFFFC
+}
+
+machine records(
+    input: @[u8],
+    name: @[u8],
+    big: bool8,
+    remaining: u32,
+    result: Integer
+) -> Integer
+    terminates by remaining {
+    transition {
+        remaining == 0 && input.length == 0 -> result,
+        remaining == 0 || input.length < 12 -> Integer::Missing,
+        _ -> {
+            let width: u32 = match big {
+                true -> ((input[2] as u32) << 8) | (input[3] as u32),
+                false -> ((input[3] as u32) << 8) | (input[2] as u32)
+            };
+            // Four header bytes, the padded name and a change serial.
+            let size: u64 = width as u64;
+            let body: u64 = 8 +% padded(width);
+            transition size > 0 && size <= 65535 && body <= 65544 && body <= input.length && input.length - body >= 4 && 4 + size <= input.length {
+                true -> {
+                    let payload: @[u8] = @input[body..input.length];
+                    let value: u32 = word(|bytes|::load_u32_le(payload, 0), big);
+                    let end: u64 = match input[0] {
+                        0 -> body + 4,
+                        1 -> body + 4 +% padded(value),
+                        2 -> body + 8,
+                        _ -> 0
+                    };
+                    let next: Integer = match input[0] == 0 && size == name.length && same(@input[4..4 + size], name, size) {
+                        true -> signed(value),
+                        false -> result
+                    };
+                    transition end > 0 && end <= input.length {
+                        true -> records(@input[end..input.length], name, big, remaining - 1, next),
+                        false -> Integer::Missing
+                    }
+                },
+                false -> Integer::Missing
+            }
+        }
+    }
+
+    machine signed(
+        value: u32
+    ) -> Integer {
+        let number: i64 = match value > 2147483647 {
+            true -> (value as i64) - 4294967296,
+            false -> value as i64
+        };
+        Integer::Value { number: number as i32 }
+    }
+
+    machine same(
+        key: @[u8],
+        name: @[u8],
+        count: u64
+    ) -> bool8
+        terminates by count {
+        transition {
+            count == 0 -> true,
+            count <= key.length && count <= name.length && key[count - 1] == name[count - 1] -> same(key, name, count - 1),
+            _ -> false
+        }
+    }
+}

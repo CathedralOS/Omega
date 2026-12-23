@@ -100,6 +100,8 @@ public data Window {
     pointer_inside: bool8;
     wayland_cursor: WaylandCursor;
     x11_cursor_shape: u32;
+    x11_screen: i32;
+    x11_bridge: u64;
     key_state: u64;
     plain_state: u64;
     keyboard_library: u64;
