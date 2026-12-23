@@ -443,13 +443,19 @@ pub(super) fn prepopulate_shared_inventories_batch(
                 )
             })
             .collect();
+        let root_depth = item.root.components().count();
         let mut depth_entries: Vec<(usize, PathBuf)> = paths
             .iter()
             .filter(|path| {
                 path.file_name()
                     .is_some_and(|name| name == crate::build_declarations::BUILD_FILE_NAME)
             })
-            .map(|path| (path.components().count(), path.clone()))
+            .map(|path| {
+                (
+                    path.components().count().saturating_sub(root_depth),
+                    path.clone(),
+                )
+            })
             .collect();
         depth_entries.sort_unstable_by_key(|(depth, _)| *depth);
         Some(PreparedRoot {
@@ -533,6 +539,11 @@ pub(super) fn prepopulate_shared_inventories_batch(
         if parsed_batch.len() != depth_targets.len() {
             return;
         }
+        if parsed_batch.len() >= 4 && worker_budget::current_workers() > 1 {
+            parsed_batch.par_iter().for_each(|unit| {
+                let _ = unit.declares_operator_family();
+            });
+        }
         for ((root_index, path), unit) in depth_targets.into_iter().zip(parsed_batch) {
             let state = &mut prepared[root_index];
             if unit.free_machines("build").next().is_some() {
@@ -581,8 +592,13 @@ pub(super) fn prepopulate_shared_inventories_batch(
                     Some(Arc::clone(&state.ordinary_parsed[ordinary_index].1));
                 continue;
             }
-            let source = state.base_filesystem.read_to_string(path).ok()?;
-            if might_declare_operator_family(&source) {
+            let relative = path.strip_prefix(&state.mount_root).ok()?;
+            let raw_bytes = state.tree.file_bytes(relative).ok()?;
+            if std::str::from_utf8(raw_bytes).is_err() {
+                return None;
+            }
+            if might_declare_operator_family_bytes(raw_bytes) {
+                let source = state.base_filesystem.read_to_string(path).ok()?;
                 candidates.push((
                     unit_index,
                     LoadedSource {
@@ -632,6 +648,11 @@ pub(super) fn prepopulate_shared_inventories_batch(
         };
         if parsed_candidates.len() != all_candidate_targets.len() {
             return;
+        }
+        if parsed_candidates.len() >= 4 && worker_budget::current_workers() > 1 {
+            parsed_candidates.par_iter().for_each(|unit| {
+                let _ = unit.declares_operator_family();
+            });
         }
         for ((root_index, unit_index), unit) in
             all_candidate_targets.into_iter().zip(parsed_candidates)
@@ -867,12 +888,100 @@ fn skip_trivia_and_comments(bytes: &[u8], start: usize) -> Option<usize> {
     }
 }
 
-fn might_declare_operator_family(source: &str) -> bool {
+#[inline]
+fn find_byte_from(haystack: &[u8], needle: u8, start: usize) -> Option<usize> {
+    let bytes = &haystack[start..];
+    let len = bytes.len();
+    let mut offset = 0usize;
+    let broadcast = u64::from_ne_bytes([needle; 8]);
+    while offset + 8 <= len {
+        let word = u64::from_ne_bytes([
+            bytes[offset],
+            bytes[offset + 1],
+            bytes[offset + 2],
+            bytes[offset + 3],
+            bytes[offset + 4],
+            bytes[offset + 5],
+            bytes[offset + 6],
+            bytes[offset + 7],
+        ]);
+        let diff = word ^ broadcast;
+        let zero_mask = diff.wrapping_sub(0x0101_0101_0101_0101) & !diff & 0x8080_8080_8080_8080;
+        if zero_mask != 0 {
+            let lane = if cfg!(target_endian = "little") {
+                (zero_mask.trailing_zeros() / 8) as usize
+            } else {
+                (zero_mask.leading_zeros() / 8) as usize
+            };
+            return Some(start + offset + lane);
+        }
+        offset += 8;
+    }
+    while offset < len {
+        if bytes[offset] == needle {
+            return Some(start + offset);
+        }
+        offset += 1;
+    }
+    None
+}
+
+fn might_contain_operator_machine_keyword(bytes: &[u8]) -> bool {
     const KEYWORD: &[u8] = b"machine";
-    let bytes = source.as_bytes();
     if bytes.len() < KEYWORD.len() {
         return false;
     }
+    let is_word_byte = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80;
+    let mut cursor = 0usize;
+    while let Some(position) = find_byte_from(bytes, b'm', cursor) {
+        let keyword_end = position + KEYWORD.len();
+        if keyword_end > bytes.len() {
+            return false;
+        }
+        if &bytes[position..keyword_end] == KEYWORD {
+            let prev_ok = position == 0 || !is_word_byte(bytes[position - 1]);
+            let next_ok = keyword_end == bytes.len() || !is_word_byte(bytes[keyword_end]);
+            if prev_ok && next_ok {
+                let Some(after_trivia) = skip_trivia_and_comments(bytes, keyword_end) else {
+                    return true;
+                };
+                let Some(&next_byte) = bytes.get(after_trivia) else {
+                    return true;
+                };
+                if is_operator_spelling_start(next_byte) {
+                    if next_byte == b'|' {
+                        let mut alias_end = after_trivia + 1;
+                        while alias_end < bytes.len() && is_word_byte(bytes[alias_end]) {
+                            alias_end += 1;
+                        }
+                        if alias_end > after_trivia + 1
+                            && alias_end + 2 < bytes.len()
+                            && &bytes[alias_end..alias_end + 3] == b"|::"
+                        {
+                            cursor = keyword_end;
+                            continue;
+                        }
+                    }
+                    return true;
+                }
+            }
+            cursor = keyword_end;
+        } else {
+            cursor = position + 1;
+        }
+    }
+    false
+}
+
+fn might_declare_operator_family_bytes(bytes: &[u8]) -> bool {
+    // Fast SWAR rejection for the overwhelming majority of files that contain
+    // no `machine <op>` token sequence anywhere (even inside comments/strings).
+    // Only files matching this conservative filter run the exact brace/comment/
+    // string scan so top-level operator declarations are classified identically.
+    if !might_contain_operator_machine_keyword(bytes) {
+        return false;
+    }
+    const KEYWORD: &[u8] = b"machine";
     let is_word_byte = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80;
     let mut cursor = 0usize;
     let mut brace_depth = 0usize;
@@ -919,7 +1028,6 @@ fn might_declare_operator_family(source: &str) -> bool {
             continue;
         }
         if byte == b'\'' {
-            // Skip char literals `'a'` or `'\n'` without confusing lifetime `'storage`.
             if cursor + 2 < bytes.len() && bytes[cursor + 1] == b'\\' {
                 cursor += 3;
                 if cursor < bytes.len() && bytes[cursor] == b'\'' {
@@ -957,11 +1065,9 @@ fn might_declare_operator_family(source: &str) -> bool {
                     return true;
                 };
                 let Some(&next_byte) = bytes.get(after_trivia) else {
-                    // Truncated `machine` at EOF: fail closed and let the parser report it.
                     return true;
                 };
                 if is_operator_spelling_start(next_byte) {
-                    // Do not mistake a file-qualified `|alias|::Name` path for `|`.
                     if next_byte == b'|' {
                         let mut alias_end = after_trivia + 1;
                         while alias_end < bytes.len() && is_word_byte(bytes[alias_end]) {
@@ -984,6 +1090,10 @@ fn might_declare_operator_family(source: &str) -> bool {
         cursor += 1;
     }
     false
+}
+
+fn might_declare_operator_family(source: &str) -> bool {
+    might_declare_operator_family_bytes(source.as_bytes())
 }
 
 impl LogicalSourceInventory {

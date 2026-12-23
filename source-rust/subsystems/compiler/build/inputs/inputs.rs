@@ -9,8 +9,6 @@
 // - `build_execution/` settles Build filesystem observations, generated
 //   sources, and required-output custody.
 // - `declarations/` owns the Build return vocabulary and installed prelude.
-// - `core_artifact_store` registers the custody-verified local parse/core
-//   cache with `source-compiler`.
 
 // Scope boundary: this crate validates, commits, and stores inputs and
 // observations, but it does not run the Build interpreter, plan native
@@ -31,7 +29,6 @@ pub use build_consent::source_acquisition::local::resolution_observations::Captu
 pub use source::anonymous_owner::{AnonymousSourceCapture, CompletedAnonymousSource};
 #[path = "build_execution/build_execution.rs"]
 pub mod build_execution;
-mod core_artifact_store;
 use wire::codec_bytes;
 mod source;
 pub(crate) use ::wire::digest_encoder;

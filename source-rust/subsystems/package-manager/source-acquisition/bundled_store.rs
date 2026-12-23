@@ -9,12 +9,10 @@ use super::custody::platform::{
 use super::custody::publication::{create_private_cache_directory, retain_private_cache_directory};
 use super::custody::tree::{StorageCustodyKind, verify_retained_cache_custody_root};
 use super::limits::STAGING_SEQUENCE;
-use super::storage::current_user_cache_base;
 use super::tree::filesystem::{IoResultAt, io_error, open_absolute_directory_nofollow};
 use platform_custody::capability::fs::{
     Dir as CapabilityDirectory, FollowSymlinks, OpenOptions as CapabilityOpenOptions,
 };
-use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -82,18 +80,6 @@ pub struct PrivateArtifactStoreRoot {
 }
 
 impl PrivateArtifactStoreRoot {
-    pub fn open_bundled_build_v1() -> Result<Self, SourceResolveError> {
-        Self::open_omega_lane(&["CathedralOS", "Omega", "bundled-build-store", "v1"])
-    }
-
-    pub fn open_bundled_review_v1() -> Result<Self, SourceResolveError> {
-        Self::open_omega_lane(&["CathedralOS", "Omega", "bundled-review-store", "v1"])
-    }
-
-    pub fn open_core_state_v1() -> Result<Self, SourceResolveError> {
-        Self::open_omega_lane(&["CathedralOS", "Omega", "core-state-store", "v1"])
-    }
-
     pub fn open_at(root: PathBuf) -> Result<Self, SourceResolveError> {
         let dir = ensure_private_directory_chain(&root)?;
         Ok(Self {
@@ -113,11 +99,7 @@ impl PrivateArtifactStoreRoot {
         self.max_bytes
     }
 
-    fn open_omega_lane(segments: &[&str]) -> Result<Self, SourceResolveError> {
-        let base = artifact_store_base()?;
-        Self::open_omega_lane_at(base, segments)
-    }
-
+    #[cfg(test)]
     fn open_omega_lane_at(base: PathBuf, segments: &[&str]) -> Result<Self, SourceResolveError> {
         super::storage::create_missing_private_directories(&base)
             .map_err(|error| io_error(&base, error))?;
@@ -143,7 +125,7 @@ impl PrivateArtifactStoreRoot {
             parent_dir = retain_private_cache_directory(
                 StorageCustodyKind::LocalSnapshot,
                 &parent_dir,
-                OsStr::new(segment),
+                std::ffi::OsStr::new(segment),
                 &current,
             )?;
         }
@@ -503,15 +485,6 @@ const fn cache_high_water_bytes(max_bytes: u64) -> u64 {
     (max_bytes / CACHE_HIGH_WATER_DENOMINATOR) * CACHE_HIGH_WATER_NUMERATOR
         + ((max_bytes % CACHE_HIGH_WATER_DENOMINATOR) * CACHE_HIGH_WATER_NUMERATOR)
             / CACHE_HIGH_WATER_DENOMINATOR
-}
-
-fn artifact_store_base() -> Result<PathBuf, SourceResolveError> {
-    match std::env::var_os("OMEGA_ARTIFACT_STORE_BASE") {
-        Some(value) => {
-            super::storage::absolute_path_from_environment("OMEGA_ARTIFACT_STORE_BASE", value)
-        }
-        None => current_user_cache_base(),
-    }
 }
 
 fn ensure_private_directory_chain(

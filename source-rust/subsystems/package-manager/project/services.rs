@@ -516,7 +516,7 @@ impl SourceHost<'_, '_> {
                     stored_handoffs: stored_handoffs.clone(),
                     transitive_children: transitive_children.clone(),
                 });
-                super::bundled_store::store_record(key, record, child.source_capture().clone());
+                super::bundled_store::store_record(key, record);
                 if !self.keep_live_bundled_builds {
                     settled = settled.into_restored_bundled();
                 }
@@ -1134,22 +1134,44 @@ impl HandoffSources<'_> {
     ) -> Result<(project_build::PlannedProduct, DependencyRechecks), HandoffFailure> {
         let alongside = alongside && project_build::rechecks_outlive_caller();
         project_build::with_build_rechecks(|| {
-            let speculative = if worker_budget::current_workers() > 1 {
-                self.select_dependency_inputs(settled, purpose, target)
-                    .ok()
-                    .and_then(|base_inputs| {
-                        settled.start_speculative_build_recheck(&base_inputs, scope)
-                    })
+            let base_inputs = if worker_budget::current_workers() > 1 {
+                self.select_dependency_inputs(settled, purpose, target).ok()
             } else {
                 None
             };
-            let opened = self
-                .dependency_inputs(settled, purpose, target, products)
-                .and_then(|inputs| {
+            let opened = if let Some(base_inputs) = base_inputs.as_ref()
+                && worker_budget::current_workers() > 1
+            {
+                let (dep_result, (speculative, prepared_timings)) = worker_budget::join(
+                    || self.dependency_inputs(settled, purpose, target, products),
+                    || {
+                        let speculative =
+                            settled.start_speculative_build_recheck(base_inputs, scope);
+                        let prepared_timings =
+                            (base_inputs.required_dependency_source_instances().len() >= 4)
+                                .then(|| settled.prepare_product_syntax_closure(base_inputs))
+                                .flatten();
+                        (speculative, prepared_timings)
+                    },
+                );
+                dep_result.and_then(|inputs| {
                     settled
-                        .open_pending_with_speculative_recheck(inputs, scope, speculative)
+                        .open_pending_with_speculative_recheck(
+                            inputs,
+                            scope,
+                            speculative,
+                            prepared_timings,
+                        )
                         .map_err(Into::into)
-                });
+                })
+            } else {
+                self.dependency_inputs(settled, purpose, target, products)
+                    .and_then(|inputs| {
+                        settled
+                            .open_pending_with_speculative_recheck(inputs, scope, None, None)
+                            .map_err(Into::into)
+                    })
+            };
             if alongside
                 && opened.is_ok()
                 && products
@@ -1451,12 +1473,34 @@ impl HandoffSources<'_> {
             let mut critical_work = vec![0u64; node_count];
             let mut critical_depth = vec![1u32; node_count];
             for node_index in (0..node_count).rev() {
-                let self_bytes = self.settled[nodes[node_index].child_index]
+                let child_settled = &self.settled[nodes[node_index].child_index];
+                let configuration = &child_settled.build.evaluated().configuration;
+                let exports_product_declarations = !configuration.native_formations.is_empty()
+                    || !configuration.native_binding_requests.is_empty()
+                    || !configuration.native_export_requests.is_empty()
+                    || !configuration.behavior_exclusion_requests.is_empty()
+                    || configuration
+                        .declared_product_selections
+                        .iter()
+                        .any(|request| !request.operation.uses_tests_facet())
+                    || configuration
+                        .product_selection_requests
+                        .iter()
+                        .any(|event| {
+                            !event.request.operation.uses_tests_facet()
+                                || event.test_group.is_none()
+                        });
+                let self_bytes = child_settled
                     .source
                     .source_capture()
                     .normalized()
                     .byte_count
-                    .max(1);
+                    .max(1)
+                    .saturating_add(if exports_product_declarations {
+                        64 * 1024 * 1024
+                    } else {
+                        0
+                    });
                 let mut deepest_work = 0u64;
                 let mut deepest_dependent = 0u32;
                 for &dependent in &dependents[node_index] {
