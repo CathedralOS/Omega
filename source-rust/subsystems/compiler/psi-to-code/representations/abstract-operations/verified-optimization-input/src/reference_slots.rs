@@ -652,14 +652,22 @@ pub(super) fn catalog(
         target_machines.sort_unstable_by(|left, right| {
             right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
         });
+        let shared = terminal_semantics::descriptor_results::ModuleSummaries::reference_slots(
+            types.catalog,
+            graph,
+        );
         let mut computed: Vec<(
             MachineId,
             terminal_semantics::descriptor_results::DescriptorSourceObservations,
         )> = target_machines
             .par_iter()
-            .with_max_len(1)
             .map_init(
-                || DescriptorAnalysis::with_reference_slots(types.catalog, graph),
+                || {
+                    let mut analysis =
+                        DescriptorAnalysis::with_reference_slots(types.catalog, graph);
+                    let _ = analysis.share_summaries(&shared, &[]);
+                    analysis
+                },
                 |analysis, &(_, machine_id)| (machine_id, analysis.source_observations(machine_id)),
             )
             .collect();

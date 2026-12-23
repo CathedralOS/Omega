@@ -362,9 +362,11 @@ impl<'function> ScalarExpressions<'function> {
         direct_hit || self.formals.binary_search(&value).is_ok()
     }
 
-    pub(super) fn native_address(
+    pub(super) fn native_address<'callee>(
         &self,
-        functions: &[&PsiOptimizationFunction],
+        find_function: impl Fn(
+            semantic_vocabulary::MachineId,
+        ) -> Option<&'callee PsiOptimizationFunction>,
         shapes: &[terminal_psi::StructuralTypeDeclaration],
         value: ValueId,
     ) -> terminal_semantics::storage::native_borrows::NativeAddressOrigin<
@@ -377,14 +379,9 @@ impl<'function> ScalarExpressions<'function> {
             value,
             |v| self.address_definition(v),
             |id| {
-                let mut matching = functions
-                    .iter()
-                    .copied()
-                    .filter(|function| function.machine == id);
-                let callee = matching.next()?;
-                if matching.next().is_some() {
-                    return None;
-                }
+                // Callers construct `find_function` over a deduplicated machine table,
+                // turning every callee hop from O(total_functions) into an O(1) slot probe.
+                let callee = find_function(id)?;
                 let results = callee
                     .block_nodes()
                     .filter_map(|node| match &node.operation {

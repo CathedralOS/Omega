@@ -138,9 +138,11 @@ where
                     .is_slot_indexed(self.type_index, result.structural_type),
             } =>
             {
-                let origin =
-                    self.scalar_expressions
-                        .native_address(self.functions, self.types, *address);
+                let origin = self.scalar_expressions.native_address(
+                    |id| self.find_function(id),
+                    self.types,
+                    *address,
+                );
                 if origin.expired {
                     return None;
                 }

@@ -32,8 +32,11 @@ where
                 .map(|formal| formal.value)
                 .zip(actuals.iter().copied()),
             |actual| {
-                self.scalar_expressions
-                    .native_address(self.functions, self.types, actual)
+                self.scalar_expressions.native_address(
+                    |id| self.find_function(id),
+                    self.types,
+                    actual,
+                )
             },
             self.track_native_address_effects,
         )
