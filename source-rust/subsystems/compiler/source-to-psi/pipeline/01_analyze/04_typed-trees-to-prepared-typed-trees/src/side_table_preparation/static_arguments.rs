@@ -869,6 +869,100 @@ fn resolve_static_type_argument(
         .map(TypeId::raw)
 }
 
+/// Lazy flat open-addressed lookup table over compound rows (`Reference`, `Slice`,
+/// `Array`, `PolicyInteger`) in `typed.type_pool.rows`, turning per-expression
+/// compound-type substitution inside generic specializations from O(|type_pool|) to O(1).
+#[derive(Default)]
+pub(super) struct CompoundTypeIndex {
+    buckets: Vec<u32>, // 1-based `TypeId` raw values (`0` = empty).
+}
+
+impl CompoundTypeIndex {
+    #[inline]
+    fn hash_row(kind: TypeKind, data_first: u32, data_second: u32, data_third: u32) -> usize {
+        let mut mixed = ((kind as u64) << 48)
+            ^ (u64::from(data_first).wrapping_mul(0x9e37_79b9_7f4a_7c15))
+            ^ (u64::from(data_second).wrapping_mul(0xbf58_476d_1ce4_e5b9))
+            ^ (u64::from(data_third).wrapping_mul(0x94d0_49bb_1331_11eb));
+        mixed ^= mixed >> 30;
+        mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        (mixed ^ (mixed >> 27)) as usize
+    }
+
+    fn ensure_built(&mut self, typed: &TypedSideTable) {
+        if !self.buckets.is_empty() {
+            return;
+        }
+        let mut count = 0usize;
+        for row in &typed.type_pool.rows {
+            if matches!(
+                row.kind,
+                TypeKind::Reference | TypeKind::Slice | TypeKind::Array | TypeKind::PolicyInteger
+            ) {
+                count += 1;
+            }
+        }
+        let capacity = count.saturating_mul(2).next_power_of_two().max(16);
+        self.buckets.resize(capacity, 0);
+        let mask = capacity - 1;
+        for (slot_index, row) in typed.type_pool.rows.iter().enumerate() {
+            if !matches!(
+                row.kind,
+                TypeKind::Reference | TypeKind::Slice | TypeKind::Array | TypeKind::PolicyInteger
+            ) {
+                continue;
+            }
+            let mut bucket =
+                Self::hash_row(row.kind, row.data_first, row.data_second, row.data_third) & mask;
+            loop {
+                let existing = self.buckets[bucket];
+                if existing == 0 {
+                    self.buckets[bucket] = TypeId::from_zero_based(slot_index).raw();
+                    break;
+                }
+                let prev = typed.type_pool.rows[(existing - 1) as usize];
+                if prev.kind == row.kind
+                    && prev.data_first == row.data_first
+                    && prev.data_second == row.data_second
+                    && prev.data_third == row.data_third
+                {
+                    break;
+                }
+                bucket = (bucket + 1) & mask;
+            }
+        }
+    }
+
+    #[inline]
+    fn find(
+        &mut self,
+        typed: &TypedSideTable,
+        kind: TypeKind,
+        data_first: u32,
+        data_second: u32,
+        data_third: u32,
+    ) -> Option<u32> {
+        self.ensure_built(typed);
+        let mask = self.buckets.len() - 1;
+        let mut bucket = Self::hash_row(kind, data_first, data_second, data_third) & mask;
+        loop {
+            let raw = self.buckets[bucket];
+            if raw == 0 {
+                return None;
+            }
+            let existing = typed.type_pool.rows[(raw - 1) as usize];
+            if existing.kind == kind
+                && existing.data_first == data_first
+                && existing.data_second == data_second
+                && existing.data_third == data_third
+            {
+                return Some(raw);
+            }
+            bucket = (bucket + 1) & mask;
+        }
+    }
+}
+
 /// Substitutes a `TypeId` when it refers to a 1-based positional `GenericParam`
 /// in `spec_args`, or when it is a compound wrapper (`Reference`, `Slice`, `Array`,
 /// `PolicyInteger`) whose substituted form is already interned in `typed.type_pool`.
@@ -877,7 +971,10 @@ pub(super) fn substitute_type_id(
     typed: &TypedSideTable,
     spec_args: &[u32],
 ) -> u32 {
-    substitute_type_id_with_params(type_id, None, typed, &[], spec_args)
+    if spec_args.is_empty() {
+        return type_id.raw();
+    }
+    substitute_type_id_with_params(type_id, None, typed, &[], spec_args, None)
 }
 
 /// Like `substitute_type_id`, resolving `GenericParam` symbols against
@@ -889,6 +986,7 @@ pub(super) fn substitute_type_id_with_params(
     typed: &TypedSideTable,
     caller_type_params: &[syntax_trees::item::TypeParameter],
     spec_args: &[u32],
+    mut compound_index: Option<&mut CompoundTypeIndex>,
 ) -> u32 {
     let Some(row) = typed.type_pool.row(type_id) else {
         return type_id.raw();
@@ -929,9 +1027,21 @@ pub(super) fn substitute_type_id_with_params(
                 typed,
                 caller_type_params,
                 spec_args,
+                compound_index.as_deref_mut(),
             );
             if substituted_inner == row.data_first {
                 return type_id.raw();
+            }
+            if let Some(index) = compound_index {
+                return index
+                    .find(
+                        typed,
+                        row.kind,
+                        substituted_inner,
+                        row.data_second,
+                        row.data_third,
+                    )
+                    .unwrap_or_else(|| type_id.raw());
             }
             // Read-only lookup for an already-interned concrete compound type.
             for (slot_index, existing) in typed.type_pool.rows.iter().enumerate() {
@@ -1673,6 +1783,9 @@ pub(super) fn specialized_type_guard(
     parameters: &[TypeParameter],
     arguments: &[u32],
 ) -> Option<bool> {
+    if parameters.is_empty() || arguments.is_empty() {
+        return None;
+    }
     let PreparationInputs {
         syntax,
         dense_index,
