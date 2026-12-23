@@ -2452,8 +2452,9 @@ public machine test_borrow_factory_package_fields_openings_and_escapes_twins()
     let witness_sym: |pkg_esc|::SymbolKey = |pkg_esc|::SymbolKey { valid: true, arena_index: 9u32, generation: 1u32 };
     let bindings: [|pkg_esc|::WitnessBinding; 1] = [|pkg_esc|::WitnessBinding { symbol: witness_sym, stale: false }];
     let empty_openings: [|pkg_esc|::StateOpeningRow; 0] = [];
+    mutable merged_witnesses: [|pkg_esc|::WitnessBinding; 4];
     typed.refusal = |tside|::TypeRefusal { .. };
-    require_ok(!|pkg_bor|::validate_witness_bindings_and_escapes(
+    require_ok(!|pkg_bor|::validate_witness_bindings_and_escapes_into(
         @bindings[..],
         @bindings[..],
         true,
@@ -2462,6 +2463,7 @@ public machine test_borrow_factory_package_fields_openings_and_escapes_twins()
         witness_sym,
         0u64,
         4u64,
+        @mutable merged_witnesses[..],
         @mutable typed
     ));
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_PACKAGE_ESCAPE);
