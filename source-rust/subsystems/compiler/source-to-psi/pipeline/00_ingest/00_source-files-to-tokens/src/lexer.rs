@@ -1117,20 +1117,99 @@ mod tests {
             "use process_list/platforms/darwin/bindings.omg as darwin_process_list;\n",
             "a / b; a /= b; a /% b; a /| b; a /! b; // comment\n/* block */ x + 1\n",
             "data P { x: i32; } machine m(a: i32) -> i32 { \"str\\n\" + 42u64 }\n",
+            "let msg = \"hello world\"; let other = msg + \"!\"; return other;\n",
+            "\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\" + y\n",
             "a >> b; a > > b; a +% b; a + % b; |alias|::Item; | alias |::Item;\n",
             "0.5; 1.0; 1e+2; 1_. ; foo_0.bar; a:::b; a..=b; a<<%b;\n",
+            "\u{feff}let bom_msg = \"abc\";\n",
         ];
+        let assert_matches =
+            |label: &str,
+             input: &str,
+             index: &NonTriviaBitmaskIndex<'_>,
+             nt_stream: &TokenStream<'_>,
+             ends: &[u32],
+             expected: &[(TokenKind, Span, Option<Vec<u8>>)]| {
+                let pop_starts: usize = index
+                    .starts_masks()
+                    .iter()
+                    .map(|mask| mask.count_ones() as usize)
+                    .sum();
+                let pop_nt: usize = index
+                    .non_trivia_masks()
+                    .iter()
+                    .map(|mask| mask.count_ones() as usize)
+                    .sum();
+                assert_eq!(
+                    pop_starts,
+                    index.len(),
+                    "{label}: starts_masks popcnt mismatch for {input:?}"
+                );
+                assert_eq!(
+                    pop_nt,
+                    index.non_trivia_len(),
+                    "{label}: non_trivia_masks popcnt mismatch for {input:?}"
+                );
+                assert_eq!(
+                    nt_stream.len(),
+                    expected.len(),
+                    "{label}: non-trivia len mismatch for {input:?}"
+                );
+                assert_eq!(
+                    ends.len(),
+                    expected.len(),
+                    "{label}: ends len mismatch for {input:?}"
+                );
+                for (i, (exp_kind, exp_span, exp_lit)) in expected.iter().enumerate() {
+                    let start = nt_stream.starts()[i] as usize;
+                    let end = ends[i] as usize;
+                    assert_eq!(
+                        nt_stream.kind(i),
+                        *exp_kind,
+                        "{label}: kind mismatch tok={i} for {input:?}"
+                    );
+                    assert_eq!(
+                        Span::new(start, end),
+                        *exp_span,
+                        "{label}: span mismatch tok={i} for {input:?}"
+                    );
+                    assert_eq!(
+                        nt_stream.literal_slice(i).map(<[u8]>::to_vec),
+                        *exp_lit,
+                        "{label}: literal mismatch tok={i} for {input:?}"
+                    );
+                }
+            };
+        let mut tiers: Vec<(&str, Option<simd::X86SimdTier>)> = vec![("scalar", None)];
+        #[cfg(target_arch = "x86_64")]
+        {
+            if std::is_x86_feature_detected!("avx2")
+                && std::is_x86_feature_detected!("pclmulqdq")
+                && std::is_x86_feature_detected!("bmi2")
+                && std::is_x86_feature_detected!("bmi1")
+                && std::is_x86_feature_detected!("popcnt")
+            {
+                tiers.push(("avx2", Some(simd::X86SimdTier::Avx2)));
+            }
+            if std::is_x86_feature_detected!("avx512bw")
+                && std::is_x86_feature_detected!("avx512vl")
+                && std::is_x86_feature_detected!("avx512vbmi")
+                && std::is_x86_feature_detected!("pclmulqdq")
+                && std::is_x86_feature_detected!("bmi2")
+                && std::is_x86_feature_detected!("bmi1")
+                && std::is_x86_feature_detected!("popcnt")
+            {
+                tiers.push(("avx512vbmi", Some(simd::X86SimdTier::Avx512Vbmi)));
+            }
+        }
         for pad in 0usize..66 {
             let prefix = " ".repeat(pad);
             for case in cases {
-                let input = format!("{prefix}{case}");
-                let index = index_unit_non_trivia_bitmask_reusing(&input, &mut nt_scratch)
-                    .expect("valid input");
-                let nt_stream = materialize_non_trivia_stream_with_ends_reusing(
-                    &index,
-                    &mut stream_scratch,
-                    &mut ends_buf,
-                );
+                let input = if case.starts_with('\u{feff}') {
+                    format!("\u{feff}{prefix}{}", &case['\u{feff}'.len_utf8()..])
+                } else {
+                    format!("{prefix}{case}")
+                };
                 let sc_stream =
                     lex_unit_scalar_oracle(&input, &mut scalar_scratch).expect("scalar valid");
                 let expected: Vec<_> = sc_stream
@@ -1145,33 +1224,86 @@ mod tests {
                         )
                     })
                     .collect();
-                assert_eq!(
-                    nt_stream.len(),
-                    expected.len(),
-                    "non-trivia len mismatch pad={pad} case={case:?}"
-                );
-                for (i, (exp_kind, exp_span, exp_lit)) in expected.iter().enumerate() {
-                    let start = nt_stream.starts()[i] as usize;
-                    let end = ends_buf[i] as usize;
-                    assert_eq!(
-                        nt_stream.kind(i),
-                        *exp_kind,
-                        "kind mismatch pad={pad} tok={i} case={case:?}"
+
+                for &(tier_name, tier) in &tiers {
+                    let index = bitmask_index::index_unit_non_trivia_bitmask_with_tier_for_test(
+                        &input,
+                        tier,
+                        &mut nt_scratch,
+                    )
+                    .expect("valid input");
+                    let nt_stream = materialize_non_trivia_stream_with_ends_reusing(
+                        &index,
+                        &mut stream_scratch,
+                        &mut ends_buf,
                     );
-                    assert_eq!(
-                        Span::new(start, end),
-                        *exp_span,
-                        "span mismatch pad={pad} tok={i} case={case:?}"
+                    assert_matches(tier_name, &input, &index, &nt_stream, &ends_buf, &expected);
+                    nt_stream.recycle(&mut stream_scratch);
+
+                    // Also exercise the non-AVX-512 generic/AVX2 compaction path explicitly.
+                    let mut generic_stream = TokenStream::with_scratch(
+                        index.source(),
+                        index.non_trivia_len(),
+                        &mut stream_scratch,
                     );
-                    assert_eq!(
-                        nt_stream.literal_slice(i).map(<[u8]>::to_vec),
-                        *exp_lit,
-                        "literal mismatch pad={pad} tok={i} case={case:?}"
+                    ends_buf.clear();
+                    generic_stream.build_with(|kinds, starts, decoded_entries, decoded_bytes| {
+                        let source_bytes = index.source().as_bytes();
+                        let fast_count = simd::compact_and_fill_non_trivia_with_ends_generic(
+                            source_bytes,
+                            index.starts_masks(),
+                            index.non_trivia_masks(),
+                            index.non_trivia_len(),
+                            starts,
+                            &mut ends_buf,
+                            kinds,
+                        );
+                        for token_index in fast_count..index.non_trivia_len() {
+                            let start = starts[token_index] as usize;
+                            let end = ends_buf[token_index] as usize;
+                            let width = end - start;
+                            let first = source_bytes[start];
+                            let code = if width == 1 {
+                                FAST_TOKEN_KIND_U8[first as usize]
+                            } else if SPECIAL_WIDE_FIRST[first as usize] != 0 {
+                                classify_special_wide_token(
+                                    index.source(),
+                                    source_bytes,
+                                    token_index,
+                                    start,
+                                    end,
+                                    first,
+                                    decoded_entries,
+                                    decoded_bytes,
+                                )
+                            } else if first >= b'A' && first != b'|' {
+                                classify_ident_or_keyword_compact(source_bytes, start, width)
+                            } else {
+                                classify_multi_punct_or_comment_compact(
+                                    index.source(),
+                                    source_bytes,
+                                    start,
+                                    end,
+                                    width,
+                                )
+                            };
+                            kinds.push(code);
+                        }
+                    });
+                    let generic_label = format!("{tier_name}+generic_compact");
+                    assert_matches(
+                        &generic_label,
+                        &input,
+                        &index,
+                        &generic_stream,
+                        &ends_buf,
+                        &expected,
                     );
+                    generic_stream.recycle(&mut stream_scratch);
+                    index.recycle(&mut nt_scratch);
                 }
-                nt_stream.recycle(&mut stream_scratch);
+
                 sc_stream.recycle(&mut scalar_scratch);
-                index.recycle(&mut nt_scratch);
             }
         }
     }
