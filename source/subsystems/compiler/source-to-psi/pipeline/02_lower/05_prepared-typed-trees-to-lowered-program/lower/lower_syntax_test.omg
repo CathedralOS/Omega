@@ -7459,6 +7459,7 @@ public machine test_slice_length_result_upper_bound_lowering_twins()
     program.residual_ensures[0] = false;
     program.result_upper_param[0] = 0u32;
     program.result_upper_param_is_length[0] = false;
+    program.result_upper_bound_count = 0u64;
     program.guarantees[0] = |lpir|::ScalarGuarantee::Absent;
     |pbounds|::lower(
         @tables,
@@ -7472,11 +7473,32 @@ public machine test_slice_length_result_upper_bound_lowering_twins()
     );
     require_ok(!program.residual_ensures[0] && program.result_upper_param[0] == p_buf && program.result_upper_param_is_length[0]);
 
-    // Negative twin: conflicting second slice-length upper bound fails closed (`residual_ensures = true`).
+    // Positive twin 3: multiple slice-length upper bounds (`buf.length >= result, result <= other.length`) retain both rows.
     program.residual_ensures[0] = false;
     program.result_upper_param[0] = 0u32;
     program.result_upper_param_is_length[0] = false;
+    program.result_upper_bound_count = 0u64;
     program.guarantees[0] = |lpir|::ScalarGuarantee::Absent;
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(1, 2),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: true },
+        @mutable program
+    );
+    require_ok(!program.residual_ensures[0] && program.result_upper_bound_count == 2u64 && program.result_upper_bounds[0].param_local == p_buf
+        && program.result_upper_bounds[0].is_length && program.result_upper_bounds[1].param_local == p_other && program.result_upper_bounds[1].is_length);
+
+    // Negative twin: non-parameter receiver fails closed (`residual_ensures = true`).
+    program.residual_ensures[0] = false;
+    program.result_upper_param[0] = 0u32;
+    program.result_upper_param_is_length[0] = false;
+    program.result_upper_bound_count = 0u64;
+    program.guarantees[0] = |lpir|::ScalarGuarantee::Absent;
+    resolved.expr_syms[5] = 99u32;
     |pbounds|::lower(
         @tables,
         @resolved,

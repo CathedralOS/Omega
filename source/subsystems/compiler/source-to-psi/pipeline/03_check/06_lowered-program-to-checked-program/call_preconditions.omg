@@ -664,10 +664,40 @@ machine prove_upper_worklist(
                             let inst: |lpir|::LoweredInst = program.insts[a_init - 1u64];
                             transition {
                                 inst.op == |lpir|::OP_CALL -> {
-                                    let step: CallUpperArg = resolve_call_upper_arg(program, carrier, inst);
-                                    transition step.found {
-                                        false -> false,
-                                        true -> {
+                                    let any_ok: bool8 = call_any_upper_bound_holds_direct(
+                                        program,
+                                        facts,
+                                        workspace,
+                                        caller_machine_idx,
+                                        item.block_idx,
+                                        item.block,
+                                        carrier,
+                                        inst,
+                                        right,
+                                        right_length,
+                                        verdict
+                                    );
+                                    let step: CallUpperArg = match any_ok {
+                                        true -> CallUpperArg { .. },
+                                        false -> resolve_call_upper_arg(program, carrier, inst)
+                                    };
+                                    transition {
+                                        any_ok ->
+                                            prove_upper_worklist(
+                                                program,
+                                                facts,
+                                                workspace,
+                                                caller_machine_idx,
+                                                carrier,
+                                                right,
+                                                right_length,
+                                                verdict,
+                                                pending,
+                                                slot,
+                                                remaining - 1u64
+                                            ),
+                                        !step.found -> false,
+                                        _ -> {
                                             pending[slot] = PendingUpper {
                                                 left: step.arg_val,
                                                 left_length: step.is_length,
@@ -733,6 +763,122 @@ data CallUpperArg [copy] {
     found: bool8;
     arg_val: u32;
     is_length: bool8;
+}
+
+machine call_any_upper_bound_holds_direct(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    caller_machine_idx: u32,
+    block_idx: u32,
+    block: u64,
+    carrier: u32,
+    call_inst: |lpir|::LoweredInst,
+    right: u32,
+    right_length: bool8,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool8 {
+    let cid: u64 = |lpir|::find_machine_by_spec(program, call_inst.arg_a) as u64;
+    let limit: u64 = match program.result_upper_bound_count <= |lpir|::MAX_RESULT_UPPER_BOUNDS {
+        true -> program.result_upper_bound_count,
+        false -> |lpir|::MAX_RESULT_UPPER_BOUNDS
+    };
+    transition cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.residual_ensures.length || program.residual_ensures[cid - 1u64]
+            || limit == 0u64 {
+        true -> false,
+        false -> {
+            let callee: |lpir|::LoweredMachine = program.machines[cid - 1u64];
+            transition callee.return_type != call_inst.type_id || call_inst.type_id != carrier {
+                true -> false,
+                false ->
+                    scan_bounds(
+                        program,
+                        facts,
+                        workspace,
+                        caller_machine_idx,
+                        block_idx,
+                        block,
+                        carrier,
+                        callee,
+                        cid - 1u64,
+                        call_inst,
+                        right,
+                        right_length,
+                        verdict,
+                        0u64,
+                        limit
+                    )
+            }
+        }
+    }
+
+    machine scan_bounds(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        caller_machine_idx: u32,
+        block_idx: u32,
+        block: u64,
+        carrier: u32,
+        callee: |lpir|::LoweredMachine,
+        callee_slot: u64,
+        call_inst: |lpir|::LoweredInst,
+        right: u32,
+        right_length: bool8,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= |lpir|::MAX_RESULT_UPPER_BOUNDS
+        terminates by limit - index {
+        transition index >= limit {
+            true -> false,
+            false -> {
+                let row: |lpir|::ResultUpperBound = program.result_upper_bounds[index];
+                let up_local: u64 = row.param_local as u64;
+                let pstart: u64 = callee.param_start as u64;
+                let param_off: u64 = (up_local -| pstart) -| 1u64;
+                let arg_pos: u64 = (call_inst.arg_b as u64) +| param_off;
+                let matched: bool8 = row.owner == callee_slot && up_local > pstart && param_off < (callee.param_count as u64) && arg_pos < (program.arg_count as u64)
+                    && arg_pos < program.args.length && program.args[arg_pos] != 0u32 && comparison_holds_direct(
+                    program,
+                    facts,
+                    workspace,
+                    caller_machine_idx,
+                    block_idx,
+                    block,
+                    carrier,
+                    |lpir|::ParameterRelation::LessOrEqual,
+                    program.args[arg_pos],
+                    row.is_length,
+                    right,
+                    right_length,
+                    verdict
+                );
+                transition matched {
+                    true -> true,
+                    false ->
+                        scan_bounds(
+                            program,
+                            facts,
+                            workspace,
+                            caller_machine_idx,
+                            block_idx,
+                            block,
+                            carrier,
+                            callee,
+                            callee_slot,
+                            call_inst,
+                            right,
+                            right_length,
+                            verdict,
+                            index + 1u64,
+                            limit
+                        )
+                }
+            }
+        }
+    }
 }
 
 machine resolve_call_upper_arg(
