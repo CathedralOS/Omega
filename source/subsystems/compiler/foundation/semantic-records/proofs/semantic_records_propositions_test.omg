@@ -40,6 +40,15 @@ data TestProofScratch {
     overflowed: bool8;
 }
 
+data TestPropScratch {
+    steps: [|value_operations|::PropWorkStep; 64];
+    hash_stack: [u16; 64];
+    comm_frames: [|value_operations|::CommutativeFrame; 16];
+    expr_scratch: |expression_ops|::ExprWorkScratch;
+    math_scratch: |expression_ops|::ExprWorkScratch;
+    overflowed: bool8;
+}
+
 public data PropositionsTestBufs {
     scalars_a: |scalar_terms|::FullScalarArena;
     scalars_b: |scalar_terms|::FullScalarArena;
@@ -53,7 +62,7 @@ public data PropositionsTestBufs {
     walk_scratch: |value_ids|::WalkScratch;
     value_set: |value_ids|::ValueIdOccurrenceSet;
     remap_table: |value_ids|::ValueIdRemapTable;
-    prop_scratch: |value_operations|::PropWorkScratch;
+    prop_scratch: TestPropScratch;
     proof_arena_a: TestProofArena;
     proof_arena_b: TestProofArena;
     proof_scratch: TestProofScratch;
@@ -1848,8 +1857,220 @@ public machine test_value_ids_occurrence_order_budget_and_remap(
     let asym_idx: u64 = require_index(p_asym.node_index as u64, |value_ids|::MAX_FULL_PROP_NODES);
     require_true(bufs.props_a.nodes[sym_idx].left_node == fv2.node_index && bufs.props_a.nodes[sym_idx].right_node == fv1.node_index);
     require_true(bufs.props_a.nodes[asym_idx].left_node == fv1.node_index && bufs.props_a.nodes[asym_idx].right_node == fv2.node_index);
-    require_true(|value_operations|::full_prop_validate_node(@bufs.props_a, @bufs.maths_a, @bufs.scalars_a, sym_idx, @mutable bufs.prop_scratch) == |value_operations|::FULL_PROP_OK);
-    require_true(|value_operations|::full_prop_validate_node(@bufs.props_a, @bufs.maths_a, @bufs.scalars_a, asym_idx, @mutable bufs.prop_scratch) == |value_operations|::FULL_PROP_OK);
+    require_true(test_full_prop_validate_node(@bufs.props_a, @bufs.maths_a, @bufs.scalars_a, sym_idx, @mutable bufs.prop_scratch) == |value_operations|::FULL_PROP_OK);
+    require_true(test_full_prop_validate_node(@bufs.props_a, @bufs.maths_a, @bufs.scalars_a, asym_idx, @mutable bufs.prop_scratch) == |value_operations|::FULL_PROP_OK);
+}
+
+machine test_full_prop_validate_node(
+    props: @|value_ids|::FullPropArena,
+    maths: @|scalar_terms|::MathArena,
+    scalars: @|scalar_terms|::FullScalarArena,
+    prop_index: u64,
+    scratch: @mutable TestPropScratch
+) -> u8
+    requires prop_index < |value_ids|::MAX_FULL_PROP_NODES
+    crashes? Trap {
+    let pc: u64 = require_bound(props.child_len, |value_ids|::MAX_FULL_PROP_CHILDREN);
+    let mn: u64 = require_bound(maths.node_len, |scalar_terms|::MAX_MATH_NODES);
+    let sn: u64 = require_bound(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let sp: u64 = require_bound(scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let ss: u64 = require_bound(scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let sa: u64 = require_bound(scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let sl: u64 = require_bound(scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    |value_operations|::full_prop_validate_node_slice(
+        @props.nodes[..],
+        @props.children[0u64..pc],
+        @maths.nodes[0u64..mn],
+        @scalars.nodes[0u64..sn],
+        @scalars.projections[0u64..sp],
+        @scalars.path_segments[0u64..ss],
+        @scalars.arguments[0u64..sa],
+        @scalars.limbs[0u64..sl],
+        prop_index,
+        512u64,
+        @mutable scratch.math_scratch.steps[..],
+        @mutable scratch.expr_scratch.steps[..]
+    )
+}
+
+machine test_full_prop_same_commutative(
+    props: @|value_ids|::FullPropArena,
+    maths: @|scalar_terms|::MathArena,
+    scalars: @|scalar_terms|::FullScalarArena,
+    left_root: u16,
+    right_root: u16,
+    scratch: @mutable TestPropScratch
+) -> bool8
+    crashes? Trap {
+    let pn: u64 = require_bound(props.node_len, |value_ids|::MAX_FULL_PROP_NODES);
+    let pc: u64 = require_bound(props.child_len, |value_ids|::MAX_FULL_PROP_CHILDREN);
+    let mn: u64 = require_bound(maths.node_len, |scalar_terms|::MAX_MATH_NODES);
+    let sn: u64 = require_bound(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let sp: u64 = require_bound(scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let ss: u64 = require_bound(scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let sa: u64 = require_bound(scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let sl: u64 = require_bound(scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    |value_operations|::full_prop_same_commutative_into(
+        @props.nodes[0u64..pn],
+        @props.children[0u64..pc],
+        @maths.nodes[0u64..mn],
+        @scalars.nodes[0u64..sn],
+        @scalars.projections[0u64..sp],
+        @scalars.path_segments[0u64..ss],
+        @scalars.arguments[0u64..sa],
+        @scalars.limbs[0u64..sl],
+        left_root,
+        right_root,
+        512u64,
+        @mutable scratch.comm_frames[..],
+        @mutable scratch.steps[..],
+        @mutable scratch.math_scratch.steps[..],
+        @mutable scratch.expr_scratch.steps[..]
+    )
+}
+
+machine test_full_prop_cmp(
+    left_props: @|value_ids|::FullPropArena,
+    left_maths: @|scalar_terms|::MathArena,
+    left_scalars: @|scalar_terms|::FullScalarArena,
+    left_root: u16,
+    right_props: @|value_ids|::FullPropArena,
+    right_maths: @|scalar_terms|::MathArena,
+    right_scalars: @|scalar_terms|::FullScalarArena,
+    right_root: u16,
+    scratch: @mutable TestPropScratch
+) -> u8
+    crashes? Trap {
+    let lpn: u64 = require_bound(left_props.node_len, |value_ids|::MAX_FULL_PROP_NODES);
+    let lpc: u64 = require_bound(left_props.child_len, |value_ids|::MAX_FULL_PROP_CHILDREN);
+    let lm: u64 = require_bound(left_maths.node_len, |scalar_terms|::MAX_MATH_NODES);
+    let lsn: u64 = require_bound(left_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let lsp: u64 = require_bound(left_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let lss: u64 = require_bound(left_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let lsa: u64 = require_bound(left_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let lsl: u64 = require_bound(left_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let rpn: u64 = require_bound(right_props.node_len, |value_ids|::MAX_FULL_PROP_NODES);
+    let rpc: u64 = require_bound(right_props.child_len, |value_ids|::MAX_FULL_PROP_CHILDREN);
+    let rm: u64 = require_bound(right_maths.node_len, |scalar_terms|::MAX_MATH_NODES);
+    let rsn: u64 = require_bound(right_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let rsp: u64 = require_bound(right_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let rss: u64 = require_bound(right_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let rsa: u64 = require_bound(right_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let rsl: u64 = require_bound(right_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    |value_operations|::full_prop_cmp_into(
+        @left_props.nodes[0u64..lpn],
+        @left_props.children[0u64..lpc],
+        @left_maths.nodes[0u64..lm],
+        @left_scalars.nodes[0u64..lsn],
+        @left_scalars.projections[0u64..lsp],
+        @left_scalars.path_segments[0u64..lss],
+        @left_scalars.arguments[0u64..lsa],
+        @left_scalars.limbs[0u64..lsl],
+        left_root,
+        @right_props.nodes[0u64..rpn],
+        @right_props.children[0u64..rpc],
+        @right_maths.nodes[0u64..rm],
+        @right_scalars.nodes[0u64..rsn],
+        @right_scalars.projections[0u64..rsp],
+        @right_scalars.path_segments[0u64..rss],
+        @right_scalars.arguments[0u64..rsa],
+        @right_scalars.limbs[0u64..rsl],
+        right_root,
+        512u64,
+        @mutable scratch.steps[..],
+        @mutable scratch.math_scratch.steps[..],
+        @mutable scratch.expr_scratch.steps[..],
+        @mutable scratch.overflowed
+    )
+}
+
+machine test_full_prop_eq(
+    left_props: @|value_ids|::FullPropArena,
+    left_maths: @|scalar_terms|::MathArena,
+    left_scalars: @|scalar_terms|::FullScalarArena,
+    left_root: u16,
+    right_props: @|value_ids|::FullPropArena,
+    right_maths: @|scalar_terms|::MathArena,
+    right_scalars: @|scalar_terms|::FullScalarArena,
+    right_root: u16,
+    scratch: @mutable TestPropScratch
+) -> bool8
+    crashes? Trap {
+    let lpn: u64 = require_bound(left_props.node_len, |value_ids|::MAX_FULL_PROP_NODES);
+    let lpc: u64 = require_bound(left_props.child_len, |value_ids|::MAX_FULL_PROP_CHILDREN);
+    let lm: u64 = require_bound(left_maths.node_len, |scalar_terms|::MAX_MATH_NODES);
+    let lsn: u64 = require_bound(left_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let lsp: u64 = require_bound(left_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let lss: u64 = require_bound(left_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let lsa: u64 = require_bound(left_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let lsl: u64 = require_bound(left_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let rpn: u64 = require_bound(right_props.node_len, |value_ids|::MAX_FULL_PROP_NODES);
+    let rpc: u64 = require_bound(right_props.child_len, |value_ids|::MAX_FULL_PROP_CHILDREN);
+    let rm: u64 = require_bound(right_maths.node_len, |scalar_terms|::MAX_MATH_NODES);
+    let rsn: u64 = require_bound(right_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let rsp: u64 = require_bound(right_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let rss: u64 = require_bound(right_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let rsa: u64 = require_bound(right_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let rsl: u64 = require_bound(right_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    |value_operations|::full_prop_eq_into(
+        @left_props.nodes[0u64..lpn],
+        @left_props.children[0u64..lpc],
+        @left_maths.nodes[0u64..lm],
+        @left_scalars.nodes[0u64..lsn],
+        @left_scalars.projections[0u64..lsp],
+        @left_scalars.path_segments[0u64..lss],
+        @left_scalars.arguments[0u64..lsa],
+        @left_scalars.limbs[0u64..lsl],
+        left_root,
+        @right_props.nodes[0u64..rpn],
+        @right_props.children[0u64..rpc],
+        @right_maths.nodes[0u64..rm],
+        @right_scalars.nodes[0u64..rsn],
+        @right_scalars.projections[0u64..rsp],
+        @right_scalars.path_segments[0u64..rss],
+        @right_scalars.arguments[0u64..rsa],
+        @right_scalars.limbs[0u64..rsl],
+        right_root,
+        512u64,
+        @mutable scratch.steps[..],
+        @mutable scratch.math_scratch.steps[..],
+        @mutable scratch.expr_scratch.steps[..],
+        @mutable scratch.overflowed
+    )
+}
+
+machine test_full_prop_hash(
+    props: @|value_ids|::FullPropArena,
+    maths: @|scalar_terms|::MathArena,
+    scalars: @|scalar_terms|::FullScalarArena,
+    root: u16,
+    scratch: @mutable TestPropScratch
+) -> u64
+    crashes? Trap {
+    let pn: u64 = require_bound(props.node_len, |value_ids|::MAX_FULL_PROP_NODES);
+    let pc: u64 = require_bound(props.child_len, |value_ids|::MAX_FULL_PROP_CHILDREN);
+    let mn: u64 = require_bound(maths.node_len, |scalar_terms|::MAX_MATH_NODES);
+    let sn: u64 = require_bound(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let sp: u64 = require_bound(scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let ss: u64 = require_bound(scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let sa: u64 = require_bound(scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let sl: u64 = require_bound(scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    |value_operations|::full_prop_hash_slice(
+        @props.nodes[0u64..pn],
+        @props.children[0u64..pc],
+        @maths.nodes[0u64..mn],
+        @scalars.nodes[0u64..sn],
+        @scalars.projections[0u64..sp],
+        @scalars.path_segments[0u64..ss],
+        @scalars.arguments[0u64..sa],
+        @scalars.limbs[0u64..sl],
+        root,
+        512u64,
+        @mutable scratch.hash_stack[..],
+        @mutable scratch.math_scratch.hash_stack[..],
+        @mutable scratch.expr_scratch.hash_stack[..],
+        @mutable scratch.overflowed
+    )
 }
 
 public machine test_value_operations_validation_ord_hash_and_commutative(
@@ -1915,7 +2136,7 @@ public machine test_value_operations_validation_ord_hash_and_commutative(
     let p_nest_b: |value_ids|::PropBuildResult = |value_ids|::full_prop_push_nary(@mutable bufs.props_a, |value_ids|::FULL_PROP_DISJUNCTION, @nest_b[..]);
     require_true(p_zero.some && p_zero_rev.some && p_one.some && p_left_disj.some && p_right_disj.some && p_dup_disj.some && p_nest_a.some && p_nest_b.some);
 
-    require_true(|value_operations|::full_prop_same_commutative(
+    require_true(test_full_prop_same_commutative(
         @bufs.props_a,
         @bufs.maths_a,
         @bufs.scalars_a,
@@ -1923,7 +2144,7 @@ public machine test_value_operations_validation_ord_hash_and_commutative(
         p_zero_rev.node_index,
         @mutable bufs.prop_scratch
     ));
-    require_true(|value_operations|::full_prop_same_commutative(
+    require_true(test_full_prop_same_commutative(
         @bufs.props_a,
         @bufs.maths_a,
         @bufs.scalars_a,
@@ -1931,7 +2152,7 @@ public machine test_value_operations_validation_ord_hash_and_commutative(
         p_right_disj.node_index,
         @mutable bufs.prop_scratch
     ));
-    require_true(|value_operations|::full_prop_same_commutative(
+    require_true(test_full_prop_same_commutative(
         @bufs.props_a,
         @bufs.maths_a,
         @bufs.scalars_a,
@@ -1939,7 +2160,7 @@ public machine test_value_operations_validation_ord_hash_and_commutative(
         p_nest_b.node_index,
         @mutable bufs.prop_scratch
     ));
-    require_true(!|value_operations|::full_prop_same_commutative(
+    require_true(!test_full_prop_same_commutative(
         @bufs.props_a,
         @bufs.maths_a,
         @bufs.scalars_a,
@@ -1949,8 +2170,21 @@ public machine test_value_operations_validation_ord_hash_and_commutative(
     ));
 
     // 3. Clone, eq, cmp, hash agreement across arenas.
-    require_true(|value_operations|::full_prop_clone_arena(@bufs.props_a, @mutable bufs.props_b) == |value_operations|::FULL_PROP_OK);
-    require_true(|value_operations|::full_prop_eq(
+    let pn: u64 = require_bound(bufs.props_a.node_len, |value_ids|::MAX_FULL_PROP_NODES);
+    let pc: u64 = require_bound(bufs.props_a.child_len, |value_ids|::MAX_FULL_PROP_CHILDREN);
+    let ps: u64 = require_bound(bufs.props_a.scalar_ref_len, |value_ids|::MAX_FULL_PROP_SCALAR_REFS);
+    require_true(|value_operations|::full_prop_clone_into(
+        @bufs.props_a.nodes[0u64..pn],
+        @bufs.props_a.children[0u64..pc],
+        @bufs.props_a.scalar_refs[0u64..ps],
+        @mutable bufs.props_b.nodes[..],
+        @mutable bufs.props_b.node_len,
+        @mutable bufs.props_b.children[..],
+        @mutable bufs.props_b.child_len,
+        @mutable bufs.props_b.scalar_refs[..],
+        @mutable bufs.props_b.scalar_ref_len
+    ) == |value_operations|::FULL_PROP_OK);
+    require_true(test_full_prop_eq(
         @bufs.props_a,
         @bufs.maths_a,
         @bufs.scalars_a,
@@ -1961,10 +2195,10 @@ public machine test_value_operations_validation_ord_hash_and_commutative(
         p_nest_a.node_index,
         @mutable bufs.prop_scratch
     ));
-    let ph_a: u64 = |value_operations|::full_prop_hash(@bufs.props_a, @bufs.maths_a, @bufs.scalars_a, p_nest_a.node_index, @mutable bufs.prop_scratch);
-    let ph_b: u64 = |value_operations|::full_prop_hash(@bufs.props_b, @bufs.maths_a, @bufs.scalars_a, p_nest_a.node_index, @mutable bufs.prop_scratch);
+    let ph_a: u64 = test_full_prop_hash(@bufs.props_a, @bufs.maths_a, @bufs.scalars_a, p_nest_a.node_index, @mutable bufs.prop_scratch);
+    let ph_b: u64 = test_full_prop_hash(@bufs.props_b, @bufs.maths_a, @bufs.scalars_a, p_nest_a.node_index, @mutable bufs.prop_scratch);
     require_true(ph_a == ph_b);
-    require_true(|value_operations|::full_prop_cmp(
+    require_true(test_full_prop_cmp(
         @bufs.props_a,
         @bufs.maths_a,
         @bufs.scalars_a,
@@ -1988,7 +2222,7 @@ public machine test_value_operations_validation_ord_hash_and_commutative(
     let p_meq_bad: |value_ids|::PropBuildResult = |value_ids|::full_prop_push(@mutable bufs.props_a, meq_bad);
     require_true(p_meq_bad.some);
     let meq_bad_idx: u64 = require_index(p_meq_bad.node_index as u64, |value_ids|::MAX_FULL_PROP_NODES);
-    require_true(|value_operations|::full_prop_validate_node(@bufs.props_a, @bufs.maths_a, @bufs.scalars_a, meq_bad_idx, @mutable bufs.prop_scratch) == |value_operations|::FULL_PROP_ERR_NON_CANONICAL_MATH_EQ);
+    require_true(test_full_prop_validate_node(@bufs.props_a, @bufs.maths_a, @bufs.scalars_a, meq_bad_idx, @mutable bufs.prop_scratch) == |value_operations|::FULL_PROP_ERR_NON_CANONICAL_MATH_EQ);
 
     // PortWritten requires (u16, u8).
     let u16_ty: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 16u16).value;
@@ -2005,8 +2239,8 @@ public machine test_value_operations_validation_ord_hash_and_commutative(
     require_true(p_pw_ok.some && p_pw_bad.some);
     let pw_ok_idx: u64 = require_index(p_pw_ok.node_index as u64, |value_ids|::MAX_FULL_PROP_NODES);
     let pw_bad_idx: u64 = require_index(p_pw_bad.node_index as u64, |value_ids|::MAX_FULL_PROP_NODES);
-    require_true(|value_operations|::full_prop_validate_node(@bufs.props_a, @bufs.maths_a, @bufs.scalars_a, pw_ok_idx, @mutable bufs.prop_scratch) == |value_operations|::FULL_PROP_OK);
-    require_true(|value_operations|::full_prop_validate_node(@bufs.props_a, @bufs.maths_a, @bufs.scalars_a, pw_bad_idx, @mutable bufs.prop_scratch) == |value_operations|::FULL_PROP_ERR_TYPE_MISMATCH);
+    require_true(test_full_prop_validate_node(@bufs.props_a, @bufs.maths_a, @bufs.scalars_a, pw_ok_idx, @mutable bufs.prop_scratch) == |value_operations|::FULL_PROP_OK);
+    require_true(test_full_prop_validate_node(@bufs.props_a, @bufs.maths_a, @bufs.scalars_a, pw_bad_idx, @mutable bufs.prop_scratch) == |value_operations|::FULL_PROP_ERR_TYPE_MISMATCH);
 }
 
 machine test_proof_cmp(
@@ -2410,7 +2644,7 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
         @mutable bufs.math_scratch,
         @mutable bufs.expr_scratch
     ));
-    require_true(|value_operations|::full_prop_cmp(
+    require_true(test_full_prop_cmp(
         @bufs.props_a,
         @bufs.maths_a,
         @bufs.scalars_a,
@@ -2421,7 +2655,7 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
         99u16,
         @mutable bufs.prop_scratch
     ) == |expression_ops|::EXPR_CMP_ERROR);
-    require_true(!|value_operations|::full_prop_eq(
+    require_true(!test_full_prop_eq(
         @bufs.props_a,
         @bufs.maths_a,
         @bufs.scalars_a,
