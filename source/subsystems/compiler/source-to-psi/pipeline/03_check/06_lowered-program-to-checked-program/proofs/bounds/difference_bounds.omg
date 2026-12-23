@@ -2,6 +2,7 @@
 // A read needs a strict bound on its own receiver. A sum needs only
 // the carrier ceiling, even if u is no longer available by name.
 use proofs/bounds/branch_bounds.omg as bounds;
+use proofs/bounds/projection_bounds.omg as projection;
 use proofs/bounds/record_limits.omg as limits;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -31,6 +32,7 @@ public machine branch_difference_bound(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
+    history: @|projection|::History,
     carrier: u32,
     caller: u32,
     branches: @[|bounds|::Branch],
@@ -59,6 +61,7 @@ public machine branch_difference_bound(
                 program,
                 facts,
                 verdict,
+                history,
                 carrier_ty,
                 caller,
                 branches,
@@ -89,11 +92,19 @@ public machine branch_difference_bound(
 
     machine same_addend(
         program: @|ir|::LoweredProgram,
+        history: @|projection|::History,
         left: Addend,
         right: Addend
     ) -> bool8 {
         |bounds|::same(left.value, right.value) || (left.field > 0 && left.field <= program.insts.length && right.field > 0 && right.field <= program.insts.length
-            && |bounds|::fixed_field(program, program.insts[left.field - 1], program.insts[right.field - 1]))
+            && (|bounds|::fixed_field(program, program.insts[left.field - 1], program.insts[right.field - 1]) || |projection|::same_path(
+            program,
+            history,
+            left.field,
+            right.field,
+            0,
+            program.insts.length
+        )))
     }
 
     machine is_length_expr(
@@ -107,6 +118,7 @@ public machine branch_difference_bound(
 
     machine match_addend(
         program: @|ir|::LoweredProgram,
+        history: @|projection|::History,
         caller: u32,
         branches: @[|bounds|::Branch],
         positive: @|bounds|::BlockSet,
@@ -116,7 +128,7 @@ public machine branch_difference_bound(
         edge_strict: bool8
     ) -> AddendMatch {
         transition {
-            same_addend(program, y_op, z_op) -> AddendMatch { matched: true, strict: edge_strict },
+            same_addend(program, history, y_op, z_op) -> AddendMatch { matched: true, strict: edge_strict },
             z_op.value.range.known && y_op.value.range.known && z_op.value.range.minimum >= 0i128 && z_op.value.range.maximum <= y_op.value.range.minimum ->
                 AddendMatch {
                     matched: true,
@@ -134,6 +146,7 @@ public machine branch_difference_bound(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
+        history: @|projection|::History,
         carrier_ty: u32,
         caller: u32,
         branches: @[|bounds|::Branch],
@@ -169,12 +182,12 @@ public machine branch_difference_bound(
                             // Proving a specific endpoint still requires identity.
                             want_upper_local != 0u32 && (u_op.local != want_upper_local || (want_upper_length && !u_is_len)) -> DifferenceBound { .. },
                             _ -> {
-                                let m1: AddendMatch = match same_addend(program, x_op, a_op) {
-                                    true -> match_addend(program, caller, branches, positive, negative, y_op, b_op, edge_strict),
+                                let m1: AddendMatch = match same_addend(program, history, x_op, a_op) {
+                                    true -> match_addend(program, history, caller, branches, positive, negative, y_op, b_op, edge_strict),
                                     false -> AddendMatch { .. }
                                 };
-                                let m2: AddendMatch = match same_addend(program, x_op, b_op) {
-                                    true -> match_addend(program, caller, branches, positive, negative, y_op, a_op, edge_strict),
+                                let m2: AddendMatch = match same_addend(program, history, x_op, b_op) {
+                                    true -> match_addend(program, history, caller, branches, positive, negative, y_op, a_op, edge_strict),
                                     false -> AddendMatch { .. }
                                 };
                                 let matched: bool8 = m1.matched || m2.matched;
@@ -202,6 +215,7 @@ public machine branch_difference_bound(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
+        history: @|projection|::History,
         carrier_ty: u32,
         caller: u32,
         branches: @[|bounds|::Branch],
@@ -227,6 +241,7 @@ public machine branch_difference_bound(
                             program,
                             facts,
                             verdict,
+                            history,
                             carrier_ty,
                             caller,
                             branches,
@@ -253,6 +268,7 @@ public machine branch_difference_bound(
                                     program,
                                     facts,
                                     verdict,
+                                    history,
                                     carrier_ty,
                                     caller,
                                     branches,
@@ -272,6 +288,7 @@ public machine branch_difference_bound(
                                     program,
                                     facts,
                                     verdict,
+                                    history,
                                     carrier_ty,
                                     caller,
                                     branches,
@@ -291,6 +308,7 @@ public machine branch_difference_bound(
                                     program,
                                     facts,
                                     verdict,
+                                    history,
                                     carrier_ty,
                                     caller,
                                     branches,
@@ -310,6 +328,7 @@ public machine branch_difference_bound(
                                     program,
                                     facts,
                                     verdict,
+                                    history,
                                     carrier_ty,
                                     caller,
                                     branches,
@@ -333,6 +352,7 @@ public machine branch_difference_bound(
                                     program,
                                     facts,
                                     verdict,
+                                    history,
                                     carrier_ty,
                                     caller,
                                     branches,
@@ -355,6 +375,7 @@ public machine branch_difference_bound(
                                     program,
                                     facts,
                                     verdict,
+                                    history,
                                     carrier_ty,
                                     caller,
                                     branches,

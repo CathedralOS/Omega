@@ -727,6 +727,7 @@ machine check_instruction(
                                 program,
                                 facts,
                                 verdict,
+                                @workspace.history,
                                 inst.type_id,
                                 machine_idx,
                                 @workspace.branches[..],
