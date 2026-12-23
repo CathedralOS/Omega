@@ -272,6 +272,324 @@ machine is_byte_element_type(
     }
 }
 
+data ZeroedDfsStep [copy] {
+    done: bool8;
+    res: ZeroedGraphResult;
+    next_sp: u64;
+    next_rem: u64;
+}
+
+machine zeroed_dfs_done(
+    ok: bool8,
+    valid: bool8
+) -> ZeroedDfsStep
+    ensures result.next_sp == 0u64 && result.next_rem == 0u64 {
+    ZeroedDfsStep {
+        done: true,
+        res: ZeroedGraphResult { ok: ok, valid: valid },
+        next_sp: 0u64,
+        next_rem: 0u64
+    }
+}
+
+machine push_zeroed_fields(
+    types: @[ZeroedTypeDesc],
+    dense: bool8,
+    fields: @[ZeroedFieldDesc],
+    start: u64,
+    len: u64,
+    skip_established: bool8,
+    modulo_references: bool8,
+    declared_zeroes_only: bool8,
+    stack_kind: @mutable [u32],
+    stack_val: @mutable [u64],
+    stack_cap: u64,
+    sp: u64,
+    offset: u64
+) -> PushFieldsResult
+    requires stack_cap <= stack_kind.length && stack_cap <= stack_val.length && sp <= stack_cap && offset <= len
+    ensures result.sp <= stack_cap
+    terminates by len - offset {
+    transition offset < len {
+        false -> PushFieldsResult { ok: true, valid: true, sp: sp },
+        true ->
+            match start <= fields.length && offset < fields.length - start {
+                false -> PushFieldsResult { ok: true, valid: false, sp: sp },
+                _ -> {
+                    let f: ZeroedFieldDesc = fields[start + offset];
+                    let skip_ref: bool8 = f.kind == FIELD_STRUCTURAL && modulo_references && is_reference_type(types, dense, f.structural_target);
+                    let ok_scalar: bool8 = f.kind == FIELD_SCALAR && f.scalar_accepts_zero;
+                    let ok_bytes: bool8 = f.kind == FIELD_BYTE_SEQ && f.byte_zero_valid && !declared_zeroes_only;
+                    match {
+                        skip_established && f.kind == FIELD_ESTABLISHED_ERASED ->
+                            push_zeroed_fields(
+                                types,
+                                dense,
+                                fields,
+                                start,
+                                len,
+                                skip_established,
+                                modulo_references,
+                                declared_zeroes_only,
+                                stack_kind,
+                                stack_val,
+                                stack_cap,
+                                sp,
+                                offset + 1u64
+                            ),
+                        f.erased -> PushFieldsResult { ok: true, valid: false, sp: sp },
+                        skip_ref || ok_scalar || ok_bytes ->
+                            push_zeroed_fields(
+                                types,
+                                dense,
+                                fields,
+                                start,
+                                len,
+                                skip_established,
+                                modulo_references,
+                                declared_zeroes_only,
+                                stack_kind,
+                                stack_val,
+                                stack_cap,
+                                sp,
+                                offset + 1u64
+                            ),
+                        f.kind != FIELD_STRUCTURAL -> PushFieldsResult { ok: true, valid: false, sp: sp },
+                        sp >= stack_cap -> PushFieldsResult { ok: false, valid: false, sp: sp },
+                        _ -> {
+                            stack_kind[sp] = FRAME_ENTER;
+                            stack_val[sp] = f.structural_target;
+                            push_zeroed_fields(
+                                types,
+                                dense,
+                                fields,
+                                start,
+                                len,
+                                skip_established,
+                                modulo_references,
+                                declared_zeroes_only,
+                                stack_kind,
+                                stack_val,
+                                stack_cap,
+                                sp + 1u64,
+                                offset + 1u64
+                            )
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine step_zeroed_composite(
+    types: @[ZeroedTypeDesc],
+    dense: bool8,
+    fields: @[ZeroedFieldDesc],
+    decl: ZeroedTypeDesc,
+    pos: u64,
+    allow_established_fields: bool8,
+    modulo_references: bool8,
+    declared_zeroes_only: bool8,
+    state: @mutable [u32],
+    stack_kind: @mutable [u32],
+    stack_val: @mutable [u64],
+    stack_cap: u64,
+    top: u64,
+    next_rem: u64
+) -> ZeroedDfsStep
+    requires pos < types.length
+    requires types.length <= state.length
+    requires stack_cap <= stack_kind.length && stack_cap <= stack_val.length
+    requires top < stack_cap
+    requires next_rem <= types.length
+    ensures result.next_sp <= stack_cap && result.next_rem <= types.length {
+    let is_record: bool8 = decl.shape == SHAPE_RECORD;
+    let is_sum: bool8 = decl.shape == SHAPE_SUM;
+    let is_mixed: bool8 = decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM;
+    match (!is_record && !is_sum && !is_mixed) || ((is_sum || is_mixed) && !decl.has_zero_case) {
+        true -> zeroed_dfs_done(true, false),
+        _ -> {
+            state [pos] = STATE_ACTIVE;
+            stack_kind[top] = FRAME_FINISH;
+            stack_val[top] = pos;
+            let p1: PushFieldsResult = match is_record || is_mixed {
+                true ->
+                    push_zeroed_fields(
+                        types,
+                        dense,
+                        fields,
+                        decl.fields_start,
+                        decl.fields_len,
+                        allow_established_fields,
+                        modulo_references,
+                        declared_zeroes_only,
+                        stack_kind,
+                        stack_val,
+                        stack_cap,
+                        top + 1u64,
+                        0u64
+                    ),
+                _ -> PushFieldsResult { ok: true, valid: true, sp: top + 1u64 }
+            };
+            let p2: PushFieldsResult = match p1.ok && p1.valid && (is_sum || is_mixed) {
+                true ->
+                    push_zeroed_fields(
+                        types,
+                        dense,
+                        fields,
+                        decl.zero_case_fields_start,
+                        decl.zero_case_fields_len,
+                        false,
+                        modulo_references,
+                        declared_zeroes_only,
+                        stack_kind,
+                        stack_val,
+                        stack_cap,
+                        p1.sp,
+                        0u64
+                    ),
+                _ -> p1
+            };
+            match {
+                !p2.ok -> zeroed_dfs_done(false, false),
+                !p2.valid -> zeroed_dfs_done(true, false),
+                _ -> ZeroedDfsStep {
+                        done: false,
+                        res: ZeroedGraphResult { ok: true, valid: true },
+                        next_sp: p2.sp,
+                        next_rem: next_rem
+                    }
+            }
+        }
+    }
+}
+
+machine step_zeroed_enter(
+    types: @[ZeroedTypeDesc],
+    dense: bool8,
+    fields: @[ZeroedFieldDesc],
+    val: u64,
+    allow_established_fields: bool8,
+    modulo_references: bool8,
+    declared_zeroes_only: bool8,
+    state: @mutable [u32],
+    stack_kind: @mutable [u32],
+    stack_val: @mutable [u64],
+    stack_cap: u64,
+    top: u64,
+    rem_unvisited: u64
+) -> ZeroedDfsStep
+    requires types.length <= state.length
+    requires stack_cap <= MAX_UNBOUNDED_STACK && stack_cap <= stack_kind.length && stack_cap <= stack_val.length
+    requires top < stack_cap
+    requires rem_unvisited <= types.length
+    ensures result.next_sp <= stack_cap && result.next_rem <= types.length {
+    let pos: u64 = find_type_position(types, dense, val);
+    match pos < types.length {
+        false -> zeroed_dfs_done(true, false),
+        _ -> {
+            let st: u32 = state [pos];
+            match {
+                st == STATE_COMPLETE -> ZeroedDfsStep {
+                        done: false,
+                        res: ZeroedGraphResult { ok: true, valid: true },
+                        next_sp: top,
+                        next_rem: rem_unvisited
+                    },
+                st == STATE_ACTIVE || rem_unvisited == 0u64 -> zeroed_dfs_done(true, false),
+                _ -> {
+                    let next_rem: u64 = rem_unvisited - 1u64;
+                    let decl: ZeroedTypeDesc = types[pos];
+                    let view_bad: bool8 = declared_zeroes_only || (decl.view_access != ACCESS_NONE && decl.view_access != ACCESS_SHARED);
+                    let dz_ok: bool8 = !declared_zeroes_only || (decl.has_literal_length && decl.array_length > 0u64 && !is_byte_element_type(
+                        types,
+                        dense,
+                        decl.element_type
+                    ));
+                    match {
+                        decl.scalar_restriction_rejects_zero -> zeroed_dfs_done(true, false),
+                        decl.shape == SHAPE_PRIMITIVE_SCALAR -> {
+                            state [pos] = STATE_COMPLETE;
+                            ZeroedDfsStep {
+                                done: false,
+                                res: ZeroedGraphResult { ok: true, valid: true },
+                                next_sp: top,
+                                next_rem: next_rem
+                            }
+                        },
+                        decl.shape == SHAPE_ATOMIC_CELL && !decl.atomic_supported_zero -> zeroed_dfs_done(true, false),
+                        decl.shape == SHAPE_ATOMIC_CELL -> {
+                            state [pos] = STATE_COMPLETE;
+                            ZeroedDfsStep {
+                                done: false,
+                                res: ZeroedGraphResult { ok: true, valid: true },
+                                next_sp: top,
+                                next_rem: next_rem
+                            }
+                        },
+                        decl.shape == SHAPE_ELEMENT_VIEW && (view_bad || find_type_position(types, dense, decl.element_type) >= types.length) ->
+                            zeroed_dfs_done(true, false),
+                        decl.shape == SHAPE_ELEMENT_VIEW -> {
+                            state [pos] = STATE_COMPLETE;
+                            ZeroedDfsStep {
+                                done: false,
+                                res: ZeroedGraphResult { ok: true, valid: true },
+                                next_sp: top,
+                                next_rem: next_rem
+                            }
+                        },
+                        decl.shape == SHAPE_FIXED_ARRAY && !dz_ok -> zeroed_dfs_done(true, false),
+                        decl.shape == SHAPE_FIXED_ARRAY && decl.has_literal_length && decl.array_length == 0u64 ->
+                            match find_type_position(types, dense, decl.element_type) < types.length {
+                                false -> zeroed_dfs_done(true, false),
+                                _ -> {
+                                    state [pos] = STATE_COMPLETE;
+                                    ZeroedDfsStep {
+                                        done: false,
+                                        res: ZeroedGraphResult { ok: true, valid: true },
+                                        next_sp: top,
+                                        next_rem: next_rem
+                                    }
+                                }
+                            },
+                        decl.shape == SHAPE_FIXED_ARRAY && top + 2u64 > stack_cap -> zeroed_dfs_done(false, false),
+                        decl.shape == SHAPE_FIXED_ARRAY -> {
+                            state [pos] = STATE_ACTIVE;
+                            stack_kind[top] = FRAME_FINISH;
+                            stack_val[top] = pos;
+                            stack_kind[top + 1u64] = FRAME_ENTER;
+                            stack_val[top + 1u64] = decl.element_type;
+                            ZeroedDfsStep {
+                                done: false,
+                                res: ZeroedGraphResult { ok: true, valid: true },
+                                next_sp: top + 2u64,
+                                next_rem: next_rem
+                            }
+                        },
+                        _ ->
+                            step_zeroed_composite(
+                                types,
+                                dense,
+                                fields,
+                                decl,
+                                pos,
+                                allow_established_fields,
+                                modulo_references,
+                                declared_zeroes_only,
+                                state,
+                                stack_kind,
+                                stack_val,
+                                stack_cap,
+                                top,
+                                next_rem
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Caller-owned slice variant of `zeroed_declaration_graph` supporting unbounded
 /// type tables and explicit DFS stacks. Fails closed (`ok == false`) if `state`
 /// is shorter than `types.length`, the stack slices are empty, or the DFS stack
@@ -320,142 +638,6 @@ public machine zeroed_declaration_graph_into(
         }
     }
 
-    machine push_fields(
-        types: @[ZeroedTypeDesc],
-        dense: bool8,
-        fields: @[ZeroedFieldDesc],
-        start: u64,
-        len: u64,
-        skip_established: bool8,
-        modulo_references: bool8,
-        declared_zeroes_only: bool8,
-        stack_kind: @mutable [u32],
-        stack_val: @mutable [u64],
-        stack_cap: u64,
-        sp: u64,
-        offset: u64
-    ) -> PushFieldsResult
-        requires stack_cap <= stack_kind.length && stack_cap <= stack_val.length && sp <= stack_cap && offset <= len
-        ensures result.sp <= stack_cap
-        terminates by len - offset {
-        transition offset < len {
-            false -> PushFieldsResult { ok: true, valid: true, sp: sp },
-            true ->
-                match start <= fields.length && offset < fields.length - start {
-                    false -> PushFieldsResult { ok: true, valid: false, sp: sp },
-                    _ -> {
-                        let f: ZeroedFieldDesc = fields[start + offset];
-                        match skip_established && f.kind == FIELD_ESTABLISHED_ERASED {
-                            true ->
-                                push_fields(
-                                    types,
-                                    dense,
-                                    fields,
-                                    start,
-                                    len,
-                                    skip_established,
-                                    modulo_references,
-                                    declared_zeroes_only,
-                                    stack_kind,
-                                    stack_val,
-                                    stack_cap,
-                                    sp,
-                                    offset + 1u64
-                                ),
-                            _ ->
-                                match f.erased {
-                                    true -> PushFieldsResult { ok: true, valid: false, sp: sp },
-                                    _ ->
-                                        match f.kind == FIELD_STRUCTURAL {
-                                            true ->
-                                                match modulo_references && is_reference_type(types, dense, f.structural_target) {
-                                                    true ->
-                                                        push_fields(
-                                                            types,
-                                                            dense,
-                                                            fields,
-                                                            start,
-                                                            len,
-                                                            skip_established,
-                                                            modulo_references,
-                                                            declared_zeroes_only,
-                                                            stack_kind,
-                                                            stack_val,
-                                                            stack_cap,
-                                                            sp,
-                                                            offset + 1u64
-                                                        ),
-                                                    _ ->
-                                                        match sp < stack_cap {
-                                                            false -> PushFieldsResult { ok: false, valid: false, sp: sp },
-                                                            _ -> {
-                                                                stack_kind[sp] = FRAME_ENTER;
-                                                                stack_val[sp] = f.structural_target;
-                                                                push_fields(
-                                                                    types,
-                                                                    dense,
-                                                                    fields,
-                                                                    start,
-                                                                    len,
-                                                                    skip_established,
-                                                                    modulo_references,
-                                                                    declared_zeroes_only,
-                                                                    stack_kind,
-                                                                    stack_val,
-                                                                    stack_cap,
-                                                                    sp + 1u64,
-                                                                    offset + 1u64
-                                                                )
-                                                            }
-                                                        }
-                                                },
-                                            _ ->
-                                                match f.kind == FIELD_SCALAR && f.scalar_accepts_zero {
-                                                    true ->
-                                                        push_fields(
-                                                            types,
-                                                            dense,
-                                                            fields,
-                                                            start,
-                                                            len,
-                                                            skip_established,
-                                                            modulo_references,
-                                                            declared_zeroes_only,
-                                                            stack_kind,
-                                                            stack_val,
-                                                            stack_cap,
-                                                            sp,
-                                                            offset + 1u64
-                                                        ),
-                                                    _ ->
-                                                        match f.kind == FIELD_BYTE_SEQ && f.byte_zero_valid && !declared_zeroes_only {
-                                                            true ->
-                                                                push_fields(
-                                                                    types,
-                                                                    dense,
-                                                                    fields,
-                                                                    start,
-                                                                    len,
-                                                                    skip_established,
-                                                                    modulo_references,
-                                                                    declared_zeroes_only,
-                                                                    stack_kind,
-                                                                    stack_val,
-                                                                    stack_cap,
-                                                                    sp,
-                                                                    offset + 1u64
-                                                                ),
-                                                            _ -> PushFieldsResult { ok: true, valid: false, sp: sp }
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
-                    }
-                }
-        }
-    }
-
     machine dfs_loop(
         types: @[ZeroedTypeDesc],
         dense: bool8,
@@ -488,12 +670,46 @@ public machine zeroed_declaration_graph_into(
                 let top: u64 = sp - 1u64;
                 let kind: u32 = stack_kind[top];
                 let val: u64 = stack_val[top];
-                match kind == FRAME_FINISH {
-                    true ->
-                        match val < types.length {
-                            false -> ZeroedGraphResult { ok: true, valid: false },
-                            _ -> {
-                                state [val] = STATE_COMPLETE;
+                match {
+                    kind == FRAME_FINISH && val >= types.length -> ZeroedGraphResult { ok: true, valid: false },
+                    kind == FRAME_FINISH -> {
+                        state [val] = STATE_COMPLETE;
+                        dfs_loop(
+                            types,
+                            dense,
+                            fields,
+                            allow_established_fields,
+                            modulo_references,
+                            declared_zeroes_only,
+                            state,
+                            stack_kind,
+                            stack_val,
+                            stack_cap,
+                            stride,
+                            top,
+                            rem_unvisited
+                        )
+                    },
+                    _ -> {
+                        let step: ZeroedDfsStep = step_zeroed_enter(
+                            types,
+                            dense,
+                            fields,
+                            val,
+                            allow_established_fields,
+                            modulo_references,
+                            declared_zeroes_only,
+                            state,
+                            stack_kind,
+                            stack_val,
+                            stack_cap,
+                            top,
+                            rem_unvisited
+                        );
+                        match {
+                            step.done -> step.res,
+                            stride * step.next_rem + step.next_sp >= cur_measure -> ZeroedGraphResult { ok: false, valid: false },
+                            _ ->
                                 dfs_loop(
                                     types,
                                     dense,
@@ -506,338 +722,9 @@ public machine zeroed_declaration_graph_into(
                                     stack_val,
                                     stack_cap,
                                     stride,
-                                    top,
-                                    rem_unvisited
+                                    step.next_sp,
+                                    step.next_rem
                                 )
-                            }
-                        },
-                    _ -> {
-                        let pos: u64 = find_type_position(types, dense, val);
-                        match pos < types.length {
-                            false -> ZeroedGraphResult { ok: true, valid: false },
-                            _ -> {
-                                let st: u32 = state [pos];
-                                match st == STATE_COMPLETE {
-                                    true ->
-                                        dfs_loop(
-                                            types,
-                                            dense,
-                                            fields,
-                                            allow_established_fields,
-                                            modulo_references,
-                                            declared_zeroes_only,
-                                            state,
-                                            stack_kind,
-                                            stack_val,
-                                            stack_cap,
-                                            stride,
-                                            top,
-                                            rem_unvisited
-                                        ),
-                                    _ ->
-                                        match st == STATE_ACTIVE || rem_unvisited == 0u64 {
-                                            true -> ZeroedGraphResult { ok: true, valid: false },
-                                            _ -> {
-                                                let next_rem: u64 = rem_unvisited - 1u64;
-                                                let decl: ZeroedTypeDesc = types[pos];
-                                                match decl.scalar_restriction_rejects_zero {
-                                                    true -> ZeroedGraphResult { ok: true, valid: false },
-                                                    _ ->
-                                                        match decl.shape == SHAPE_PRIMITIVE_SCALAR {
-                                                            true -> {
-                                                                state [pos] = STATE_COMPLETE;
-                                                                match stride * next_rem + top < cur_measure {
-                                                                    false -> ZeroedGraphResult { ok: false, valid: false },
-                                                                    _ ->
-                                                                        dfs_loop(
-                                                                            types,
-                                                                            dense,
-                                                                            fields,
-                                                                            allow_established_fields,
-                                                                            modulo_references,
-                                                                            declared_zeroes_only,
-                                                                            state,
-                                                                            stack_kind,
-                                                                            stack_val,
-                                                                            stack_cap,
-                                                                            stride,
-                                                                            top,
-                                                                            next_rem
-                                                                        )
-                                                                }
-                                                            },
-                                                            _ ->
-                                                                match decl.shape == SHAPE_ATOMIC_CELL {
-                                                                    true ->
-                                                                        match decl.atomic_supported_zero {
-                                                                            false -> ZeroedGraphResult { ok: true, valid: false },
-                                                                            _ -> {
-                                                                                state [pos] = STATE_COMPLETE;
-                                                                                match stride * next_rem + top < cur_measure {
-                                                                                    false -> ZeroedGraphResult { ok: false, valid: false },
-                                                                                    _ ->
-                                                                                        dfs_loop(
-                                                                                            types,
-                                                                                            dense,
-                                                                                            fields,
-                                                                                            allow_established_fields,
-                                                                                            modulo_references,
-                                                                                            declared_zeroes_only,
-                                                                                            state,
-                                                                                            stack_kind,
-                                                                                            stack_val,
-                                                                                            stack_cap,
-                                                                                            stride,
-                                                                                            top,
-                                                                                            next_rem
-                                                                                        )
-                                                                                }
-                                                                            }
-                                                                        },
-                                                                    _ ->
-                                                                        match decl.shape == SHAPE_ELEMENT_VIEW {
-                                                                            true ->
-                                                                                match declared_zeroes_only || (decl.view_access != ACCESS_NONE
-                                                                                        && decl.view_access != ACCESS_SHARED) {
-                                                                                    true -> ZeroedGraphResult { ok: true, valid: false },
-                                                                                    _ ->
-                                                                                        match find_type_position(types, dense, decl.element_type) < types.length {
-                                                                                            false -> ZeroedGraphResult { ok: true, valid: false },
-                                                                                            _ -> {
-                                                                                                state [pos] = STATE_COMPLETE;
-                                                                                                match stride * next_rem + top < cur_measure {
-                                                                                                    false -> ZeroedGraphResult { ok: false, valid: false },
-                                                                                                    _ ->
-                                                                                                        dfs_loop(
-                                                                                                            types,
-                                                                                                            dense,
-                                                                                                            fields,
-                                                                                                            allow_established_fields,
-                                                                                                            modulo_references,
-                                                                                                            declared_zeroes_only,
-                                                                                                            state,
-                                                                                                            stack_kind,
-                                                                                                            stack_val,
-                                                                                                            stack_cap,
-                                                                                                            stride,
-                                                                                                            top,
-                                                                                                            next_rem
-                                                                                                        )
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                },
-                                                                            _ ->
-                                                                                match decl.shape == SHAPE_FIXED_ARRAY {
-                                                                                    true -> {
-                                                                                        let dz_ok: bool8 = !declared_zeroes_only || (decl.has_literal_length
-                                                                                            && decl.array_length > 0u64 && !is_byte_element_type(
-                                                                                            types,
-                                                                                            dense,
-                                                                                            decl.element_type
-                                                                                        ));
-                                                                                        match dz_ok {
-                                                                                            false -> ZeroedGraphResult { ok: true, valid: false },
-                                                                                            _ ->
-                                                                                                match decl.has_literal_length && decl.array_length == 0u64 {
-                                                                                                    true ->
-                                                                                                        match find_type_position(
-                                                                                                                types,
-                                                                                                                dense,
-                                                                                                                decl.element_type
-                                                                                                            ) < types.length {
-                                                                                                            false ->
-                                                                                                                ZeroedGraphResult { ok: true, valid: false },
-                                                                                                            _ -> {
-                                                                                                                state [pos] = STATE_COMPLETE;
-                                                                                                                match stride * next_rem + top < cur_measure {
-                                                                                                                    false ->
-                                                                                                                        ZeroedGraphResult {
-                                                                                                                            ok: false,
-                                                                                                                            valid: false
-                                                                                                                        },
-                                                                                                                    _ ->
-                                                                                                                        dfs_loop(
-                                                                                                                            types,
-                                                                                                                            dense,
-                                                                                                                            fields,
-                                                                                                                            allow_established_fields,
-                                                                                                                            modulo_references,
-                                                                                                                            declared_zeroes_only,
-                                                                                                                            state,
-                                                                                                                            stack_kind,
-                                                                                                                            stack_val,
-                                                                                                                            stack_cap,
-                                                                                                                            stride,
-                                                                                                                            top,
-                                                                                                                            next_rem
-                                                                                                                        )
-                                                                                                                }
-                                                                                                            }
-                                                                                                        },
-                                                                                                    _ ->
-                                                                                                        match top + 2u64 <= stack_cap {
-                                                                                                            false ->
-                                                                                                                ZeroedGraphResult { ok: false, valid: false },
-                                                                                                            _ -> {
-                                                                                                                state [pos] = STATE_ACTIVE;
-                                                                                                                stack_kind[top] = FRAME_FINISH;
-                                                                                                                stack_val[top] = pos;
-                                                                                                                stack_kind[top + 1u64] = FRAME_ENTER;
-                                                                                                                stack_val[top + 1u64] = decl.element_type;
-                                                                                                                let next_sp: u64 = top + 2u64;
-                                                                                                                match stride * next_rem + next_sp < cur_measure {
-                                                                                                                    false ->
-                                                                                                                        ZeroedGraphResult {
-                                                                                                                            ok: false,
-                                                                                                                            valid: false
-                                                                                                                        },
-                                                                                                                    _ ->
-                                                                                                                        dfs_loop(
-                                                                                                                            types,
-                                                                                                                            dense,
-                                                                                                                            fields,
-                                                                                                                            allow_established_fields,
-                                                                                                                            modulo_references,
-                                                                                                                            declared_zeroes_only,
-                                                                                                                            state,
-                                                                                                                            stack_kind,
-                                                                                                                            stack_val,
-                                                                                                                            stack_cap,
-                                                                                                                            stride,
-                                                                                                                            next_sp,
-                                                                                                                            next_rem
-                                                                                                                        )
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                }
-                                                                                        }
-                                                                                    },
-                                                                                    _ -> {
-                                                                                        let is_record: bool8 = decl.shape == SHAPE_RECORD;
-                                                                                        let is_sum: bool8 = decl.shape == SHAPE_SUM;
-                                                                                        let is_mixed: bool8 = decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM;
-                                                                                        match !is_record && !is_sum && !is_mixed {
-                                                                                            true -> ZeroedGraphResult { ok: true, valid: false },
-                                                                                            _ ->
-                                                                                                match (is_sum || is_mixed) && !decl.has_zero_case {
-                                                                                                    true -> ZeroedGraphResult { ok: true, valid: false },
-                                                                                                    _ -> {
-                                                                                                        state [pos] = STATE_ACTIVE;
-                                                                                                        stack_kind[top] = FRAME_FINISH;
-                                                                                                        stack_val[top] = pos;
-                                                                                                        let p1: PushFieldsResult = match is_record
-                                                                                                                || is_mixed {
-                                                                                                            true ->
-                                                                                                                push_fields(
-                                                                                                                    types,
-                                                                                                                    dense,
-                                                                                                                    fields,
-                                                                                                                    decl.fields_start,
-                                                                                                                    decl.fields_len,
-                                                                                                                    allow_established_fields,
-                                                                                                                    modulo_references,
-                                                                                                                    declared_zeroes_only,
-                                                                                                                    stack_kind,
-                                                                                                                    stack_val,
-                                                                                                                    stack_cap,
-                                                                                                                    top + 1u64,
-                                                                                                                    0u64
-                                                                                                                ),
-                                                                                                            _ ->
-                                                                                                                PushFieldsResult {
-                                                                                                                    ok: true,
-                                                                                                                    valid: true,
-                                                                                                                    sp: top + 1u64
-                                                                                                                }
-                                                                                                        };
-                                                                                                        match !p1.ok {
-                                                                                                            true ->
-                                                                                                                ZeroedGraphResult { ok: false, valid: false },
-                                                                                                            _ ->
-                                                                                                                match !p1.valid {
-                                                                                                                    true ->
-                                                                                                                        ZeroedGraphResult {
-                                                                                                                            ok: true,
-                                                                                                                            valid: false
-                                                                                                                        },
-                                                                                                                    _ -> {
-                                                                                                                        let p2: PushFieldsResult = match is_sum
-                                                                                                                                || is_mixed {
-                                                                                                                            true ->
-                                                                                                                                push_fields(
-                                                                                                                                    types,
-                                                                                                                                    dense,
-                                                                                                                                    fields,
-                                                                                                                                    decl.zero_case_fields_start,
-                                                                                                                                    decl.zero_case_fields_len,
-                                                                                                                                    false,
-                                                                                                                                    modulo_references,
-                                                                                                                                    declared_zeroes_only,
-                                                                                                                                    stack_kind,
-                                                                                                                                    stack_val,
-                                                                                                                                    stack_cap,
-                                                                                                                                    p1.sp,
-                                                                                                                                    0u64
-                                                                                                                                ),
-                                                                                                                            _ -> p1
-                                                                                                                        };
-                                                                                                                        match !p2.ok {
-                                                                                                                            true ->
-                                                                                                                                ZeroedGraphResult {
-                                                                                                                                    ok: false,
-                                                                                                                                    valid: false
-                                                                                                                                },
-                                                                                                                            _ ->
-                                                                                                                                match !p2.valid {
-                                                                                                                                    true ->
-                                                                                                                                        ZeroedGraphResult {
-                                                                                                                                            ok: true,
-                                                                                                                                            valid: false
-                                                                                                                                        },
-                                                                                                                                    _ ->
-                                                                                                                                        match stride * next_rem + p2.sp < cur_measure {
-                                                                                                                                            false ->
-                                                                                                                                                ZeroedGraphResult {
-                                                                                                                                                    ok: false,
-                                                                                                                                                    valid: false
-                                                                                                                                                },
-                                                                                                                                            _ ->
-                                                                                                                                                dfs_loop(
-                                                                                                                                                    types,
-                                                                                                                                                    dense,
-                                                                                                                                                    fields,
-                                                                                                                                                    allow_established_fields,
-                                                                                                                                                    modulo_references,
-                                                                                                                                                    declared_zeroes_only,
-                                                                                                                                                    state,
-                                                                                                                                                    stack_kind,
-                                                                                                                                                    stack_val,
-                                                                                                                                                    stack_cap,
-                                                                                                                                                    stride,
-                                                                                                                                                    p2.sp,
-                                                                                                                                                    next_rem
-                                                                                                                                                )
-                                                                                                                                        }
-                                                                                                                                }
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                        }
-                                                                }
-                                                        }
-                                                }
-                                            }
-                                        }
-                                }
-                            }
                         }
                     }
                 }
@@ -903,6 +790,267 @@ public machine element_uses_declared_zeroes(
     zeroed_declaration_graph(types, fields, element, false, false, true)
 }
 
+machine zeroed_sum_invalid(
+) -> ZeroedSumSummary {
+    ZeroedSumSummary {
+        valid: false,
+        cells: 0u64,
+        leaves: 0u64,
+        has_selection: false
+    }
+}
+
+machine accum_zeroed_fields(
+    types: @[ZeroedTypeDesc],
+    dense: bool8,
+    fields: @[ZeroedFieldDesc],
+    start: u64,
+    len: u64,
+    done: @[bool8],
+    ok_buf: @[bool8],
+    cells_arr: @[u64],
+    leaves_arr: @[u64],
+    sel_arr: @[bool8],
+    offset: u64,
+    acc_cells: u64,
+    acc_leaves: u64,
+    acc_sel: bool8
+) -> ZeroedSumSummary
+    requires types.length <= done.length
+        && types.length <= ok_buf.length
+        && types.length <= cells_arr.length
+        && types.length <= leaves_arr.length
+        && types.length <= sel_arr.length
+        && offset <= len
+        && acc_cells <= MAX_ZEROED_LEAVES
+        && acc_leaves <= MAX_ZEROED_LEAVES
+    terminates by len - offset {
+    transition offset < len {
+        false -> ZeroedSumSummary {
+                valid: true,
+                cells: acc_cells,
+                leaves: acc_leaves,
+                has_selection: acc_sel
+            },
+        true ->
+            match start <= fields.length && offset < fields.length - start {
+                false -> zeroed_sum_invalid(),
+                _ -> {
+                    let f: ZeroedFieldDesc = fields[start + offset];
+                    let ok_leaf: bool8 = (f.kind == FIELD_SCALAR && f.scalar_accepts_zero) || (f.kind == FIELD_BYTE_SEQ && f.byte_zero_valid);
+                    match {
+                        f.kind == FIELD_ESTABLISHED_ERASED || f.erased -> zeroed_sum_invalid(),
+                        f.kind == FIELD_STRUCTURAL -> {
+                            let mpos: u64 = find_type_position(types, dense, f.structural_target);
+                            match mpos < types.length && done[mpos] && ok_buf[mpos] {
+                                false -> zeroed_sum_invalid(),
+                                _ -> {
+                                    let mc: u64 = cells_arr[mpos];
+                                    let ml: u64 = leaves_arr[mpos];
+                                    match mc <= MAX_ZEROED_LEAVES - acc_cells && ml <= MAX_ZEROED_LEAVES - acc_leaves {
+                                        false -> zeroed_sum_invalid(),
+                                        _ ->
+                                            accum_zeroed_fields(
+                                                types,
+                                                dense,
+                                                fields,
+                                                start,
+                                                len,
+                                                done,
+                                                ok_buf,
+                                                cells_arr,
+                                                leaves_arr,
+                                                sel_arr,
+                                                offset + 1u64,
+                                                acc_cells + mc,
+                                                acc_leaves + ml,
+                                                acc_sel || sel_arr[mpos]
+                                            )
+                                    }
+                                }
+                            }
+                        },
+                        !ok_leaf || acc_leaves >= MAX_ZEROED_LEAVES -> zeroed_sum_invalid(),
+                        _ ->
+                            accum_zeroed_fields(
+                                types,
+                                dense,
+                                fields,
+                                start,
+                                len,
+                                done,
+                                ok_buf,
+                                cells_arr,
+                                leaves_arr,
+                                sel_arr,
+                                offset + 1u64,
+                                acc_cells,
+                                acc_leaves + 1u64,
+                                acc_sel
+                            )
+                    }
+                }
+            }
+    }
+}
+
+machine try_eval_fixed_array_node(
+    types: @[ZeroedTypeDesc],
+    dense: bool8,
+    decl: ZeroedTypeDesc,
+    pos: u64,
+    base_cells: u64,
+    done: @mutable [bool8],
+    ok_buf: @mutable [bool8],
+    cells_arr: @mutable [u64],
+    leaves_arr: @mutable [u64],
+    sel_arr: @mutable [bool8]
+) -> bool8
+    requires pos < types.length
+        && types.length <= done.length
+        && types.length <= ok_buf.length
+        && types.length <= cells_arr.length
+        && types.length <= leaves_arr.length
+        && types.length <= sel_arr.length
+        && base_cells <= MAX_ZEROED_LEAVES {
+    match {
+        !decl.has_literal_length -> false,
+        decl.array_length == 0u64 || is_byte_element_type(types, dense, decl.element_type) -> {
+            done[pos] = true;
+            ok_buf[pos] = true;
+            cells_arr[pos] = base_cells;
+            leaves_arr[pos] = 1u64;
+            sel_arr[pos] = false;
+            true
+        },
+        decl.array_length > MAX_ZEROED_LEAVES -> {
+            done[pos] = true;
+            ok_buf[pos] = false;
+            true
+        },
+        _ -> {
+            let epos: u64 = find_type_position(types, dense, decl.element_type);
+            match {
+                epos >= types.length || !done[epos] -> false,
+                !ok_buf[epos] -> {
+                    done[pos] = true;
+                    ok_buf[pos] = false;
+                    true
+                },
+                _ -> {
+                    let ec: u64 = cells_arr[epos];
+                    let el: u64 = leaves_arr[epos];
+                    match ec <= MAX_ZEROED_LEAVES && el <= MAX_ZEROED_LEAVES {
+                        false -> {
+                            done[pos] = true;
+                            ok_buf[pos] = false;
+                            true
+                        },
+                        _ -> {
+                            let prod_c: u64 = decl.array_length * ec;
+                            let prod_l: u64 = decl.array_length * el;
+                            match prod_c <= MAX_ZEROED_LEAVES - base_cells && prod_l <= MAX_ZEROED_LEAVES {
+                                false -> {
+                                    done[pos] = true;
+                                    ok_buf[pos] = false;
+                                    true
+                                },
+                                _ -> {
+                                    done[pos] = true;
+                                    ok_buf[pos] = true;
+                                    cells_arr[pos] = base_cells + prod_c;
+                                    leaves_arr[pos] = prod_l;
+                                    sel_arr[pos] = sel_arr[epos];
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine try_eval_sum_or_mixed_node(
+    types: @[ZeroedTypeDesc],
+    dense: bool8,
+    fields: @[ZeroedFieldDesc],
+    decl: ZeroedTypeDesc,
+    pos: u64,
+    base_cells: u64,
+    done: @mutable [bool8],
+    ok_buf: @mutable [bool8],
+    cells_arr: @mutable [u64],
+    leaves_arr: @mutable [u64],
+    sel_arr: @mutable [bool8]
+) -> bool8
+    requires pos < types.length
+        && types.length <= done.length
+        && types.length <= ok_buf.length
+        && types.length <= cells_arr.length
+        && types.length <= leaves_arr.length
+        && types.length <= sel_arr.length
+        && base_cells <= MAX_ZEROED_LEAVES {
+    let r1: ZeroedSumSummary = match decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM {
+        true ->
+            accum_zeroed_fields(
+                types,
+                dense,
+                fields,
+                decl.fields_start,
+                decl.fields_len,
+                @done[..],
+                @ok_buf[..],
+                @cells_arr[..],
+                @leaves_arr[..],
+                @sel_arr[..],
+                0u64,
+                base_cells,
+                1u64,
+                true
+            ),
+        _ -> ZeroedSumSummary {
+                valid: true,
+                cells: base_cells,
+                leaves: 1u64,
+                has_selection: true
+            }
+    };
+    match r1.valid && r1.cells <= MAX_ZEROED_LEAVES && r1.leaves <= MAX_ZEROED_LEAVES {
+        false -> false,
+        _ -> {
+            let r2: ZeroedSumSummary = accum_zeroed_fields(
+                types,
+                dense,
+                fields,
+                decl.zero_case_fields_start,
+                decl.zero_case_fields_len,
+                @done[..],
+                @ok_buf[..],
+                @cells_arr[..],
+                @leaves_arr[..],
+                @sel_arr[..],
+                0u64,
+                r1.cells,
+                r1.leaves,
+                r1.has_selection
+            );
+            match r2.valid {
+                false -> false,
+                _ -> {
+                    done[pos] = true;
+                    ok_buf[pos] = true;
+                    cells_arr[pos] = r2.cells;
+                    leaves_arr[pos] = r2.leaves;
+                    sel_arr[pos] = r2.has_selection;
+                    true
+                }
+            }
+        }
+    }
+}
+
 /// Caller-owned slice variant of `zeroed_sum_summary` supporting unbounded type
 /// tables. Fails closed (`ok == false`) if any scratch slice is undersized or if
 /// the declaration-graph pre-check overflows caller stack capacity.
@@ -919,185 +1067,39 @@ public machine zeroed_sum_summary_into(
     leaves_arr: @mutable [u64],
     sel_arr: @mutable [bool8]
 ) -> ZeroedSumSummaryResult {
-    let invalid: ZeroedSumSummary = ZeroedSumSummary {
-        valid: false,
-        cells: 0u64,
-        leaves: 0u64,
-        has_selection: false
-    };
+    let invalid: ZeroedSumSummary = zeroed_sum_invalid();
     match types.length > MAX_UNBOUNDED_TYPES || done.length < types.length || ok_buf.length < types.length || cells_arr.length < types.length
             || leaves_arr.length < types.length || sel_arr.length < types.length {
         true -> ZeroedSumSummaryResult { ok: false, summary: invalid },
         _ -> {
             let g: ZeroedGraphResult = zeroed_declaration_graph_into(types, fields, root, false, false, false, state, stack_kind, stack_val);
-            match !g.ok {
-                true -> ZeroedSumSummaryResult { ok: false, summary: invalid },
-                _ ->
-                    match !g.valid {
-                        true -> ZeroedSumSummaryResult { ok: true, summary: invalid },
-                        _ -> {
-                            let dense: bool8 = types_are_dense(types);
-                            let root_pos: u64 = find_type_position(types, dense, root);
-                            match root_pos < types.length {
-                                false -> ZeroedSumSummaryResult { ok: true, summary: invalid },
-                                _ -> {
-                                    zero_bool_prefix(done, types.length, 0u64);
-                                    zero_bool_prefix(ok_buf, types.length, 0u64);
-                                    zero_u64_prefix(cells_arr, types.length, 0u64);
-                                    zero_u64_prefix(leaves_arr, types.length, 0u64);
-                                    zero_bool_prefix(sel_arr, types.length, 0u64);
-                                    rounds(types, dense, fields, done, ok_buf, cells_arr, leaves_arr, sel_arr, types.length);
-                                    match done[root_pos] && ok_buf[root_pos] {
-                                        true ->
-                                            ZeroedSumSummaryResult {
-                                                ok: true,
-                                                summary: ZeroedSumSummary {
-                                                    valid: true,
-                                                    cells: cells_arr[root_pos],
-                                                    leaves: leaves_arr[root_pos],
-                                                    has_selection: sel_arr[root_pos]
-                                                }
-                                            },
-                                        _ -> ZeroedSumSummaryResult { ok: true, summary: invalid }
-                                    }
+            let dense: bool8 = types_are_dense(types);
+            let root_pos: u64 = find_type_position(types, dense, root);
+            match {
+                !g.ok -> ZeroedSumSummaryResult { ok: false, summary: invalid },
+                !g.valid || root_pos >= types.length -> ZeroedSumSummaryResult { ok: true, summary: invalid },
+                _ -> {
+                    zero_bool_prefix(done, types.length, 0u64);
+                    zero_bool_prefix(ok_buf, types.length, 0u64);
+                    zero_u64_prefix(cells_arr, types.length, 0u64);
+                    zero_u64_prefix(leaves_arr, types.length, 0u64);
+                    zero_bool_prefix(sel_arr, types.length, 0u64);
+                    rounds(types, dense, fields, done, ok_buf, cells_arr, leaves_arr, sel_arr, types.length);
+                    match done[root_pos] && ok_buf[root_pos] {
+                        true ->
+                            ZeroedSumSummaryResult {
+                                ok: true,
+                                summary: ZeroedSumSummary {
+                                    valid: true,
+                                    cells: cells_arr[root_pos],
+                                    leaves: leaves_arr[root_pos],
+                                    has_selection: sel_arr[root_pos]
                                 }
-                            }
-                        }
-                    }
-            }
-        }
-    }
-
-    machine accum_fields(
-        types: @[ZeroedTypeDesc],
-        dense: bool8,
-        fields: @[ZeroedFieldDesc],
-        start: u64,
-        len: u64,
-        done: @[bool8],
-        ok_buf: @[bool8],
-        cells_arr: @[u64],
-        leaves_arr: @[u64],
-        sel_arr: @[bool8],
-        offset: u64,
-        acc_cells: u64,
-        acc_leaves: u64,
-        acc_sel: bool8
-    ) -> ZeroedSumSummary
-        requires types.length <= done.length
-            && types.length <= ok_buf.length
-            && types.length <= cells_arr.length
-            && types.length <= leaves_arr.length
-            && types.length <= sel_arr.length
-            && offset <= len
-            && acc_cells <= MAX_ZEROED_LEAVES
-            && acc_leaves <= MAX_ZEROED_LEAVES
-        terminates by len - offset {
-        transition offset < len {
-            false -> ZeroedSumSummary {
-                    valid: true,
-                    cells: acc_cells,
-                    leaves: acc_leaves,
-                    has_selection: acc_sel
-                },
-            true ->
-                match start <= fields.length && offset < fields.length - start {
-                    false -> ZeroedSumSummary {
-                            valid: false,
-                            cells: 0u64,
-                            leaves: 0u64,
-                            has_selection: false
-                        },
-                    _ -> {
-                        let f: ZeroedFieldDesc = fields[start + offset];
-                        match f.kind == FIELD_ESTABLISHED_ERASED || f.erased {
-                            true -> ZeroedSumSummary {
-                                    valid: false,
-                                    cells: 0u64,
-                                    leaves: 0u64,
-                                    has_selection: false
-                                },
-                            _ ->
-                                match f.kind == FIELD_STRUCTURAL {
-                                    true -> {
-                                        let mpos: u64 = find_type_position(types, dense, f.structural_target);
-                                        match mpos < types.length && done[mpos] && ok_buf[mpos] {
-                                            false -> ZeroedSumSummary {
-                                                    valid: false,
-                                                    cells: 0u64,
-                                                    leaves: 0u64,
-                                                    has_selection: false
-                                                },
-                                            _ -> {
-                                                let mc: u64 = cells_arr[mpos];
-                                                let ml: u64 = leaves_arr[mpos];
-                                                match mc <= MAX_ZEROED_LEAVES - acc_cells && ml <= MAX_ZEROED_LEAVES - acc_leaves {
-                                                    false -> ZeroedSumSummary {
-                                                            valid: false,
-                                                            cells: 0u64,
-                                                            leaves: 0u64,
-                                                            has_selection: false
-                                                        },
-                                                    _ ->
-                                                        accum_fields(
-                                                            types,
-                                                            dense,
-                                                            fields,
-                                                            start,
-                                                            len,
-                                                            done,
-                                                            ok_buf,
-                                                            cells_arr,
-                                                            leaves_arr,
-                                                            sel_arr,
-                                                            offset + 1u64,
-                                                            acc_cells + mc,
-                                                            acc_leaves + ml,
-                                                            acc_sel || sel_arr[mpos]
-                                                        )
-                                                }
-                                            }
-                                        }
-                                    },
-                                    _ ->
-                                        match (f.kind == FIELD_SCALAR && f.scalar_accepts_zero) || (f.kind == FIELD_BYTE_SEQ && f.byte_zero_valid) {
-                                            false -> ZeroedSumSummary {
-                                                    valid: false,
-                                                    cells: 0u64,
-                                                    leaves: 0u64,
-                                                    has_selection: false
-                                                },
-                                            _ ->
-                                                match acc_leaves < MAX_ZEROED_LEAVES {
-                                                    false -> ZeroedSumSummary {
-                                                            valid: false,
-                                                            cells: 0u64,
-                                                            leaves: 0u64,
-                                                            has_selection: false
-                                                        },
-                                                    _ ->
-                                                        accum_fields(
-                                                            types,
-                                                            dense,
-                                                            fields,
-                                                            start,
-                                                            len,
-                                                            done,
-                                                            ok_buf,
-                                                            cells_arr,
-                                                            leaves_arr,
-                                                            sel_arr,
-                                                            offset + 1u64,
-                                                            acc_cells,
-                                                            acc_leaves + 1u64,
-                                                            acc_sel
-                                                        )
-                                                }
-                                        }
-                                }
-                        }
+                            },
+                        _ -> ZeroedSumSummaryResult { ok: true, summary: invalid }
                     }
                 }
+            }
         }
     }
 
@@ -1126,8 +1128,8 @@ public machine zeroed_sum_summary_into(
                     true -> 0u64,
                     _ -> 1u64
                 };
-                match decl.shape == SHAPE_PRIMITIVE_SCALAR || decl.shape == SHAPE_ATOMIC_CELL || decl.shape == SHAPE_ELEMENT_VIEW {
-                    true -> {
+                match {
+                    decl.shape == SHAPE_PRIMITIVE_SCALAR || decl.shape == SHAPE_ATOMIC_CELL || decl.shape == SHAPE_ELEMENT_VIEW -> {
                         done[pos] = true;
                         ok_buf[pos] = true;
                         cells_arr[pos] = base_cells;
@@ -1135,171 +1137,40 @@ public machine zeroed_sum_summary_into(
                         sel_arr[pos] = false;
                         true
                     },
-                    _ ->
-                        match decl.shape == SHAPE_FIXED_ARRAY {
-                            true ->
-                                match !decl.has_literal_length {
-                                    true -> false,
-                                    _ ->
-                                        match decl.array_length == 0u64 || is_byte_element_type(types, dense, decl.element_type) {
-                                            true -> {
-                                                done[pos] = true;
-                                                ok_buf[pos] = true;
-                                                cells_arr[pos] = base_cells;
-                                                leaves_arr[pos] = 1u64;
-                                                sel_arr[pos] = false;
-                                                true
-                                            },
-                                            _ ->
-                                                match decl.array_length > MAX_ZEROED_LEAVES {
-                                                    true -> {
-                                                        done[pos] = true;
-                                                        ok_buf[pos] = false;
-                                                        true
-                                                    },
-                                                    _ -> {
-                                                        let epos: u64 = find_type_position(types, dense, decl.element_type);
-                                                        match epos < types.length && done[epos] {
-                                                            false -> false,
-                                                            _ ->
-                                                                match !ok_buf[epos] {
-                                                                    true -> {
-                                                                        done[pos] = true;
-                                                                        ok_buf[pos] = false;
-                                                                        true
-                                                                    },
-                                                                    _ -> {
-                                                                        let ec: u64 = cells_arr[epos];
-                                                                        let el: u64 = leaves_arr[epos];
-                                                                        match ec <= MAX_ZEROED_LEAVES && el <= MAX_ZEROED_LEAVES {
-                                                                            false -> {
-                                                                                done[pos] = true;
-                                                                                ok_buf[pos] = false;
-                                                                                true
-                                                                            },
-                                                                            _ -> {
-                                                                                let prod_c: u64 = decl.array_length * ec;
-                                                                                let prod_l: u64 = decl.array_length * el;
-                                                                                match prod_c <= MAX_ZEROED_LEAVES - base_cells && prod_l <= MAX_ZEROED_LEAVES {
-                                                                                    false -> {
-                                                                                        done[pos] = true;
-                                                                                        ok_buf[pos] = false;
-                                                                                        true
-                                                                                    },
-                                                                                    _ -> {
-                                                                                        done[pos] = true;
-                                                                                        ok_buf[pos] = true;
-                                                                                        cells_arr[pos] = base_cells + prod_c;
-                                                                                        leaves_arr[pos] = prod_l;
-                                                                                        sel_arr[pos] = sel_arr[epos];
-                                                                                        true
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                        }
-                                                    }
-                                                }
-                                        }
-                                },
-                            _ ->
-                                match decl.shape == SHAPE_RECORD {
-                                    true -> {
-                                        let r: ZeroedSumSummary = accum_fields(
-                                            types,
-                                            dense,
-                                            fields,
-                                            decl.fields_start,
-                                            decl.fields_len,
-                                            @done[..],
-                                            @ok_buf[..],
-                                            @cells_arr[..],
-                                            @leaves_arr[..],
-                                            @sel_arr[..],
-                                            0u64,
-                                            base_cells,
-                                            0u64,
-                                            false
-                                        );
-                                        match r.valid {
-                                            false -> false,
-                                            _ -> {
-                                                done[pos] = true;
-                                                ok_buf[pos] = true;
-                                                cells_arr[pos] = r.cells;
-                                                leaves_arr[pos] = r.leaves;
-                                                sel_arr[pos] = r.has_selection;
-                                                true
-                                            }
-                                        }
-                                    },
-                                    _ ->
-                                        match (decl.shape == SHAPE_SUM || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM) && decl.has_zero_case {
-                                            true -> {
-                                                let r1: ZeroedSumSummary = match decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM {
-                                                    true ->
-                                                        accum_fields(
-                                                            types,
-                                                            dense,
-                                                            fields,
-                                                            decl.fields_start,
-                                                            decl.fields_len,
-                                                            @done[..],
-                                                            @ok_buf[..],
-                                                            @cells_arr[..],
-                                                            @leaves_arr[..],
-                                                            @sel_arr[..],
-                                                            0u64,
-                                                            base_cells,
-                                                            1u64,
-                                                            true
-                                                        ),
-                                                    _ -> ZeroedSumSummary {
-                                                            valid: true,
-                                                            cells: base_cells,
-                                                            leaves: 1u64,
-                                                            has_selection: true
-                                                        }
-                                                };
-                                                match r1.valid && r1.cells <= MAX_ZEROED_LEAVES && r1.leaves <= MAX_ZEROED_LEAVES {
-                                                    false -> false,
-                                                    _ -> {
-                                                        let r2: ZeroedSumSummary = accum_fields(
-                                                            types,
-                                                            dense,
-                                                            fields,
-                                                            decl.zero_case_fields_start,
-                                                            decl.zero_case_fields_len,
-                                                            @done[..],
-                                                            @ok_buf[..],
-                                                            @cells_arr[..],
-                                                            @leaves_arr[..],
-                                                            @sel_arr[..],
-                                                            0u64,
-                                                            r1.cells,
-                                                            r1.leaves,
-                                                            r1.has_selection
-                                                        );
-                                                        match r2.valid {
-                                                            false -> false,
-                                                            _ -> {
-                                                                done[pos] = true;
-                                                                ok_buf[pos] = true;
-                                                                cells_arr[pos] = r2.cells;
-                                                                leaves_arr[pos] = r2.leaves;
-                                                                sel_arr[pos] = r2.has_selection;
-                                                                true
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                            _ -> false
-                                        }
-                                }
+                    decl.shape == SHAPE_FIXED_ARRAY ->
+                        try_eval_fixed_array_node(types, dense, decl, pos, base_cells, done, ok_buf, cells_arr, leaves_arr, sel_arr),
+                    decl.shape == SHAPE_RECORD -> {
+                        let r: ZeroedSumSummary = accum_zeroed_fields(
+                            types,
+                            dense,
+                            fields,
+                            decl.fields_start,
+                            decl.fields_len,
+                            @done[..],
+                            @ok_buf[..],
+                            @cells_arr[..],
+                            @leaves_arr[..],
+                            @sel_arr[..],
+                            0u64,
+                            base_cells,
+                            0u64,
+                            false
+                        );
+                        match r.valid {
+                            false -> false,
+                            _ -> {
+                                done[pos] = true;
+                                ok_buf[pos] = true;
+                                cells_arr[pos] = r.cells;
+                                leaves_arr[pos] = r.leaves;
+                                sel_arr[pos] = r.has_selection;
+                                true
+                            }
                         }
+                    },
+                    (decl.shape == SHAPE_SUM || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM) && decl.has_zero_case ->
+                        try_eval_sum_or_mixed_node(types, dense, fields, decl, pos, base_cells, done, ok_buf, cells_arr, leaves_arr, sel_arr),
+                    _ -> false
                 }
             }
         }

@@ -955,14 +955,12 @@
 56 source/subsystems/compiler/psi/semantics/structural/qualifications/model/structural_qualifications.omg
 56 source/subsystems/compiler/psi/semantics/structural/qualifications/rules/machine_validation.omg
 76 source/subsystems/compiler/psi/semantics/structural/qualifications/rules/operation_permissions.omg
-136 source/subsystems/compiler/psi/semantics/structural/shared-mutation/shared_mutation.omg
 72 source/subsystems/compiler/psi/semantics/structural/store/atomic_cell.omg
 56 source/subsystems/compiler/psi/semantics/structural/store/structural_claims.omg
 136 source/subsystems/compiler/psi/semantics/structural/store/structural_store.omg
 56 source/subsystems/compiler/psi/semantics/structural/substitution-clauses/sufficient_goal.omg
 56 source/subsystems/compiler/psi/semantics/structural/substitution-clauses/terms.omg
 96 source/subsystems/compiler/psi/semantics/structural/substitution/substitution.omg
-148 source/subsystems/compiler/psi/semantics/structural/zeroed-structural/zeroed_structural.omg
 112 source/subsystems/compiler/psi/semantics/supply/contracts/external_completions.omg
 112 source/subsystems/compiler/psi/semantics/supply/default-bindings/default_bindings.omg
 56 source/subsystems/compiler/psi/semantics/supply/module-analyses/machine_slots.omg
