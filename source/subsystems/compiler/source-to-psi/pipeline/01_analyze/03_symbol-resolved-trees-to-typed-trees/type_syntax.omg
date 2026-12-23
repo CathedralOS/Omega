@@ -194,6 +194,35 @@ machine intern_erased_field_refs(
     };
 }
 
+// Reusable per-file typing scratch so checking many machines, constants,
+// domains, and measures avoids allocating and zeroing 41 KiB work stacks per item.
+public data TypeScratch {
+    stack: |work|::ExprWorkStack;
+    locals: |work|::LocalTypeContext;
+    body_stack: |type_declarations|::MachineBodyStack;
+}
+
+public machine type_domain_predicates_reusing(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    clauses: @|machines|::ClausePage,
+    facts: |rel|::PageHandleSpan,
+    scratch: @mutable TypeScratch,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let source: @|spelling_pool|::StringPool = @tables.spellings;
+    let empty: [|machines|::StateParameterNode; 0] = [];
+    transition facts.count > 0 {
+        true -> {
+            scratch.stack.len = 0u64;
+            scratch.locals.in_const_declaration = false;
+            |work|::init_local_type_context(@mutable scratch.locals);
+            |contracts|::type_predicates(source, tables, resolved, @empty[..], clauses, facts, false, @mutable scratch.stack, @mutable scratch.locals, typed);
+        },
+        false -> {}
+    }
+}
+
 public machine type_domain_predicates(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -201,23 +230,21 @@ public machine type_domain_predicates(
     facts: |rel|::PageHandleSpan,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    let source: @|spelling_pool|::StringPool = @tables.spellings;
-    let empty: [|machines|::StateParameterNode; 0] = [];
     transition facts.count > 0 {
         true -> {
-            mutable stack: |work|::ExprWorkStack;
-            mutable local_ctx: |work|::LocalTypeContext;
-            |contracts|::type_predicates(source, tables, resolved, @empty[..], clauses, facts, false, @mutable stack, @mutable local_ctx, typed);
+            mutable scratch: TypeScratch;
+            type_domain_predicates_reusing(tables, resolved, clauses, facts, @mutable scratch, typed);
         },
         false -> {}
     }
 }
 
-public machine type_measure_body(
+public machine type_measure_body_reusing(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     parameters: @|machines|::ParameterPage,
     declaration: |decl|::MeasureDefinition,
+    scratch: @mutable TypeScratch,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     let source: @|spelling_pool|::StringPool = @tables.spellings;
@@ -230,12 +257,34 @@ public machine type_measure_body(
         _ -> {
             // read/clauses/rankings.rs checks the scalar result against the
             // declared return type when the ranking is applied to a subject.
-            mutable stack: |work|::ExprWorkStack;
-            stack.len = 0;
-            mutable local_ctx: |work|::LocalTypeContext;
-            _ = type_ranking_list(source, tables, resolved, @parameters.items[..count], declaration.body, 0, false, @mutable stack, @mutable local_ctx, typed);
+            scratch.stack.len = 0u64;
+            scratch.locals.in_const_declaration = false;
+            |work|::init_local_type_context(@mutable scratch.locals);
+            _ = type_ranking_list(
+                source,
+                tables,
+                resolved,
+                @parameters.items[..count],
+                declaration.body,
+                0,
+                false,
+                @mutable scratch.stack,
+                @mutable scratch.locals,
+                typed
+            );
         }
     }
+}
+
+public machine type_measure_body(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @|machines|::ParameterPage,
+    declaration: |decl|::MeasureDefinition,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    mutable scratch: TypeScratch;
+    type_measure_body_reusing(tables, resolved, parameters, declaration, @mutable scratch, typed);
 }
 
 // Drain one root at a time in source order. Siblings never compete for
@@ -419,11 +468,12 @@ public machine infer_unannotated_types_in_cohort(
 
 // A written destination checks the initializer through the ordinary worklist.
 // Otherwise only the initializer can supply the constant's type.
-public machine type_const_declaration(
+public machine type_const_declaration_reusing(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     declaration: |decl|::ConstSyntax,
     constant_symbol: u32,
+    scratch: @mutable TypeScratch,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     let source: @|spelling_pool|::StringPool = @tables.spellings;
@@ -436,11 +486,12 @@ public machine type_const_declaration(
                 false -> {},
                 true -> {
                     let parameters: [|machines|::StateParameterNode; 0] = [];
-                    mutable stack: |work|::ExprWorkStack;
-                    mutable local_ctx: |work|::LocalTypeContext;
+                    scratch.stack.len = 0u64;
+                    scratch.locals.in_const_declaration = false;
+                    |work|::init_local_type_context(@mutable scratch.locals);
                     let infer: bool8 = declaration.type_reference.arena_index == 0 && declared_type == |tside|::TYPE_NONE;
                     match !infer {
-                        true -> |work|::push_expr_work(@mutable stack, |work|::WORK_CHECK_RETURN, initializer, declared_type, 0, typed),
+                        true -> |work|::push_expr_work(@mutable scratch.stack, |work|::WORK_CHECK_RETURN, initializer, declared_type, 0, typed),
                         false -> {}
                     };
                     type_declaration_expression(
@@ -450,8 +501,8 @@ public machine type_const_declaration(
                         @parameters[..],
                         initializer,
                         constant_symbol,
-                        @mutable stack,
-                        @mutable local_ctx,
+                        @mutable scratch.stack,
+                        @mutable scratch.locals,
                         typed
                     );
                     match infer && |tside|::is_ok(typed) {
@@ -464,6 +515,17 @@ public machine type_const_declaration(
     }
 }
 
+public machine type_const_declaration(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    declaration: |decl|::ConstSyntax,
+    constant_symbol: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    mutable scratch: TypeScratch;
+    type_const_declaration_reusing(tables, resolved, declaration, constant_symbol, @mutable scratch, typed);
+}
+
 // Typechecks a machine's statements and nested machine bodies.
 public machine type_machine_body(
     tables: @|trees|::SyntaxTreeTables,
@@ -474,6 +536,20 @@ public machine type_machine_body(
     machine_sym: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
+    mutable scratch: TypeScratch;
+    type_machine_body_reusing(tables, resolved, parameters, clauses, declaration, machine_sym, @mutable scratch, typed);
+}
+
+public machine type_machine_body_reusing(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
+    declaration: |machines|::Machine,
+    machine_sym: u32,
+    scratch: @mutable TypeScratch,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
     let source: @|spelling_pool|::StringPool = @tables.spellings;
     let count: u64 = parameters.used as u64;
     transition {
@@ -482,8 +558,9 @@ public machine type_machine_body(
         _ -> {
             let fn_ty: u32 = |type_declarations|::get_sym_type(typed, machine_sym);
             let expected_ret: u32 = |tside|::type_data_c(@typed.pool, fn_ty);
-            mutable stack: |work|::ExprWorkStack;
-            mutable local_ctx: |work|::LocalTypeContext;
+            scratch.stack.len = 0u64;
+            scratch.locals.in_const_declaration = false;
+            |work|::init_local_type_context(@mutable scratch.locals);
             check_body(
                 source,
                 tables,
@@ -493,23 +570,22 @@ public machine type_machine_body(
                 declaration,
                 machine_sym,
                 expected_ret,
-                @mutable stack,
-                @mutable local_ctx,
+                @mutable scratch.stack,
+                @mutable scratch.locals,
                 typed
             );
 
-            mutable body_stack: |type_declarations|::MachineBodyStack;
-            body_stack.len = 0u64;
-            |type_declarations|::enqueue_nested_machines(tables, resolved, declaration.nested_machines, machine_sym, @mutable body_stack, typed);
+            scratch.body_stack.len = 0u64;
+            |type_declarations|::enqueue_nested_machines(tables, resolved, declaration.nested_machines, machine_sym, @mutable scratch.body_stack, typed);
             drain_nested_bodies(
                 source,
                 tables,
                 resolved,
                 @parameters.items[..count],
                 clauses,
-                @mutable body_stack,
-                @mutable stack,
-                @mutable local_ctx,
+                @mutable scratch.body_stack,
+                @mutable scratch.stack,
+                @mutable scratch.locals,
                 typed,
                 |type_declarations|::TYPE_WORKLIST_FUEL
             );
