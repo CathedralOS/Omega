@@ -15,6 +15,7 @@
 //   CSR tables and writes into a caller-owned byte slice, failing closed if the
 //   output buffer is too small or any CSR span is out of bounds.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use diagnostics/diagnostics.omg as diag;
 
 public data SummaryWriteResult [copy] {
@@ -223,12 +224,23 @@ machine copy_bytes_loop(
     requires out.length == src.length
     requires idx <= src.length
     terminates by src.length - idx {
-    match idx < src.length {
-        false -> {},
-        true -> {
+    transition {
+        src.length >= 32u64 && idx <= src.length - 32u64 -> {
+            |byte_obs|::store_u64_le(out, idx, |byte_obs|::load_u64_le(src, idx));
+            |byte_obs|::store_u64_le(out, idx + 8u64, |byte_obs|::load_u64_le(src, idx + 8u64));
+            |byte_obs|::store_u64_le(out, idx + 16u64, |byte_obs|::load_u64_le(src, idx + 16u64));
+            |byte_obs|::store_u64_le(out, idx + 24u64, |byte_obs|::load_u64_le(src, idx + 24u64));
+            copy_bytes_loop(out, src, idx + 32u64)
+        },
+        src.length >= 8u64 && idx <= src.length - 8u64 -> {
+            |byte_obs|::store_u64_le(out, idx, |byte_obs|::load_u64_le(src, idx));
+            copy_bytes_loop(out, src, idx + 8u64)
+        },
+        idx < src.length -> {
             out[idx] = src[idx];
             copy_bytes_loop(out, src, idx + 1u64)
-        }
+        },
+        _ -> {}
     }
 }
 

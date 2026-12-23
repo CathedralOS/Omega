@@ -18,6 +18,7 @@
 //   `regression`, `improvement`, `unresolved`, `unresolved (zero measurement)`).
 // - Zero heap allocations, zero hard caps, zero `terminates?`, fail-closed.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use summary.omg as sum;
 
 public const FORMAT_VERSION_LEN: u64 = 32u64;
@@ -150,13 +151,29 @@ machine bytes_equal_loop(
     requires a.length == b.length
     requires idx <= a.length
     terminates by a.length - idx {
-    match idx < a.length {
-        false -> true,
-        true ->
+    transition {
+        a.length >= 32u64 && idx <= a.length - 32u64 ->
+            match |byte_obs|::load_u64_le(a, idx) == |byte_obs|::load_u64_le(b, idx) && |byte_obs|::load_u64_le(a, idx + 8u64) == |byte_obs|::load_u64_le(
+                    b,
+                    idx + 8u64
+                ) && |byte_obs|::load_u64_le(a, idx + 16u64) == |byte_obs|::load_u64_le(b, idx + 16u64) && |byte_obs|::load_u64_le(a, idx + 24u64) == |byte_obs|::load_u64_le(
+                    b,
+                    idx + 24u64
+                ) {
+                true -> bytes_equal_loop(a, b, idx + 32u64),
+                false -> false
+            },
+        a.length >= 8u64 && idx <= a.length - 8u64 ->
+            match |byte_obs|::load_u64_le(a, idx) == |byte_obs|::load_u64_le(b, idx) {
+                true -> bytes_equal_loop(a, b, idx + 8u64),
+                false -> false
+            },
+        idx < a.length ->
             match a[idx] == b[idx] {
                 false -> false,
                 true -> bytes_equal_loop(a, b, idx + 1u64)
-            }
+            },
+        _ -> true
     }
 }
 
@@ -187,15 +204,53 @@ machine find_byte_loop(
 ) -> u64
     requires idx <= buf.length
     ensures result >= idx
-    ensures result <= buf.length
-    terminates by buf.length - idx {
-    match idx < buf.length {
-        false -> buf.length,
-        true ->
-            match buf[idx] == target {
-                true -> idx,
-                false -> find_byte_loop(buf, target, idx + 1u64)
-            }
+    ensures result <= buf.length {
+    let spread: u64 = (target as u64) *% 0x0101_0101_0101_0101u64;
+    scan_words(buf, target, spread, idx)
+
+    machine scan_words(
+        buf: @[u8],
+        target: u8,
+        spread_word: u64,
+        pos: u64
+    ) -> u64
+        requires pos <= buf.length
+        ensures result >= pos
+        ensures result <= buf.length
+        terminates by buf.length - pos {
+        transition {
+            buf.length >= 8u64 && pos <= buf.length - 8u64 -> {
+                let word: u64 = |byte_obs|::load_u64_le(buf, pos);
+                let diff: u64 = word ^ spread_word;
+                let has_hit: u64 = (diff -% 0x0101_0101_0101_0101u64) & (diff ^ 0xFFFF_FFFF_FFFF_FFFFu64) & 0x8080_8080_8080_8080u64;
+                match has_hit == 0u64 {
+                    true -> scan_words(buf, target, spread_word, pos + 8u64),
+                    false -> scan_bytes(buf, target, pos, pos + 8u64)
+                }
+            },
+            pos < buf.length -> scan_bytes(buf, target, pos, buf.length),
+            _ -> buf.length
+        }
+    }
+
+    machine scan_bytes(
+        buf: @[u8],
+        target: u8,
+        pos: u64,
+        limit: u64
+    ) -> u64
+        requires limit <= buf.length && pos <= limit
+        ensures result >= pos
+        ensures result <= limit
+        terminates by limit - pos {
+        transition pos < limit {
+            false -> limit,
+            true ->
+                match buf[pos] == target {
+                    true -> pos,
+                    false -> scan_bytes(buf, target, pos + 1u64, limit)
+                }
+        }
     }
 }
 
@@ -760,12 +815,23 @@ machine copy_bytes_loop(
     requires out.length == src.length
     requires idx <= src.length
     terminates by src.length - idx {
-    match idx < src.length {
-        false -> {},
-        true -> {
+    transition {
+        src.length >= 32u64 && idx <= src.length - 32u64 -> {
+            |byte_obs|::store_u64_le(out, idx, |byte_obs|::load_u64_le(src, idx));
+            |byte_obs|::store_u64_le(out, idx + 8u64, |byte_obs|::load_u64_le(src, idx + 8u64));
+            |byte_obs|::store_u64_le(out, idx + 16u64, |byte_obs|::load_u64_le(src, idx + 16u64));
+            |byte_obs|::store_u64_le(out, idx + 24u64, |byte_obs|::load_u64_le(src, idx + 24u64));
+            copy_bytes_loop(out, src, idx + 32u64)
+        },
+        src.length >= 8u64 && idx <= src.length - 8u64 -> {
+            |byte_obs|::store_u64_le(out, idx, |byte_obs|::load_u64_le(src, idx));
+            copy_bytes_loop(out, src, idx + 8u64)
+        },
+        idx < src.length -> {
             out[idx] = src[idx];
             copy_bytes_loop(out, src, idx + 1u64)
-        }
+        },
+        _ -> {}
     }
 }
 
