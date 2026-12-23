@@ -203,115 +203,113 @@ public machine refresh_callable_site_inventory(
     descriptions_buf: @mutable [|reflection|::Description]
 ) -> InventoryRefreshOutcome
     reaches none {
-    match inventory.target_count > callable_targets_buf.length || inventory.site_count > callable_sites_buf.length || inventory.description_count > descriptions_buf.length {
-        true ->
+    match {
+        inventory.target_count > callable_targets_buf.length || inventory.site_count > callable_sites_buf.length || inventory.description_count > descriptions_buf.length ->
             InventoryRefreshOutcome {
                 failure_kind: FAILURE_KIND_FATAL,
                 status: DAP_ERR_BUFFER_CAPACITY_FATAL,
                 detail_code: |reflection|::REFLECT_ERR_OUTPUT_CAPACITY,
                 inventory: inventory
             },
-        false ->
-            match inventory.has_described_round && inventory.described_round == round_number {
-                true -> InventoryRefreshOutcome {
-                        failure_kind: FAILURE_KIND_NONE,
-                        status: DAP_STATUS_OK,
-                        detail_code: 0u8,
+        inventory.has_described_round && inventory.described_round == round_number ->
+            InventoryRefreshOutcome {
+                failure_kind: FAILURE_KIND_NONE,
+                status: DAP_STATUS_OK,
+                detail_code: 0u8,
+                inventory: inventory
+            },
+        _ -> {
+            let targets: |reflection|::CollectTargetsOutcome = match inventory.targets_loaded {
+                true -> |reflection|::CollectTargetsOutcome {
+                        status: |reflection|::REFLECT_OK,
+                        target_count: inventory.target_count
+                    },
+                false -> |reflection|::collect_reflect_callable_targets(machines, state_symbols, callable_targets_buf)
+            };
+            match targets.status != |reflection|::REFLECT_OK || targets.target_count > callable_targets_buf.length {
+                true ->
+                    InventoryRefreshOutcome {
+                        failure_kind: FAILURE_KIND_FATAL,
+                        status: match targets.status == |reflection|::REFLECT_ERR_MISSING_STATES {
+                            true -> DAP_ERR_SITE_INVENTORY_FATAL,
+                            false -> DAP_ERR_BUFFER_CAPACITY_FATAL
+                        },
+                        detail_code: targets.status,
                         inventory: inventory
                     },
                 false -> {
-                    let targets: |reflection|::CollectTargetsOutcome = match inventory.targets_loaded {
-                        true -> |reflection|::CollectTargetsOutcome {
-                                status: |reflection|::REFLECT_OK,
-                                target_count: inventory.target_count
-                            },
-                        false -> |reflection|::collect_reflect_callable_targets(machines, state_symbols, callable_targets_buf)
-                    };
-                    match targets.status != |reflection|::REFLECT_OK || targets.target_count > callable_targets_buf.length {
+                    let next_target_count: u64 = targets.target_count;
+                    let current_site_count: u64 = inventory.site_count;
+                    let collected: |reflection|::CollectSitesOutcome = |reflection|::collect_callable_sites_from(
+                        expressions,
+                        callable_targets_buf,
+                        next_target_count,
+                        inventory.next_expression_index,
+                        callable_sites_buf,
+                        current_site_count
+                    );
+                    match collected.status != |reflection|::REFLECT_OK || collected.collected_count > callable_sites_buf.length - current_site_count {
                         true ->
                             InventoryRefreshOutcome {
                                 failure_kind: FAILURE_KIND_FATAL,
-                                status: match targets.status == |reflection|::REFLECT_ERR_MISSING_STATES {
-                                    true -> DAP_ERR_SITE_INVENTORY_FATAL,
-                                    false -> DAP_ERR_BUFFER_CAPACITY_FATAL
-                                },
-                                detail_code: targets.status,
+                                status: DAP_ERR_BUFFER_CAPACITY_FATAL,
+                                detail_code: collected.status,
                                 inventory: inventory
                             },
                         false -> {
-                            let next_target_count: u64 = targets.target_count;
-                            let current_site_count: u64 = inventory.site_count;
-                            let collected: |reflection|::CollectSitesOutcome = |reflection|::collect_callable_sites_from(
+                            let total_site_count: u64 = current_site_count + collected.collected_count;
+                            let described: |reflection|::DescriptionsOutcome = |reflection|::callable_descriptions_for_sites(
                                 expressions,
-                                callable_targets_buf,
-                                next_target_count,
-                                inventory.next_expression_index,
                                 callable_sites_buf,
-                                current_site_count
+                                total_site_count,
+                                trait_owners,
+                                machine_owners,
+                                provenance_entries,
+                                descriptions_buf
                             );
-                            match collected.status != |reflection|::REFLECT_OK || collected.collected_count > callable_sites_buf.length - current_site_count {
+                            let next_scan_count: u64 = match inventory.scan_count < 18446744073709551615u64 {
+                                true -> inventory.scan_count + 1u64,
+                                false -> inventory.scan_count
+                            };
+                            match described.status != |reflection|::REFLECT_OK {
                                 true ->
                                     InventoryRefreshOutcome {
                                         failure_kind: FAILURE_KIND_FATAL,
-                                        status: DAP_ERR_BUFFER_CAPACITY_FATAL,
-                                        detail_code: collected.status,
-                                        inventory: inventory
+                                        status: DAP_ERR_SITE_INVENTORY_FATAL,
+                                        detail_code: described.status,
+                                        inventory: CallableSiteInventoryState {
+                                            targets_loaded: true,
+                                            target_count: next_target_count,
+                                            site_count: total_site_count,
+                                            next_expression_index: collected.next_expression_index,
+                                            description_count: inventory.description_count,
+                                            has_described_round: inventory.has_described_round,
+                                            described_round: inventory.described_round,
+                                            scan_count: next_scan_count
+                                        }
                                     },
-                                false -> {
-                                    let total_site_count: u64 = current_site_count + collected.collected_count;
-                                    let described: |reflection|::DescriptionsOutcome = |reflection|::callable_descriptions_for_sites(
-                                        expressions,
-                                        callable_sites_buf,
-                                        total_site_count,
-                                        trait_owners,
-                                        machine_owners,
-                                        provenance_entries,
-                                        descriptions_buf
-                                    );
-                                    let next_scan_count: u64 = match inventory.scan_count < 18446744073709551615u64 {
-                                        true -> inventory.scan_count + 1u64,
-                                        false -> inventory.scan_count
-                                    };
-                                    match described.status != |reflection|::REFLECT_OK {
-                                        true ->
-                                            InventoryRefreshOutcome {
-                                                failure_kind: FAILURE_KIND_FATAL,
-                                                status: DAP_ERR_SITE_INVENTORY_FATAL,
-                                                detail_code: described.status,
-                                                inventory: CallableSiteInventoryState {
-                                                    targets_loaded: true,
-                                                    target_count: next_target_count,
-                                                    site_count: total_site_count,
-                                                    next_expression_index: collected.next_expression_index,
-                                                    description_count: inventory.description_count,
-                                                    has_described_round: inventory.has_described_round,
-                                                    described_round: inventory.described_round,
-                                                    scan_count: next_scan_count
-                                                }
-                                            },
-                                        false ->
-                                            InventoryRefreshOutcome {
-                                                failure_kind: FAILURE_KIND_NONE,
-                                                status: DAP_STATUS_OK,
-                                                detail_code: 0u8,
-                                                inventory: CallableSiteInventoryState {
-                                                    targets_loaded: true,
-                                                    target_count: next_target_count,
-                                                    site_count: total_site_count,
-                                                    next_expression_index: collected.next_expression_index,
-                                                    description_count: described.description_count,
-                                                    has_described_round: true,
-                                                    described_round: round_number,
-                                                    scan_count: next_scan_count
-                                                }
-                                            }
+                                false ->
+                                    InventoryRefreshOutcome {
+                                        failure_kind: FAILURE_KIND_NONE,
+                                        status: DAP_STATUS_OK,
+                                        detail_code: 0u8,
+                                        inventory: CallableSiteInventoryState {
+                                            targets_loaded: true,
+                                            target_count: next_target_count,
+                                            site_count: total_site_count,
+                                            next_expression_index: collected.next_expression_index,
+                                            description_count: described.description_count,
+                                            has_described_round: true,
+                                            described_round: round_number,
+                                            scan_count: next_scan_count
+                                        }
                                     }
-                                }
                             }
                         }
                     }
                 }
             }
+        }
     }
 }
 
@@ -574,87 +572,67 @@ public machine plan_domain_call(
         true -> failed_domain_call(DAP_ERR_MISSING_DOMAIN, 0u8, domain_symbol, node_count, field_count),
         false -> {
             let domain_entry: DomainPolicyRecord = domain_policies[policy_index];
-            match domain_entry.issuance_kind != DOMAIN_ISSUANCE_PLANNED || !domain_entry.has_access_policy {
-                true -> failed_domain_call(DAP_ERR_NOT_PLANNED, 0u8, domain_symbol, node_count, field_count),
-                false -> {
-                    let schema_type: |reflection|::SymbolKey = |reflection|::core_reflection_data(
-                        data_definitions,
-                        |reflection|::CORE_VOCAB_REFLECTION_TYPE_SCHEMA
-                    );
-                    match !|reflection|::symbol_key_is_valid(schema_type) {
-                        true -> failed_domain_call(DAP_ERR_MISSING_TYPE_SCHEMA, 0u8, domain_symbol, node_count, field_count),
-                        false -> {
-                            let conformance_index: u64 = find_conformance_loop(conformances, domain_entry.policy_implementation, 0u64);
-                            match conformance_index >= conformances.length {
-                                true -> failed_domain_call(DAP_ERR_NOT_NAMED_CONFORMANCE, 0u8, domain_symbol, node_count, field_count),
-                                false -> {
-                                    let conformance: ConformanceSummary = conformances[conformance_index];
-                                    match conformance.trait_core_vocabulary != |reflection|::CORE_VOCAB_ACCESS_POLICY {
-                                        true -> failed_domain_call(DAP_ERR_NOT_ACCESS_POLICY, 0u8, domain_symbol, node_count, field_count),
-                                        false ->
-                                            match conformance.row_count != 1u64 {
-                                                true -> failed_domain_call(DAP_ERR_NOT_SINGLE_PLAN_ROW, 0u8, domain_symbol, node_count, field_count),
-                                                false ->
-                                                    match conformance.first_requirement_core_vocabulary != |reflection|::CORE_VOCAB_ACCESS_POLICY_PLAN {
-                                                        true -> failed_domain_call(DAP_ERR_NOT_ACCESS_POLICY_PLAN, 0u8, domain_symbol, node_count, field_count),
-                                                        false -> {
-                                                            let schema_outcome: |reflection|::SubjectSchemaOutcome = |reflection|::subject_schema(
-                                                                subject_input,
-                                                                nodes,
-                                                                node_count,
-                                                                fields,
-                                                                field_count
-                                                            );
-                                                            match schema_outcome.status != |reflection|::REFLECT_OK {
-                                                                true ->
-                                                                    failed_domain_call(
-                                                                        DAP_ERR_SUBJECT_SCHEMA_FAILED,
-                                                                        schema_outcome.status,
-                                                                        domain_symbol,
-                                                                        schema_outcome.next_node_count,
-                                                                        schema_outcome.next_field_count
-                                                                    ),
-                                                                false ->
-                                                                    match !policy_identity_ok || expected_selection_identity.byte_length == 0u64 {
-                                                                        true ->
-                                                                            failed_domain_call(
-                                                                                DAP_ERR_POLICY_IDENTITY_FAILED,
-                                                                                0u8,
-                                                                                domain_symbol,
-                                                                                schema_outcome.next_node_count,
-                                                                                schema_outcome.next_field_count
-                                                                            ),
-                                                                        false ->
-                                                                            match !plan_selected_ok {
-                                                                                true ->
-                                                                                    failed_domain_call(
-                                                                                        DAP_ERR_PLAN_SELECTED_FAILED,
-                                                                                        0u8,
-                                                                                        domain_symbol,
-                                                                                        schema_outcome.next_node_count,
-                                                                                        schema_outcome.next_field_count
-                                                                                    ),
-                                                                                false ->
-                                                                                    DomainCallPlan {
-                                                                                        status: DAP_STATUS_OK,
-                                                                                        detail_code: 0u8,
-                                                                                        domain_symbol: domain_symbol,
-                                                                                        implementation_symbol: domain_entry.policy_implementation,
-                                                                                        requirement_symbol: conformance.first_requirement_symbol,
-                                                                                        expected_selection_identity: expected_selection_identity,
-                                                                                        schema_node_index: schema_outcome.schema_node_index,
-                                                                                        revision_span: schema_outcome.revision,
-                                                                                        next_node_count: schema_outcome.next_node_count,
-                                                                                        next_field_count: schema_outcome.next_field_count
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                            }
+            let schema_type: |reflection|::SymbolKey = |reflection|::core_reflection_data(data_definitions, |reflection|::CORE_VOCAB_REFLECTION_TYPE_SCHEMA);
+            let conformance_index: u64 = find_conformance_loop(conformances, domain_entry.policy_implementation, 0u64);
+            match {
+                domain_entry.issuance_kind != DOMAIN_ISSUANCE_PLANNED || !domain_entry.has_access_policy ->
+                    failed_domain_call(DAP_ERR_NOT_PLANNED, 0u8, domain_symbol, node_count, field_count),
+                !|reflection|::symbol_key_is_valid(schema_type) -> failed_domain_call(DAP_ERR_MISSING_TYPE_SCHEMA, 0u8, domain_symbol, node_count, field_count),
+                conformance_index >= conformances.length -> failed_domain_call(DAP_ERR_NOT_NAMED_CONFORMANCE, 0u8, domain_symbol, node_count, field_count),
+                _ -> {
+                    let conformance: ConformanceSummary = conformances[conformance_index];
+                    match {
+                        conformance.trait_core_vocabulary != |reflection|::CORE_VOCAB_ACCESS_POLICY ->
+                            failed_domain_call(DAP_ERR_NOT_ACCESS_POLICY, 0u8, domain_symbol, node_count, field_count),
+                        conformance.row_count != 1u64 -> failed_domain_call(DAP_ERR_NOT_SINGLE_PLAN_ROW, 0u8, domain_symbol, node_count, field_count),
+                        conformance.first_requirement_core_vocabulary != |reflection|::CORE_VOCAB_ACCESS_POLICY_PLAN ->
+                            failed_domain_call(DAP_ERR_NOT_ACCESS_POLICY_PLAN, 0u8, domain_symbol, node_count, field_count),
+                        _ -> {
+                            let schema_outcome: |reflection|::SubjectSchemaOutcome = |reflection|::subject_schema(
+                                subject_input,
+                                nodes,
+                                node_count,
+                                fields,
+                                field_count
+                            );
+                            match {
+                                schema_outcome.status != |reflection|::REFLECT_OK ->
+                                    failed_domain_call(
+                                        DAP_ERR_SUBJECT_SCHEMA_FAILED,
+                                        schema_outcome.status,
+                                        domain_symbol,
+                                        schema_outcome.next_node_count,
+                                        schema_outcome.next_field_count
+                                    ),
+                                !policy_identity_ok || expected_selection_identity.byte_length == 0u64 ->
+                                    failed_domain_call(
+                                        DAP_ERR_POLICY_IDENTITY_FAILED,
+                                        0u8,
+                                        domain_symbol,
+                                        schema_outcome.next_node_count,
+                                        schema_outcome.next_field_count
+                                    ),
+                                !plan_selected_ok ->
+                                    failed_domain_call(
+                                        DAP_ERR_PLAN_SELECTED_FAILED,
+                                        0u8,
+                                        domain_symbol,
+                                        schema_outcome.next_node_count,
+                                        schema_outcome.next_field_count
+                                    ),
+                                _ ->
+                                    DomainCallPlan {
+                                        status: DAP_STATUS_OK,
+                                        detail_code: 0u8,
+                                        domain_symbol: domain_symbol,
+                                        implementation_symbol: domain_entry.policy_implementation,
+                                        requirement_symbol: conformance.first_requirement_symbol,
+                                        expected_selection_identity: expected_selection_identity,
+                                        schema_node_index: schema_outcome.schema_node_index,
+                                        revision_span: schema_outcome.revision,
+                                        next_node_count: schema_outcome.next_node_count,
+                                        next_field_count: schema_outcome.next_field_count
                                     }
-                                }
                             }
                         }
                     }
@@ -799,6 +777,44 @@ machine unjudged_outcome(
     }
 }
 
+machine ok_domain_outcome(
+    plan_machine: |reflection|::SymbolKey,
+    normalized: |returned_plan|::NormalizedAccessPlan,
+    issuance_kind: u8,
+    checked_routes_count: u64,
+    inventory: CallableSiteInventoryState
+) -> EvaluateDomainOutcome
+    reaches none {
+    EvaluateDomainOutcome {
+        failure_kind: FAILURE_KIND_NONE,
+        status: DAP_STATUS_OK,
+        detail_code: 0u8,
+        checked_plan: CheckedDomainAccessPlan {
+            plan_machine: plan_machine,
+            normalized: normalized,
+            issuance_kind: issuance_kind,
+            checked_routes_count: checked_routes_count
+        },
+        inventory: inventory
+    }
+}
+
+machine failed_domain_outcome(
+    failure_kind: u8,
+    status: u8,
+    detail_code: u8,
+    inventory: CallableSiteInventoryState
+) -> EvaluateDomainOutcome
+    reaches none {
+    EvaluateDomainOutcome {
+        failure_kind: failure_kind,
+        status: status,
+        detail_code: detail_code,
+        checked_plan: empty_checked_domain_access_plan(),
+        inventory: inventory
+    }
+}
+
 // Mirrors `domain_access_plans.rs::evaluate_domain` 1:1.
 public machine evaluate_domain(
     round_number: u64,
@@ -840,193 +856,109 @@ public machine evaluate_domain(
     checked_routes: @mutable [|reflection|::DomainEstablishmentRoute]
 ) -> EvaluateDomainOutcome
     reaches none {
-    match planned_call.status != DAP_STATUS_OK {
-        true -> unjudged_outcome(planned_call.status, planned_call.detail_code, inventory),
-        false ->
-            match !execution.demand_entry_ok {
-                true -> unjudged_outcome(DAP_ERR_DEMAND_ENTRY_FAILED, 0u8, inventory),
-                false ->
-                    match !execution.has_selected_member {
-                        true -> unjudged_outcome(DAP_ERR_LOST_POLICY_MEMBER, 0u8, inventory),
-                        false ->
-                            match !|reflection|::symbol_key_equal(execution.selected_conformance_symbol, planned_call.implementation_symbol) || !execution.plan_machine_exists_in_typed {
-                                true -> unjudged_outcome(DAP_ERR_LOST_POLICY_SOURCE_DECLARATION, 0u8, inventory),
+    let policy_decl_lost: bool8 = !|reflection|::symbol_key_equal(execution.selected_conformance_symbol, planned_call.implementation_symbol) || !execution.plan_machine_exists_in_typed;
+    let receiver_id_changed: bool8 = !|reflection|::byte_spans_equal(
+        selection_identity_bytes,
+        execution.receiver_selection_identity,
+        selection_identity_bytes,
+        planned_call.expected_selection_identity
+    );
+    let foreign_receipt: bool8 = !|reflection|::symbol_key_equal(planned_call.domain_symbol, domain_symbol) || !|reflection|::symbol_key_equal(
+        execution.receipt_requester,
+        domain_symbol
+    ) || !execution.receipt_has_emitted_site;
+    match {
+        planned_call.status != DAP_STATUS_OK -> unjudged_outcome(planned_call.status, planned_call.detail_code, inventory),
+        !execution.demand_entry_ok -> unjudged_outcome(DAP_ERR_DEMAND_ENTRY_FAILED, 0u8, inventory),
+        !execution.has_selected_member -> unjudged_outcome(DAP_ERR_LOST_POLICY_MEMBER, 0u8, inventory),
+        policy_decl_lost -> unjudged_outcome(DAP_ERR_LOST_POLICY_SOURCE_DECLARATION, 0u8, inventory),
+        !execution.receiver_operand_ok -> unjudged_outcome(DAP_ERR_RECEIVER_OPERAND_FAILED, 0u8, inventory),
+        receiver_id_changed -> unjudged_outcome(DAP_ERR_RECEIVER_IDENTITY_CHANGED, 0u8, inventory),
+        !execution.invoke_recorded_ok -> unjudged_outcome(DAP_ERR_INVOKE_RECORDED_FAILED, 0u8, inventory),
+        execution.emitted_receipt_count != 1u64 || !execution.receipt_is_invocation -> unjudged_outcome(DAP_ERR_LOST_INVOCATION_RECEIPT, 0u8, inventory),
+        foreign_receipt -> unjudged_outcome(DAP_ERR_FOREIGN_INVOCATION_RECEIPT, 0u8, inventory),
+        _ -> {
+            let normalized: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
+                execution.receipt_envelope,
+                call_arguments,
+                schema_header,
+                schema_fields_pool,
+                schema_bytes,
+                planned_call.schema_node_index,
+                revision_bytes,
+                planned_call.revision_span,
+                collection_images,
+                known_source_callables,
+                known_source_bytes,
+                nodes,
+                fields,
+                array_elements,
+                byte_pool,
+                sorted_members,
+                caller_pool,
+                readers,
+                writers,
+                consumers,
+                observations,
+                reach_services,
+                scratch_regions
+            );
+            match {
+                normalized.status != |returned_plan|::PLAN_STATUS_OK -> unjudged_outcome(DAP_ERR_NORMALIZATION_FAILED, normalized.status, inventory),
+                // Unrestricted: bypasses site inventory completely!
+                !normalized.has_issuance -> ok_domain_outcome(execution.realization_machine_symbol, normalized, CHECKED_ISSUANCE_UNRESTRICTED, 0u64, inventory),
+                // Deny-all `Only([])`: bypasses site inventory completely and stays `Only`!
+                normalized.issuance_length == 0u64 ->
+                    ok_domain_outcome(execution.realization_machine_symbol, normalized, CHECKED_ISSUANCE_ONLY, 0u64, inventory),
+                _ -> {
+                    let refreshed: InventoryRefreshOutcome = refresh_callable_site_inventory(
+                        inventory,
+                        round_number,
+                        machines,
+                        state_symbols,
+                        reflection_expressions,
+                        trait_owners,
+                        machine_owners,
+                        provenance_entries,
+                        callable_targets_buf,
+                        callable_sites_buf,
+                        descriptions_buf
+                    );
+                    match {
+                        refreshed.failure_kind != FAILURE_KIND_NONE ->
+                            failed_domain_outcome(refreshed.failure_kind, refreshed.status, refreshed.detail_code, refreshed.inventory),
+                        refreshed.inventory.description_count <= descriptions_buf.length && normalized.issuance_start <= caller_pool.length && normalized.issuance_length <= caller_pool.length - normalized.issuance_start -> {
+                            let domain_scope: u8 = |reflection|::symbol_dependency_scope(provenance_entries, domain_symbol);
+                            let auth_outcome: AuthenticateIssuanceOutcome = authenticate_issuance_routes_loop(
+                                caller_pool,
+                                normalized.issuance_start,
+                                normalized.issuance_length,
+                                0u64,
+                                byte_pool,
+                                descriptions_buf,
+                                refreshed.inventory.description_count,
+                                description_bytes,
+                                domain_scope,
+                                checked_routes,
+                                0u64
+                            );
+                            match auth_outcome.failure_kind != FAILURE_KIND_NONE {
+                                true -> failed_domain_outcome(auth_outcome.failure_kind, auth_outcome.status, auth_outcome.detail_code, refreshed.inventory),
                                 false ->
-                                    match !execution.receiver_operand_ok {
-                                        true -> unjudged_outcome(DAP_ERR_RECEIVER_OPERAND_FAILED, 0u8, inventory),
-                                        false ->
-                                            match !|reflection|::byte_spans_equal(
-                                                    selection_identity_bytes,
-                                                    execution.receiver_selection_identity,
-                                                    selection_identity_bytes,
-                                                    planned_call.expected_selection_identity
-                                                ) {
-                                                true -> unjudged_outcome(DAP_ERR_RECEIVER_IDENTITY_CHANGED, 0u8, inventory),
-                                                false ->
-                                                    match !execution.invoke_recorded_ok {
-                                                        true -> unjudged_outcome(DAP_ERR_INVOKE_RECORDED_FAILED, 0u8, inventory),
-                                                        false ->
-                                                            match execution.emitted_receipt_count != 1u64 || !execution.receipt_is_invocation {
-                                                                true -> unjudged_outcome(DAP_ERR_LOST_INVOCATION_RECEIPT, 0u8, inventory),
-                                                                false ->
-                                                                    match !|reflection|::symbol_key_equal(planned_call.domain_symbol, domain_symbol)
-                                                                            || !|reflection|::symbol_key_equal(execution.receipt_requester, domain_symbol)
-                                                                            || !execution.receipt_has_emitted_site {
-                                                                        true -> unjudged_outcome(DAP_ERR_FOREIGN_INVOCATION_RECEIPT, 0u8, inventory),
-                                                                        false -> {
-                                                                            let normalized: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
-                                                                                execution.receipt_envelope,
-                                                                                call_arguments,
-                                                                                schema_header,
-                                                                                schema_fields_pool,
-                                                                                schema_bytes,
-                                                                                planned_call.schema_node_index,
-                                                                                revision_bytes,
-                                                                                planned_call.revision_span,
-                                                                                collection_images,
-                                                                                known_source_callables,
-                                                                                known_source_bytes,
-                                                                                nodes,
-                                                                                fields,
-                                                                                array_elements,
-                                                                                byte_pool,
-                                                                                sorted_members,
-                                                                                caller_pool,
-                                                                                readers,
-                                                                                writers,
-                                                                                consumers,
-                                                                                observations,
-                                                                                reach_services,
-                                                                                scratch_regions
-                                                                            );
-                                                                            match normalized.status != |returned_plan|::PLAN_STATUS_OK {
-                                                                                true ->
-                                                                                    unjudged_outcome(DAP_ERR_NORMALIZATION_FAILED, normalized.status, inventory),
-                                                                                false ->
-                                                                                    match !normalized.has_issuance {
-                                                                                        // Unrestricted: bypasses site inventory completely!
-                                                                                        true ->
-                                                                                            EvaluateDomainOutcome {
-                                                                                                failure_kind: FAILURE_KIND_NONE,
-                                                                                                status: DAP_STATUS_OK,
-                                                                                                detail_code: 0u8,
-                                                                                                checked_plan: CheckedDomainAccessPlan {
-                                                                                                    plan_machine: execution.realization_machine_symbol,
-                                                                                                    normalized: normalized,
-                                                                                                    issuance_kind: CHECKED_ISSUANCE_UNRESTRICTED,
-                                                                                                    checked_routes_count: 0u64
-                                                                                                },
-                                                                                                inventory: inventory
-                                                                                            },
-                                                                                        false ->
-                                                                                            match normalized.issuance_length == 0u64 {
-                                                                                                // Deny-all `Only([])`: bypasses site inventory completely and stays `Only`!
-                                                                                                true ->
-                                                                                                    EvaluateDomainOutcome {
-                                                                                                        failure_kind: FAILURE_KIND_NONE,
-                                                                                                        status: DAP_STATUS_OK,
-                                                                                                        detail_code: 0u8,
-                                                                                                        checked_plan: CheckedDomainAccessPlan {
-                                                                                                            plan_machine: execution.realization_machine_symbol,
-                                                                                                            normalized: normalized,
-                                                                                                            issuance_kind: CHECKED_ISSUANCE_ONLY,
-                                                                                                            checked_routes_count: 0u64
-                                                                                                        },
-                                                                                                        inventory: inventory
-                                                                                                    },
-                                                                                                false -> {
-                                                                                                    let refreshed: InventoryRefreshOutcome = refresh_callable_site_inventory(
-                                                                                                        inventory,
-                                                                                                        round_number,
-                                                                                                        machines,
-                                                                                                        state_symbols,
-                                                                                                        reflection_expressions,
-                                                                                                        trait_owners,
-                                                                                                        machine_owners,
-                                                                                                        provenance_entries,
-                                                                                                        callable_targets_buf,
-                                                                                                        callable_sites_buf,
-                                                                                                        descriptions_buf
-                                                                                                    );
-                                                                                                    match refreshed.failure_kind != FAILURE_KIND_NONE {
-                                                                                                        true ->
-                                                                                                            EvaluateDomainOutcome {
-                                                                                                                failure_kind: refreshed.failure_kind,
-                                                                                                                status: refreshed.status,
-                                                                                                                detail_code: refreshed.detail_code,
-                                                                                                                checked_plan: empty_checked_domain_access_plan(),
-                                                                                                                inventory: refreshed.inventory
-                                                                                                            },
-                                                                                                        false -> {
-                                                                                                            let domain_scope: u8 = |reflection|::symbol_dependency_scope(
-                                                                                                                provenance_entries,
-                                                                                                                domain_symbol
-                                                                                                            );
-                                                                                                            match refreshed.inventory.description_count <= descriptions_buf.length
-                                                                                                                    && normalized.issuance_start <= caller_pool.length
-                                                                                                                    && normalized.issuance_length <= caller_pool.length - normalized.issuance_start {
-                                                                                                                false ->
-                                                                                                                    EvaluateDomainOutcome {
-                                                                                                                        failure_kind: FAILURE_KIND_FATAL,
-                                                                                                                        status: DAP_ERR_BUFFER_CAPACITY_FATAL,
-                                                                                                                        detail_code: 0u8,
-                                                                                                                        checked_plan: empty_checked_domain_access_plan(),
-                                                                                                                        inventory: refreshed.inventory
-                                                                                                                    },
-                                                                                                                true -> {
-                                                                                                                    let auth_outcome: AuthenticateIssuanceOutcome = authenticate_issuance_routes_loop(
-                                                                                                                        caller_pool,
-                                                                                                                        normalized.issuance_start,
-                                                                                                                        normalized.issuance_length,
-                                                                                                                        0u64,
-                                                                                                                        byte_pool,
-                                                                                                                        descriptions_buf,
-                                                                                                                        refreshed.inventory.description_count,
-                                                                                                                        description_bytes,
-                                                                                                                        domain_scope,
-                                                                                                                        checked_routes,
-                                                                                                                        0u64
-                                                                                                                    );
-                                                                                                                    match auth_outcome.failure_kind != FAILURE_KIND_NONE {
-                                                                                                                        true ->
-                                                                                                                            EvaluateDomainOutcome {
-                                                                                                                                failure_kind: auth_outcome.failure_kind,
-                                                                                                                                status: auth_outcome.status,
-                                                                                                                                detail_code: auth_outcome.detail_code,
-                                                                                                                                checked_plan: empty_checked_domain_access_plan(),
-                                                                                                                                inventory: refreshed.inventory
-                                                                                                                            },
-                                                                                                                        false ->
-                                                                                                                            EvaluateDomainOutcome {
-                                                                                                                                failure_kind: FAILURE_KIND_NONE,
-                                                                                                                                status: DAP_STATUS_OK,
-                                                                                                                                detail_code: 0u8,
-                                                                                                                                checked_plan: CheckedDomainAccessPlan {
-                                                                                                                                    plan_machine: execution.realization_machine_symbol,
-                                                                                                                                    normalized: normalized,
-                                                                                                                                    issuance_kind: CHECKED_ISSUANCE_ONLY,
-                                                                                                                                    checked_routes_count: auth_outcome.checked_routes_count
-                                                                                                                                },
-                                                                                                                                inventory: refreshed.inventory
-                                                                                                                            }
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
+                                    ok_domain_outcome(
+                                        execution.realization_machine_symbol,
+                                        normalized,
+                                        CHECKED_ISSUANCE_ONLY,
+                                        auth_outcome.checked_routes_count,
+                                        refreshed.inventory
+                                    )
                             }
+                        },
+                        _ -> failed_domain_outcome(FAILURE_KIND_FATAL, DAP_ERR_BUFFER_CAPACITY_FATAL, 0u8, refreshed.inventory)
                     }
+                }
             }
+        }
     }
 }
 
