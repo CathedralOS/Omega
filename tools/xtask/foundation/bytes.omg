@@ -1,6 +1,7 @@
 // Byte-slice, numeric parsing/formatting, path manipulation, and
 // virtual-memory-backed growable buffers for `tools/xtask`.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -70,24 +71,35 @@ public machine copy_bytes<'destination, 'source>(
     reaches none
     ensures result <= destination.length && result <= source.length {
     let count: u64 = min_u64(destination.length, source.length);
-    copy_step(destination, source, 0, count);
+    copy_step(destination, source, 0u64, count);
     count
 
     machine copy_step<'destination, 'source>(
         destination: @'destination mutable [u8],
         source: @'source [u8],
-        index: u64,
-        remaining: u64
+        offset: u64,
+        total: u64
     )
-        requires remaining <= destination.length && index <= destination.length - remaining && remaining <= source.length && index <= source.length - remaining
+        requires total <= destination.length && total <= source.length && offset <= total
         reaches none
-        terminates by remaining {
-        transition remaining > 0 {
-            true -> {
-                destination[index] = source[index];
-                copy_step(destination, source, index + 1, remaining - 1)
+        terminates by total - offset {
+        transition {
+            total >= 32u64 && offset <= total - 32u64 -> {
+                |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
+                |byte_obs|::store_u64_le(destination, offset + 8u64, |byte_obs|::load_u64_le(source, offset + 8u64));
+                |byte_obs|::store_u64_le(destination, offset + 16u64, |byte_obs|::load_u64_le(source, offset + 16u64));
+                |byte_obs|::store_u64_le(destination, offset + 24u64, |byte_obs|::load_u64_le(source, offset + 24u64));
+                copy_step(destination, source, offset + 32u64, total)
             },
-            false -> {}
+            total >= 8u64 && offset <= total - 8u64 -> {
+                |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
+                copy_step(destination, source, offset + 8u64, total)
+            },
+            offset < total -> {
+                destination[offset] = source[offset];
+                copy_step(destination, source, offset + 1u64, total)
+            },
+            _ -> {}
         }
     }
 }
@@ -111,13 +123,29 @@ public machine slice_equal(
         requires left.length == right.length && remaining <= left.length && index == left.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0 {
-            true ->
-                match left[index] == right[index] {
-                    true -> compare_step(left, right, index + 1, remaining - 1),
+        transition {
+            left.length >= 32u64 && index <= left.length - 32u64 ->
+                match |byte_obs|::load_u64_le(left, index) == |byte_obs|::load_u64_le(right, index) && |byte_obs|::load_u64_le(left, index + 8u64) == |byte_obs|::load_u64_le(
+                        right,
+                        index + 8u64
+                    ) && |byte_obs|::load_u64_le(left, index + 16u64) == |byte_obs|::load_u64_le(right, index + 16u64) && |byte_obs|::load_u64_le(
+                        left,
+                        index + 24u64
+                    ) == |byte_obs|::load_u64_le(right, index + 24u64) {
+                    true -> compare_step(left, right, index + 32u64, left.length - (index + 32u64)),
                     false -> false
                 },
-            false -> true
+            left.length >= 8u64 && index <= left.length - 8u64 ->
+                match |byte_obs|::load_u64_le(left, index) == |byte_obs|::load_u64_le(right, index) {
+                    true -> compare_step(left, right, index + 8u64, left.length - (index + 8u64)),
+                    false -> false
+                },
+            index < left.length ->
+                match left[index] == right[index] {
+                    true -> compare_step(left, right, index + 1u64, left.length - (index + 1u64)),
+                    false -> false
+                },
+            _ -> true
         }
     }
 }
@@ -820,262 +848,12 @@ public machine buffer_append_zeros(
             true -> BufferAppendOutcome::Ok { buffer: move buffer },
             false -> {
                 let zeros: [u8; 256] = [
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
                 ];
                 let chunk: u64 = min_u64(count, 256);
                 match chunk > 0 && chunk <= count {

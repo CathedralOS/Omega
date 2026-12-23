@@ -94,27 +94,35 @@ public machine copy_bytes<'target_life, 'source_life>(
     reaches none
     ensures result <= destination.length && result <= source.length {
     let count: u64 = min_u64(destination.length, source.length);
-    copy_step(destination, source, 0, count);
+    copy_step(destination, source, 0u64, count);
     count
 
     machine copy_step<'target_life, 'source_life>(
         destination: @'target_life mutable [u8],
         source: @'source_life [u8],
         offset: u64,
-        remaining_count: u64
+        total: u64
     )
-        requires remaining_count <= destination.length
-            && offset <= destination.length - remaining_count
-            && remaining_count <= source.length
-            && offset <= source.length - remaining_count
+        requires total <= destination.length && total <= source.length && offset <= total
         reaches none
-        terminates by remaining_count {
-        transition remaining_count > 0 {
-            true -> {
-                destination[offset] = source[offset];
-                copy_step(destination, source, offset + 1, remaining_count - 1)
+        terminates by total - offset {
+        transition {
+            total >= 32u64 && offset <= total - 32u64 -> {
+                |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
+                |byte_obs|::store_u64_le(destination, offset + 8u64, |byte_obs|::load_u64_le(source, offset + 8u64));
+                |byte_obs|::store_u64_le(destination, offset + 16u64, |byte_obs|::load_u64_le(source, offset + 16u64));
+                |byte_obs|::store_u64_le(destination, offset + 24u64, |byte_obs|::load_u64_le(source, offset + 24u64));
+                copy_step(destination, source, offset + 32u64, total)
             },
-            false -> {}
+            total >= 8u64 && offset <= total - 8u64 -> {
+                |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
+                copy_step(destination, source, offset + 8u64, total)
+            },
+            offset < total -> {
+                destination[offset] = source[offset];
+                copy_step(destination, source, offset + 1u64, total)
+            },
+            _ -> {}
         }
     }
 }
@@ -126,25 +134,40 @@ public machine slice_equal(
     reaches none {
     transition left.length == right.length {
         false -> false,
-        true -> compare_step(left, right, 0, left.length)
+        true -> compare_step(left, right, 0u64)
     }
 
     machine compare_step(
         left: @[u8],
         right: @[u8],
-        offset: u64,
-        remaining_count: u64
+        offset: u64
     ) -> bool8
-        requires left.length == right.length && remaining_count <= left.length && offset == left.length - remaining_count
+        requires left.length == right.length && offset <= left.length
         reaches none
-        terminates by remaining_count {
-        transition remaining_count > 0 {
-            true ->
-                match left[offset] == right[offset] {
-                    true -> compare_step(left, right, offset + 1, remaining_count - 1),
+        terminates by left.length - offset {
+        transition {
+            left.length >= 32u64 && offset <= left.length - 32u64 ->
+                match |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) && |byte_obs|::load_u64_le(left, offset + 8u64) == |byte_obs|::load_u64_le(
+                        right,
+                        offset + 8u64
+                    ) && |byte_obs|::load_u64_le(left, offset + 16u64) == |byte_obs|::load_u64_le(right, offset + 16u64) && |byte_obs|::load_u64_le(
+                        left,
+                        offset + 24u64
+                    ) == |byte_obs|::load_u64_le(right, offset + 24u64) {
+                    true -> compare_step(left, right, offset + 32u64),
                     false -> false
                 },
-            false -> true
+            left.length >= 8u64 && offset <= left.length - 8u64 ->
+                match |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) {
+                    true -> compare_step(left, right, offset + 8u64),
+                    false -> false
+                },
+            offset < left.length ->
+                match left[offset] == right[offset] {
+                    true -> compare_step(left, right, offset + 1u64),
+                    false -> false
+                },
+            _ -> true
         }
     }
 }
@@ -155,28 +178,53 @@ public machine slice_compare_lex(
 ) -> i8
     reaches none {
     let common_length: u64 = min_u64(left.length, right.length);
-    compare_step(left, right, 0, common_length)
+    compare_step(left, right, 0u64, common_length)
 
     machine compare_step(
         left: @[u8],
         right: @[u8],
         offset: u64,
-        remaining_count: u64
+        limit: u64
     ) -> i8
-        requires remaining_count <= left.length
-            && offset <= left.length - remaining_count
-            && remaining_count <= right.length
-            && offset <= right.length - remaining_count
+        requires limit <= left.length && limit <= right.length && offset <= limit
         reaches none
-        terminates by remaining_count {
-        transition remaining_count > 0 {
+        terminates by limit - offset {
+        transition {
+            limit >= 8u64 && offset <= limit - 8u64 ->
+                match |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) {
+                    true -> compare_step(left, right, offset + 8u64, limit),
+                    false -> compare_bytes(left, right, offset, offset + 8u64)
+                },
+            offset < limit -> compare_bytes(left, right, offset, limit),
+            _ ->
+                match left.length < right.length {
+                    true -> -1,
+                    false ->
+                        match left.length > right.length {
+                            true -> 1,
+                            false -> 0
+                        }
+                }
+        }
+    }
+
+    machine compare_bytes(
+        left: @[u8],
+        right: @[u8],
+        offset: u64,
+        limit: u64
+    ) -> i8
+        requires limit <= left.length && limit <= right.length && offset <= limit
+        reaches none
+        terminates by limit - offset {
+        transition offset < limit {
             true ->
                 match left[offset] < right[offset] {
                     true -> -1,
                     false ->
                         match left[offset] > right[offset] {
                             true -> 1,
-                            false -> compare_step(left, right, offset + 1, remaining_count - 1)
+                            false -> compare_bytes(left, right, offset + 1u64, limit)
                         }
                 },
             false ->

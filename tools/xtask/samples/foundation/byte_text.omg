@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 
 // Pure byte-slice predicates, scanning, splitting, and numeric conversions.
@@ -35,13 +36,29 @@ public machine bytes_equal(
         requires left_bytes.length == right_bytes.length, position <= left_bytes.length
         terminates by left_bytes.length - position
         reaches none {
-        transition position < left_bytes.length {
-            false -> true,
-            true ->
+        transition {
+            left_bytes.length >= 32u64 && position <= left_bytes.length - 32u64 ->
+                match |byte_obs|::load_u64_le(left_bytes, position) == |byte_obs|::load_u64_le(right_bytes, position) && |byte_obs|::load_u64_le(
+                        left_bytes,
+                        position + 8u64
+                    ) == |byte_obs|::load_u64_le(right_bytes, position + 8u64) && |byte_obs|::load_u64_le(left_bytes, position + 16u64) == |byte_obs|::load_u64_le(
+                        right_bytes,
+                        position + 16u64
+                    ) && |byte_obs|::load_u64_le(left_bytes, position + 24u64) == |byte_obs|::load_u64_le(right_bytes, position + 24u64) {
+                    true -> compare_at(left_bytes, right_bytes, position + 32u64),
+                    false -> false
+                },
+            left_bytes.length >= 8u64 && position <= left_bytes.length - 8u64 ->
+                match |byte_obs|::load_u64_le(left_bytes, position) == |byte_obs|::load_u64_le(right_bytes, position) {
+                    true -> compare_at(left_bytes, right_bytes, position + 8u64),
+                    false -> false
+                },
+            position < left_bytes.length ->
                 match left_bytes[position] == right_bytes[position] {
                     true -> compare_at(left_bytes, right_bytes, position + 1u64),
                     false -> false
-                }
+                },
+            _ -> true
         }
     }
 }
