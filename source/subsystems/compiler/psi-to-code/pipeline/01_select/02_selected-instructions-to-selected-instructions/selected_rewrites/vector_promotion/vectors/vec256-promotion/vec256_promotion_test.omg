@@ -1,3 +1,4 @@
+use {slot_analysis}/slot_analysis.omg as sa;
 use vectors/vec256-promotion/vec256_promotion.omg as vp;
 use vectors/vec256-promotion/splat_and_block_params.omg as sbp;
 use cfg.omg;
@@ -62,25 +63,25 @@ public machine test_escape_and_chunk_liveness()
             slot_id: 0u32,
             size_bytes: 64u32,
             is_foreign_result_home: false,
-            is_dedicated_local: false
+            kind: |sa|::SlotKind::Structural
         },
         |vp|::SlotSpec {
             slot_id: 1u32,
             size_bytes: 32u32,
             is_foreign_result_home: false,
-            is_dedicated_local: false
+            kind: |sa|::SlotKind::Structural
         },
         |vp|::SlotSpec {
             slot_id: 2u32,
             size_bytes: 32u32,
             is_foreign_result_home: true,
-            is_dedicated_local: false
+            kind: |sa|::SlotKind::Structural
         },
         |vp|::SlotSpec {
             slot_id: 3u32,
             size_bytes: 16u32,
             is_foreign_result_home: false,
-            is_dedicated_local: false
+            kind: |sa|::SlotKind::Structural
         }
     ];
 
@@ -163,14 +164,29 @@ public machine test_escape_and_chunk_liveness()
     ];
 
     let blocks: [|vp|::BlockSpan; 3] = [
-        |vp|::BlockSpan { inst_start: 0u32, inst_count: 5u32, escape_mask: 0u32 },
-        |vp|::BlockSpan { inst_start: 5u32, inst_count: 2u32, escape_mask: 0u32 },
-        |vp|::BlockSpan { inst_start: 7u32, inst_count: 1u32, escape_mask: 0u32 }
+        |vp|::BlockSpan { inst_start: 0u32, inst_count: 5u32 },
+        |vp|::BlockSpan { inst_start: 5u32, inst_count: 2u32 },
+        |vp|::BlockSpan { inst_start: 7u32, inst_count: 1u32 }
     ];
 
-    mutable vreg_slot: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    mutable vreg_off: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    let esc: |vp|::EscapeResult = |vp|::analyze_vec256_slots(@slots[..], @blocks[..], @insts[..], @mutable vreg_slot[..], @mutable vreg_off[..]);
+    mutable states: [|sa|::Slot; 4];
+    mutable origins: [|sa|::PtrOriginEntry; 8];
+    mutable multi: [bool8; 8];
+    mutable edges: [|sa|::PtrDeriveInst; 1];
+    mutable queue: [u64; 8];
+    mutable heads: [u64; 8];
+    mutable links: [u64; 1];
+    require_true(|vp|::analyze_vec256_slots(
+        @slots[..],
+        @insts[..],
+        @multi[..],
+        @mutable states[..],
+        @mutable origins[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        @mutable heads[..],
+        @mutable links[..]
+    ));
 
     let chunks: [|vp|::ChunkDesc; 2] = [
         |vp|::ChunkDesc { slot_id: 0u32, chunk_offset: 0u32 },
@@ -212,12 +228,10 @@ public machine test_escape_and_chunk_liveness()
         @mutable pending[..]
     ));
 
-    // Slot 0 & 1 eligible (mask 3), slot 1 escaped (mask 2), only slot 0 promotable (mask 1).
+    // An escaping address, a foreign result and a short slot exclude the other three.
     // Chunk 0 (bit 0) is killed in block 0 (full 32B store), NOT killed in block 1 (only 8B store),
     // and live-in at block 2 (read) -> propagates to block 1 (live_in[1] == 3) -> killed at block 0 (live_in[0] == 2).
-    require_true(esc.eligible_mask == 3u32);
-    require_true(esc.escaped_mask == 2u32);
-    require_true(esc.promotable_mask == 1u32);
+    require_true(states[0].accessed && !states[0].escaped && states[1].escaped && states[2].escaped && states[3].escaped);
     require_true(words[0].killed == 1u64);
     require_true(words[1].killed == 0u64);
     require_true(words[2].live == 1u64);
@@ -936,16 +950,15 @@ public machine test_wide_ptr_origin_bfs_reverse_chain_and_escape()
             slot_id: 0u32,
             size_bytes: 64u32,
             is_foreign_result_home: false,
-            is_dedicated_local: false
+            kind: |sa|::SlotKind::Structural
         },
         |vp|::SlotSpec {
             slot_id: 1u32,
             size_bytes: 64u32,
             is_foreign_result_home: false,
-            is_dedicated_local: false
+            kind: |sa|::SlotKind::Structural
         }
     ];
-    let blocks: [|vp|::BlockSpan; 1] = [|vp|::BlockSpan { inst_start: 0u32, inst_count: 7u32, escape_mask: 0u32 }];
     // Reverse-ordered chain for slot 0: v0 (+0) -> v1 (+8) -> v2 (+0) -> v3 (+16) = offset 24 (non-escaping).
     // Reverse-ordered chain for slot 1: v4 (+0) -> v5 (+8) -> escape use on v5 (slot 1 escapes!).
     let insts: [|vp|::InstOp; 7] = [
@@ -1013,16 +1026,27 @@ public machine test_wide_ptr_origin_bfs_reverse_chain_and_escape()
             access_bytes: 0u32
         }
     ];
-    mutable vreg_slot: [u32; 8];
-    mutable vreg_off: [u32; 8];
-    let res: |vp|::EscapeResult = |vp|::analyze_vec256_slots(@slots[..], @blocks[..], @insts[..], @mutable vreg_slot[..], @mutable vreg_off[..]);
-    require_true(res.eligible_mask == 3u32);
-    require_true(res.escaped_mask == 2u32);
-    require_true(res.promotable_mask == 1u32);
-    require_true(vreg_slot[3u64] == 0u32 && vreg_off[3u64] == 24u32);
-    require_true(vreg_slot[5u64] == 1u32 && vreg_off[5u64] == 8u32);
-
-    // High offsets beyond 1e9 compute exact overlap masks without saturation.
+    mutable states: [|sa|::Slot; 2];
+    mutable origins: [|sa|::PtrOriginEntry; 8];
+    mutable multi: [bool8; 8];
+    mutable edges: [|sa|::PtrDeriveInst; 4];
+    mutable queue: [u64; 8];
+    mutable heads: [u64; 8];
+    mutable links: [u64; 4];
+    require_true(|vp|::analyze_vec256_slots(
+        @slots[..],
+        @insts[..],
+        @multi[..],
+        @mutable states[..],
+        @mutable origins[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        @mutable heads[..],
+        @mutable links[..]
+    ));
+    require_true(!states[0].escaped && states[1].escaped);
+    require_true(origins[3].slot == 0 && origins[3].offset == 24);
+    require_true(origins[5].slot == 1 && origins[5].offset == 8);
     require_true(|vp|::overlap_mask_32(2000000000u32, 2000000008u32, 8u32) == 65280u32);
     require_true(|vp|::overlap_mask_32(2000000000u32, 2000000032u32, 8u32) == 0u32);
 
@@ -1065,68 +1089,18 @@ public machine test_wide_ptr_origin_bfs_reverse_chain_and_escape()
             access_bytes: 0u32
         }
     ];
-    let esc_ov: |vp|::EscapeResult = |vp|::analyze_vec256_slots(@slots[..], @blocks[..], @overflow_insts[..], @mutable vreg_slot[..], @mutable vreg_off[..]);
-    require_true(esc_ov.escaped_mask == 3u32 && esc_ov.promotable_mask == 0u32);
-
-    // Unknown op in block promotion flushes pending vector chunks and invalidates cache.
-    let promo_chunks: [|vp|::ChunkDesc; 1] = [|vp|::ChunkDesc { slot_id: 0u32, chunk_offset: 0u32 }];
-    let promo_insts: [|vp|::InstOp; 3] = [
-        |vp|::InstOp {
-            kind: |vp|::OP_PACKED_STORE256,
-            dst: 0u32,
-            src0: 1u32,
-            src1: 10u32,
-            slot_id: 0u32,
-            offset: 0u32,
-            access_bytes: 32u32
-        },
-        |vp|::InstOp {
-            kind: 99u8,
-            dst: 0u32,
-            src0: 0u32,
-            src1: 0u32,
-            slot_id: 0u32,
-            offset: 0u32,
-            access_bytes: 0u32
-        },
-        |vp|::InstOp {
-            kind: |vp|::OP_PACKED_LOAD256,
-            dst: 11u32,
-            src0: 1u32,
-            src1: 0u32,
-            slot_id: 0u32,
-            offset: 0u32,
-            access_bytes: 32u32
-        }
-    ];
-    mutable cv: [u32; 1] = [0u32];
-    mutable qv: [u32; 1] = [0u32];
-    let zr: |vp|::RewriteOutcome = |vp|::RewriteOutcome { action: 0u8, forwarded_vreg: 0u32, flushed_before: false };
-    mutable promo_out: [|vp|::RewriteOutcome; 3] = [zr, zr, zr];
-    let promo_sum: |vp|::BlockPromoSummary = |vp|::promote_vec256_block(
-        @promo_insts[..],
-        @promo_chunks[..],
-        1u64,
-        @mutable cv[..],
-        @mutable qv[..],
-        @mutable promo_out[..]
-    );
-    require_true(promo_sum.flushes_emitted == 1u32 && promo_sum.forwarded_loads == 0u32 && promo_sum.pending_flush_mask == 0u64);
-    require_true(promo_out[1u64].action == |vp|::ACTION_FLUSH_AND_KEEP && promo_out[1u64].flushed_before);
-    require_true(promo_out[2u64].action == |vp|::ACTION_KEEP);
-
-    // Unsorted or duplicate slot-vector tables fail closed.
-    let unsorted_sv: [|vp|::SortedSlotVectorEntry; 2] = [
-        |vp|::SortedSlotVectorEntry { slot_id: 1u32, chunk_offset: 32u32, vector_vreg: 21u32 },
-        |vp|::SortedSlotVectorEntry { slot_id: 1u32, chunk_offset: 0u32, vector_vreg: 20u32 }
-    ];
-    require_true(!|vp|::find_covering_slot_vector_qword(@unsorted_sv[..], 2u64, 1u32, 8u32, 32u32).matched);
-
-    let duplicate_sv: [|vp|::SortedSlotVectorEntry; 2] = [
-        |vp|::SortedSlotVectorEntry { slot_id: 1u32, chunk_offset: 0u32, vector_vreg: 20u32 },
-        |vp|::SortedSlotVectorEntry { slot_id: 1u32, chunk_offset: 0u32, vector_vreg: 21u32 }
-    ];
-    require_true(!|vp|::find_covering_slot_vector_qword(@duplicate_sv[..], 2u64, 1u32, 8u32, 32u32).matched);
+    require_true(|vp|::analyze_vec256_slots(
+        @slots[..],
+        @overflow_insts[..],
+        @multi[..],
+        @mutable states[..],
+        @mutable origins[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        @mutable heads[..],
+        @mutable links[..]
+    ));
+    require_true(states[0].escaped && states[1].escaped);
 }
 
 public machine test_fail_closed_unaligned_splat_flush_and_liveness_bounds()
@@ -1228,10 +1202,8 @@ public machine test_fail_closed_unaligned_splat_flush_and_liveness_bounds()
 public machine test_vec256_slices_above_caps_dirty_scratch_and_fail_closed()
     satisfies Vec256PromotionTests::run
     crashes? Trap {
-    // 1. analyze_vec256_slots_with_scratch tracks pointer escapes through vregs >= 64
-    //    even out of order and with dirty edge_counts scratch.
-    let slots: [|vp|::SlotSpec; 1] = [|vp|::SlotSpec { slot_id: 0u32, size_bytes: 64u32, is_foreign_result_home: false, is_dedicated_local: false }];
-    let empty_blocks: [|vp|::BlockSpan; 1] = [|vp|::BlockSpan { inst_start: 0u32, inst_count: 3u32, escape_mask: 0u32 }];
+    // Sparse slot IDs and register IDs both exceed a single word.
+    let slots: [|vp|::SlotSpec; 1] = [|vp|::SlotSpec { slot_id: 70001u32, size_bytes: 64u32, is_foreign_result_home: false, kind: |sa|::SlotKind::Structural }];
     let wide_insts: [|vp|::InstOp; 3] = [
         // Out-of-order copy: v70 -> v68 before v70 is defined!
         |vp|::InstOp {
@@ -1239,7 +1211,7 @@ public machine test_vec256_slices_above_caps_dirty_scratch_and_fail_closed()
             dst: 68u32,
             src0: 70u32,
             src1: 0u32,
-            slot_id: 0u32,
+            slot_id: 70001u32,
             offset: 0u32,
             access_bytes: 0u32
         },
@@ -1248,7 +1220,7 @@ public machine test_vec256_slices_above_caps_dirty_scratch_and_fail_closed()
             dst: 70u32,
             src0: 0u32,
             src1: 0u32,
-            slot_id: 0u32,
+            slot_id: 70001u32,
             offset: 0u32,
             access_bytes: 0u32
         },
@@ -1257,51 +1229,55 @@ public machine test_vec256_slices_above_caps_dirty_scratch_and_fail_closed()
             dst: 0u32,
             src0: 68u32,
             src1: 0u32,
-            slot_id: 0u32,
+            slot_id: 70001u32,
             offset: 0u32,
             access_bytes: 0u32
         }
     ];
-    mutable vreg_slot: [u32; 72];
-    mutable vreg_off: [u32; 72];
-    mutable worklist: [u64; 72];
-    mutable edge_counts: [u64; 72];
-    mutable edge_offsets: [u64; 73];
-    mutable write_cursors: [u64; 72];
-    mutable edge_dsts: [u64; 8];
-    mutable edge_deltas: [u32; 8];
-    edge_counts[70u64] = 99u64;
-    let esc_wide: |vp|::EscapeResult = |vp|::analyze_vec256_slots_with_scratch(
+    mutable states: [|sa|::Slot; 1];
+    mutable origins: [|sa|::PtrOriginEntry; 72];
+    mutable multi: [bool8; 72];
+    mutable edges: [|sa|::PtrDeriveInst; 1];
+    mutable queue: [u64; 72];
+    mutable heads: [u64; 72];
+    mutable links: [u64; 1];
+    heads[70] = 1000;
+    links[0] = 77;
+    require_true(|vp|::analyze_vec256_slots(
         @slots[..],
-        @empty_blocks[..],
         @wide_insts[..],
-        @mutable vreg_slot[..],
-        @mutable vreg_off[..],
-        @mutable worklist[..],
-        @mutable edge_counts[..],
-        @mutable edge_offsets[..],
-        @mutable write_cursors[..],
-        @mutable edge_dsts[..],
-        @mutable edge_deltas[..]
-    );
-    require_true(esc_wide.escaped_mask == 1u32 && esc_wide.promotable_mask == 0u32);
-
-    // Undersized CSR scratch fails closed (escapes all eligible slots).
-    mutable tiny_wl: [u64; 4];
-    let esc_ovf: |vp|::EscapeResult = |vp|::analyze_vec256_slots_with_scratch(
+        @multi[..],
+        @mutable states[..],
+        @mutable origins[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        @mutable heads[..],
+        @mutable links[..]
+    ));
+    require_true(states[0].slot_id == 70001 && states[0].escaped);
+    mutable tiny: [u64; 4];
+    require_true(!|vp|::analyze_vec256_slots(
         @slots[..],
-        @empty_blocks[..],
         @wide_insts[..],
-        @mutable vreg_slot[..],
-        @mutable vreg_off[..],
-        @mutable tiny_wl[..],
-        @mutable edge_counts[..],
-        @mutable edge_offsets[..],
-        @mutable write_cursors[..],
-        @mutable edge_dsts[..],
-        @mutable edge_deltas[..]
-    );
-    require_true(esc_ovf.escaped_mask == 1u32 && esc_ovf.promotable_mask == 0u32);
+        @multi[..],
+        @mutable states[..],
+        @mutable origins[..],
+        @mutable edges[..],
+        @mutable tiny[..],
+        @mutable heads[..],
+        @mutable links[..]
+    ));
+    require_true(!|vp|::analyze_vec256_slots(
+        @slots[..],
+        @wide_insts[..],
+        @multi[..],
+        @mutable states[..],
+        @mutable origins[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        @mutable heads[..],
+        @mutable links[0..0]
+    ));
 }
 
 public machine test_vec256_promotion_fail_closed()
@@ -1312,23 +1288,36 @@ public machine test_vec256_promotion_fail_closed()
             slot_id: 0u32,
             size_bytes: 32u32,
             is_foreign_result_home: false,
-            is_dedicated_local: false
+            kind: |sa|::SlotKind::Structural
         },
         |vp|::SlotSpec {
             slot_id: 1u32,
             size_bytes: 32u32,
             is_foreign_result_home: false,
-            is_dedicated_local: false
+            kind: |sa|::SlotKind::Structural
         }
     ];
-    let empty_blocks: [|vp|::BlockSpan; 0] = [];
-    mutable vreg_slot: [u32; 4];
-    mutable vreg_off: [u32; 4];
-
+    mutable states: [|sa|::Slot; 2];
+    mutable origins: [|sa|::PtrOriginEntry; 4];
+    mutable multi: [bool8; 4];
+    mutable edges: [|sa|::PtrDeriveInst; 2];
+    mutable queue: [u64; 4];
+    mutable heads: [u64; 4];
+    mutable links: [u64; 2];
     // 1. OP_LOCAL_ADDR targeting out-of-bounds dst vreg must conservatively escape slot 0.
     let oob_root: [|vp|::InstOp; 1] = [|vp|::InstOp { kind: |vp|::OP_LOCAL_ADDR, dst: 9u32, src0: 0u32, src1: 0u32, slot_id: 0u32, offset: 0u32, access_bytes: 0u32 }];
-    let r_oob_root: |vp|::EscapeResult = |vp|::analyze_vec256_slots(@slots[..], @empty_blocks[..], @oob_root[..], @mutable vreg_slot[..], @mutable vreg_off[..]);
-    require_true(r_oob_root.escaped_mask == 1u32 && r_oob_root.promotable_mask == 2u32);
+    require_true(|vp|::analyze_vec256_slots(
+        @slots[..],
+        @oob_root[..],
+        @multi[..],
+        @mutable states[..],
+        @mutable origins[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        @mutable heads[..],
+        @mutable links[..]
+    ));
+    require_true(states[0].escaped && !states[1].escaped);
 
     // 2. OP_COPY from tracked vreg into out-of-bounds dst vreg must escape slot 0.
     let oob_copy: [|vp|::InstOp; 2] = [
@@ -1351,8 +1340,18 @@ public machine test_vec256_promotion_fail_closed()
             access_bytes: 0u32
         }
     ];
-    let r_oob_copy: |vp|::EscapeResult = |vp|::analyze_vec256_slots(@slots[..], @empty_blocks[..], @oob_copy[..], @mutable vreg_slot[..], @mutable vreg_off[..]);
-    require_true(r_oob_copy.escaped_mask == 1u32 && r_oob_copy.promotable_mask == 2u32);
+    require_true(|vp|::analyze_vec256_slots(
+        @slots[..],
+        @oob_copy[..],
+        @multi[..],
+        @mutable states[..],
+        @mutable origins[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        @mutable heads[..],
+        @mutable links[..]
+    ));
+    require_true(states[0].escaped && !states[1].escaped);
 
     // 3. Conflicting origins merging into the same vreg must conservatively escape both slots.
     let conflict_insts: [|vp|::InstOp; 3] = [
@@ -1384,27 +1383,109 @@ public machine test_vec256_promotion_fail_closed()
             access_bytes: 0u32
         }
     ];
-    let r_conflict: |vp|::EscapeResult = |vp|::analyze_vec256_slots(
+    require_true(|vp|::analyze_vec256_slots(
         @slots[..],
-        @empty_blocks[..],
         @conflict_insts[..],
-        @mutable vreg_slot[..],
-        @mutable vreg_off[..]
-    );
-    require_true(r_conflict.escaped_mask == 3u32 && r_conflict.promotable_mask == 0u32);
+        @multi[..],
+        @mutable states[..],
+        @mutable origins[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        @mutable heads[..],
+        @mutable links[..]
+    ));
+    require_true(states[0].escaped && states[1].escaped);
 
-    // 4. analyze_vec256_slots wrapper fails closed when vreg scratch exceeds 64.
-    mutable big_vreg_slot: [u32; 70];
-    mutable big_vreg_off: [u32; 70];
-    let clean_inst: [|vp|::InstOp; 1] = [|vp|::InstOp { kind: |vp|::OP_LOCAL_ADDR, dst: 0u32, src0: 0u32, src1: 0u32, slot_id: 0u32, offset: 0u32, access_bytes: 0u32 }];
-    let r_big: |vp|::EscapeResult = |vp|::analyze_vec256_slots(
-        @slots[..],
-        @empty_blocks[..],
-        @clean_inst[..],
-        @mutable big_vreg_slot[..],
-        @mutable big_vreg_off[..]
-    );
-    require_true(r_big.escaped_mask == 3u32 && r_big.promotable_mask == 0u32);
+    // Previously a large register file forced every candidate to escape.
+    let high: [|vp|::InstOp; 2] = [
+        |vp|::InstOp { kind: |vp|::OP_LOCAL_ADDR, dst: 68u32, slot_id: 80000u32, .. },
+        |vp|::InstOp {
+            kind: |vp|::OP_ADDR_OFFSET,
+            dst: 69u32,
+            src0: 68u32,
+            offset: 32u32,
+            ..
+        }
+    ];
+    let sparse: [|vp|::SlotSpec; 2] = [
+        |vp|::SlotSpec {
+            slot_id: 80000u32,
+            size_bytes: 32u32,
+            kind: |sa|::SlotKind::Inlined,
+            ..
+        },
+        |vp|::SlotSpec {
+            slot_id: 81000u32,
+            size_bytes: 64u32,
+            kind: |sa|::SlotKind::StructuralParameter,
+            ..
+        }
+    ];
+    mutable big_origins: [|sa|::PtrOriginEntry; 70];
+    mutable big_defs: [bool8; 70];
+    mutable big_queue: [u64; 70];
+    mutable big_heads: [u64; 70];
+    require_true(|vp|::analyze_vec256_slots(
+        @sparse[..],
+        @high[..],
+        @big_defs[..],
+        @mutable states[..],
+        @mutable big_origins[..],
+        @mutable edges[..],
+        @mutable big_queue[..],
+        @mutable big_heads[..],
+        @mutable links[..]
+    ));
+    require_true(!states[0].escaped && states[1].escaped && big_origins[69].slot == 80000 && big_origins[69].offset == 32);
+    let past_end: [|vp|::InstOp; 3] = [
+        high[0],
+        high[1],
+        |vp|::InstOp {
+            kind: |vp|::OP_LOAD64,
+            src0: 69u32,
+            slot_id: 80000u32,
+            offset: 32u32,
+            access_bytes: 8u32,
+            ..
+        }
+    ];
+    require_true(|vp|::analyze_vec256_slots(
+        @sparse[..],
+        @past_end[..],
+        @big_defs[..],
+        @mutable states[..],
+        @mutable big_origins[..],
+        @mutable edges[..],
+        @mutable big_queue[..],
+        @mutable big_heads[..],
+        @mutable links[..]
+    ));
+    require_true(states[0].accessed && states[0].escaped);
+    let duplicate: [|vp|::SlotSpec; 2] = [sparse[0], sparse[0]];
+    require_true(!|vp|::analyze_vec256_slots(
+        @duplicate[..],
+        @high[..],
+        @big_defs[..],
+        @mutable states[..],
+        @mutable big_origins[..],
+        @mutable edges[..],
+        @mutable big_queue[..],
+        @mutable big_heads[..],
+        @mutable links[..]
+    ));
+    big_defs[69] = true;
+    require_true(|vp|::analyze_vec256_slots(
+        @sparse[..],
+        @high[..],
+        @big_defs[..],
+        @mutable states[..],
+        @mutable big_origins[..],
+        @mutable edges[..],
+        @mutable big_queue[..],
+        @mutable big_heads[..],
+        @mutable links[..]
+    ));
+    require_true(states[0].escaped && big_origins[69].slot == |sa|::NO_SLOT);
 
     let offsets: [u64; 2] = [0, 1];
     let targets: [u64; 1] = [5];

@@ -49,35 +49,45 @@ machine assert_eq_u64(
 public machine test_multi_def_and_slot_escape_predicates()
     satisfies SlotAnalysisTests::run
     crashes? Trap {
-    // Defs: v1, v3, v1, v5, v3, v3 => multi-def = {1, 3} => (1<<1)|(1<<3) = 10.
+    // Defs: v1, v3, v1, v5, v3, v3 => multi-def = {1, 3}.
     let defs: [u64; 6] = [1u64, 3u64, 1u64, 5u64, 3u64, 3u64];
-    assert_eq_u64(|sa|::collect_multi_def_mask(@defs[..], 6u64), 10u64);
+    let meta: [|sa|::VregDefMeta; 0] = [];
+    let edges: [u64; 0] = [];
+    mutable counts: [u32; 6];
+    mutable seen: [bool8; 6];
+    mutable multi: [bool8; 6];
+    |sa|::collect_multi_def_flags_with_origins(@meta[..], @edges[..], @defs[..], 6, @mutable counts[..], @mutable seen[..], @mutable multi[..]);
+    require_true(!multi[0] && multi[1] && !multi[2] && multi[3] && !multi[4] && !multi[5]);
 
     // Candidate local slot checks.
-    assert_eq_bool(|sa|::is_candidate_local_slot(|sa|::SLOT_STRUCTURAL, 32u64), true);
-    assert_eq_bool(|sa|::is_candidate_local_slot(|sa|::SLOT_STRUCTURAL, 0u64), false);
-    assert_eq_bool(|sa|::is_candidate_local_slot(|sa|::SLOT_STRUCTURAL, 512u64), false);
-    assert_eq_bool(|sa|::is_candidate_local_slot(|sa|::SLOT_OTHER, 16u64), false);
+    assert_eq_bool(|sa|::is_candidate_local_slot(|sa|::SlotKind::Structural, 32u64, false), true);
+    assert_eq_bool(|sa|::is_candidate_local_slot(|sa|::SlotKind::Structural, 0u64, false), false);
+    assert_eq_bool(|sa|::is_candidate_local_slot(|sa|::SlotKind::Structural, 512u64, false), true);
+    assert_eq_bool(|sa|::is_candidate_local_slot(|sa|::SlotKind::Structural, 513u64, false), false);
+    assert_eq_bool(|sa|::is_candidate_local_slot(|sa|::SlotKind::Other, 16u64, false), false);
 
     // Pointer use escape checks.
     // Pointer access: off=8, disp=4, width=4 inside 16-byte slot -> safe; width=8 -> escapes.
-    assert_eq_bool(|sa|::is_local_ptr_use_non_escaping(|sa|::USE_POINTER_ACCESS, 0u64, 8u64, 16u64, 4u64, 4u64), true);
-    assert_eq_bool(|sa|::is_local_ptr_use_non_escaping(|sa|::USE_POINTER_ACCESS, 0u64, 8u64, 16u64, 4u64, 8u64), false);
+    assert_eq_bool(|sa|::is_local_ptr_use_non_escaping(|sa|::PointerUse::Access { offset: 4, width: 4 }, 0, 8, 16), true);
+    assert_eq_bool(|sa|::is_local_ptr_use_non_escaping(|sa|::PointerUse::Access { offset: 4, width: 8 }, 0, 8, 16), false);
     // Encoded scalar with codec width=4 at off=12 in 16-byte slot -> safe; codec width=3 -> escapes.
-    assert_eq_bool(|sa|::is_local_ptr_use_non_escaping(|sa|::USE_ENCODED_SCALAR, 0u64, 12u64, 16u64, 260u64, 0u64), true);
-    assert_eq_bool(|sa|::is_local_ptr_use_non_escaping(|sa|::USE_ENCODED_SCALAR, 0u64, 12u64, 16u64, 3u64, 0u64), false);
+    assert_eq_bool(|sa|::is_local_ptr_use_non_escaping(|sa|::PointerUse::EncodedScalar { codec: 260 }, 0, 12, 16), true);
+    assert_eq_bool(|sa|::is_local_ptr_use_non_escaping(|sa|::PointerUse::EncodedScalar { codec: 3 }, 0, 12, 16), false);
 
     // Edge register escapes.
-    assert_eq_bool(|sa|::edge_register_escapes(|sa|::EDGE_ARGUMENT, true), true);
-    assert_eq_bool(|sa|::edge_register_escapes(|sa|::EDGE_STRUCTURAL, true), false);
-    assert_eq_bool(|sa|::edge_register_escapes(|sa|::EDGE_STRUCTURAL, false), true);
-    assert_eq_bool(|sa|::edge_register_escapes(|sa|::EDGE_PARAMETER, false), false);
+    assert_eq_bool(|sa|::edge_register_escapes(|sa|::EdgeRegister::Argument, true), true);
+    assert_eq_bool(|sa|::edge_register_escapes(|sa|::EdgeRegister::Structural, true), false);
+    assert_eq_bool(|sa|::edge_register_escapes(|sa|::EdgeRegister::Structural, false), true);
+    assert_eq_bool(|sa|::edge_register_escapes(|sa|::EdgeRegister::Parameter, false), false);
 }
 
 public machine test_pointer_propagation_and_bounds_escape()
     satisfies SlotAnalysisTests::run
     crashes? Trap {
-    let slot_sizes: [u64; 2] = [32u64, 16u64];
+    mutable slots: [|sa|::Slot; 2] = [
+        |sa|::Slot { slot_id: 0, size_bytes: 32, .. },
+        |sa|::Slot { slot_id: 1, size_bytes: 16, .. }
+    ];
     let empty: |sa|::PtrOriginEntry = |sa|::PtrOriginEntry { slot: |sa|::NO_SLOT, offset: 0u64 };
     mutable origins: [|sa|::PtrOriginEntry; 5] = [
         |sa|::PtrOriginEntry { slot: 0u64, offset: 0u64 },
@@ -92,9 +102,21 @@ public machine test_pointer_propagation_and_bounds_escape()
         |sa|::PtrDeriveInst { src_vreg: 0u64, dst_vreg: 2u64, add_offset: 16u64 },
         |sa|::PtrDeriveInst { src_vreg: 1u64, dst_vreg: 4u64, add_offset: 16u64 }
     ];
-    let escaped: u64 = |sa|::propagate_local_ptrs(@derives[..], 3u64, @slot_sizes[..], 2u64, 0u64, @mutable origins[..], 5u64, 0u64);
-    // Only slot 1 escaped (bit 1 = 2).
-    assert_eq_u64(escaped, 2u64);
+    mutable multi: [bool8; 5];
+    mutable queue: [u64; 5];
+    mutable heads: [u64; 5];
+    mutable links: [u64; 3];
+
+    require_true(|sa|::propagate_local_ptrs(
+        @derives[..],
+        @mutable slots[..],
+        @multi[..],
+        @mutable origins[..],
+        @mutable queue[..],
+        @mutable heads[..],
+        @mutable links[..]
+    ));
+    require_true(!slots[0].escaped && slots[1].escaped);
     assert_eq_u64(origins[3u64].slot, 0u64);
     assert_eq_u64(origins[3u64].offset, 24u64);
     assert_eq_u64(origins[4u64].slot, |sa|::NO_SLOT);
@@ -120,16 +142,20 @@ public machine test_overlap_mask_16_flat_set_and_dead_edge_binding()
     assert_eq_bool(|sa|::flat_set_contains(@set_buf[..], n4, 30u64), true);
     assert_eq_bool(|sa|::flat_set_contains(@set_buf[..], n4, 15u64), false);
 
-    // Slot 0 non-escaping & unaccessed -> clearable; slot 1 non-escaping & accessed -> keep; slot 2 escaping -> keep.
-    assert_eq_bool(|sa|::can_clear_dead_edge_transfer_binding(0u64, 3u64, 2u64), true);
-    assert_eq_bool(|sa|::can_clear_dead_edge_transfer_binding(1u64, 3u64, 2u64), false);
-    assert_eq_bool(|sa|::can_clear_dead_edge_transfer_binding(2u64, 3u64, 2u64), false);
+    let sparse: |sa|::Slot = |sa|::Slot { slot_id: 7001, size_bytes: 32, .. };
+    require_true(|sa|::can_clear_dead_edge_transfer_binding(sparse));
+    require_true(!|sa|::can_clear_dead_edge_transfer_binding(|sa|::Slot { slot_id: 7001, accessed: true,.. }));
+    require_true(!|sa|::can_clear_dead_edge_transfer_binding(|sa|::Slot { slot_id: 7001, escaped: true,.. }));
 }
 
 public machine test_propagate_local_ptrs_bfs_deep_chain_multidef_and_oob()
     satisfies SlotAnalysisTests::run
     crashes? Trap {
-    let slot_sizes: [u64; 3] = [64u64, 16u64, 32u64];
+    mutable slots: [|sa|::Slot; 3] = [
+        |sa|::Slot { slot_id: 0, size_bytes: 64, .. },
+        |sa|::Slot { slot_id: 1, size_bytes: 16, .. },
+        |sa|::Slot { slot_id: 2, size_bytes: 32, .. }
+    ];
     let empty: |sa|::PtrOriginEntry = |sa|::PtrOriginEntry { slot: |sa|::NO_SLOT, offset: 0u64 };
     mutable origins: [|sa|::PtrOriginEntry; 14] = [
         |sa|::PtrOriginEntry { slot: 0u64, offset: 0u64 },
@@ -162,10 +188,21 @@ public machine test_propagate_local_ptrs_bfs_deep_chain_multidef_and_oob()
         |sa|::PtrDeriveInst { src_vreg: 10u64, dst_vreg: 11u64, add_offset: 16u64 },
         |sa|::PtrDeriveInst { src_vreg: 12u64, dst_vreg: 13u64, add_offset: 0u64 }
     ];
-    // multi_def_mask marks vreg 13 (1 << 13 = 8192).
-    let escaped: u64 = |sa|::propagate_local_ptrs(@derives[..], 11u64, @slot_sizes[..], 3u64, 8192u64, @mutable origins[..], 14u64, 0u64);
-    // Slots 1 and 2 escape (bit 1 | bit 2 = 6); slot 0 survives with v9 at offset 36.
-    assert_eq_u64(escaped, 6u64);
+    mutable multi: [bool8; 14];
+    mutable queue: [u64; 14];
+    mutable heads: [u64; 14];
+    mutable links: [u64; 11];
+    multi[13] = true;
+    require_true(|sa|::propagate_local_ptrs(
+        @derives[..],
+        @mutable slots[..],
+        @multi[..],
+        @mutable origins[..],
+        @mutable queue[..],
+        @mutable heads[..],
+        @mutable links[..]
+    ));
+    require_true(!slots[0].escaped && slots[1].escaped && slots[2].escaped);
     assert_eq_u64(origins[9u64].slot, 0u64);
     assert_eq_u64(origins[9u64].offset, 36u64);
     assert_eq_u64(origins[11u64].slot, |sa|::NO_SLOT);
@@ -175,17 +212,21 @@ public machine test_propagate_local_ptrs_bfs_deep_chain_multidef_and_oob()
 public machine test_slot_analysis_fail_closed_soundness()
     satisfies SlotAnalysisTests::run
     crashes? Trap {
-    // EDGE_CASE carries case payload register transfers and borrowed dispatch pointers, so it escapes.
-    assert_eq_bool(|sa|::edge_register_escapes(|sa|::EDGE_CASE, false), true);
-    assert_eq_bool(|sa|::edge_register_escapes(|sa|::EDGE_CASE, true), true);
-    assert_eq_bool(|sa|::edge_register_escapes(|sa|::EDGE_CASE_PARAMETER, false), false);
-    assert_eq_bool(|sa|::edge_register_escapes(0u32, true), true);
-    assert_eq_bool(|sa|::edge_register_escapes(99u32, true), true);
-    assert_eq_bool(|sa|::is_candidate_local_slot(|sa|::SLOT_WIDE_SCALAR, 16u64), true);
-    assert_eq_bool(|sa|::is_candidate_local_slot(|sa|::SLOT_WIDE_SCALAR, 32u64), false);
+    require_true(!|sa|::is_local_ptr_use_non_escaping(|sa|::PointerUse::Other, 0, 0, 8));
+    require_true(!|sa|::is_local_ptr_use_non_escaping(|sa|::PointerUse::Access { offset: 18446744073709551615u64, width: 4 }, 0, 1, 16));
+    // A case carries case payload register transfers and borrowed dispatch pointers, so it escapes.
+    assert_eq_bool(|sa|::edge_register_escapes(|sa|::EdgeRegister::Case, false), true);
+    assert_eq_bool(|sa|::edge_register_escapes(|sa|::EdgeRegister::Case, true), true);
+    assert_eq_bool(|sa|::edge_register_escapes(|sa|::EdgeRegister::CaseParameter, false), false);
+    assert_eq_bool(|sa|::is_candidate_local_slot(|sa|::SlotKind::WideScalar, 16u64, false), true);
+    assert_eq_bool(|sa|::is_candidate_local_slot(|sa|::SlotKind::WideScalar, 32u64, false), false);
 
     // Conflicting origins on the same dst_vreg escape both slots; OOB dst_vreg escapes src slot.
-    let slot_sizes: [u64; 3] = [32u64, 32u64, 32u64];
+    mutable slots: [|sa|::Slot; 3] = [
+        |sa|::Slot { slot_id: 0, size_bytes: 32, .. },
+        |sa|::Slot { slot_id: 1, size_bytes: 32, .. },
+        |sa|::Slot { slot_id: 2, size_bytes: 32, .. }
+    ];
     let empty: |sa|::PtrOriginEntry = |sa|::PtrOriginEntry { slot: |sa|::NO_SLOT, offset: 0u64 };
     mutable origins: [|sa|::PtrOriginEntry; 4] = [
         |sa|::PtrOriginEntry { slot: 0u64, offset: 0u64 },
@@ -198,9 +239,21 @@ public machine test_slot_analysis_fail_closed_soundness()
         |sa|::PtrDeriveInst { src_vreg: 1u64, dst_vreg: 3u64, add_offset: 8u64 },
         |sa|::PtrDeriveInst { src_vreg: 2u64, dst_vreg: 99u64, add_offset: 0u64 }
     ];
-    let escaped: u64 = |sa|::propagate_local_ptrs(@derives[..], 3u64, @slot_sizes[..], 3u64, 0u64, @mutable origins[..], 4u64, 0u64);
-    // Slots 0 and 1 conflict on v3; slot 2 derives into OOB v99 => all 3 escape (bit 0|1|2 = 7).
-    assert_eq_u64(escaped, 7u64);
+    mutable multi: [bool8; 4];
+    mutable queue: [u64; 4];
+    mutable heads: [u64; 4];
+    mutable links: [u64; 3];
+
+    require_true(|sa|::propagate_local_ptrs(
+        @derives[..],
+        @mutable slots[..],
+        @multi[..],
+        @mutable origins[..],
+        @mutable queue[..],
+        @mutable heads[..],
+        @mutable links[..]
+    ));
+    require_true(slots[0].escaped && slots[1].escaped && slots[2].escaped);
 
     // overlap_mask_16 returns 0 for zero-size accesses and stays exact above 1e9.
     require_true(|sa|::overlap_mask_16(1000000016u32, 1000000016u32, 0u32) == 0u16);
@@ -216,50 +269,42 @@ public machine test_slot_analysis_fail_closed_soundness()
     assert_eq_u64(bad_set[1u64], 10u64);
 }
 
-public machine test_propagate_local_ptrs_with_scratch_above_64_and_dirty_scratch()
+public machine test_pointer_chain_above_64_with_dirty_scratch()
     satisfies SlotAnalysisTests::run
     crashes? Trap {
     // 72 vregs (> 64) and 70 reverse-ordered edges (> 64):
     // Slot 0 (size 256): v0 -> v1 -> ... -> v69 (+2 each => v69 offset 138 <= 256).
     // Slot 1 (size 64): v70 -> v71 (v71 is multi-def => slot 1 escapes).
-    let slot_sizes: [u64; 2] = [256u64, 64u64];
+    mutable slots: [|sa|::Slot; 2] = [
+        |sa|::Slot { slot_id: 0, size_bytes: 256, .. },
+        |sa|::Slot { slot_id: 90001, size_bytes: 64, .. }
+    ];
     mutable origins: [|sa|::PtrOriginEntry; 72];
     init_origins(@mutable origins[..], 0u64);
     origins[0u64] = |sa|::PtrOriginEntry { slot: 0u64, offset: 0u64 };
-    origins[70u64] = |sa|::PtrOriginEntry { slot: 1u64, offset: 0u64 };
+    origins[70u64] = |sa|::PtrOriginEntry { slot: 90001u64, offset: 0u64 };
 
     mutable derives: [|sa|::PtrDeriveInst; 70];
     fill_reverse_derives(@mutable derives[..], 0u64);
     derives[69u64] = |sa|::PtrDeriveInst { src_vreg: 70u64, dst_vreg: 71u64, add_offset: 0u64 };
 
-    mutable is_multi_def: [bool8; 72];
-    is_multi_def[71u64] = true;
-
-    mutable worklist: [u64; 72];
-    mutable edge_counts: [u64; 72];
-    edge_counts[0u64] = 99u64;
-    mutable edge_offsets: [u64; 73];
-    mutable write_cursors: [u64; 72];
-    mutable edge_dsts: [u64; 70];
-    mutable edge_adds: [u64; 70];
-
-    let escaped: u64 = |sa|::propagate_local_ptrs_with_scratch(
+    mutable multi: [bool8; 72];
+    mutable queue: [u64; 72];
+    mutable heads: [u64; 72];
+    mutable links: [u64; 70];
+    multi[71] = true;
+    heads[0] = 99;
+    links[68] = 99;
+    require_true(|sa|::propagate_local_ptrs(
         @derives[..],
-        70u64,
-        @slot_sizes[..],
-        2u64,
-        @is_multi_def[..],
+        @mutable slots[..],
+        @multi[..],
         @mutable origins[..],
-        72u64,
-        0u64,
-        @mutable worklist[..],
-        @mutable edge_counts[..],
-        @mutable edge_offsets[..],
-        @mutable write_cursors[..],
-        @mutable edge_dsts[..],
-        @mutable edge_adds[..]
-    );
-    assert_eq_u64(escaped, 2u64);
+        @mutable queue[..],
+        @mutable heads[..],
+        @mutable links[..]
+    ));
+    require_true(!slots[0].escaped && slots[1].escaped);
     assert_eq_u64(origins[69u64].slot, 0u64);
     assert_eq_u64(origins[69u64].offset, 138u64);
     assert_eq_u64(origins[71u64].slot, |sa|::NO_SLOT);
@@ -340,8 +385,10 @@ public machine test_multi_def_accounts_for_entry_fixed_and_edge_params()
     let edge_params: [u64; 4] = [2u64, 2u64, 3u64, 4u64];
     let inst_defs: [u64; 5] = [0u64, 1u64, 3u64, 4u64, 5u64];
 
-    let mask: u64 = |sa|::collect_multi_def_mask_with_origins(@meta[..], @edge_params[..], @inst_defs[..], 6u64);
-    // Expected multi-def bits: {0, 1, 3, 4} => 1 + 2 + 8 + 16 = 27.
-    // v2 (pure multi-pred BlockParameter) and v5 (single inst def) stay single-def.
-    assert_eq_u64(mask, 27u64);
+    mutable counts: [u32; 6];
+    mutable seen: [bool8; 6];
+    mutable multi: [bool8; 6];
+    |sa|::collect_multi_def_flags_with_origins(@meta[..], @edge_params[..], @inst_defs[..], 6, @mutable counts[..], @mutable seen[..], @mutable multi[..]);
+    // Repeated incoming edges still define v2 only once.
+    require_true(multi[0] && multi[1] && !multi[2] && multi[3] && multi[4] && !multi[5]);
 }

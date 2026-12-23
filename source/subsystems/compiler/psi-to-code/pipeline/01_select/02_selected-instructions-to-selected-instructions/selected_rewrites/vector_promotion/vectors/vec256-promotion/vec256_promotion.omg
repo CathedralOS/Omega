@@ -1,3 +1,4 @@
+use {slot_analysis}/slot_analysis.omg as sa;
 // Self-host Omega port of 32-byte (AVX2 / VECTOR256) stack-slot promotion:
 // O(1) overlap masks, escape analysis,
 // and per-block symbolic PackedStore256 / PackedLoad256 / qword forwarding.
@@ -21,15 +22,13 @@ public const ACTION_DELETE_DEAD_STORE: u8 = 2u8;
 public const ACTION_FLUSH_AND_KEEP: u8 = 3u8;
 public const ACTION_REASSEMBLE_QWORDS: u8 = 4u8;
 
-public const MAX_VEC256_SLOTS: u32 = 32u32;
-public const NO_SLOT: u32 = 4294967295u32;
 public const NO_VREG: u32 = 4294967295u32;
 
 public data SlotSpec [copy] {
     slot_id: u32;
     size_bytes: u32;
     is_foreign_result_home: bool8;
-    is_dedicated_local: bool8;
+    kind: |sa|::SlotKind;
 }
 
 public data InstOp [copy] {
@@ -45,18 +44,11 @@ public data InstOp [copy] {
 public data BlockSpan [copy] {
     inst_start: u32;
     inst_count: u32;
-    escape_mask: u32;
 }
 
 public data ChunkDesc [copy] {
     slot_id: u32;
     chunk_offset: u32;
-}
-
-public data EscapeResult [copy] {
-    eligible_mask: u32;
-    escaped_mask: u32;
-    promotable_mask: u32;
 }
 
 public data RewriteOutcome [copy] {
@@ -149,82 +141,6 @@ machine bit_u64(
     }
 }
 
-machine is_eligible_slot(
-    spec: SlotSpec
-) -> bool8 {
-    spec.slot_id < MAX_VEC256_SLOTS && spec.size_bytes >= 32u32 && spec.size_bytes <= 512u32 && !spec.is_foreign_result_home && !spec.is_dedicated_local
-}
-
-machine collect_eligible_mask(
-    slots: @[SlotSpec],
-    idx: u64,
-    acc: u32
-) -> u32
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition (idx < slots.length) {
-        false -> acc,
-        true -> {
-            let spec: SlotSpec = slots[idx];
-            let next_acc: u32 = match is_eligible_slot(spec) {
-                true -> acc | bit_u32(spec.slot_id),
-                false -> acc
-            };
-            collect_eligible_mask(slots, idx + 1u64, next_acc)
-        }
-    }
-}
-
-machine escape_vreg_slot(
-    vreg: u32,
-    vreg_slot: @[u32],
-    escaped_mask: u32
-) -> u32 {
-    match (vreg as u64) < vreg_slot.length {
-        true -> {
-            let s: u32 = vreg_slot[vreg as u64];
-            match s < MAX_VEC256_SLOTS {
-                true -> escaped_mask | bit_u32(s),
-                false -> escaped_mask
-            }
-        },
-        false -> escaped_mask
-    }
-}
-
-machine escape_slot_id(
-    slot_id: u32,
-    escaped_mask: u32
-) -> u32 {
-    match slot_id < MAX_VEC256_SLOTS {
-        true -> escaped_mask | bit_u32(slot_id),
-        false -> escaped_mask
-    }
-}
-
-data WideRelaxResult [copy] {
-    tail: u64;
-    escaped: u32;
-}
-
-machine collect_block_escapes(
-    blocks: @[BlockSpan],
-    idx: u64,
-    acc: u32
-) -> u32
-    requires idx <=
-    blocks.length
-    terminates by
-    blocks.length - idx {
-    transition (idx < blocks.length) {
-        false -> acc,
-        true -> {
-            let b: BlockSpan = blocks[idx];
-            collect_block_escapes(blocks, idx + 1u64, acc | b.escape_mask)
-        }
-    }
-}
-
 machine init_u32_slice(
     buf: @mutable [u32],
     idx: u64,
@@ -241,491 +157,162 @@ machine init_u32_slice(
     }
 }
 
-machine collect_escape_uses(
-    insts: @[InstOp],
-    idx: u64,
-    vreg_slot: @[u32],
-    escaped_mask: u32
-) -> u32
-    requires idx <= insts.length
-    terminates by insts.length - idx {
-    transition idx < insts.length {
-        false -> escaped_mask,
-        true -> {
-            let op: InstOp = insts[idx];
-            mutable next_escaped: u32 = escaped_mask;
-            match op.kind == OP_ESCAPE_USE {
-                true -> {
-                    next_escaped = escape_vreg_slot(op.src0, vreg_slot, next_escaped);
-                },
-                false -> {
-                    match op.kind == OP_STORE64 || op.kind == OP_PACKED_STORE256 || op.kind == OP_PACKED_STORE128 {
-                        true -> {
-                            next_escaped = escape_vreg_slot(op.src1, vreg_slot, next_escaped);
-                        },
-                        false -> {
-                            match (op.kind == OP_COPY || op.kind == OP_ADDR_OFFSET) && (op.dst as u64) >= vreg_slot.length {
-                                true -> {
-                                    next_escaped = escape_vreg_slot(op.src0, vreg_slot, next_escaped);
-                                },
-                                false -> {
-                                    match op.kind > OP_PACKED_STORE128 {
-                                        true -> {
-                                            next_escaped = escape_vreg_slot(op.src0, vreg_slot, next_escaped);
-                                            next_escaped = escape_vreg_slot(op.src1, vreg_slot, next_escaped);
-                                        },
-                                        false -> {}
-                                    };
-                                }
-                            };
-                        }
-                    };
-                }
-            };
-            collect_escape_uses(insts, idx + 1u64, vreg_slot, next_escaped)
-        }
-    }
-}
-
-machine min_u64(
-    a: u64,
-    b: u64
-) -> u64
-    ensures result <= a && result <= b {
-    match a <= b {
-        true -> a,
-        false -> b
-    }
-}
-
-machine clear_u64_prefix(
-    buf: @mutable [u64],
-    idx: u64,
-    count: u64
+machine prepare_slots(
+    specs: @[SlotSpec],
+    slots: @mutable [|sa|::Slot],
+    i: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires i <= specs.length && specs.length <= slots.length
+    terminates by specs.length - i {
+    transition i < specs.length {
         false -> {},
         true -> {
-            buf[idx] = 0u64;
-            clear_u64_prefix(buf, idx + 1u64, count)
+            let spec: SlotSpec = specs[i];
+            let size: u64 = spec.size_bytes as u64;
+            slots[i] = |sa|::Slot {
+                slot_id: spec.slot_id as u64,
+                size_bytes: size,
+                escaped: spec.is_foreign_result_home || !|sa|::is_candidate_local_slot(spec.kind, size, true),
+                ..
+            };
+            prepare_slots(specs, slots, i + 1)
         }
     }
 }
 
-// 1:1 CSR BFS worklist propagation of `OP_LOCAL_ADDR -> OP_COPY / OP_ADDR_OFFSET` chains,
-// mirroring `vec256_promotion.rs::propagate_wide_ptr_copies_worklist`.
-machine propagate_wide_ptr_origins_bfs_with_scratch(
-    insts: @[InstOp],
-    vreg_slot: @mutable [u32],
-    vreg_offset: @mutable [u32],
-    worklist: @mutable [u64],
-    edge_counts: @mutable [u64],
-    edge_offsets: @mutable [u64],
-    write_cursors: @mutable [u64],
-    edge_dsts: @mutable [u64],
-    edge_deltas: @mutable [u32]
-) -> u32 {
-    let vreg_limit: u64 = min_u64(vreg_slot.length, vreg_offset.length);
-    let edge_cap: u64 = min_u64(edge_dsts.length, edge_deltas.length);
-    let scratch_ok: bool8 = vreg_limit <= worklist.length && vreg_limit <= edge_counts.length && vreg_limit < edge_offsets.length && vreg_limit <= write_cursors.length
-        && insts.length <= edge_cap;
-    match scratch_ok {
-        false -> 4294967295u32,
+machine reset_origins(
+    origins: @mutable [|sa|::PtrOriginEntry],
+    i: u64
+)
+    requires i <= origins.length
+    terminates by origins.length - i {
+    transition i < origins.length {
+        false -> {},
         true -> {
-            let seeded: WideRelaxResult = seed_wide_roots(insts, 0u64, vreg_limit, vreg_slot, vreg_offset, worklist, 0u64, 0u32);
-            let bfs_escapes: u32 = match seeded.tail > 0u64 {
-                false -> seeded.escaped,
-                true -> {
-                    clear_u64_prefix(edge_counts, 0u64, vreg_limit);
-                    count_wide_edges(insts, 0u64, vreg_limit, edge_cap, edge_counts);
-                    prefix_sum_wide_edges(edge_counts, vreg_limit, edge_cap, 0u64, 0u64, edge_offsets, write_cursors);
-                    fill_wide_edges(insts, 0u64, vreg_limit, edge_cap, write_cursors, edge_dsts, edge_deltas);
-                    bfs_wide_edges(
-                        edge_offsets,
-                        edge_dsts,
-                        edge_deltas,
-                        vreg_limit,
-                        edge_cap,
-                        vreg_slot,
-                        vreg_offset,
-                        worklist,
-                        0u64,
-                        seeded.tail,
-                        vreg_limit,
-                        seeded.escaped
-                    )
+            origins[i] = |sa|::PtrOriginEntry { slot: |sa|::NO_SLOT, offset: 0 };
+            reset_origins(origins, i + 1)
+        }
+    }
+}
+
+machine pointer_edges(
+    insts: @[InstOp],
+    slots: @mutable [|sa|::Slot],
+    origins: @mutable [|sa|::PtrOriginEntry],
+    multi: @[bool8],
+    edges: @mutable [|sa|::PtrDeriveInst],
+    i: u64,
+    n: u64
+) -> u64
+    requires i <= insts.length && n <= i
+    terminates by insts.length - i {
+    transition i < insts.length {
+        false -> n,
+        true -> {
+            let op: InstOp = insts[i];
+            transition {
+                op.kind == OP_LOCAL_ADDR -> {
+                    let root: |sa|::PtrOriginEntry = |sa|::PtrOriginEntry { slot: op.slot_id as u64, offset: op.offset as u64 };
+                    _ = |sa|::record_origin(slots, origins, multi, op.dst as u64, root);
+                    pointer_edges(insts, slots, origins, multi, edges, i + 1, n)
+                },
+                op.kind != OP_COPY && op.kind != OP_ADDR_OFFSET -> pointer_edges(insts, slots, origins, multi, edges, i + 1, n),
+                n >= edges.length -> n + 1,
+                _ -> {
+                    let offset: u64 = match op.kind == OP_ADDR_OFFSET {
+                        true -> op.offset as u64,
+                        false -> 0
+                    };
+                    edges[n] = |sa|::PtrDeriveInst {
+                        src_vreg: op.src0 as u64,
+                        dst_vreg: op.dst as u64,
+                        add_offset: offset
+                    };
+                    pointer_edges(insts, slots, origins, multi, edges, i + 1, n + 1)
                 }
+            }
+        }
+    }
+}
+
+machine escape_register(
+    slots: @mutable [|sa|::Slot],
+    origins: @[|sa|::PtrOriginEntry],
+    reg: u32
+) {
+    let index: u64 = reg as u64;
+    transition index < origins.length {
+        true -> |sa|::escape_slot(slots, origins[index].slot),
+        false -> {}
+    }
+}
+
+machine collect_escape_uses(
+    insts: @[InstOp],
+    slots: @mutable [|sa|::Slot],
+    origins: @[|sa|::PtrOriginEntry],
+    i: u64
+)
+    requires i <= insts.length
+    terminates by insts.length - i {
+    transition i < insts.length {
+        false -> {},
+        true -> {
+            let op: InstOp = insts[i];
+            let src: u64 = op.src0 as u64;
+            let load: bool8 = op.kind == OP_LOAD64 || op.kind == OP_PACKED_LOAD128 || op.kind == OP_PACKED_LOAD256;
+            let store: bool8 = op.kind == OP_STORE64 || op.kind == OP_PACKED_STORE128 || op.kind == OP_PACKED_STORE256;
+            match (load || store) && src < origins.length {
+                true -> |sa|::observe_access(slots, origins[src], op.slot_id as u64, op.offset as u64, op.access_bytes as u64),
+                false -> {}
             };
-            bfs_escapes | collect_escape_uses(insts, 0u64, @vreg_slot[..], 0u32)
+            let unknown: bool8 = op.kind > OP_PACKED_STORE128;
+            match unknown || op.kind == OP_ESCAPE_USE {
+                true -> escape_register(slots, origins, op.src0),
+                false -> {}
+            };
+            match unknown || store {
+                true -> escape_register(slots, origins, op.src1),
+                false -> {}
+            };
+            collect_escape_uses(insts, slots, origins, i + 1)
         }
     }
+}
 
-    machine seed_wide_roots(
-        rows: @[InstOp],
-        idx: u64,
-        vreg_limit: u64,
-        slots: @mutable [u32],
-        offs: @mutable [u32],
-        wl: @mutable [u64],
-        root_count: u64,
-        escaped_mask: u32
-    ) -> WideRelaxResult
-        requires idx <= rows.length && vreg_limit <= slots.length && vreg_limit <= offs.length && vreg_limit <= wl.length && root_count <= wl.length
-        ensures result.tail <= wl.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
-            false -> WideRelaxResult { tail: root_count, escaped: escaped_mask },
-            true -> {
-                let op: InstOp = rows[idx];
-                let dst_idx: u64 = op.dst as u64;
-                let step: WideRelaxResult = match op.kind == OP_LOCAL_ADDR {
-                    false -> WideRelaxResult { tail: root_count, escaped: escaped_mask },
-                    true ->
-                        match dst_idx < vreg_limit {
-                            false -> WideRelaxResult {
-                                    tail: root_count,
-                                    escaped: escape_slot_id(op.slot_id, escaped_mask)
-                                },
-                            true ->
-                                match slots[dst_idx] == NO_SLOT {
-                                    true ->
-                                        match root_count < wl.length {
-                                            true -> {
-                                                slots[dst_idx] = op.slot_id;
-                                                offs[dst_idx] = op.offset;
-                                                wl[root_count] = dst_idx;
-                                                WideRelaxResult { tail: root_count + 1u64, escaped: escaped_mask }
-                                            },
-                                            false -> WideRelaxResult {
-                                                    tail: root_count,
-                                                    escaped: escape_slot_id(op.slot_id, escaped_mask)
-                                                }
-                                        },
-                                    false ->
-                                        match slots[dst_idx] == op.slot_id && offs[dst_idx] == op.offset {
-                                            true -> WideRelaxResult { tail: root_count, escaped: escaped_mask },
-                                            false -> {
-                                                let e1: u32 = escape_slot_id(slots[dst_idx], escaped_mask);
-                                                let e2: u32 = escape_slot_id(op.slot_id, e1);
-                                                WideRelaxResult { tail: root_count, escaped: e2 }
-                                            }
-                                        }
-                                }
+// Consume the same origin graph as ordinary promotion. Edge escapes are
+// explicit register uses, so block numbering does not constrain slot ids.
+public machine analyze_vec256_slots(
+    specs: @[SlotSpec],
+    insts: @[InstOp],
+    multi: @[bool8],
+    slots: @mutable [|sa|::Slot],
+    origins: @mutable [|sa|::PtrOriginEntry],
+    edges: @mutable [|sa|::PtrDeriveInst],
+    queue: @mutable [u64],
+    heads: @mutable [u64],
+    links: @mutable [u64]
+) -> bool8 {
+    transition {
+        slots.length != specs.length || multi.length != origins.length -> false,
+        _ -> {
+            prepare_slots(specs, slots, 0);
+            reset_origins(origins, 0);
+            transition |sa|::slots_ordered(slots) {
+                false -> false,
+                true -> {
+                    let n: u64 = pointer_edges(insts, slots, origins, multi, edges, 0, 0);
+                    transition {
+                        n > edges.length -> false,
+                        !|sa|::propagate_local_ptrs(@edges[0..n], slots, multi, origins, queue, heads, links) -> false,
+                        _ -> {
+                            collect_escape_uses(insts, slots, origins, 0);
+                            true
                         }
-                };
-                seed_wide_roots(rows, idx + 1u64, vreg_limit, slots, offs, wl, step.tail, step.escaped)
-            }
-        }
-    }
-
-    machine count_wide_edges(
-        rows: @[InstOp],
-        idx: u64,
-        vreg_limit: u64,
-        edge_cap: u64,
-        ec: @mutable [u64]
-    )
-        requires idx <= rows.length && vreg_limit <= ec.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
-            false -> {},
-            true -> {
-                let op: InstOp = rows[idx];
-                let src_idx: u64 = op.src0 as u64;
-                let dst_idx: u64 = op.dst as u64;
-                match (op.kind == OP_COPY || op.kind == OP_ADDR_OFFSET) && src_idx < vreg_limit && dst_idx < vreg_limit {
-                    true -> {
-                        let cur_count: u64 = ec[src_idx];
-                        match cur_count < edge_cap {
-                            true -> {
-                                ec[src_idx] = cur_count + 1u64;
-                            },
-                            false -> {}
-                        };
-                    },
-                    false -> {}
-                };
-                count_wide_edges(rows, idx + 1u64, vreg_limit, edge_cap, ec)
-            }
-        }
-    }
-
-    machine prefix_sum_wide_edges(
-        ec: @[u64],
-        vreg_limit: u64,
-        edge_cap: u64,
-        vreg_index: u64,
-        running_offset: u64,
-        eo: @mutable [u64],
-        wc: @mutable [u64]
-    )
-        requires vreg_limit <= ec.length && vreg_limit < eo.length && vreg_limit <= wc.length
-        requires vreg_index <= vreg_limit && running_offset <= edge_cap
-        terminates by vreg_limit - vreg_index {
-        transition vreg_index < vreg_limit {
-            false -> {
-                eo[vreg_index] = running_offset;
-            },
-            true -> {
-                eo[vreg_index] = running_offset;
-                wc[vreg_index] = running_offset;
-                let count: u64 = ec[vreg_index];
-                let next_offset: u64 = match count <= edge_cap - running_offset {
-                    true -> running_offset + count,
-                    false -> edge_cap
-                };
-                prefix_sum_wide_edges(ec, vreg_limit, edge_cap, vreg_index + 1u64, next_offset, eo, wc)
-            }
-        }
-    }
-
-    machine fill_wide_edges(
-        rows: @[InstOp],
-        idx: u64,
-        vreg_limit: u64,
-        edge_cap: u64,
-        wc: @mutable [u64],
-        dsts: @mutable [u64],
-        deltas: @mutable [u32]
-    )
-        requires idx <= rows.length && vreg_limit <= wc.length && edge_cap <= dsts.length && edge_cap <= deltas.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
-            false -> {},
-            true -> {
-                let op: InstOp = rows[idx];
-                let src_idx: u64 = op.src0 as u64;
-                let dst_idx: u64 = op.dst as u64;
-                match (op.kind == OP_COPY || op.kind == OP_ADDR_OFFSET) && src_idx < vreg_limit && dst_idx < vreg_limit {
-                    true -> {
-                        let cursor: u64 = wc[src_idx];
-                        match cursor < edge_cap {
-                            true -> {
-                                dsts[cursor] = dst_idx;
-                                deltas[cursor] = match op.kind == OP_ADDR_OFFSET {
-                                    true -> op.offset,
-                                    false -> 0u32
-                                };
-                                wc[src_idx] = cursor + 1u64;
-                            },
-                            false -> {}
-                        };
-                    },
-                    false -> {}
-                };
-                fill_wide_edges(rows, idx + 1u64, vreg_limit, edge_cap, wc, dsts, deltas)
-            }
-        }
-    }
-
-    machine relax_wide_edges(
-        dsts: @[u64],
-        deltas: @[u32],
-        edge_index: u64,
-        edge_end: u64,
-        base_slot: u32,
-        base_off: u32,
-        slots: @mutable [u32],
-        offs: @mutable [u32],
-        wl: @mutable [u64],
-        tail_index: u64,
-        escaped_mask: u32
-    ) -> WideRelaxResult
-        requires edge_end <= dsts.length && edge_end <= deltas.length && edge_index <= edge_end && tail_index <= wl.length
-        ensures result.tail <= wl.length
-        terminates by edge_end - edge_index {
-        transition edge_index < edge_end {
-            false -> WideRelaxResult { tail: tail_index, escaped: escaped_mask },
-            true -> {
-                let dst_idx: u64 = dsts[edge_index];
-                let delta: u32 = deltas[edge_index];
-                let sum64: u64 = (base_off as u64) + (delta as u64);
-                let step: WideRelaxResult = match dst_idx < slots.length && dst_idx < offs.length {
-                    false -> WideRelaxResult {
-                            tail: tail_index,
-                            escaped: escape_slot_id(base_slot, escaped_mask)
-                        },
-                    true ->
-                        match slots[dst_idx] == NO_SLOT {
-                            false ->
-                                match sum64 <= 4294967295u64 && slots[dst_idx] == base_slot && offs[dst_idx] == (sum64 as u32) {
-                                    true -> WideRelaxResult { tail: tail_index, escaped: escaped_mask },
-                                    false -> {
-                                        let e1: u32 = escape_slot_id(base_slot, escaped_mask);
-                                        let e2: u32 = escape_slot_id(slots[dst_idx], e1);
-                                        WideRelaxResult { tail: tail_index, escaped: e2 }
-                                    }
-                                },
-                            true ->
-                                match sum64 <= 4294967295u64 && tail_index < wl.length {
-                                    true -> {
-                                        slots[dst_idx] = base_slot;
-                                        offs[dst_idx] = sum64 as u32;
-                                        wl[tail_index] = dst_idx;
-                                        WideRelaxResult { tail: tail_index + 1u64, escaped: escaped_mask }
-                                    },
-                                    false -> WideRelaxResult {
-                                            tail: tail_index,
-                                            escaped: escape_slot_id(base_slot, escaped_mask)
-                                        }
-                                }
-                        }
-                };
-                relax_wide_edges(dsts, deltas, edge_index + 1u64, edge_end, base_slot, base_off, slots, offs, wl, step.tail, step.escaped)
-            }
-        }
-    }
-
-    machine bfs_wide_edges(
-        eo: @[u64],
-        dsts: @[u64],
-        deltas: @[u32],
-        vreg_limit: u64,
-        edge_cap: u64,
-        slots: @mutable [u32],
-        offs: @mutable [u32],
-        wl: @mutable [u64],
-        head_index: u64,
-        tail_index: u64,
-        remaining_steps: u64,
-        escaped_mask: u32
-    ) -> u32
-        requires vreg_limit < eo.length && vreg_limit <= slots.length && vreg_limit <= offs.length
-        requires edge_cap <= dsts.length && edge_cap <= deltas.length
-        requires head_index <= wl.length && tail_index <= wl.length
-        terminates by remaining_steps {
-        transition head_index < tail_index {
-            false -> escaped_mask,
-            true -> {
-                transition remaining_steps > 0u64 && head_index < wl.length {
-                    false -> 4294967295u32,
-                    true -> {
-                        let src_idx: u64 = wl[head_index];
-                        let step: WideRelaxResult = match src_idx < vreg_limit {
-                            false -> WideRelaxResult { tail: tail_index, escaped: 4294967295u32 },
-                            true -> {
-                                let base_slot: u32 = slots[src_idx];
-                                let edge_start: u64 = eo[src_idx];
-                                let edge_end: u64 = eo[src_idx + 1u64];
-                                match base_slot != NO_SLOT && edge_start <= edge_end && edge_end <= edge_cap && edge_end <= dsts.length && edge_end <= deltas.length {
-                                    true ->
-                                        relax_wide_edges(
-                                            dsts,
-                                            deltas,
-                                            edge_start,
-                                            edge_end,
-                                            base_slot,
-                                            offs[src_idx],
-                                            slots,
-                                            offs,
-                                            wl,
-                                            tail_index,
-                                            escaped_mask
-                                        ),
-                                    false -> WideRelaxResult { tail: tail_index, escaped: escaped_mask }
-                                }
-                            }
-                        };
-                        bfs_wide_edges(
-                            eo,
-                            dsts,
-                            deltas,
-                            vreg_limit,
-                            edge_cap,
-                            slots,
-                            offs,
-                            wl,
-                            head_index + 1u64,
-                            step.tail,
-                            remaining_steps - 1u64,
-                            step.escaped
-                        )
                     }
                 }
             }
         }
-    }
-}
-
-public machine analyze_vec256_slots_with_scratch(
-    slots: @[SlotSpec],
-    blocks: @[BlockSpan],
-    insts: @[InstOp],
-    vreg_slot_scratch: @mutable [u32],
-    vreg_offset_scratch: @mutable [u32],
-    worklist: @mutable [u64],
-    edge_counts: @mutable [u64],
-    edge_offsets: @mutable [u64],
-    write_cursors: @mutable [u64],
-    edge_dsts: @mutable [u64],
-    edge_deltas: @mutable [u32]
-) -> EscapeResult {
-    let eligible: u32 = collect_eligible_mask(slots, 0u64, 0u32);
-    init_u32_slice(vreg_slot_scratch, 0u64, NO_SLOT);
-    init_u32_slice(vreg_offset_scratch, 0u64, 0u32);
-    let inst_escapes: u32 = propagate_wide_ptr_origins_bfs_with_scratch(
-        insts,
-        vreg_slot_scratch,
-        vreg_offset_scratch,
-        worklist,
-        edge_counts,
-        edge_offsets,
-        write_cursors,
-        edge_dsts,
-        edge_deltas
-    );
-    let block_escapes: u32 = collect_block_escapes(blocks, 0u64, inst_escapes);
-    let escaped: u32 = block_escapes & eligible;
-    let promotable: u32 = eligible & (4294967295u32 ^ escaped);
-    EscapeResult {
-        eligible_mask: eligible,
-        escaped_mask: escaped,
-        promotable_mask: promotable
-    }
-}
-
-public machine analyze_vec256_slots(
-    slots: @[SlotSpec],
-    blocks: @[BlockSpan],
-    insts: @[InstOp],
-    vreg_slot_scratch: @mutable [u32],
-    vreg_offset_scratch: @mutable [u32]
-) -> EscapeResult {
-    let eligible: u32 = collect_eligible_mask(slots, 0u64, 0u32);
-    init_u32_slice(vreg_slot_scratch, 0u64, NO_SLOT);
-    init_u32_slice(vreg_offset_scratch, 0u64, 0u32);
-    let vreg_limit: u64 = min_u64(vreg_slot_scratch.length, vreg_offset_scratch.length);
-    let inst_escapes: u32 = match insts.length <= 64u64 && vreg_limit <= 64u64 {
-        true -> {
-            mutable worklist: [u64; 64];
-            mutable edge_counts: [u64; 64];
-            mutable edge_offsets: [u64; 65];
-            mutable write_cursors: [u64; 64];
-            mutable edge_dsts: [u64; 64];
-            mutable edge_deltas: [u32; 64];
-            propagate_wide_ptr_origins_bfs_with_scratch(
-                insts,
-                vreg_slot_scratch,
-                vreg_offset_scratch,
-                @mutable worklist[..],
-                @mutable edge_counts[..],
-                @mutable edge_offsets[..],
-                @mutable write_cursors[..],
-                @mutable edge_dsts[..],
-                @mutable edge_deltas[..]
-            )
-        },
-        false -> 4294967295u32
-    };
-    let block_escapes: u32 = collect_block_escapes(blocks, 0u64, inst_escapes);
-    let escaped: u32 = block_escapes & eligible;
-    let promotable: u32 = eligible & (4294967295u32 ^ escaped);
-    EscapeResult {
-        eligible_mask: eligible,
-        escaped_mask: escaped,
-        promotable_mask: promotable
     }
 }
 
