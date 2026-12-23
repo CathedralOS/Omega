@@ -84,11 +84,12 @@ pub use encoding::image_addresses::{
     PlacedImageAddress, SelectedFormImageAddressFixup,
 };
 pub use encoding::{
-    DeferredControlEncodingReason, ResolvedPhysicalAddress, SelectedFormDecodedFootprint,
-    SelectedFormDecodedFootprintHandle, SelectedFormEncodedByteSpan, SelectedFormEncodedRowStore,
-    SelectedFormEncoding, SelectedFormEncodingCounts, SelectedFormEncodingHandle,
-    SelectedFormEncodingRow, SelectedFormEncodingState, SelectedFormMachineDisposition,
-    fixed_activation, hosted_entry, image_addresses, import_code, program_context,
+    DeferredControlEncodingReason, ResolvedPhysicalAddress, SelectedFormAddressHandle,
+    SelectedFormDecodedFootprint, SelectedFormDecodedFootprintHandle, SelectedFormEncodedByteSpan,
+    SelectedFormEncodedRowStore, SelectedFormEncoding, SelectedFormEncodingCounts,
+    SelectedFormEncodingHandle, SelectedFormEncodingRow, SelectedFormEncodingState,
+    SelectedFormMachineDisposition, fixed_activation, hosted_entry, image_addresses, import_code,
+    program_context,
 };
 pub use fragments::{
     FunctionFragment, FunctionFragmentBlockSpan, FunctionFragmentBranchEvidence,

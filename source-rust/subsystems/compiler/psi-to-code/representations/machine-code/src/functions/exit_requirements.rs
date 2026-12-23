@@ -86,7 +86,7 @@ pub struct ExitInstructionEncoding {
     pub alternative: selected_instructions::MachineAlternativeKey,
     pub disposition: ExitInstructionDisposition,
     pub form: ExitInstructionForm,
-    pub address: Option<std::sync::Arc<crate::ResolvedPhysicalAddress>>,
+    pub address: crate::SelectedFormAddressHandle,
     pub code: crate::SelectedFormEncodedByteSpan,
     pub footprint: crate::SelectedFormDecodedFootprintHandle,
 }
@@ -121,7 +121,7 @@ impl ExitInstructionEncoding {
             alternative: row.alternative,
             form,
             disposition,
-            address: row.address.clone(),
+            address: row.address,
             code: row.code,
             footprint: row.footprint,
         }
@@ -256,5 +256,5 @@ impl NonReturnExpectedEffects {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NonReturnRequirements {
     pub effects: NonReturnExpectedEffects,
-    pub address: Option<std::sync::Arc<crate::ResolvedPhysicalAddress>>,
+    pub address: crate::SelectedFormAddressHandle,
 }

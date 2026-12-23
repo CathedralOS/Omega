@@ -424,7 +424,9 @@ fn unrouted_address_refuses_in_producer_and_replay(kind: Option<SelectedInstruct
         replay_fixture_row(target, &selected, &machine, physical, &row, &encoded).unwrap();
     }
     let mut changed = row;
-    changed.address = unrouted.map(std::sync::Arc::new);
+    changed.address = unrouted
+        .map(|value| encoded.push_address(value))
+        .unwrap_or_default();
     assert!(replay_fixture_row(target, &selected, &machine, physical, &changed, &encoded).is_err());
 }
 
@@ -606,7 +608,7 @@ fn narrow_loads_join_catalog_address_encoder_and_receiving_replay_on_four_target
             );
             for mutation in 0..5 {
                 let mut changed_machine = machine.clone();
-                let mut changed_row = row.clone();
+                let changed_row = row.clone();
                 let mut changed_encoded = encoded.clone();
                 match mutation {
                     0 => {
@@ -619,7 +621,9 @@ fn narrow_loads_join_catalog_address_encoder_and_receiving_replay_on_four_target
                             }
                     }
                     1 => {
-                        std::sync::Arc::make_mut(changed_row.address.as_mut().unwrap())
+                        changed_encoded
+                            .address_mut(changed_row.address)
+                            .unwrap()
                             .displacement = 4
                     }
                     2 => changed_machine.operands[0].view = machine.operands[1].view,
@@ -685,7 +689,10 @@ fn narrow_loads_join_catalog_address_encoder_and_receiving_replay_on_four_target
                 Err(Error::ArtifactMismatch)
             ));
             let mut changed_row = row.clone();
-            changed_row.address = foreign.map(std::sync::Arc::new);
+            let mut changed_encoded = encoded.clone();
+            changed_row.address = foreign
+                .map(|value| changed_encoded.push_address(value))
+                .unwrap_or_default();
             assert!(
                 replay_fixture_row(
                     target,
@@ -693,7 +700,7 @@ fn narrow_loads_join_catalog_address_encoder_and_receiving_replay_on_four_target
                     &foreign_machine,
                     physical,
                     &changed_row,
-                    &encoded
+                    &changed_encoded
                 )
                 .is_err()
             );

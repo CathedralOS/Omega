@@ -388,9 +388,11 @@ fn encode_functions(
         let mut counts = machine_code::SelectedFormEncodingCounts::default();
         let mut ready = Vec::with_capacity(batches.len());
         let mut total_encoded_bytes = 0usize;
+        let mut total_addresses = 0usize;
         for (_, item) in batches {
             let (local_rows, local_encoded, local_counts) = item?;
             total_encoded_bytes += local_encoded.byte_len();
+            total_addresses += local_encoded.address_len();
             ready.push((local_rows, local_encoded));
             counts.ordinary_encoded += local_counts.ordinary_encoded;
             counts.ordinary_deferred_control += local_counts.ordinary_deferred_control;
@@ -403,25 +405,31 @@ fn encode_functions(
             counts.ordinary_image_address_fixups += local_counts.ordinary_image_address_fixups;
         }
         encoded.reserve_bytes(total_encoded_bytes);
+        encoded.reserve_addresses(total_addresses);
         let mut remaps = Vec::with_capacity(ready.len());
         let mut encoded_shards = Vec::with_capacity(ready.len());
         for (local_rows, local_encoded) in ready {
-            let (byte_base, handle_map) = encoded.merge_store(&local_encoded);
-            remaps.push((local_rows, byte_base, handle_map));
+            let (byte_base, address_base, handle_map) = encoded.merge_store(&local_encoded);
+            remaps.push((local_rows, byte_base, address_base, handle_map));
             encoded_shards.push(local_encoded);
         }
         worker_budget::join(
             || {
-                remaps
-                    .par_iter_mut()
-                    .for_each(|(local_rows, byte_base, handle_map)| {
-                        SelectedFormEncodedRowStore::remap_rows(local_rows, *byte_base, handle_map);
-                    });
+                remaps.par_iter_mut().for_each(
+                    |(local_rows, byte_base, address_base, handle_map)| {
+                        SelectedFormEncodedRowStore::remap_rows(
+                            local_rows,
+                            *byte_base,
+                            *address_base,
+                            handle_map,
+                        );
+                    },
+                );
             },
             || encoded_shards.into_par_iter().for_each(drop),
         );
         let mut rows = Vec::with_capacity(row_count);
-        for (local_rows, _, _) in remaps {
+        for (local_rows, _, _, _) in remaps {
             rows.extend(local_rows);
         }
         (rows, encoded, counts)

@@ -108,7 +108,7 @@ fn validate_ordinary(
                 machine_function,
                 frame.and_then(|plan| plan.functions.get(function_index)),
                 machine_instruction,
-                candidate.address(),
+                encoded.address(candidate.address),
             )?;
             validate_row(
                 target,
@@ -151,7 +151,7 @@ pub fn validate_row(
         return Err(Error::ArtifactMismatch);
     }
     let kind = selected.kind;
-    let address = row.address();
+    let address = encoded.address(row.address);
     admit_address(kind, address.map(|address| address.symbolic))?;
     if let Some(address) = address {
         use post_allocation_machine::instructions::AddressForm;

@@ -345,7 +345,9 @@ pub(super) fn encode_row_with_control_forms(
         alternative,
         machine_disposition: SelectedFormMachineDisposition::RetainedV1,
         state: outcome.state,
-        address: address.map(std::sync::Arc::new),
+        address: address
+            .map(|value| encoded.push_address(value))
+            .unwrap_or_default(),
         code: outcome.code,
         footprint: outcome.footprint,
     })

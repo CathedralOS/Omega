@@ -617,7 +617,7 @@ pub(super) fn validate_current_non_return(
         return Err(NonReturnStackEffect(instruction));
     }
     if effects.memory != expected_effects.memory
-        || encoding.address.as_deref() != expected.address.as_deref()
+        || encoded.address(encoding.address) != encoded.address(expected.address)
     {
         return Err(NonReturnMemoryEffect(instruction));
     }
