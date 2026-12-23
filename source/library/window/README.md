@@ -59,6 +59,20 @@ On X11, use `x11_default` from [linux.omg](platforms/linux/linux.omg)
 to read a resource from the current display. For example, pass `"Xft\0"`
 and `"dpi\0"`. Leave room in the output for a trailing zero. The returned
 length excludes it and is zero for missing, empty or oversized values.
+For desktop settings, call `linux::x11_settings` with the open window and
+a mutable byte slice. It returns the length of the complete
+[XSettings property](https://specifications.freedesktop.org/xsettings/latest/)
+for that screen. Pass only those bytes and a case-sensitive name to
+`xsettings::integer` from [xsettings.omg](platforms/linux/xsettings.omg).
+The result distinguishes zero from a missing or malformed setting.
+Applications choose their own units and fallback policy.
+
+The X11 backend opens `libX11-xcb.so.1` when available. It sends a
+checked property request on the existing X connection so a disappearing
+settings owner can fail without closing the application. A missing bridge
+or manager, a short buffer or a non-X11 window gives a zero length.
+The read is a snapshot. It does not subscribe to future changes.
+
 Before showing the window, `x11_resize_hidden` can revise the client and
 minimum sizes in pixels. This leaves the drawing buffer unchanged.
 

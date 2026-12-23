@@ -328,7 +328,7 @@ data PropertyCalls {
     property_reply: Symbol in Entry::Loaded;
 }
 
-machine load_bridge(
+public machine load_bridge(
 ) -> u64 {
     let name: [u8; 16] = "libX11-xcb.so.1\0";
     Loader::load(@name[0], 2)
@@ -383,24 +383,17 @@ boundary trait ResourceMemory {
 public machine read_settings(
     display: u64,
     library: u64,
+    bridge: u64,
     selection: u64,
     property: u64,
     output: @mutable [u8]
 ) -> u64 {
     transition {
-        display == 0 || library == 0 || selection == 0 || property == 0 || property > 4294967295 || output.length < 12 -> 0,
+        display == 0 || library == 0 || bridge == 0 || selection == 0 || property == 0 || property > 4294967295 || output.length < 12 -> 0,
         _ -> {
-            let bridge: u64 = load_bridge();
-            transition bridge != 0 {
-                true -> {
-                    let functions: PropertyCalls = property_calls(library, bridge);
-                    let size: u64 = match available(@functions) {
-                        true -> query(display, selection, property as u32, output, @functions),
-                        false -> 0
-                    };
-                    unload(bridge);
-                    size
-                },
+            let functions: PropertyCalls = property_calls(library, bridge);
+            transition available(@functions) {
+                true -> query(display, selection, property as u32, output, @functions),
                 false -> 0
             }
         }

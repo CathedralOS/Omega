@@ -1,3 +1,4 @@
+use {window}/platforms/linux/xsettings.omg;
 use {window}/platforms/linux/linux.omg;
 use {window}/platforms/linux/wayland/wayland.omg;
 use {window}/input.omg;
@@ -33,7 +34,7 @@ public machine linux_main()
         60
     ) && |api|::WindowHost::present(@mutable window, @pixels[..]);
     |api|::WindowHost::close(@mutable window);
-    transition adjusted && window.backend == 0 {
+    transition adjusted && window.backend == 0 && window.x11_bridge == 0 && window.x11_screen == 0 {
         true -> {},
         false -> {
             crash Trap;
@@ -47,6 +48,7 @@ public machine main()
     blocks?
     terminates? {
     check_keyboard();
+    check_settings();
     mutable window: |api|::Window;
     let woke: bool8 = blocks? |api|::WindowHost::wait(@window);
     transition |api|::WindowHost::open(@mutable window, 128, 96) {
@@ -197,6 +199,35 @@ machine check_buffer_scale()
             @mutable window,
             0
         ) && !|api|::set_buffer_scale(@mutable window, 8193) && window.scale.requested == 2 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine check_settings()
+    crashes? Trap {
+    // A padded string and an RGBA color precede the integer.
+    let little: [u8; 68] = [
+        0, 0, 0, 0, 7, 0, 0, 0, 3, 0, 0, 0, 1, 0, 1, 0, 65, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 88, 0, 0, 0, 2, 0, 1, 0, 66, 0, 0, 0, 3, 0, 0, 0, 1, 2, 3, 4, 5, 6,
+        7, 8, 0, 0, 1, 0, 67, 0, 0, 0, 4, 0, 0, 0, 0, 0, 2, 0
+    ];
+    let big: [u8; 28] = [
+        1, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 1, 0, 0, 0, 1, 67, 0, 0, 0, 0, 0, 0, 2, 255, 255, 255, 254
+    ];
+    let first: bool8 = match |xsettings|::integer(@little[..], "C") {
+        |xsettings|::Integer::Value { number } -> number == 131072,
+        _ -> false
+    };
+    let second: bool8 = match |xsettings|::integer(@big[..], "C") {
+        |xsettings|::Integer::Value { number } -> number == -2,
+        _ -> false
+    };
+    mutable invalid: [u8; 28] = big;
+    invalid[11] = 2;
+    transition first && second && |xsettings|::integer(@little[..], "A") in |xsettings|::Integer::Missing && |xsettings|::integer(@little[..], "c") in |xsettings|::Integer::Missing
+            && |xsettings|::integer(@little[0..67], "C") in |xsettings|::Integer::Missing && |xsettings|::integer(@invalid[..], "C") in |xsettings|::Integer::Missing {
         true -> {},
         false -> {
             crash Trap;
