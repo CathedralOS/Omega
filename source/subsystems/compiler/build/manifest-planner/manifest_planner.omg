@@ -389,23 +389,29 @@ machine copy_bytes_into(
         requires dst_window.length == src.length
         requires idx <= src.length
         terminates by src.length - idx {
-        transition {
-            src.length >= 32u64 && idx <= src.length - 32u64 -> {
+        transition src.length >= 32u64 && idx <= src.length - 32u64 {
+            true -> {
                 |byte_obs|::store_u64_le(dst_window, idx, |byte_obs|::load_u64_le(src, idx));
                 |byte_obs|::store_u64_le(dst_window, idx + 8u64, |byte_obs|::load_u64_le(src, idx + 8u64));
                 |byte_obs|::store_u64_le(dst_window, idx + 16u64, |byte_obs|::load_u64_le(src, idx + 16u64));
                 |byte_obs|::store_u64_le(dst_window, idx + 24u64, |byte_obs|::load_u64_le(src, idx + 24u64));
                 walk(dst_window, src, idx + 32u64)
             },
-            src.length >= 8u64 && idx <= src.length - 8u64 -> {
-                |byte_obs|::store_u64_le(dst_window, idx, |byte_obs|::load_u64_le(src, idx));
-                walk(dst_window, src, idx + 8u64)
-            },
-            idx < src.length -> {
-                dst_window[idx] = src[idx];
-                walk(dst_window, src, idx + 1u64)
-            },
-            _ -> {}
+            false ->
+                match src.length >= 8u64 && idx <= src.length - 8u64 {
+                    true -> {
+                        |byte_obs|::store_u64_le(dst_window, idx, |byte_obs|::load_u64_le(src, idx));
+                        walk(dst_window, src, idx + 8u64)
+                    },
+                    false ->
+                        match idx < src.length {
+                            true -> {
+                                dst_window[idx] = src[idx];
+                                walk(dst_window, src, idx + 1u64)
+                            },
+                            false -> {}
+                        }
+                }
         }
     }
 }
