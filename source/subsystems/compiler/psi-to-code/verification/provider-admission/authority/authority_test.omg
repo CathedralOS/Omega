@@ -1019,18 +1019,34 @@ public machine test_wired_authority_closure_review_end_to_end(
     assert_true(phys_wrong_arch.status == |auth_orch|::AUTHORITY_ERR_CHECKED_SITES);
 
     // 3. Full end-to-end terminal-authority closure review across all 6 sub-packages.
-    mutable ctx_in: |rev_ctx|::ReviewContextInput;
-    ctx_in.target_profile = 1u64;
-    ctx_in.boundary_count = 1u64;
-    ctx_in.boundaries[0u64] = |rev_ctx|::BoundaryRow { boundary_id: 10u64, identity: 100u64, param_arity: 1u64 };
-    ctx_in.mechanism_count = 1u64;
-    ctx_in.mechanisms[0u64] = |rev_ctx|::MechanismInputRow {
-        boundary_id: 10u64,
-        mech_kind: |rev_ctx|::MECH_COMPILER_INTRINSIC,
-        syscall_number: 0u64,
-        syscall_target: 0u64,
-        mechanism_id: 50u64
-    };
+    mutable ctx_bounds_in: [|rev_ctx|::BoundaryRow; 1] = [|rev_ctx|::BoundaryRow { boundary_id: 10u64, identity: 100u64, param_arity: 1u64 }];
+    let ctx_mechs_in: [|rev_ctx|::MechanismInputRow; 1] = [|rev_ctx|::MechanismInputRow { boundary_id: 10u64, mech_kind: |rev_ctx|::MECH_COMPILER_INTRINSIC, syscall_number: 0u64, syscall_target: 0u64, mechanism_id: 50u64 }];
+    mutable ctx_settlements: [|rev_ctx|::SettlementInputRow; 1];
+    mutable ctx_comps_in: [|rev_ctx|::ComponentSettlementRow; 1];
+    mutable ctx_cands_in: [|rev_ctx|::InstalledCandidateRow; 1];
+    mutable ctx_id_scratch: [u64; 1];
+    mutable ctx_out_bounds: [|rev_ctx|::BoundaryRow; 1];
+    mutable ctx_out_mechs: [|rev_ctx|::MechanismIndexRow; 1];
+    mutable ctx_out_comps: [|rev_ctx|::ComponentSettlementRow; 1];
+    mutable ctx_out_cands: [|rev_ctx|::InstalledCandidateRow; 1];
+    let ctx_hdr: |rev_ctx|::ReviewContextHeader = |rev_ctx|::build_review_context_into(
+        1u64,
+        @ctx_bounds_in[..],
+        1u64,
+        @ctx_mechs_in[..],
+        1u64,
+        @ctx_settlements[..],
+        0u64,
+        @ctx_comps_in[..],
+        0u64,
+        @ctx_cands_in[..],
+        0u64,
+        @mutable ctx_id_scratch[..],
+        @mutable ctx_out_bounds[..],
+        @mutable ctx_out_mechs[..],
+        @mutable ctx_out_comps[..],
+        @mutable ctx_out_cands[..]
+    );
 
     let custody_rows: [|pphr|::PermissionRow; 1] = [|pphr|::PermissionRow { schema_id: 1u64, req_id: 100u64, disp_mask: 1u32 }];
     mutable custody_scratch: [|pphr|::PermissionRow; 2];
@@ -1062,7 +1078,7 @@ public machine test_wired_authority_closure_review_end_to_end(
 
     let ok_res: |auth_orch|::AuthorityClosureReviewResult = |auth_orch|::review_terminal_authority_closure(
         @mutable bufs.enc,
-        ctx_in,
+        ctx_hdr,
         @custody_rows[..],
         @mutable custody_scratch[..],
         @mutable phys_sites[..],
@@ -1093,7 +1109,7 @@ public machine test_wired_authority_closure_review_end_to_end(
     // Negative twin A: installed interrupt scope under isolated execution refused.
     let intr_bad: |auth_orch|::AuthorityClosureReviewResult = |auth_orch|::review_terminal_authority_closure(
         @mutable bufs.enc,
-        ctx_in,
+        ctx_hdr,
         @custody_rows[..],
         @mutable custody_scratch[..],
         @mutable phys_sites[..],
@@ -1122,7 +1138,7 @@ public machine test_wired_authority_closure_review_end_to_end(
     let ungranted_leaves: [|iso_exec|::ClosureLeaf; 1] = [|iso_exec|::ClosureLeaf { mech_kind: |iso_exec|::MECH_COMPILER_INTRINSIC, target: |iso_exec|::TARGET_LINUX_X64, contract_nonzero: 1u64, syscall_number: 0u64, locator_digest: 0u64, has_exercised: 1u64, exercised_mask: |iso_exec|::CLASS_MACHINE_CONTROL }];
     let iso_bad: |auth_orch|::AuthorityClosureReviewResult = |auth_orch|::review_terminal_authority_closure(
         @mutable bufs.enc,
-        ctx_in,
+        ctx_hdr,
         @custody_rows[..],
         @mutable custody_scratch[..],
         @mutable phys_sites[..],
@@ -1154,7 +1170,7 @@ public machine test_wired_authority_closure_review_end_to_end(
     ];
     let custody_bad: |auth_orch|::AuthorityClosureReviewResult = |auth_orch|::review_terminal_authority_closure(
         @mutable bufs.enc,
-        ctx_in,
+        ctx_hdr,
         @dup_custody[..],
         @mutable custody_scratch[..],
         @mutable phys_sites[..],
@@ -1180,11 +1196,28 @@ public machine test_wired_authority_closure_review_end_to_end(
     assert_true(custody_bad.status == |auth_orch|::AUTHORITY_ERR_PERMISSION_CUSTODY);
 
     // Negative twin D: invalid context (absent boundary identity == 0) fails closed.
-    mutable bad_ctx_in: |rev_ctx|::ReviewContextInput = ctx_in;
-    bad_ctx_in.boundaries[0u64].identity = 0u64;
+    ctx_bounds_in[0u64].identity = 0u64;
+    let bad_ctx_hdr: |rev_ctx|::ReviewContextHeader = |rev_ctx|::build_review_context_into(
+        1u64,
+        @ctx_bounds_in[..],
+        1u64,
+        @ctx_mechs_in[..],
+        1u64,
+        @ctx_settlements[..],
+        0u64,
+        @ctx_comps_in[..],
+        0u64,
+        @ctx_cands_in[..],
+        0u64,
+        @mutable ctx_id_scratch[..],
+        @mutable ctx_out_bounds[..],
+        @mutable ctx_out_mechs[..],
+        @mutable ctx_out_comps[..],
+        @mutable ctx_out_cands[..]
+    );
     let ctx_bad: |auth_orch|::AuthorityClosureReviewResult = |auth_orch|::review_terminal_authority_closure(
         @mutable bufs.enc,
-        bad_ctx_in,
+        bad_ctx_hdr,
         @custody_rows[..],
         @mutable custody_scratch[..],
         @mutable phys_sites[..],

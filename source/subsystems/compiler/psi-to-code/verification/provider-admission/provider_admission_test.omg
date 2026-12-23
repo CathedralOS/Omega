@@ -745,20 +745,42 @@ public machine test_authority_review_inputs_and_refusals(
     crashes? Trap {
     let _touch_handles: u64 = bufs.handles_out.length;
 
-    // Build a valid `ReviewContext` with boundary 10 -> syscall mechanism 900.
-    mutable rc_input: |auth_ctx|::ReviewContextInput;
-    rc_input.target_profile = 1u64;
-    rc_input.boundary_count = 1u64;
-    rc_input.boundaries[0u64] = |auth_ctx|::BoundaryRow { boundary_id: 10u64, identity: 777u64, param_arity: 1u64 };
-    rc_input.mechanism_count = 1u64;
-    rc_input.mechanisms[0u64] = |auth_ctx|::MechanismInputRow {
+    // Build a valid `ReviewContextHeader` with boundary 10 -> syscall mechanism 900.
+    mutable rc_bounds_in: [|auth_ctx|::BoundaryRow; 1] = [|auth_ctx|::BoundaryRow { boundary_id: 10u64, identity: 777u64, param_arity: 1u64 }];
+    mutable rc_mechs_in: [|auth_ctx|::MechanismInputRow; 2];
+    rc_mechs_in[0u64] = |auth_ctx|::MechanismInputRow {
         boundary_id: 10u64,
         mech_kind: |auth_ctx|::MECH_SYSCALL,
         syscall_number: 60u64,
         syscall_target: 1u64,
         mechanism_id: 900u64
     };
-    let review_ctx: |auth_ctx|::ReviewContext = |auth_ctx|::build_review_context(@rc_input);
+    mutable rc_settlements: [|auth_ctx|::SettlementInputRow; 1];
+    mutable rc_comps_in: [|auth_ctx|::ComponentSettlementRow; 1];
+    mutable rc_cands_in: [|auth_ctx|::InstalledCandidateRow; 1];
+    mutable rc_id_scratch: [u64; 1];
+    mutable rc_out_bounds: [|auth_ctx|::BoundaryRow; 1];
+    mutable rc_out_mechs: [|auth_ctx|::MechanismIndexRow; 2];
+    mutable rc_out_comps: [|auth_ctx|::ComponentSettlementRow; 1];
+    mutable rc_out_cands: [|auth_ctx|::InstalledCandidateRow; 1];
+    let review_ctx: |auth_ctx|::ReviewContextHeader = |auth_ctx|::build_review_context_into(
+        1u64,
+        @rc_bounds_in[..],
+        1u64,
+        @rc_mechs_in[..],
+        1u64,
+        @rc_settlements[..],
+        0u64,
+        @rc_comps_in[..],
+        0u64,
+        @rc_cands_in[..],
+        0u64,
+        @mutable rc_id_scratch[..],
+        @mutable rc_out_bounds[..],
+        @mutable rc_out_mechs[..],
+        @mutable rc_out_comps[..],
+        @mutable rc_out_cands[..]
+    );
     require_ok(review_ctx.status == |auth_ctx|::RC_OK);
 
     let perms_ok: [|auth_perm|::PermissionRow; 1] = [|auth_perm|::PermissionRow { schema_id: 1u64, req_id: 10u64, disp_mask: 3u32 }];
@@ -772,17 +794,33 @@ public machine test_authority_review_inputs_and_refusals(
     require_ok(|ar|::origin_is_checked_root(|ar|::origin_checked_intrinsic(5u64, 1u64)));
     require_ok(|auth_perm|::validate_package_permission_custody_indexed_into(@perms_ok[..], @mutable perms_scratch[..]) == |auth_perm|::PERM_OK);
     require_ok(|auth_perm|::validate_package_permission_custody_indexed_into(@perms_dup[..], @mutable perms_scratch[..]) != |auth_perm|::PERM_OK);
-    let boundary: |auth_ctx|::LookupResult = |auth_ctx|::lookup_boundary(@review_ctx, 10u64);
-    let mechanism: |auth_ctx|::LookupResult = |auth_ctx|::lookup_mechanism(@review_ctx, 10u64);
+    let boundary: |auth_ctx|::LookupResult = |auth_ctx|::lookup_boundary_slice(review_ctx.status, @rc_out_bounds[..], review_ctx.boundary_count, 10u64);
+    let mechanism: |auth_ctx|::LookupResult = |auth_ctx|::lookup_mechanism_slice(review_ctx.status, @rc_out_mechs[..], review_ctx.mechanism_count, 10u64);
     require_ok(boundary.found && boundary.value == 777u64 && boundary.extra == 1u64);
     require_ok(mechanism.found && mechanism.value == 900u64 && mechanism.extra == |auth_ctx|::MECH_SYSCALL);
-    require_ok(!|auth_ctx|::lookup_boundary(@review_ctx, 99u64).found);
-    require_ok(!|auth_ctx|::lookup_mechanism(@review_ctx, 99u64).found);
-    rc_input.mechanisms[1u64] = rc_input.mechanisms[0u64];
-    rc_input.mechanism_count = 2u64;
-    let failed: |auth_ctx|::ReviewContext = |auth_ctx|::build_review_context(@rc_input);
+    require_ok(!|auth_ctx|::lookup_boundary_slice(review_ctx.status, @rc_out_bounds[..], review_ctx.boundary_count, 99u64).found);
+    require_ok(!|auth_ctx|::lookup_mechanism_slice(review_ctx.status, @rc_out_mechs[..], review_ctx.mechanism_count, 99u64).found);
+    rc_mechs_in[1u64] = rc_mechs_in[0u64];
+    let failed: |auth_ctx|::ReviewContextHeader = |auth_ctx|::build_review_context_into(
+        1u64,
+        @rc_bounds_in[..],
+        1u64,
+        @rc_mechs_in[..],
+        2u64,
+        @rc_settlements[..],
+        0u64,
+        @rc_comps_in[..],
+        0u64,
+        @rc_cands_in[..],
+        0u64,
+        @mutable rc_id_scratch[..],
+        @mutable rc_out_bounds[..],
+        @mutable rc_out_mechs[..],
+        @mutable rc_out_comps[..],
+        @mutable rc_out_cands[..]
+    );
     require_ok(failed.status == |auth_ctx|::RC_ERR_DUPLICATE_MECHANISM);
-    require_ok(!|auth_ctx|::lookup_mechanism(@failed, 10u64).found);
+    require_ok(!|auth_ctx|::lookup_mechanism_slice(failed.status, @rc_out_mechs[..], failed.mechanism_count, 10u64).found);
 
     let policy_hdr: |auth_policy|::TerminalAuthorityPolicyHeader = |auth_policy|::current_terminal_authority_policy_header();
     mutable empty_policy_rows: [|auth_policy|::PolicyRow; 1];
