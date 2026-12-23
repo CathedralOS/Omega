@@ -11,6 +11,7 @@
 // 32-byte digest lands in `out32`. A longer `msg_n`, or any other failed guard,
 // sets `bad` and leaves `out32` all zero.
 
+use collections/byte_observation.omg as byte_obs;
 use numeric/numeric_conversion.omg as convert;
 use numeric/numeric_policy.omg;
 
@@ -56,81 +57,6 @@ public data Sha256 {
 
 // The round constant for round `i`. SHA-256 has exactly 64 rounds, so the
 // caller must prove `i < 64`; there is no fallback constant for a bad index.
-machine sha256_round_k(
-    i: u64 in |numeric_policy|::Wrapping
-) -> u32 in |numeric_policy|::Wrapping
-    requires i < 64 {
-    // First 32 bits of the fractional parts of the cube roots of the
-    // first 64 primes — the SHA-256 round constants.
-    let table: [u32; 64] = [
-        1116352408,
-        1899447441,
-        3049323471,
-        3921009573,
-        961987163,
-        1508970993,
-        2453635748,
-        2870763221,
-        3624381080,
-        310598401,
-        607225278,
-        1426881987,
-        1925078388,
-        2162078206,
-        2614888103,
-        3248222580,
-        3835390401,
-        4022224774,
-        264347078,
-        604807628,
-        770255983,
-        1249150122,
-        1555081692,
-        1996064986,
-        2554220882,
-        2821834349,
-        2952996808,
-        3210313671,
-        3336571891,
-        3584528711,
-        113926993,
-        338241895,
-        666307205,
-        773529912,
-        1294757372,
-        1396182291,
-        1695183700,
-        1986661051,
-        2177026350,
-        2456956037,
-        2730485921,
-        2820302411,
-        3259730800,
-        3345764771,
-        3516065817,
-        3600352804,
-        4094571909,
-        275423344,
-        430227734,
-        506948616,
-        659060556,
-        883997877,
-        958139571,
-        1322822218,
-        1537002063,
-        1747873779,
-        1955562222,
-        2024104815,
-        2227730452,
-        2361852424,
-        2428436474,
-        2756734187,
-        3204031479,
-        3329325298
-    ];
-    table[i as - |numeric_policy|::Wrapping] as + |numeric_policy|::Wrapping
-}
-
 machine reset(
     sha256: @mutable Sha256
 ) {
@@ -205,195 +131,160 @@ machine stage_block(
 }
 
 // Compress the staged `block`.
+
+const SHA256_K: [u32; 64] = [
+    1116352408u32, 1899447441u32, 3049323471u32, 3921009573u32, 961987163u32, 1508970993u32, 2453635748u32, 2870763221u32, 3624381080u32, 310598401u32,
+    607225278u32, 1426881987u32, 1925078388u32, 2162078206u32, 2614888103u32, 3248222580u32, 3835390401u32, 4022224774u32, 264347078u32, 604807628u32,
+    770255983u32, 1249150122u32, 1555081692u32, 1996064986u32, 2554220882u32, 2821834349u32, 2952996808u32, 3210313671u32, 3336571891u32, 3584528711u32,
+    113926993u32, 338241895u32, 666307205u32, 773529912u32, 1294757372u32, 1396182291u32, 1695183700u32, 1986661051u32, 2177026350u32, 2456956037u32,
+    2730485921u32, 2820302411u32, 3259730800u32, 3345764771u32, 3516065817u32, 3600352804u32, 4094571909u32, 275423344u32, 430227734u32, 506948616u32,
+    659060556u32, 883997877u32, 958139571u32, 1322822218u32, 1537002063u32, 1747873779u32, 1955562222u32, 2024104815u32, 2227730452u32, 2361852424u32,
+    2428436474u32, 2756734187u32, 3204031479u32, 3329325298u32
+];
+
+machine bswap32(
+    word: u32
+) -> u32 {
+    ((word & 0x000000ffu32) <<% 24u32) | ((word & 0x0000ff00u32) <<% 8u32) | ((word >> 8u32) & 0x0000ff00u32) | (word >> 24u32)
+}
+
+machine load_schedule_be(
+    w: @mutable [u32; 64],
+    block: @[u8],
+    slot: u64
+)
+    requires slot <= 16u64 && block.length >= 64u64
+    terminates by 16u64 - slot {
+    transition slot < 16u64 {
+        true -> {
+            let offset: u64 = slot * 4u64;
+            w[slot] = bswap32(|byte_obs|::load_u32_le(block, offset));
+            load_schedule_be(w, block, slot + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine extend_schedule(
+    w: @mutable [u32; 64],
+    slot: u64
+)
+    requires slot >= 16u64 && slot <= 64u64
+    terminates by 64u64 - slot {
+    transition slot < 64u64 {
+        true -> {
+            let x: u32 = w[slot - 15u64];
+            let y: u32 = w[slot - 2u64];
+            let s0: u32 = ((x >> 7u32) | (x <<% 25u32)) ^ ((x >> 18u32) | (x <<% 14u32)) ^ (x >> 3u32);
+            let s1: u32 = ((y >> 17u32) | (y <<% 15u32)) ^ ((y >> 19u32) | (y <<% 13u32)) ^ (y >> 10u32);
+            w[slot] = w[slot - 16u64] +% s0 +% w[slot - 7u64] +% s1;
+            extend_schedule(w, slot + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+// 8-way register-unrolled SHA-256 rounds (mirrors sha512.omg; keeps a..h in GPRs).
+machine sha256_rounds_fast(
+    v: @mutable [u32; 8],
+    w: @[u32; 64],
+    k: @[u32; 64],
+    i: u64
+)
+    requires i <= 64u64
+    terminates by 64u64 - i {
+    transition i + 8u64 <= 64u64 {
+        true -> {
+            mutable a: u32 = v[0];
+            mutable b: u32 = v[1];
+            mutable c: u32 = v[2];
+            mutable d: u32 = v[3];
+            mutable e: u32 = v[4];
+            mutable f: u32 = v[5];
+            mutable g: u32 = v[6];
+            mutable hh: u32 = v[7];
+
+            let t1_0: u32 = hh +% (((e >> 6u32) | (e <<% 26u32)) ^ ((e >> 11u32) | (e <<% 21u32)) ^ ((e >> 25u32) | (e <<% 7u32))) +% (g ^ (e & (f ^ g))) +% k[i] +% w[i];
+            d = d +% t1_0;
+            hh = t1_0 +% (((a >> 2u32) | (a <<% 30u32)) ^ ((a >> 13u32) | (a <<% 19u32)) ^ ((a >> 22u32) | (a <<% 10u32))) +% ((a & b) ^ (c & (a ^ b)));
+
+            let t1_1: u32 = g +% (((d >> 6u32) | (d <<% 26u32)) ^ ((d >> 11u32) | (d <<% 21u32)) ^ ((d >> 25u32) | (d <<% 7u32))) +% (f ^ (d & (e ^ f))) +% k[i + 1u64] +% w[i + 1u64];
+            c = c +% t1_1;
+            g = t1_1 +% (((hh >> 2u32) | (hh <<% 30u32)) ^ ((hh >> 13u32) | (hh <<% 19u32)) ^ ((hh >> 22u32) | (hh <<% 10u32))) +% ((hh & a) ^ (b & (hh ^ a)));
+
+            let t1_2: u32 = f +% (((c >> 6u32) | (c <<% 26u32)) ^ ((c >> 11u32) | (c <<% 21u32)) ^ ((c >> 25u32) | (c <<% 7u32))) +% (e ^ (c & (d ^ e))) +% k[i + 2u64] +% w[i + 2u64];
+            b = b +% t1_2;
+            f = t1_2 +% (((g >> 2u32) | (g <<% 30u32)) ^ ((g >> 13u32) | (g <<% 19u32)) ^ ((g >> 22u32) | (g <<% 10u32))) +% ((g & hh) ^ (a & (g ^ hh)));
+
+            let t1_3: u32 = e +% (((b >> 6u32) | (b <<% 26u32)) ^ ((b >> 11u32) | (b <<% 21u32)) ^ ((b >> 25u32) | (b <<% 7u32))) +% (d ^ (b & (c ^ d))) +% k[i + 3u64] +% w[i + 3u64];
+            a = a +% t1_3;
+            e = t1_3 +% (((f >> 2u32) | (f <<% 30u32)) ^ ((f >> 13u32) | (f <<% 19u32)) ^ ((f >> 22u32) | (f <<% 10u32))) +% ((f & g) ^ (hh & (f ^ g)));
+
+            let t1_4: u32 = d +% (((a >> 6u32) | (a <<% 26u32)) ^ ((a >> 11u32) | (a <<% 21u32)) ^ ((a >> 25u32) | (a <<% 7u32))) +% (c ^ (a & (b ^ c))) +% k[i + 4u64] +% w[i + 4u64];
+            hh = hh +% t1_4;
+            d = t1_4 +% (((e >> 2u32) | (e <<% 30u32)) ^ ((e >> 13u32) | (e <<% 19u32)) ^ ((e >> 22u32) | (e <<% 10u32))) +% ((e & f) ^ (g & (e ^ f)));
+
+            let t1_5: u32 = c +% (((hh >> 6u32) | (hh <<% 26u32)) ^ ((hh >> 11u32) | (hh <<% 21u32)) ^ ((hh >> 25u32) | (hh <<% 7u32))) +% (b ^ (hh & (a ^ b))) +% k[i + 5u64] +% w[i + 5u64];
+            g = g +% t1_5;
+            c = t1_5 +% (((d >> 2u32) | (d <<% 30u32)) ^ ((d >> 13u32) | (d <<% 19u32)) ^ ((d >> 22u32) | (d <<% 10u32))) +% ((d & e) ^ (f & (d ^ e)));
+
+            let t1_6: u32 = b +% (((g >> 6u32) | (g <<% 26u32)) ^ ((g >> 11u32) | (g <<% 21u32)) ^ ((g >> 25u32) | (g <<% 7u32))) +% (a ^ (g & (hh ^ a))) +% k[i + 6u64] +% w[i + 6u64];
+            f = f +% t1_6;
+            b = t1_6 +% (((c >> 2u32) | (c <<% 30u32)) ^ ((c >> 13u32) | (c <<% 19u32)) ^ ((c >> 22u32) | (c <<% 10u32))) +% ((c & d) ^ (e & (c ^ d)));
+
+            let t1_7: u32 = a +% (((f >> 6u32) | (f <<% 26u32)) ^ ((f >> 11u32) | (f <<% 21u32)) ^ ((f >> 25u32) | (f <<% 7u32))) +% (hh ^ (f & (g ^ hh))) +% k[i + 7u64] +% w[i + 7u64];
+            e = e +% t1_7;
+            a = t1_7 +% (((b >> 2u32) | (b <<% 30u32)) ^ ((b >> 13u32) | (b <<% 19u32)) ^ ((b >> 22u32) | (b <<% 10u32))) +% ((b & c) ^ (d & (b ^ c)));
+
+            v[0] = a;
+            v[1] = b;
+            v[2] = c;
+            v[3] = d;
+            v[4] = e;
+            v[5] = f;
+            v[6] = g;
+            v[7] = hh;
+            sha256_rounds_fast(v, w, k, i + 8u64)
+        },
+        _ -> {}
+    }
+}
+
+machine compress_block_slice(
+    h: @mutable [u32 in |numeric_policy|::Wrapping; 8],
+    data: @[u8],
+    base: u64
+)
+    requires data.length <= 2305843009213693951u64 && base <= data.length && data.length - base >= 64u64 {
+    mutable w: [u32; 64];
+    load_schedule_be(@mutable w, @data [base..base + 64u64], 0u64);
+    extend_schedule(@mutable w, 16u64);
+    mutable v: [u32; 8] = [
+        h[0] as - |numeric_policy|::Wrapping,
+        h[1] as - |numeric_policy|::Wrapping,
+        h[2] as - |numeric_policy|::Wrapping,
+        h[3] as - |numeric_policy|::Wrapping,
+        h[4] as - |numeric_policy|::Wrapping,
+        h[5] as - |numeric_policy|::Wrapping,
+        h[6] as - |numeric_policy|::Wrapping,
+        h[7] as - |numeric_policy|::Wrapping
+    ];
+    sha256_rounds_fast(@mutable v, @w, @SHA256_K, 0u64);
+    h[0] = h[0] + (v[0] as + |numeric_policy|::Wrapping);
+    h[1] = h[1] + (v[1] as + |numeric_policy|::Wrapping);
+    h[2] = h[2] + (v[2] as + |numeric_policy|::Wrapping);
+    h[3] = h[3] + (v[3] as + |numeric_policy|::Wrapping);
+    h[4] = h[4] + (v[4] as + |numeric_policy|::Wrapping);
+    h[5] = h[5] + (v[5] as + |numeric_policy|::Wrapping);
+    h[6] = h[6] + (v[6] as + |numeric_policy|::Wrapping);
+    h[7] = h[7] + (v[7] as + |numeric_policy|::Wrapping);
+}
+
+// Compress the staged `block`.
 machine compress(
     sha256: @mutable Sha256
 ) {
-    sha256.i = 0u64 as + |numeric_policy|::Wrapping;
-    transition {
-        _ -> load_w(sha256, 16u64)
-    }
-
-    machine load_w(
-        sha256: @mutable Sha256,
-        remaining: u64
-    )
-        terminates by remaining {
-        transition {
-            sha256.i < 16 && remaining > 0u64 -> prep_w(sha256, remaining),
-            _ -> extend(sha256)
-        }
-    }
-
-    machine prep_w(
-        sha256: @mutable Sha256,
-        remaining: u64
-    )
-        requires remaining > 0u64
-        terminates by remaining {
-        sha256.j0 = sha256.i * 4;
-        sha256.j1 = sha256.j0 + 1;
-        sha256.j2 = sha256.j1 + 1;
-        sha256.j3 = sha256.j2 + 1;
-        sha256.w0 = sha256.i;
-        transition {
-            sha256.j0 < 64 && sha256.j1 < 64 && sha256.j2 < 64 && sha256.j3 < 64 && sha256.w0 < 64 -> apply_w(sha256, remaining),
-            _ -> stuck(sha256)
-        }
-    }
-
-    machine apply_w(
-        sha256: @mutable Sha256,
-        remaining: u64
-    )
-        requires sha256.j0 < 64, sha256.j1 < 64, sha256.j2 < 64, sha256.j3 < 64, sha256.w0 < 64, remaining > 0u64
-        terminates by remaining {
-        sha256.w[sha256.w0 as - |numeric_policy|::Wrapping] = ((sha256.block[sha256.j0 as - |numeric_policy|::Wrapping] as u32 + |numeric_policy|::Wrapping) << 24) | ((sha256.block[sha256.j1 as - |numeric_policy|::Wrapping] as u32 + |numeric_policy|::Wrapping) << 16) | ((sha256.block[sha256.j2 as - |numeric_policy|::Wrapping] as u32 + |numeric_policy|::Wrapping) << 8) | (sha256.block[sha256.j3 as - |numeric_policy|::Wrapping] as u32 + |numeric_policy|::Wrapping);
-        sha256.i = sha256.i + 1;
-        transition {
-            _ -> load_w(sha256, remaining - 1u64)
-        }
-    }
-
-    machine extend(
-        sha256: @mutable Sha256
-    ) {
-        sha256.i = 16u64 as + |numeric_policy|::Wrapping;
-        transition {
-            _ -> extend_loop(sha256, 48u64)
-        }
-    }
-
-    machine extend_loop(
-        sha256: @mutable Sha256,
-        remaining: u64
-    )
-        terminates by remaining {
-        transition {
-            sha256.i >= 16 && sha256.i < 64 && remaining > 0u64 -> prep_e(sha256, remaining),
-            _ -> rounds(sha256)
-        }
-    }
-
-    machine prep_e(
-        sha256: @mutable Sha256,
-        remaining: u64
-    )
-        requires remaining > 0u64
-        terminates by remaining {
-        sha256.e0 = sha256.i - 16;
-        sha256.e1 = sha256.i - 7;
-        sha256.e2 = sha256.i - 15;
-        sha256.e3 = sha256.i - 2;
-        sha256.w0 = sha256.i;
-        transition {
-            sha256.e0 < 64 && sha256.e1 < 64 && sha256.e2 < 64 && sha256.e3 < 64 && sha256.w0 < 64 -> apply_e(sha256, remaining),
-            _ -> stuck(sha256)
-        }
-    }
-
-    machine apply_e(
-        sha256: @mutable Sha256,
-        remaining: u64
-    )
-        requires sha256.e0 < 64, sha256.e1 < 64, sha256.e2 < 64, sha256.e3 < 64, sha256.w0 < 64, remaining > 0u64
-        terminates by remaining {
-        let x: u32 in |numeric_policy|::Wrapping = sha256.w[sha256.e2 as - |numeric_policy|::Wrapping];
-        let y: u32 in |numeric_policy|::Wrapping = sha256.w[sha256.e3 as - |numeric_policy|::Wrapping];
-        let s0: u32 in |numeric_policy|::Wrapping = ((x >> 7) | (x << 25)) ^ ((x >> 18) | (x << 14)) ^ (x >> 3);
-        let s1: u32 in |numeric_policy|::Wrapping = ((y >> 17) | (y << 15)) ^ ((y >> 19) | (y << 13)) ^ (y >> 10);
-        sha256.w[sha256.w0 as - |numeric_policy|::Wrapping] = sha256.w[sha256.e0 as - |numeric_policy|::Wrapping] + s0 + sha256.w[sha256.e1 as - |numeric_policy|::Wrapping] + s1;
-        sha256.i = sha256.i + 1;
-        transition {
-            _ -> extend_loop(sha256, remaining - 1u64)
-        }
-    }
-
-    machine rounds(
-        sha256: @mutable Sha256
-    ) {
-        sha256.a = sha256.h[0];
-        sha256.b = sha256.h[1];
-        sha256.c = sha256.h[2];
-        sha256.d = sha256.h[3];
-        sha256.e = sha256.h[4];
-        sha256.f = sha256.h[5];
-        sha256.g = sha256.h[6];
-        sha256.hh = sha256.h[7];
-        sha256.i = 0u64 as + |numeric_policy|::Wrapping;
-        transition {
-            _ -> round_loop(sha256, 64u64)
-        }
-    }
-
-    machine round_loop(
-        sha256: @mutable Sha256,
-        remaining: u64
-    )
-        terminates by remaining {
-        transition {
-            sha256.i < 64 && remaining > 0u64 -> prep_r(sha256, remaining),
-            _ -> absorb(sha256)
-        }
-    }
-
-    machine prep_r(
-        sha256: @mutable Sha256,
-        remaining: u64
-    )
-        requires remaining > 0u64
-        terminates by remaining {
-        sha256.w0 = sha256.i;
-        transition {
-            sha256.w0 < 64 -> apply_r(sha256, remaining),
-            _ -> stuck(sha256)
-        }
-    }
-
-    machine apply_r(
-        sha256: @mutable Sha256,
-        remaining: u64
-    )
-        requires sha256.w0 < 64, remaining > 0u64
-        terminates by remaining {
-        let s1: u32 in |numeric_policy|::Wrapping = ((sha256.e >> 6) | (sha256.e << 26)) ^ ((sha256.e >> 11) | (sha256.e << 21)) ^ ((sha256.e >> 25) | (sha256.e << 7));
-        let ch: u32 in |numeric_policy|::Wrapping = sha256.g ^ (sha256.e & (sha256.f ^ sha256.g));
-        let k: u32 in |numeric_policy|::Wrapping = sha256_round_k(sha256.w0);
-        let t1: u32 in |numeric_policy|::Wrapping = sha256.hh + s1 + ch + k + sha256.w[sha256.w0 as - |numeric_policy|::Wrapping];
-        let s0: u32 in |numeric_policy|::Wrapping = ((sha256.a >> 2) | (sha256.a << 30)) ^ ((sha256.a >> 13) | (sha256.a << 19)) ^ ((sha256.a >> 22) | (sha256.a << 10));
-        let maj: u32 in |numeric_policy|::Wrapping = (sha256.a & sha256.b) ^ (sha256.a & sha256.c) ^ (sha256.b & sha256.c);
-        let t2: u32 in |numeric_policy|::Wrapping = s0 + maj;
-        sha256.hh = sha256.g;
-        sha256.g = sha256.f;
-        sha256.f = sha256.e;
-        sha256.e = sha256.d + t1;
-        sha256.d = sha256.c;
-        sha256.c = sha256.b;
-        sha256.b = sha256.a;
-        sha256.a = t1 + t2;
-        sha256.i = sha256.i + 1;
-        transition {
-            _ -> round_loop(sha256, remaining - 1u64)
-        }
-    }
-
-    machine absorb(
-        sha256: @mutable Sha256
-    ) {
-        sha256.h[0] = sha256.h[0] + sha256.a;
-        sha256.h[1] = sha256.h[1] + sha256.b;
-        sha256.h[2] = sha256.h[2] + sha256.c;
-        sha256.h[3] = sha256.h[3] + sha256.d;
-        sha256.h[4] = sha256.h[4] + sha256.e;
-        sha256.h[5] = sha256.h[5] + sha256.f;
-        sha256.h[6] = sha256.h[6] + sha256.g;
-        sha256.h[7] = sha256.h[7] + sha256.hh;
-    }
-
-    machine stuck(
-        sha256: @mutable Sha256
-    ) {
-        sha256.bad = true;
-    }
+    compress_block_slice(@mutable sha256.h, @sha256.block[..], 0u64);
 }
 
 // Digest the staged `msg[..msg_n]` into `out32`. `msg` holds 8,192 bytes, so
@@ -901,12 +792,10 @@ public machine digest_slice(
                 _ -> 120u64
             };
             write_len_be(sha256, len_off, bit_len, 0u64);
-            stage_tail_half(sha256, 0u64, 0u64);
-            compress(sha256);
+            compress_block_slice(@mutable sha256.h, @sha256.tail[..], 0u64);
             match tail_n >= 56u64 {
                 true -> {
-                    stage_tail_half(sha256, 64u64, 0u64);
-                    compress(sha256);
+                    compress_block_slice(@mutable sha256.h, @sha256.tail[..], 64u64);
                 },
                 _ -> {}
             };
@@ -927,28 +816,10 @@ public machine digest_slice(
         terminates by data.length - pos {
         transition data.length - pos >= 64u64 {
             true -> {
-                stage_slice_block(sha256, data, pos, 0u64);
-                compress(sha256);
+                compress_block_slice(@mutable sha256.h, data, pos);
                 stream_blocks(sha256, data, pos + 64u64)
             },
             _ -> pos
-        }
-    }
-
-    machine stage_slice_block(
-        sha256: @mutable Sha256,
-        data: @[u8],
-        base: u64,
-        i: u64
-    )
-        requires data.length <= 2305843009213693951u64 && base <= data.length && data.length - base >= 64u64 && i <= 64u64
-        terminates by 64u64 - i {
-        transition i < 64u64 {
-            true -> {
-                sha256.block[i] = data [base + i];
-                stage_slice_block(sha256, data, base, i + 1u64)
-            },
-            _ -> {}
         }
     }
 
