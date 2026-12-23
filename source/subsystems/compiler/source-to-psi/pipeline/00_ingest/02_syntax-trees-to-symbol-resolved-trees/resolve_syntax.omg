@@ -349,10 +349,9 @@ const REDECLARABLE_CORE_TYPES: u64 = 2;
 // Its own data declaration wins there, just as it does inside a
 // source module. Keep one binding for both direct and lexical lookup.
 //
-// Rebinding rebuilds the symbol index, and an exhausted epoch clears whole
-// 16 MiB columns through this machine's frame. Every activation probes that
-// frame. Machines with a loop are never inlined, so the walk over the core
-// names also keeps the frame out of insert_unique_symbol.
+// Rebinding rebuilds the symbol index, which few files need. Machines with a
+// loop are never inlined, so the walk over the core names also keeps that
+// path out of insert_unique_symbol.
 machine redeclare_core_type(
     resolved: @mutable ResolvedSyntaxSideTable,
     kind: u8,

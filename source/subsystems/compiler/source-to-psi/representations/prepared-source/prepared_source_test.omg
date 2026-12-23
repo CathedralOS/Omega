@@ -507,6 +507,40 @@ public machine test_open_call_per_caller_index_epoch_and_fallback(
     require_ok(|pst|::first_open_call_for_caller(@bufs.side_table, 20u32) == 0u32);
 }
 
+// A wrapped epoch reuses stamp values, so every old row must be gone.
+public machine test_prepared_index_epochs_wrap_to_empty_columns(
+    bufs: @mutable PreparedTestBufs
+)
+    satisfies PreparedSourceTests::run
+    crashes? Trap {
+    |pst|::init_prepared_side_table(@mutable bufs.side_table);
+    let last_spec: u64 = bufs.side_table.specs.mono_buckets.length - 1;
+    let last_call: u64 = bufs.side_table.closed_call_buckets.length - 1;
+    let last_caller: u64 = bufs.side_table.open_call_first.length - 1;
+    let stale: u32 = 4294967295u32;
+    bufs.side_table.specs.mono_buckets[0] = stale;
+    bufs.side_table.specs.mono_buckets[last_spec] = stale;
+    bufs.side_table.specs.app_buckets[0] = stale;
+    bufs.side_table.specs.app_buckets[last_spec] = stale;
+    bufs.side_table.closed_call_buckets[0] = stale;
+    bufs.side_table.closed_call_buckets[last_call] = stale;
+    bufs.side_table.open_call_first[0] = stale;
+    bufs.side_table.open_call_first[last_caller] = stale;
+    bufs.side_table.open_call_last[0] = stale;
+    bufs.side_table.open_call_last[last_caller] = stale;
+    bufs.side_table.specs.index_epoch = 65535;
+    bufs.side_table.closed_call_epoch = 65535;
+    bufs.side_table.open_call_epoch = 65535;
+
+    |pst|::init_prepared_side_table(@mutable bufs.side_table);
+    require_ok(bufs.side_table.specs.index_epoch == 1 && bufs.side_table.closed_call_epoch == 1 && bufs.side_table.open_call_epoch == 1);
+    require_ok(bufs.side_table.specs.mono_buckets[0] == 0 && bufs.side_table.specs.mono_buckets[last_spec] == 0);
+    require_ok(bufs.side_table.specs.app_buckets[0] == 0 && bufs.side_table.specs.app_buckets[last_spec] == 0);
+    require_ok(bufs.side_table.closed_call_buckets[0] == 0 && bufs.side_table.closed_call_buckets[last_call] == 0);
+    require_ok(bufs.side_table.open_call_first[0] == 0 && bufs.side_table.open_call_first[last_caller] == 0);
+    require_ok(bufs.side_table.open_call_last[0] == 0 && bufs.side_table.open_call_last[last_caller] == 0);
+}
+
 public machine test_wired_finite_family_roster_membership_and_refusals(
     bufs: @mutable PreparedTestBufs
 )

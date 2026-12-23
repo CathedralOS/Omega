@@ -434,37 +434,36 @@ machine clear_fixed_columns(
     typed.erased_data = zero_value::<[u32; MAX_ERASED_DATA]>();
 }
 
-// A wholesale column clear stages its zero value in the frame of the machine
-// that owns it, and that frame is probed on entry whether or not the clear
-// runs. Each helper owns one column, so callers keep small frames.
+// These columns are cleared only when an index epoch wraps. Write them in
+// place, so a reset that skips the clear does not probe a frame that large.
 machine clear_field_epochs(
     selection: @mutable FieldSelection
 ) {
-    selection.epochs = zero_value::<[u32; FIELD_WORDS]>();
+    |symbols|::clear_u32_rows(@mutable selection.epochs[..], FIELD_WORDS);
 }
 
 machine clear_field_application_buckets(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.field_application_buckets = zero_value::<[u32; TYPE_HASH_BUCKETS]>();
+    |symbols|::clear_u32_rows(@mutable typed.field_application_buckets[..], TYPE_HASH_BUCKETS);
 }
 
 machine clear_boundary_buckets(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.boundary_buckets = zero_value::<[u32; TYPE_HASH_BUCKETS]>();
+    |symbols|::clear_u32_rows(@mutable typed.boundary_buckets[..], TYPE_HASH_BUCKETS);
 }
 
 machine clear_length_buckets(
     pool: @mutable TypePool
 ) {
-    pool.length_buckets = zero_value::<[u32; TYPE_HASH_BUCKETS]>();
+    |symbols|::clear_u32_rows(@mutable pool.length_buckets[..], TYPE_HASH_BUCKETS);
 }
 
 machine clear_type_buckets(
     pool: @mutable TypePool
 ) {
-    pool.buckets = zero_value::<[u32; TYPE_HASH_BUCKETS]>();
+    |symbols|::clear_u32_rows(@mutable pool.buckets[..], TYPE_HASH_BUCKETS);
 }
 
 machine clear_policy_operators(

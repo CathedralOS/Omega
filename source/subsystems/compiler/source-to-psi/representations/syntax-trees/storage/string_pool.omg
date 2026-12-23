@@ -48,13 +48,29 @@ public data StringPool {
     fixed_epochs: [u32; 256];
 }
 
-// Stage the full 256 KiB zero value in a cold helper so `clear` keeps a small
-// stack frame and avoids probing 256 KiB on the O(1) epoch fast path.
+// Assigning a whole zero column here would put its 256 KiB in the frame of
+// every caller this is inlined into, and each clear would probe it. Write in
+// place instead. Machines with a loop are never inlined.
+machine clear_rows(
+    rows: @mutable [u32],
+    end: u64
+)
+    requires end <= rows.length
+    terminates by end {
+    transition end > 0 {
+        false -> {},
+        true -> {
+            rows[end - 1] = 0;
+            clear_rows(rows, end - 1)
+        }
+    }
+}
+
 machine clear_all_buckets(
     pool: @mutable StringPool
 ) {
-    pool.buckets = zero_value::<[u32; BUCKETS]>();
-    pool.fixed_epochs = zero_value::<[u32; 256]>();
+    clear_rows(@mutable pool.buckets[..], BUCKETS);
+    clear_rows(@mutable pool.fixed_epochs[..], 256);
 }
 
 public machine clear(

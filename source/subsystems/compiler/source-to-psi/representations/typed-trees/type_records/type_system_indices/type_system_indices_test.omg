@@ -535,6 +535,39 @@ public machine test_field_application_o1_index_epoch_and_fallback()
     require_true(|side|::applied_field_type(@typed, recv_fresh, 10u32) == |side|::TYPE_NONE);
 }
 
+// A wrapped epoch reuses stamp values, so every old row must be gone.
+public machine test_type_index_epochs_wrap_to_empty_columns()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap {
+    mutable typed: |side|::TypedSyntaxSideTable;
+    |side|::init_typed_side_table(@mutable typed);
+    let last: u64 = typed.pool.buckets.length - 1;
+    let stale: u32 = 4294967295u32;
+    typed.pool.buckets[0] = stale;
+    typed.pool.buckets[last] = stale;
+    typed.pool.length_buckets[0] = stale;
+    typed.pool.length_buckets[last] = stale;
+    typed.field_application_buckets[0] = stale;
+    typed.field_application_buckets[last] = stale;
+    typed.boundary_buckets[0] = stale;
+    typed.boundary_buckets[last] = stale;
+    typed.pool.epoch = 65535;
+    typed.pool.length_epoch = 65535;
+    typed.field_application_epoch = 65535;
+    typed.boundary_epoch = 65535;
+
+    |side|::init_typed_side_table(@mutable typed);
+    require_true(typed.pool.epoch == 1 && typed.pool.length_epoch == 1);
+    require_true(typed.field_application_epoch == 1 && typed.boundary_epoch == 1);
+    require_true(typed.pool.buckets[0] != stale && typed.pool.buckets[last] != stale);
+    require_true(typed.pool.length_buckets[0] == 0 && typed.pool.length_buckets[last] == 0);
+    require_true(typed.field_application_buckets[0] == 0 && typed.field_application_buckets[last] == 0);
+    require_true(typed.boundary_buckets[0] == 0 && typed.boundary_buckets[last] == 0);
+    let slice: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_SLICE, |side|::TYPE_U32, 0, 0);
+    require_true(slice != |side|::TYPE_NONE);
+    require_true(|side|::intern_type(@mutable typed.pool, |side|::TY_KIND_SLICE, |side|::TYPE_U32, 0, 0) == slice);
+}
+
 public machine test_type_pool_find_type_and_generic_instance_o1_and_fallback()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
