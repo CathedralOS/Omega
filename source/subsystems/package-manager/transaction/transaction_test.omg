@@ -274,8 +274,16 @@ public machine test_wired_transaction_subpackages()
     require_true(|txe|::tx_admit_package_command(@admit_in) == |cl|::ADMIT_REVIEW);
     let req_t: [u64; 2] = [15u64, 3u64];
     let acc_t: [u64; 1] = [4u64];
+    mutable sorted_req_t: [u64; 4];
     mutable merged_t: [u64; 4];
-    let merged_res: |cl|::TargetResolveOutcome = |txe|::tx_resolve_command_targets(@req_t[..], @acc_t[..], true, 4u64, @mutable merged_t[..]);
+    let merged_res: |cl|::TargetResolveOutcome = |txe|::tx_resolve_command_targets(
+        @req_t[..],
+        @acc_t[..],
+        true,
+        4u64,
+        @mutable sorted_req_t[..],
+        @mutable merged_t[..]
+    );
     require_true(merged_res.status == |cl|::TARGET_RESOLVE_OK && merged_res.count == 3u64 && merged_t[0u64] == 3u64 && merged_t[1u64] == 4u64
         && merged_t[2u64] == 15u64);
     let receipts: [|cl|::CompletionReviewReceipt; 3] = [
@@ -439,7 +447,8 @@ machine check_encode_error(
     source_text: @[u8],
     out_buf: @mutable [u8]
 ) -> |pe|::ProposalEncodeError {
-    let outcome: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal(
+    mutable prefix_stack: [|views|::FieldSpan; 16];
+    let outcome: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal_with_scratch(
         header,
         target_ids,
         refresh_keys,
@@ -449,6 +458,7 @@ machine check_encode_error(
         build_requests,
         build_request_pool,
         source_text,
+        @mutable prefix_stack[..],
         out_buf
     );
     match outcome.ok {
@@ -476,8 +486,9 @@ public machine test_proposal_encode_golden_and_positive_cases()
     let empty_inputs: [|pe|::ProposalBuildInput; 1] = [|pe|::ProposalBuildInput { is_required: true, path: |views|::FieldSpan { offset: 0u64, length: 0u64 } }];
     let req_desc_pool: @[u8] = "one restricted Build action";
     let build_reqs: [|pe|::ProposalBuildRequest; 1] = [|pe|::ProposalBuildRequest { key: make_digest_32(3u8), description: |views|::FieldSpan { offset: 0u64, length: req_desc_pool.length } }];
+    mutable prefix_stack: [|views|::FieldSpan; 8];
     mutable encoded: [u8; 2048];
-    let out1: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal(
+    let out1: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal_with_scratch(
         @header,
         @targets[..],
         @refresh_keys[..],
@@ -487,6 +498,7 @@ public machine test_proposal_encode_golden_and_positive_cases()
         @build_reqs[..],
         req_desc_pool,
         "",
+        @mutable prefix_stack[..],
         @mutable encoded[..]
     );
     let expected_golden: @[u8] = "omega-package-proposal 3\nkind update\nbefore-build 0101010101010101010101010101010101010101010101010101010101010101\nbefore-lock 0404040404040404040404040404040404040404040404040404040404040404\noriginal-content 0202020202020202020202020202020202020202020202020202020202020202\ntargets 1\ntarget omega.target-profile.v1:cross_platform_cli\nrefresh selected\nrefresh-count 1\nrefresh-key 0707070707070707070707070707070707070707070707070707070707070707\nbuild-inputs absent\nproposed-build 41\nmachine build(builder: @mutable Build) {}\nbuild-requests 1\nbuild-request 0303030303030303030303030303030303030303030303030303030303030303\ndescription 27\none restricted Build action\nsource 0\n\nend\n";
@@ -501,7 +513,7 @@ public machine test_proposal_encode_golden_and_positive_cases()
     mutable short_encoded: [u8; 2048];
     short_encoded[0u64] = 0xA5u8;
     short_encoded[golden_len - 2u64] = 0x5Au8;
-    let out1_short: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal(
+    let out1_short: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal_with_scratch(
         @header,
         @targets[..],
         @refresh_keys[..],
@@ -511,6 +523,7 @@ public machine test_proposal_encode_golden_and_positive_cases()
         @build_reqs[..],
         req_desc_pool,
         "",
+        @mutable prefix_stack[..],
         @mutable short_encoded[0u64..golden_len - 1u64]
     );
     let is_buf_too_small: bool8 = match out1_short.error {
@@ -521,7 +534,7 @@ public machine test_proposal_encode_golden_and_positive_cases()
     require_true(short_encoded[0u64] == 0xA5u8 && short_encoded[golden_len - 2u64] == 0x5Au8);
 
     // 1c. Exact-fit output buffer succeeds bit-identically.
-    let out1_exact: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal(
+    let out1_exact: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal_with_scratch(
         @header,
         @targets[..],
         @refresh_keys[..],
@@ -531,6 +544,7 @@ public machine test_proposal_encode_golden_and_positive_cases()
         @build_reqs[..],
         req_desc_pool,
         "",
+        @mutable prefix_stack[..],
         @mutable short_encoded[0u64..golden_len]
     );
     require_true(out1_exact.ok && out1_exact.written == golden_len);
@@ -559,7 +573,7 @@ public machine test_proposal_encode_golden_and_positive_cases()
             path: |views|::FieldSpan { offset: 15u64, length: 19u64 }
         }
     ];
-    let out2: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal(
+    let out2: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal_with_scratch(
         @install_header,
         @multi_targets[..],
         @refresh_keys[0u64..0u64],
@@ -569,6 +583,7 @@ public machine test_proposal_encode_golden_and_positive_cases()
         @build_reqs[..],
         req_desc_pool,
         "",
+        @mutable prefix_stack[..],
         @mutable encoded[..]
     );
     require_true(out2.ok && out2.written > 0u64 && out2.written <= encoded.length);
@@ -586,7 +601,7 @@ public machine test_proposal_encode_golden_and_positive_cases()
     };
     let linux_targets: [u64; 1] = [|pe|::TARGET_ID_LINUX_X86_64];
     let closure_text: @[u8] = minimal_resolved_source_closure_linux_x86_64();
-    let out3: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal(
+    let out3: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal_with_scratch(
         @resolved_header,
         @linux_targets[..],
         @refresh_keys[0u64..0u64],
@@ -596,6 +611,7 @@ public machine test_proposal_encode_golden_and_positive_cases()
         @build_reqs[0u64..0u64],
         "",
         closure_text,
+        @mutable prefix_stack[..],
         @mutable encoded[..]
     );
     require_true(out3.ok && out3.written > closure_text.length && out3.written <= encoded.length);
@@ -861,18 +877,26 @@ public machine test_command_lifecycle_admission_and_target_merge()
     // Target-set merge positive & negative twins.
     let req: [u64; 2] = [15u64, 3u64];
     let acc: [u64; 2] = [4u64, 15u64];
+    mutable sorted_req: [u64; 4];
     mutable out_t: [u64; 4];
-    let ok_t: |cl|::TargetResolveOutcome = |txe|::tx_resolve_command_targets(@req[..], @acc[..], true, 4u64, @mutable out_t[..]);
+    let ok_t: |cl|::TargetResolveOutcome = |txe|::tx_resolve_command_targets(@req[..], @acc[..], true, 4u64, @mutable sorted_req[..], @mutable out_t[..]);
     require_true(ok_t.status == |cl|::TARGET_RESOLVE_OK && ok_t.count == 3u64 && out_t[0u64] == 3u64 && out_t[1u64] == 4u64 && out_t[2u64] == 15u64);
-    let host_t: |cl|::TargetResolveOutcome = |txe|::tx_resolve_command_targets(@req[0u64..0u64], @acc[0u64..0u64], true, 6u64, @mutable out_t[..]);
+    let host_t: |cl|::TargetResolveOutcome = |txe|::tx_resolve_command_targets(
+        @req[0u64..0u64],
+        @acc[0u64..0u64],
+        true,
+        6u64,
+        @mutable sorted_req[..],
+        @mutable out_t[..]
+    );
     require_true(host_t.status == |cl|::TARGET_RESOLVE_OK && host_t.count == 1u64 && out_t[0u64] == 6u64);
-    require_true(|txe|::tx_resolve_command_targets(@req[0u64..0u64], @acc[0u64..0u64], false, 0u64, @mutable out_t[..]).status == |cl|::TARGET_RESOLVE_ERR_NO_HOST_PROFILE);
+    require_true(|txe|::tx_resolve_command_targets(@req[0u64..0u64], @acc[0u64..0u64], false, 0u64, @mutable sorted_req[..], @mutable out_t[..]).status == |cl|::TARGET_RESOLVE_ERR_NO_HOST_PROFILE);
     let dup_t: [u64; 2] = [4u64, 4u64];
-    require_true(|txe|::tx_resolve_command_targets(@dup_t[..], @acc[0u64..0u64], true, 4u64, @mutable out_t[..]).status == |cl|::TARGET_RESOLVE_ERR_DUPLICATE);
+    require_true(|txe|::tx_resolve_command_targets(@dup_t[..], @acc[0u64..0u64], true, 4u64, @mutable sorted_req[..], @mutable out_t[..]).status == |cl|::TARGET_RESOLVE_ERR_DUPLICATE);
     let bad_acc: [u64; 2] = [15u64, 4u64];
-    require_true(|txe|::tx_resolve_command_targets(@req[..], @bad_acc[..], true, 4u64, @mutable out_t[..]).status == |cl|::TARGET_RESOLVE_ERR_UNSORTED_ACCEPTED);
+    require_true(|txe|::tx_resolve_command_targets(@req[..], @bad_acc[..], true, 4u64, @mutable sorted_req[..], @mutable out_t[..]).status == |cl|::TARGET_RESOLVE_ERR_UNSORTED_ACCEPTED);
     mutable tiny_t: [u64; 2];
-    require_true(|txe|::tx_resolve_command_targets(@req[..], @acc[..], true, 4u64, @mutable tiny_t[..]).status == |cl|::TARGET_RESOLVE_ERR_CAPACITY);
+    require_true(|txe|::tx_resolve_command_targets(@req[..], @acc[..], true, 4u64, @mutable sorted_req[..], @mutable tiny_t[..]).status == |cl|::TARGET_RESOLVE_ERR_CAPACITY);
 
     // Review receipts & footer negative twins.
     let exp: [u64; 2] = [3u64, 4u64];
@@ -953,26 +977,7 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
     let one_req: [|pe|::ProposalBuildRequest; 1] = [|pe|::ProposalBuildRequest { key: make_digest_32(9u8), description: |views|::FieldSpan { offset: 0u64, length: req_desc.length } }];
     mutable encoded: [u8; 56000];
 
-    // Legacy 256-entry wrapper refuses depth 270 with TooManyBuildInputs.
-    let legacy_res: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal(
-        @header,
-        @targets[..],
-        @empty_refresh[0u64..0u64],
-        @inputs270[..],
-        @path_pool[0u64..270u64],
-        "machine build(plan: @mutable BuildPlan) {}\n",
-        @one_req[..],
-        req_desc,
-        "",
-        @mutable encoded[..]
-    );
-    let legacy_too_many: bool8 = match legacy_res.error {
-        |pe|::ProposalEncodeError::TooManyBuildInputs -> true,
-        _ -> false
-    };
-    require_true(!legacy_res.ok && legacy_too_many);
-
-    // Caller-owned 270-slot scratch succeeds past the old 256 cap.
+    // Caller-owned 270-slot scratch succeeds for 270 build inputs.
     mutable stack270: [|views|::FieldSpan; 270];
     let scratch_ok: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal_with_scratch(
         @header,
