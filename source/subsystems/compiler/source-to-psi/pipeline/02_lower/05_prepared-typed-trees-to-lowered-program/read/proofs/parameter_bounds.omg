@@ -2238,9 +2238,18 @@ machine constrain(
         false -> {
             // Binary parents follow their operands. Visit each marked node
             // once in descending order, even when two facts share a subject.
-            mutable pending: [bool8; |exprs|::EXPRESSION_CAPACITY];
-            pending[id - 1] = true;
-            walk(source, tables, resolved, typed, prepared, target, generation, id, @mutable pending, true, program)
+            transition id <= 256u64 {
+                true -> {
+                    mutable pending: [bool8; 256];
+                    pending[id - 1] = true;
+                    walk(source, tables, resolved, typed, prepared, target, generation, id, @mutable pending[..], true, program)
+                },
+                false -> {
+                    mutable pending: [bool8; |exprs|::EXPRESSION_CAPACITY];
+                    pending[id - 1] = true;
+                    walk(source, tables, resolved, typed, prepared, target, generation, id, @mutable pending[..], true, program)
+                }
+            }
         }
     }
 }
@@ -2254,11 +2263,11 @@ machine walk(
     target: Target,
     generation: u32,
     id: u64,
-    pending: @mutable [bool8; |exprs|::EXPRESSION_CAPACITY],
+    pending: @mutable [bool8],
     complete: bool8,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
-    requires id <= |exprs|::EXPRESSION_CAPACITY
+    requires id <= pending.length
     terminates by id {
     transition id == 0 || !|ir|::is_ok(program) {
         true -> complete,
@@ -2340,7 +2349,7 @@ machine collect(
     target: Target,
     generation: u32,
     id: u64,
-    pending: @mutable [bool8; |exprs|::EXPRESSION_CAPACITY],
+    pending: @mutable [bool8],
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
     transition {
