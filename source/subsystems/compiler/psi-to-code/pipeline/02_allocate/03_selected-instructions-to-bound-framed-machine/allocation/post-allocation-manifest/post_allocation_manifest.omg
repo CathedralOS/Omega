@@ -272,15 +272,50 @@ machine lookup_use_reload_loop(
     inst_id: u32,
     idx: u64
 ) -> SlotLookupOutcome
-    requires len <= entries.length && idx <= len
-    terminates by len - idx {
-    match idx < len {
-        false -> SlotLookupOutcome { found: false, reload_vreg: 0u32 },
+    requires len <= entries.length && idx <= len {
+    match idx == 0u64 && len > 0u64 {
         true -> {
-            let e: UseReloadEntry = entries[idx];
-            match e.inst_id == inst_id {
-                true -> SlotLookupOutcome { found: true, reload_vreg: e.reload_vreg },
-                false -> lookup_use_reload_loop(entries, len, inst_id, idx + 1u64)
+            let id64: u64 = inst_id as u64;
+            match id64 > 0u64 && id64 - 1u64 < len && entries[id64 - 1u64].inst_id == inst_id {
+                true -> SlotLookupOutcome { found: true, reload_vreg: entries[id64 - 1u64].reload_vreg },
+                false ->
+                    match id64 < len && entries[id64].inst_id == inst_id {
+                        true -> SlotLookupOutcome { found: true, reload_vreg: entries[id64].reload_vreg },
+                        false -> {
+                            let first_id: u64 = entries[0u64].inst_id as u64;
+                            match id64 >= first_id {
+                                true -> {
+                                    let delta: u64 = id64 - first_id;
+                                    match delta < len && entries[delta].inst_id == inst_id {
+                                        true -> SlotLookupOutcome { found: true, reload_vreg: entries[delta].reload_vreg },
+                                        false -> scan(entries, len, inst_id, 0u64)
+                                    }
+                                },
+                                false -> scan(entries, len, inst_id, 0u64)
+                            }
+                        }
+                    }
+            }
+        },
+        false -> scan(entries, len, inst_id, idx)
+    }
+
+    machine scan(
+        rows: @[UseReloadEntry],
+        limit: u64,
+        wanted: u32,
+        pos: u64
+    ) -> SlotLookupOutcome
+        requires limit <= rows.length && pos <= limit
+        terminates by limit - pos {
+        match pos < limit {
+            false -> SlotLookupOutcome { found: false, reload_vreg: 0u32 },
+            true -> {
+                let e: UseReloadEntry = rows[pos];
+                match e.inst_id == wanted {
+                    true -> SlotLookupOutcome { found: true, reload_vreg: e.reload_vreg },
+                    false -> scan(rows, limit, wanted, pos + 1u64)
+                }
             }
         }
     }
