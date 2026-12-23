@@ -497,13 +497,14 @@ pub(crate) fn transport(
             let pointer_offset = source_offset
                 .checked_sub(pointer_byte_offset)
                 .ok_or_else(|| SelectedInstructionError::custody())?;
+            let pointer_provenance = super::super::structural::provenance_for(builder, operation);
             let (pointer, displacement) = super::super::structural::displaced_memory_pointer(
                 builder,
                 place,
                 pointer,
                 pointer_offset,
                 byte_size,
-                super::super::structural::provenance(operation),
+                pointer_provenance,
             )?;
             Some((pointer, displacement))
         } else {
@@ -627,13 +628,14 @@ pub(crate) fn transport(
                 Default::default(),
             )?;
             let (slot, address) = outgoing.ok_or_else(|| SelectedInstructionError::custody())?;
+            let pointer_provenance = super::super::structural::provenance_for(builder, operation);
             let (address, dst_disp) = super::super::structural::displaced_memory_pointer(
                 builder,
                 place,
                 address,
                 stack_offset,
                 32,
-                super::super::structural::provenance(operation),
+                pointer_provenance,
             )?;
             super::super::structural::memory_at_origin(
                 builder,
@@ -694,13 +696,14 @@ pub(crate) fn transport(
                 Default::default(),
             )?;
             let (slot, address) = outgoing.ok_or_else(|| SelectedInstructionError::custody())?;
+            let pointer_provenance = super::super::structural::provenance_for(builder, operation);
             let (address, dst_disp) = super::super::structural::displaced_memory_pointer(
                 builder,
                 place,
                 address,
                 stack_offset,
                 16,
-                super::super::structural::provenance(operation),
+                pointer_provenance,
             )?;
             super::super::structural::memory_at_origin(
                 builder,
@@ -780,10 +783,11 @@ pub(crate) fn transport(
             } else {
                 let count =
                     super::super::structural_case::register(builder, place, offset, 64, false)?;
+                let shift_provenance = super::super::structural::provenance_for(builder, operation);
                 builder.emit_materialize_i64(
                     semantic_vocabulary::IntegerValue::Unsigned(u128::from(shift_bytes * 8)),
                     count,
-                    super::super::structural::provenance(operation),
+                    shift_provenance.clone(),
                 )?;
                 let shifted =
                     super::super::structural_case::register(builder, place, offset, 64, false)?;
@@ -791,7 +795,7 @@ pub(crate) fn transport(
                     selected_instructions::SelectedInstructionKind::WrappingShiftRightU64,
                     builder.constraints.shift_i64,
                     &[input, count, shifted],
-                    super::super::structural::provenance(operation),
+                    shift_provenance.clone(),
                 )?;
                 let mask =
                     super::super::structural_case::register(builder, place, offset, 64, false)?;
@@ -800,25 +804,26 @@ pub(crate) fn transport(
                         (1_u128 << (u128::from(byte_size) * 8)) - 1,
                     ),
                     mask,
-                    super::super::structural::provenance(operation),
+                    shift_provenance.clone(),
                 )?;
                 builder.emit(
                     selected_instructions::SelectedInstructionKind::BitwiseAndI64,
                     builder.constraints.subtract_i64,
                     &[shifted, mask, output],
-                    super::super::structural::provenance(operation),
+                    shift_provenance,
                 )?;
             }
         }
         if let Some(stack_offset) = stack_offset {
             let (slot, address) = outgoing.ok_or_else(|| SelectedInstructionError::custody())?;
+            let pointer_provenance = super::super::structural::provenance_for(builder, operation);
             let (address, displacement) = super::super::structural::displaced_memory_pointer(
                 builder,
                 place,
                 address,
                 stack_offset,
                 byte_size,
-                super::super::structural::provenance(operation),
+                pointer_provenance,
             )?;
             super::super::structural::memory_at_origin(
                 builder,

@@ -13,6 +13,7 @@ struct VerifiedFunctionPlaces {
     contract: *const LegalizedStructuralContract,
     places_unique: bool,
     parameters_unique: bool,
+    graph_accepted: Option<bool>,
 }
 
 thread_local! {
@@ -71,6 +72,7 @@ pub(crate) fn verify_function_places(
             contract: std::ptr::from_ref(contract),
             places_unique,
             parameters_unique,
+            graph_accepted: None,
         }
     });
     VERIFIED_FUNCTION_PLACES.with(|cell| cell.set(next));
@@ -109,6 +111,44 @@ pub(crate) fn active_place_uniqueness(
     (std::ptr::eq(active.function, std::ptr::from_ref(&**source))
         && std::ptr::eq(active.contract, std::ptr::from_ref(contract)))
     .then_some((active.places_unique, active.parameters_unique))
+}
+
+/// Evaluates `structural_unit_input::accepts_graph` at most once per active
+/// function guarded by `verify_function_places`, avoiding repeated full
+/// `CallPlan` re-evaluation on every borrowed call argument.
+#[inline]
+pub(crate) fn active_graph_accepted(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+) -> bool {
+    let Some(contract) = source.structural.as_ref() else {
+        return true;
+    };
+    let active_match = VERIFIED_FUNCTION_PLACES.with(|cell| {
+        let active = cell.get()?;
+        (std::ptr::eq(active.function, std::ptr::from_ref(&**source))
+            && std::ptr::eq(active.contract, std::ptr::from_ref(contract)))
+        .then_some(active)
+    });
+    if let Some(active) = active_match
+        && let Some(accepted) = active.graph_accepted
+    {
+        return accepted;
+    }
+    let parameters =
+        crate::instruction_selection::structural_inputs::structural_unit_input::parameter_views(
+            contract,
+        );
+    let accepted =
+        crate::instruction_selection::structural_inputs::structural_unit_input::accepts_graph(
+            &source.call_plan,
+            &parameters,
+            source.geometry(),
+        );
+    if let Some(mut active) = active_match {
+        active.graph_accepted = Some(accepted);
+        VERIFIED_FUNCTION_PLACES.with(|cell| cell.set(Some(active)));
+    }
+    accepted
 }
 
 pub(crate) fn declares_operation_result(

@@ -747,10 +747,11 @@ fn referent_pointer(
             .and_then(runtime_abi::ScalarStorageCodec::encode)
             .ok_or_else(|| SelectedInstructionError::custody())?;
             let codec_register = structural::transport_register(builder, semantic.place, 8)?;
+            let provenance = builder.invocation_provenance(operation.invocation_site());
             builder.emit_materialize_i64(
                 semantic_vocabulary::IntegerValue::Unsigned(u128::from(codec)),
                 codec_register,
-                structural::provenance(operation),
+                provenance,
             )?;
             structural::stage_descriptor(
                 builder,
@@ -825,7 +826,8 @@ fn place_pointer_argument(
             pointer_place,
             target.source_byte_offset,
         )?;
-        builder.emit_copy_i64(pointer, output, invocation_provenance(operation))?;
+        let provenance = builder.invocation_provenance(operation.invocation_site());
+        builder.emit_copy_i64(pointer, output, provenance)?;
         return Ok(Some(output));
     };
     let slot = selected_instructions::OutgoingArgumentSlotId {
@@ -852,11 +854,12 @@ fn place_pointer_argument(
         8,
         selected_instructions::SelectedMemoryAccessRole::WriteOutgoing { slot },
     )?;
+    let provenance = builder.invocation_provenance(operation.invocation_site());
     builder.emit_store64(
         selected_instructions::FrameStorageSlotId::Outgoing(slot),
         0,
         pointer,
-        invocation_provenance(operation),
+        provenance,
     )?;
     Ok(None)
 }

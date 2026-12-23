@@ -12,9 +12,7 @@ use crate::instruction_selection::selection::aggregate_result_input::{
 };
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
-use crate::instruction_selection::structural_inputs::structural_unit_input::{
-    accepts_graph, owned_indirect_pointer, parameter_views,
-};
+use crate::instruction_selection::structural_inputs::structural_unit_input::owned_indirect_pointer;
 
 pub(crate) fn entry(
     function: usize,
@@ -72,8 +70,7 @@ pub(crate) fn entry(
         }
         return Ok(());
     }
-    let parameters = parameter_views(signature);
-    if !accepts_graph(&source.call_plan, &parameters, source.geometry()) {
+    if !crate::instruction_selection::selection::place_declaration::active_graph_accepted(source) {
         return Err(SelectedInstructionError::unsupported_shape(function));
     }
     builder.transport.parameter_homes = parameter_homes(source, signature);

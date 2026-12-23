@@ -8,7 +8,6 @@ use super::super::{
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::IntegerValue;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
-use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
 
 pub(crate) fn establish(
@@ -65,10 +64,11 @@ pub(crate) fn establish(
                 // Right-shifting `u64::MAX` avoids shift-overflow when `width == 8` (64 bits).
                 let mask = u64::MAX >> (64 - width * 8);
                 let word = (selector >> (start * 8)) & mask;
+                let tag_provenance = builder.invocation_provenance(row.operation.into());
                 builder.emit_materialize_i64(
                     IntegerValue::Unsigned(u128::from(word)),
                     tag,
-                    provenance(row),
+                    tag_provenance.clone(),
                 )?;
                 let (base, displacement) =
                     super::super::memory_pointer(builder, row, result.place, pointer, at, width)?;
@@ -80,7 +80,7 @@ pub(crate) fn establish(
                     width,
                     SelectedMemoryAccessRole::WritePlace,
                 )?;
-                builder.emit_store(displacement, width as u8, base, tag, provenance(row))?;
+                builder.emit_store(displacement, width as u8, base, tag, tag_provenance)?;
             }
         }
         calling_conventions::SumDiscriminantEncoding::ZeroSentinel => {

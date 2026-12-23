@@ -48,7 +48,8 @@ pub(crate) fn boundary_scratch(
         byte_size,
         SelectedMemoryAccessRole::AddressLocal { slot },
     )?;
-    builder.emit_frame_address(FrameStorageSlotId::Local(slot), pointer, provenance(row))?;
+    let addr_provenance = builder.invocation_provenance(row.operation.into());
+    builder.emit_frame_address(FrameStorageSlotId::Local(slot), pointer, addr_provenance)?;
     Ok((slot, pointer))
 }
 
@@ -206,13 +207,14 @@ pub(crate) fn byte_field_argument(
         indices,
         super::super::runtime_address::Written::None,
     )?;
-    builder.emit_load64(0, field, length, provenance(row))?;
+    let row_provenance = builder.invocation_provenance(row.invocation_site());
+    builder.emit_load64(0, field, length, row_provenance.clone())?;
     let data = transport_register(
         builder,
         place,
         field_offset.checked_add(8).ok_or_else(|| invalid())?,
     )?;
-    builder.emit_address_offset(8, field, data, provenance(row))?;
+    builder.emit_address_offset(8, field, data, row_provenance)?;
     Ok(PresentedDescriptor::Words([data, length]))
 }
 

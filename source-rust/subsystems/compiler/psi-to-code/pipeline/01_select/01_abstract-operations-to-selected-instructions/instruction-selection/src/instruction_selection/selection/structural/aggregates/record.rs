@@ -48,6 +48,7 @@ pub(crate) fn establish(
             .constraints
             .byte_literal_image_address
             .ok_or_else(SelectedInstructionError::custody)?;
+        let image_provenance = super::super::provenance_for(builder, row);
         builder.emit(
             selected_instructions::SelectedInstructionKind::ImageAddress {
                 reference: selected_instructions::SelectedImageAddressReference::ByteLiteral {
@@ -57,7 +58,7 @@ pub(crate) fn establish(
             },
             key,
             &[pointer],
-            provenance(row),
+            image_provenance,
         )?;
         builder.transport.pointers.push((result.place, pointer));
         return Ok(());
@@ -628,7 +629,8 @@ fn establish_in_fragments(
                     )
                     .ok_or_else(invalid)?;
                 let bits = transport_register(builder, result.place, frag_offset)?;
-                builder.emit(kind, key, &[*reg, bits], provenance(row))?;
+                let row_provenance = super::super::provenance_for(builder, row);
+                builder.emit(kind, key, &[*reg, bits], row_provenance)?;
                 bits
             } else {
                 *reg
@@ -644,7 +646,8 @@ fn establish_in_fragments(
                         )
                         .ok_or_else(invalid)?;
                     let bits = transport_register(builder, result.place, frag_offset)?;
-                    builder.emit(kind, key, &[reg, bits], provenance(row))?;
+                    let row_provenance = super::super::provenance_for(builder, row);
+                    builder.emit(kind, key, &[reg, bits], row_provenance)?;
                     bits
                 } else {
                     reg

@@ -370,6 +370,7 @@ pub(crate) fn select_function(
             Vec::new()
         },
         pending_provenance: SelectedInstructionProvenance::default(),
+        current_invocation_provenance: None,
         current_inlined_machine: None,
         required_values,
         class,
@@ -1706,6 +1707,10 @@ pub(crate) struct Builder<'a> {
 
     // Per-function mutable emission and value-binding state.
     pub(crate) pending_provenance: SelectedInstructionProvenance, // Elided ops/work carried onto the next emitted instruction; must be empty at block close.
+    pub(crate) current_invocation_provenance: Option<(
+        semantic_vocabulary::InvocationSite,
+        SelectedInstructionProvenance,
+    )>, // Reuses one immutable Arc across all instructions emitted for the active invocation site.
     pub(crate) current_inlined_machine: Option<semantic_vocabulary::MachineId>,
     pub(crate) transport: structural::Transport,
     pub(crate) registers: Vec<VirtualRegister>, // Indexed by `VirtualRegisterId.0`.
@@ -1788,6 +1793,40 @@ impl Builder<'_> {
         self.edge_work
             .get_mut(position)
             .ok_or_else(SelectedInstructionError::custody)
+    }
+
+    #[inline]
+    pub(crate) fn invocation_provenance(
+        &mut self,
+        site: semantic_vocabulary::InvocationSite,
+    ) -> SelectedInstructionProvenance {
+        if let Some((active_site, active_provenance)) = &self.current_invocation_provenance
+            && *active_site == site
+        {
+            return active_provenance.clone();
+        }
+        let provenance = match site {
+            semantic_vocabulary::InvocationSite::Operation(operation) => {
+                SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        operations: vec![operation],
+                        ..Default::default()
+                    },
+                )
+            }
+            semantic_vocabulary::InvocationSite::ExternalCompletion(edge)
+            | semantic_vocabulary::InvocationSite::InvokeNoNormal(edge)
+            | semantic_vocabulary::InvocationSite::Cleanup { edge, .. } => {
+                SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        edges: vec![edge],
+                        ..Default::default()
+                    },
+                )
+            }
+        };
+        self.current_invocation_provenance = Some((site, provenance.clone()));
+        provenance
     }
 
     pub(crate) fn settle_provenance(

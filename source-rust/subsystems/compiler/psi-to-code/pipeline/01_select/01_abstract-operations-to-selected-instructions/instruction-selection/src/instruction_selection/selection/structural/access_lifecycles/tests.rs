@@ -79,6 +79,7 @@ pub(crate) fn with_builder(
         backings: &backings,
         environment: &environment,
         pending_provenance: SelectedInstructionProvenance::default(),
+        current_invocation_provenance: None,
         current_inlined_machine: None,
         required_values: Default::default(),
         transport: Default::default(),

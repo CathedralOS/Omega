@@ -317,7 +317,7 @@ pub(crate) fn retain_result(
         )?;
         // Foreign result custody requires separate emitted spans for the capture.
         // Preserve the invocation owner so native peepholes keep those rows intact.
-        let operation_provenance = super::super::structural::provenance(operation);
+        let operation_provenance = super::super::structural::provenance_for(builder, operation);
         let capture_provenance = if matches!(
             operation.kind,
             LegalizedScalarInstructionKind::NormalizedForeignCall(_)

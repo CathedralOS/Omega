@@ -463,7 +463,8 @@ pub(crate) fn place_pointer(
             return Ok(existing);
         }
     }
-    place_pointer_at_site(builder, invocation_provenance(row), place, byte_offset)
+    let provenance = builder.invocation_provenance(row.invocation_site());
+    place_pointer_at_site(builder, provenance, place, byte_offset)
 }
 
 pub(crate) fn place_pointer_at_site(
@@ -555,7 +556,7 @@ pub(crate) fn view_element_pointer(
     {
         return Ok(existing);
     }
-    let provenance = invocation_provenance(row);
+    let provenance = builder.invocation_provenance(row.invocation_site());
     let output = transport_register(builder, place, byte_offset)?;
     let address = transport_at_byte_offset(builder, input, output, byte_offset, provenance)?;
     if byte_offset != 0 {
@@ -704,6 +705,14 @@ pub(crate) fn provenance(
     invocation_provenance(row)
 }
 
+#[inline]
+pub(crate) fn provenance_for(
+    builder: &mut Builder<'_>,
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+) -> SelectedInstructionProvenance {
+    builder.invocation_provenance(row.invocation_site())
+}
+
 pub(crate) fn operation_provenance(
     row: &LegalizedScalarInstruction,
     values: Vec<ValueId>,
@@ -801,7 +810,8 @@ pub(crate) fn memory_pointer(
         return Ok((existing, 0));
     }
     let address = transport_register(builder, place, byte_offset)?;
-    builder.emit_address_offset(byte_offset, pointer, address, provenance(row))?;
+    let provenance = builder.invocation_provenance(row.invocation_site());
+    builder.emit_address_offset(byte_offset, pointer, address, provenance)?;
     builder.record_offset_address(pointer, byte_offset, address);
     Ok((address, 0))
 }
