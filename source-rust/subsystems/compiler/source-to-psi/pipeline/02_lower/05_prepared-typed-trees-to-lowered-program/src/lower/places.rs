@@ -88,7 +88,7 @@ pub(crate) use reads::require_access;
 mod tests;
 mod writes;
 
-pub(crate) use declaration::{Records, borrowed_access, declare, natural_record};
+pub(crate) use declaration::{Records, borrowed_access, declare};
 use declaration::{ZeroEligibilityError, is_stored_view};
 
 /// What a slot holds: a scalar slot the value bound to it, a record slot the

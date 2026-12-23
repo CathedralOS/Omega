@@ -281,9 +281,8 @@ fn local_aliases_keep_source_order_and_prefer_resolved_expansions() {
 }
 
 #[test]
-fn target_addresses_and_entry_extents_share_the_carrier_but_counts_stay_u64() {
-    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
-    use terminal_psi::{StructuralFieldType, StructuralMultiplicity, StructuralTypeShape};
+fn entry_and_source_addresses_follow_the_target_while_counts_stay_u64() {
+    use semantic_vocabulary::{IntegerSign, IntegerType};
     let syntax = SyntaxTrees::new(SourceId(1));
     let (dense, resolved, typed, prepared) = build_side_tables(&syntax, 0);
     let mut context = super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
@@ -295,68 +294,8 @@ fn target_addresses_and_entry_extents_share_the_carrier_but_counts_stay_u64() {
         assert_eq!(context.integer_type(TypeId::U64), Some(count));
         assert_ne!(base, count);
 
-        let mut types = Vec::new();
-        let mut layouts = terminal_psi::NativeLayoutCatalog::default();
-        let mut identities = terminal_psi::TerminalIdentityTableBuilder::default();
-        let id = super::ensure_side_table_extent_structural_type(
-            &mut types,
-            &mut layouts,
-            &mut identities,
-            base,
-        );
-        let extent = &types[0];
-        assert_eq!(extent.multiplicity, StructuralMultiplicity::Linear);
-        assert!(extent.owns_linear_claim);
-        let StructuralTypeShape::Record { fields, .. } = &extent.shape else {
-            panic!("expected an Extent record");
-        };
-        assert_eq!(fields.len(), 2);
-        for (field, (name, ty)) in fields.iter().zip([("base", base), ("length", count)]) {
-            assert_eq!(identities.text(field.identity), Some(name));
-            assert_eq!(
-                field.field_type,
-                StructuralFieldType::Scalar(ScalarType::Integer(ty))
-            );
-        }
-        assert_eq!(
-            super::ensure_side_table_extent_structural_type(
-                &mut types,
-                &mut layouts,
-                &mut identities,
-                base
-            ),
-            id
-        );
-        let layout = layouts.record(id).expect("entry layout");
-        assert_eq!(layouts.records().count(), 1);
-        assert!(layouts.realizations(layout).unwrap().is_empty());
-        let StructuralTypeShape::Record { fields, .. } = &types[0].shape else {
-            unreachable!()
-        };
-        assert!(
-            layouts
-                .fields(layout)
-                .unwrap()
-                .iter()
-                .map(|row| row.field)
-                .eq(fields.iter().map(|field| field.id))
-        );
-        types[0].identity = identities.intern("Other");
-        assert_ne!(
-            super::ensure_side_table_extent_structural_type(
-                &mut types,
-                &mut layouts,
-                &mut identities,
-                base
-            ),
-            id
-        );
-        assert!(types[1].shape.fields().all(|added| {
-            types[0]
-                .shape
-                .fields()
-                .all(|original| original.id != added.id)
-        }));
+        assert_eq!(super::arrival_integer(TypeId::ADDRESS, base), Some(base));
+        assert_eq!(super::arrival_integer(TypeId::U64, base), Some(count));
     }
 }
 

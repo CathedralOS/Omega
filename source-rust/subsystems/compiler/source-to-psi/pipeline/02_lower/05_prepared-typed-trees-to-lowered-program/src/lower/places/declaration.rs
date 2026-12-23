@@ -455,10 +455,10 @@ pub(crate) struct Declared<'a> {
     pub native_layouts: NativeLayoutCatalog,
 }
 
-/// Every record, including those introduced by an entry contract, has
+/// Each declared record has
 /// one native layout in declaration order. Nominal identities and
 /// realizations are filled in only for authored layouts.
-pub(crate) fn natural_record(
+fn natural_record(
     native_layouts: &mut NativeLayoutCatalog,
     id: StructuralTypeId,
     fields: Vec<StructuralFieldDeclaration>,
