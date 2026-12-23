@@ -100,46 +100,54 @@ impl PackageCompilationInputs {
                 dependencies: Vec::new(),
                 build_dependencies: Vec::new(),
             };
-            if canonical_packages
-                .last()
-                .is_none_or(|(last, _)| *last < package.identity)
-            {
-                canonical_packages.push((package.identity, record));
-            } else {
-                match super::search_sorted_by(&canonical_packages, |(existing, _)| {
-                    existing.cmp(&package.identity)
-                }) {
-                    Ok(index) => {
-                        canonical_packages[index].1 = record;
-                        errors.push(PackageCompilationInputError::DuplicatePackageIdentity {
-                            identity: package.identity,
-                        });
-                    }
-                    Err(index) => canonical_packages.insert(index, (package.identity, record)),
-                }
-            }
             let normalized_root = normalize_root_for_comparison(&canonical_root);
-            if roots
-                .last()
-                .is_some_and(|(last, _)| *last < normalized_root)
-                || roots.is_empty()
-            {
-                roots.push((normalized_root, package.identity));
-            } else {
-                match super::search_sorted_by(&roots, |(existing, _)| {
-                    existing.cmp(&normalized_root)
-                }) {
-                    Ok(index) => {
-                        let first = std::mem::replace(&mut roots[index].1, package.identity);
-                        errors.push(PackageCompilationInputError::DuplicateSourceRoot {
-                            first,
-                            duplicate: package.identity,
-                            path: canonical_root,
-                        });
-                    }
-                    Err(index) => roots.insert(index, (normalized_root, package.identity)),
+            canonical_packages.push((package.identity, record));
+            roots.push((normalized_root, package.identity));
+        }
+
+        if canonical_packages.len() > 1 {
+            canonical_packages.sort_by_key(|(identity, _)| *identity);
+            let mut compacted: Vec<(PackageKeyIdentity, PackageCompilationSourceRecord)> =
+                Vec::with_capacity(canonical_packages.len());
+            for (identity, record) in canonical_packages {
+                if let Some(last) = compacted.last_mut()
+                    && last.0 == identity
+                {
+                    last.1 = record;
+                    errors
+                        .push(PackageCompilationInputError::DuplicatePackageIdentity { identity });
+                } else {
+                    compacted.push((identity, record));
                 }
             }
+            canonical_packages = compacted;
+        }
+
+        if roots.len() > 1 {
+            roots.sort_by(|left, right| left.0.cmp(&right.0));
+            let mut write = 0usize;
+            for read in 0..roots.len() {
+                if write > 0 && roots[read].0 == roots[write - 1].0 {
+                    let duplicate = roots[read].1;
+                    let first = std::mem::replace(&mut roots[write - 1].1, duplicate);
+                    let path = super::lookup_sorted_by(&canonical_packages, |(existing, _)| {
+                        existing.cmp(&duplicate)
+                    })
+                    .map(|idx| canonical_packages[idx].1.source_root.clone())
+                    .unwrap_or_else(|| roots[write - 1].0.clone());
+                    errors.push(PackageCompilationInputError::DuplicateSourceRoot {
+                        first,
+                        duplicate,
+                        path,
+                    });
+                } else {
+                    if write != read {
+                        roots.swap(write, read);
+                    }
+                    write += 1;
+                }
+            }
+            roots.truncate(write);
         }
 
         // Directory handoffs retain their logical package paths for imports and
@@ -193,6 +201,7 @@ impl PackageCompilationInputs {
             errors.push(PackageCompilationInputError::MissingRootPackage { root });
         }
 
+        let mut last_requester: Option<(PackageKeyIdentity, usize)> = None;
         for dependency in dependencies {
             if !is_snake_case(&dependency.alias) {
                 errors.push(PackageCompilationInputError::InvalidAlias {
@@ -201,9 +210,17 @@ impl PackageCompilationInputs {
                 });
                 continue;
             }
-            let Some(requester_index) =
-                super::lookup_sorted_by(&canonical_packages, |(existing, _)| {
-                    existing.cmp(&dependency.requester)
+            let Some(requester_index) = last_requester
+                .filter(|&(identity, _)| identity == dependency.requester)
+                .map(|(_, index)| index)
+                .or_else(|| {
+                    let found = super::lookup_sorted_by(&canonical_packages, |(existing, _)| {
+                        existing.cmp(&dependency.requester)
+                    });
+                    if let Some(index) = found {
+                        last_requester = Some((dependency.requester, index));
+                    }
+                    found
                 })
             else {
                 errors.push(PackageCompilationInputError::MissingRequester {

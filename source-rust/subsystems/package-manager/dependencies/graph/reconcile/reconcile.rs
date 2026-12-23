@@ -80,7 +80,8 @@ struct SourceClosureTraversal {
     limits: PackageSourceClosureLimits,
     packages: Vec<AcceptedPackage>,
     package_indices_by_key: Vec<u32>, // Slot indices into `packages`, kept sorted by `packages[slot].key`.
-    acquired: Vec<PackageSourceCustody>, // Kept sorted by `(custody.key().source_lineage(), custody.navigation())`.
+    acquired: Vec<PackageSourceCustody>, // Append-only custody storage indexed by `acquired_indices_by_key`.
+    acquired_indices_by_key: Vec<u32>, // Slot indices into `acquired`, kept sorted by `(custody.key().source_lineage(), custody.navigation())`.
     dependency_request_count: usize,
     pending: VecDeque<u32>, // BFS frontier of package slot indices whose dependencies have not been joined yet.
 }
@@ -134,6 +135,7 @@ pub(crate) fn begin_source_closure<E>(
     let root_key = root.key().clone();
     let root_role = root.role();
     let acquired = vec![root.clone()];
+    let acquired_indices_by_key = vec![0u32];
     let packages = vec![AcceptedPackage {
         key: root_key.clone(),
         custody: root,
@@ -153,6 +155,7 @@ pub(crate) fn begin_source_closure<E>(
         packages,
         package_indices_by_key,
         acquired,
+        acquired_indices_by_key,
         dependency_request_count: 0,
         pending: VecDeque::from([0u32]),
     }
@@ -173,7 +176,10 @@ impl PendingSourceResolution {
             .traversal
             .lookup_acquired(lineage, navigation)
             .ok()
-            .map(|index| &self.owner.traversal.acquired[index])
+            .map(|position| {
+                let slot = self.owner.traversal.acquired_indices_by_key[position] as usize;
+                &self.owner.traversal.acquired[slot]
+            })
     }
 
     pub(crate) const fn purpose(&self) -> DependencyPurpose {
@@ -220,10 +226,13 @@ impl PendingSourceResolution {
         let lineage = dependency.key().source_lineage();
         let navigation = dependency.navigation();
         if let Err(insert_at) = self.owner.traversal.lookup_acquired(lineage, navigation) {
+            let slot = u32::try_from(self.owner.traversal.acquired.len())
+                .expect("acquired package count fits in u32");
+            self.owner.traversal.acquired.push(dependency.clone());
             self.owner
                 .traversal
-                .acquired
-                .insert(insert_at, dependency.clone());
+                .acquired_indices_by_key
+                .insert(insert_at, slot);
         }
         self.owner.selected.push(SelectedDependency {
             purpose: self.purpose,
@@ -272,19 +281,20 @@ impl SourceClosureTraversal {
         lineage: &build_consent::source_acquisition::SourceLineage,
         navigation: &PackageSourceNavigation,
     ) -> Result<usize, usize> {
-        let Some(last) = self.acquired.last() else {
+        let Some(&last_slot) = self.acquired_indices_by_key.last() else {
             return Err(0);
         };
-        let last_index = self.acquired.len() - 1;
-        match compare_acquired_custody(last, lineage, navigation) {
-            std::cmp::Ordering::Less => return Err(self.acquired.len()),
+        let last_index = self.acquired_indices_by_key.len() - 1;
+        match compare_acquired_custody(&self.acquired[last_slot as usize], lineage, navigation) {
+            std::cmp::Ordering::Less => return Err(self.acquired_indices_by_key.len()),
             std::cmp::Ordering::Equal => return Ok(last_index),
             std::cmp::Ordering::Greater => {}
         }
         if last_index == 0 {
             return Err(0);
         }
-        match compare_acquired_custody(&self.acquired[0], lineage, navigation) {
+        let first_slot = self.acquired_indices_by_key[0] as usize;
+        match compare_acquired_custody(&self.acquired[first_slot], lineage, navigation) {
             std::cmp::Ordering::Greater => return Err(0),
             std::cmp::Ordering::Equal => return Ok(0),
             std::cmp::Ordering::Less => {}
@@ -292,9 +302,9 @@ impl SourceClosureTraversal {
         if last_index == 1 {
             return Err(1);
         }
-        match self.acquired[1..last_index]
-            .binary_search_by(|custody| compare_acquired_custody(custody, lineage, navigation))
-        {
+        match self.acquired_indices_by_key[1..last_index].binary_search_by(|&slot| {
+            compare_acquired_custody(&self.acquired[slot as usize], lineage, navigation)
+        }) {
             Ok(offset) => Ok(offset + 1),
             Err(offset) => Err(offset + 1),
         }

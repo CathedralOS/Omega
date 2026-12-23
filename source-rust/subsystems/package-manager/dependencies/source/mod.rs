@@ -92,8 +92,8 @@ impl From<SourceResolveError> for ResolvePackageSourceError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PackageSourceMaterialization {
     content: SourceContentDigest, // Digest over the exposed package subtree, not necessarily the repo root.
-    file_count: usize,
-    byte_count: u64,
+    pub(super) file_count: usize,
+    pub(super) byte_count: u64,
 }
 
 impl PackageSourceMaterialization {
