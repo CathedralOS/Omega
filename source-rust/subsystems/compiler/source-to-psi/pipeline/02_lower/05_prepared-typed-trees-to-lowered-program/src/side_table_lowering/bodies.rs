@@ -511,16 +511,6 @@ pub(crate) fn lower_open_generic_layout_body_with_formals(
     })
 }
 
-#[allow(dead_code)]
-pub(crate) fn lower_machine_bodies(
-    context: &mut SideTableContext<'_>,
-    signatures: &mut IdTable<MachineId, Signature>,
-    collected_calls: &mut Vec<SideTableCallSite>,
-    names: &mut terminal_check_tables::CheckingRows<MachineId, crate::MachineNames>,
-) -> Checked<(IdTable<MachineId, Body>, SideTableScratchStats)> {
-    lower_machine_bodies_with_tail(context, signatures, collected_calls, names, None, None)
-}
-
 pub(super) fn lower_machine_bodies_with_tail(
     context: &mut SideTableContext<'_>,
     signatures: &mut IdTable<MachineId, Signature>,

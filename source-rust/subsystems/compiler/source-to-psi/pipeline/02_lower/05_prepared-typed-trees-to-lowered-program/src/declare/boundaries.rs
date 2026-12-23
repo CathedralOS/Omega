@@ -83,28 +83,6 @@ impl BoundaryNamespace {
             },
         })
     }
-    #[allow(dead_code)]
-    pub fn publish(
-        &self,
-        context: MachineId,
-        signatures: &IdTable<MachineId, Signature>,
-        outcomes: &IdTable<MachineId, Outcome>,
-        records: &crate::lower::places::Records<'_>,
-        callables: &crate::callables::CallableNamespace,
-        qualifications: &mut crate::qualifications::Qualifications,
-        module: &mut TerminalModule,
-    ) -> Checked<()> {
-        self.publish_with_prelude(
-            context,
-            signatures,
-            outcomes,
-            records,
-            callables,
-            qualifications,
-            module,
-            None,
-        )
-    }
 
     #[allow(clippy::too_many_arguments)]
     pub fn publish_with_prelude(
