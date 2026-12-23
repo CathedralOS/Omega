@@ -1394,6 +1394,7 @@ impl<'a> Prover<'a> {
         // are fixed for this `Prover`, so settled `scoped_bounds` entries remain
         // valid across repeated refutation checks at the same depth.
         let case_split = std::mem::replace(&mut self.case_split, false);
+        let refuting = std::mem::replace(&mut self.refuting, true);
         self.assumptions.scoped_depth += 1;
         let contradiction = self.refute_assumption(
             premise,
@@ -1408,6 +1409,7 @@ impl<'a> Prover<'a> {
             goal,
         );
         self.assumptions.scoped_depth -= 1;
+        self.refuting = refuting;
         self.case_split = case_split;
         contradiction
     }

@@ -1187,18 +1187,6 @@ impl KnowledgeIndex {
         Ok(())
     }
 
-    pub(crate) fn full(
-        &mut self,
-        graph: &Graph,
-        tables: &MachineTables,
-        id: MachineId,
-        concerns: Construct,
-        point: ProgramPoint,
-    ) -> Checked<Hypotheses> {
-        self.collect_full_rows(graph, tables, id, concerns, point)?;
-        Ok(self.shared.materialize(&self.kept_rows, Proposition::clone))
-    }
-
     /// Dominating hypotheses at `ProgramPoint::BlockEntry(block)` narrowed to
     /// the connected components of the knowledge rows introduced at `block`
     /// (dominating incoming edge rows and block-entry rows), plus `always_kept`
@@ -1460,6 +1448,7 @@ impl KnowledgeIndex {
     /// Callers must fall back to `full` when this smaller slice does not prove
     /// `goal`; unlike `narrowed_or_full`, excluded rows are not guaranteed
     /// variable-disjoint from `goal`.
+    #[cfg(test)]
     pub(crate) fn narrowed_cone(
         &mut self,
         graph: &Graph,

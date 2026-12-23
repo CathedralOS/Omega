@@ -2051,6 +2051,43 @@ pub(crate) fn decide_case_goal(
     Ok(true)
 }
 
+/// Verifies a storage/oracle proof against only the cited subset of borrowed
+/// assumptions and axioms so large unused cones are neither cloned nor
+/// re-validated by `proof_admission`.
+fn accept_borrowed_storage_proof(
+    context: &PropositionContext,
+    statement: &Proposition,
+    hypotheses: &mut Hypotheses<&Proposition>,
+    proof: proof_admission::ProofNode,
+) -> bool {
+    let Some(identity) = semantic_vocabulary::EvidenceIdentity::new(1) else {
+        return false;
+    };
+    let mut envelope = ProofEvidenceEnvelope {
+        identity,
+        proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
+        proof,
+    };
+    if super::verification::compact_premises(
+        &mut envelope,
+        &mut hypotheses.assumptions,
+        &mut hypotheses.axioms,
+    )
+    .is_none()
+    {
+        return false;
+    }
+    let assumptions: Vec<Proposition> = hypotheses.assumptions.iter().copied().cloned().collect();
+    proof_admission::accept_proof_evidence(
+        context,
+        statement,
+        &assumptions,
+        &hypotheses.axioms,
+        &envelope.proof,
+    )
+    .is_ok()
+}
+
 /// Proves a storage relation with the kernel from facts available at `point`.
 pub(super) fn decide_storage_predicate(
     ctx: &mut DecisionContext<'_, '_>,
@@ -2069,38 +2106,32 @@ pub(super) fn decide_storage_predicate(
         verified_goals: _,
     } = ctx;
     let (context, graph, tables, id) = (*context, *graph, *tables, *id);
-    let accepted = |hypotheses: &Hypotheses, search_activity: &mut ProofSearchActivity| {
-        prove::Prover::new(
+    let accepted = |mut hypotheses: Hypotheses<&Proposition>,
+                    search_activity: &mut ProofSearchActivity| {
+        let proved = prove::Prover::from_slice(
             context,
-            &hypotheses.assumptions,
+            prove::PropositionSlice::Borrowed(&hypotheses.assumptions),
             &hypotheses.axioms,
             &tables.values,
             search_activity,
         )
-        .prove(statement)
-        .is_ok_and(|proof| {
-            proof_admission::accept_proof_evidence(
-                context,
-                statement,
-                &hypotheses.assumptions,
-                &hypotheses.axioms,
-                &proof,
-            )
-            .is_ok()
+        .prove(statement);
+        proved.is_ok_and(|proof| {
+            accept_borrowed_storage_proof(context, statement, &mut hypotheses, proof)
         })
     };
     Ok(
-        match knowledge.narrowed_cone(graph, tables, id, at, point, statement)? {
+        match knowledge.borrowed_cone(graph, tables, id, at, point, statement)? {
             NarrowedKnowledge::Narrowed(narrowed) => {
                 let mut narrowed_activity = activity.continuation();
-                let hit = accepted(&narrowed, &mut narrowed_activity);
+                let hit = accepted(narrowed, &mut narrowed_activity);
                 activity.record_continuation_work(&mut narrowed_activity);
                 hit || {
-                    let full = knowledge.full(graph, tables, id, at, point)?;
-                    accepted(&full, activity)
+                    let full = knowledge.full_borrowed(graph, tables, id, at, point)?;
+                    accepted(full, activity)
                 }
             }
-            NarrowedKnowledge::All(hypotheses) => accepted(&hypotheses, activity),
+            NarrowedKnowledge::All(hypotheses) => accepted(hypotheses, activity),
         },
     )
 }
@@ -2278,40 +2309,68 @@ impl places::IndexOracle for StorageIndexOracle<'_, '_> {
             if row.rigid.is_some() || row.scalar_type.as_integer().is_none() {
                 return Ok(None);
             }
-            let hypotheses =
-                self.knowledge
-                    .full(self.graph, self.tables, self.machine, self.concerns, point)?;
-            let mut prover = prove::Prover::new(
-                self.context,
-                &hypotheses.assumptions,
-                &hypotheses.axioms,
-                &self.tables.values,
-                self.activity,
+            let probe = Proposition::Equal(
+                ScalarTerm::value(index, row.scalar_type),
+                ScalarTerm::value(index, row.scalar_type),
             );
-            let Some(candidate) = prover.proved_constant_u64(index, u64::MAX) else {
-                return Ok(None);
-            };
-            let Some(statement) = index_relation(
-                self.tables,
-                self.graph,
-                places::IndexRelation::Equal,
-                IndexSelector::Runtime(index),
-                IndexSelector::Fixed(candidate),
-            )?
-            else {
-                return Ok(None);
-            };
-            let accepted = prover.prove(&statement).is_ok_and(|proof| {
-                proof_admission::accept_proof_evidence(
+            let try_resolve = |mut hypotheses: Hypotheses<&Proposition>,
+                               search_activity: &mut ProofSearchActivity|
+             -> Checked<Option<u64>> {
+                let mut prover = prove::Prover::from_slice(
                     self.context,
-                    &statement,
-                    &hypotheses.assumptions,
+                    prove::PropositionSlice::Borrowed(&hypotheses.assumptions),
                     &hypotheses.axioms,
-                    &proof,
-                )
-                .is_ok()
-            });
-            Ok(accepted.then_some(candidate))
+                    &self.tables.values,
+                    search_activity,
+                );
+                let Some(candidate) = prover.proved_constant_u64(index, u64::MAX) else {
+                    return Ok(None);
+                };
+                let Some(statement) = index_relation(
+                    self.tables,
+                    self.graph,
+                    places::IndexRelation::Equal,
+                    IndexSelector::Runtime(index),
+                    IndexSelector::Fixed(candidate),
+                )?
+                else {
+                    return Ok(None);
+                };
+                let proof = prover.prove(&statement);
+                drop(prover);
+                let accepted = proof.is_ok_and(|proof| {
+                    accept_borrowed_storage_proof(self.context, &statement, &mut hypotheses, proof)
+                });
+                Ok(accepted.then_some(candidate))
+            };
+            match self.knowledge.borrowed_cone(
+                self.graph,
+                self.tables,
+                self.machine,
+                self.concerns,
+                point,
+                &probe,
+            )? {
+                NarrowedKnowledge::Narrowed(narrowed) => {
+                    let mut narrowed_activity = self.activity.continuation();
+                    let found = try_resolve(narrowed, &mut narrowed_activity)?;
+                    self.activity
+                        .record_continuation_work(&mut narrowed_activity);
+                    if found.is_some() {
+                        Ok(found)
+                    } else {
+                        let full = self.knowledge.full_borrowed(
+                            self.graph,
+                            self.tables,
+                            self.machine,
+                            self.concerns,
+                            point,
+                        )?;
+                        try_resolve(full, self.activity)
+                    }
+                }
+                NarrowedKnowledge::All(hypotheses) => try_resolve(hypotheses, self.activity),
+            }
         })()?;
         self.fixed_indices.insert(key, resolved);
         Ok(resolved.filter(|&k| k < extent))
