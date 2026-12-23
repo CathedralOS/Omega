@@ -1808,7 +1808,7 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
     satisfies TypeSyntaxTests::run
     crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
-    |tside|::init_typed_side_table(@mutable typed);
+    |tside|::init_for_symbols(@mutable typed, 0u64);
 
     // 1. `applied_callable_signatures`: positive vs missing proof evidence negative twin.
     let refined_bounds: [|app_sigs|::ConformanceBoundDescriptor; 1] = [|app_sigs|::ConformanceBoundDescriptor { trait_arena_index: 1u32, has_refinement_clauses: true }];
@@ -1818,7 +1818,7 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
 
     // 2. `contracts_and_signatures`: pinned lifetime count mismatch & call-use conflict.
     let empty_inv: |inv_doms|::InvocationClassificationInput = |inv_doms|::InvocationClassificationInput { .. };
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     require_ok(!|call_item|::validate_callable_contract_and_lifetimes(
         true,
         false,
@@ -1843,7 +1843,7 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
     ));
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH);
 
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     require_ok(!|call_item|::validate_callable_contract_and_lifetimes(
         true,
         false,
@@ -1873,7 +1873,7 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
     let empty_family: [|run_call|::FamilySignatureParamRow; 0] = [];
     let empty_holders: [|mem_doms|::HolderCarrierRow; 0] = [];
     let empty_lookups: [|mem_doms|::CarrierDomainLookupRow; 0] = [];
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     require_ok(|call_item|::validate_callable_family_and_membership(
         1u64,
         @machine_parameters[..],
@@ -1904,7 +1904,7 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
         |mem_doms|::HolderCarrierRow { has_carrier: true, unconstrained_type_identity: 1u64 },
         |mem_doms|::HolderCarrierRow { has_carrier: true, unconstrained_type_identity: 2u64 }
     ];
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     require_ok(!|call_item|::validate_callable_family_and_membership(
         1u64,
         @machine_parameters[..],
@@ -1926,7 +1926,7 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
     let empty_binders: [u32; 0] = [];
     let empty_package_fields: [|pkg_ctor|::PackageFieldOwnerRow; 0] = [];
     let unsized_witnesses: [|pkg_ctor|::PackageWitnessRow; 1] = [|pkg_ctor|::PackageWitnessRow { is_determined: true, is_unsized: true }];
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     _ = |call_item|::validate_constructor_and_overload_selection(
         @empty_candidates[..],
         @empty_formals[..],
@@ -1950,7 +1950,7 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_PACKAGE_FIELD);
 
     // Static arguments cannot be assigned to an empty binder list.
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     _ = |call_item|::validate_constructor_and_overload_selection(
         @empty_candidates[..],
         @empty_formals[..],
@@ -2003,7 +2003,7 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
         has_reach_keyword: false
     };
     let empty_esc: [|decl_trait|::EscapeEventRow; 0] = [];
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     require_ok(!|call_item|::validate_cohort_refinement_and_escapes(
         2u64,
         1u64,
@@ -2030,7 +2030,7 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
     let core_in: |sel_op|::CoreBinaryInput = |sel_op|::CoreBinaryInput { .. };
     let empty_visiting: [u64; 0] = [];
     let float_eq_fields: [|sel_eq|::SynthesizedFieldRow; 1] = [|sel_eq|::SynthesizedFieldRow { field_kind: |sel_eq|::EQ_FIELD_KIND_FLOAT, selection_status: |sel_eq|::EQ_SELECT_NOT_IMPLEMENTED, selection_is_synthesized: false }];
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     _ = |call_item|::validate_operator_and_equality_selection(
         ambig_op,
         true,
@@ -2047,7 +2047,7 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
     );
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_OPERATOR);
 
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     _ = |call_item|::validate_operator_and_equality_selection(
         ambig_op,
         false,
@@ -2087,7 +2087,7 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
         has_access_policy: true
     };
     let good_body: |item_mach|::BodyCompletionCheck = |item_mach|::BodyCompletionCheck { .. };
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     require_ok(!|call_item|::validate_atomic_call_and_item_rules(
         true,
         atomic_in,
@@ -2104,7 +2104,7 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
     ));
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_ATOMIC_ORDERING);
 
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     require_ok(!|call_item|::validate_atomic_call_and_item_rules(
         false,
         atomic_in,
@@ -2121,7 +2121,7 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
     ));
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
 
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     require_ok(!|call_item|::validate_atomic_call_and_item_rules(
         false,
         atomic_in,
@@ -2162,7 +2162,7 @@ public machine test_domains_casts_and_patterns_twins()
         }
     ];
     let cyclic_constituents: [u32; 2] = [1u32, 0u32];
-    |tside|::init_typed_side_table(@mutable typed);
+    |tside|::init_for_symbols(@mutable typed, 0u64);
     _ = |dom_pat|::expand_and_validate_domain_alias(@cyclic_decls[..], @cyclic_constituents[..], 0u32, false, 0u64, 4u64, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_ALIAS_CYCLE);
 
@@ -2172,7 +2172,7 @@ public machine test_domains_casts_and_patterns_twins()
     let avail_pol: [u8; 0] = [];
     let avail_doms: [u32; 0] = [];
     let qual_doms: [|dom_qual|::QualifiedDomainEntry; 1] = [|dom_qual|::QualifiedDomainEntry { symbol: 5u32, instance_identity: 99u64, is_parameterless: true }];
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     let chosen_dom: u32 = |dom_pat|::select_and_validate_domain_constraint(
         @cons_entries[..],
         @visible_doms[..],
@@ -2189,7 +2189,7 @@ public machine test_domains_casts_and_patterns_twins()
     require_ok(|tside|::is_ok(@typed) && chosen_dom == 5u32);
 
     // Negative twin: wrong arity fails closed.
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     _ = |dom_pat|::select_and_validate_domain_constraint(
         @cons_entries[..],
         @visible_doms[..],
@@ -2228,7 +2228,7 @@ public machine test_domains_casts_and_patterns_twins()
     let entry_kinds: [u8; 2] = [|cast_view|::ENTRY_KIND_ADD, |cast_view|::ENTRY_KIND_ADD];
     let policy_flags: [bool8; 2] = [true, true];
     let empty_nodes: [|cast_view|::CastTypeNode; 0] = [];
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     _ = |dom_pat|::validate_domain_cast_run(
         @carried[..],
         @cast_sites[..],
@@ -2244,7 +2244,7 @@ public machine test_domains_casts_and_patterns_twins()
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_CAST);
 
     // Fixed byte literal landing: positive vs length mismatch negative twin.
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     require_ok(|dom_pat|::validate_byte_literal_landing(
         |call_queries|::ByteLiteralQuery {
             element_is_u8: true,
@@ -2273,7 +2273,7 @@ public machine test_domains_casts_and_patterns_twins()
     // 3. `patterns`: sum used as record & payload case compared as bare value fail closed.
     let decl_fields: [|pat_data|::DeclaredField; 1] = [|pat_data|::DeclaredField { symbol: 11u32, name_id: 100u32, exact_owner: true, is_variant: false }];
     let pat_rows: [|pat_data|::PatternRowInput; 1] = [|pat_data|::PatternRowInput { selector: |pat_data|::SEL_NAME, position: 0u32, member_name_id: 100u32, action: |pat_data|::ACTION_BIND }];
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     require_ok(|dom_pat|::validate_data_pattern_head_and_fields(
         false,
         10u32,
@@ -2306,7 +2306,7 @@ public machine test_domains_casts_and_patterns_twins()
     let empty_binders: [|pat_eq|::PropBinderDecl; 0] = [];
     let empty_static_args: [|pat_eq|::PropStaticArg; 0] = [];
     let empty_static_syms: [|pat_eq|::StaticSymInfo; 0] = [];
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     require_ok(!|dom_pat|::validate_match_values_and_proposition(
         @value_arms[..],
         @eq_operands[..],
@@ -2356,7 +2356,7 @@ public machine test_borrow_factory_package_fields_openings_and_escapes_twins()
     };
     let empty_constraints: [|borrow_fac|::ConstraintDescriptor; 0] = [];
     let empty_domains: [|borrow_fac|::DomainDefinitionDescriptor; 0] = [];
-    |tside|::init_typed_side_table(@mutable typed);
+    |tside|::init_for_symbols(@mutable typed, 1u64);
     let fac_outcome: u8 = |pkg_bor|::validate_borrow_target_and_factory(
         |borrow_fac|::TargetLookupGateInput {
             symbol_kind: |borrow_fac|::SYMBOL_KIND_MACHINE,
@@ -2380,7 +2380,7 @@ public machine test_borrow_factory_package_fields_openings_and_escapes_twins()
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_BORROW_TARGET);
 
     // 2. `package_fields`: STORAGE_OWNED in non-linear package fails closed.
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     _ = |pkg_bor|::validate_and_merge_package_field_storage(1u32, |pkg_fields|::STORAGE_OWNED, false, 0u64, 4u64, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_PACKAGE_FIELD);
 
@@ -2391,7 +2391,7 @@ public machine test_borrow_factory_package_fields_openings_and_escapes_twins()
     ];
     let authority: |pkg_reborrow|::CallableAuthoritySummary = |pkg_reborrow|::CallableAuthoritySummary { .. };
     let empty_reborrows: [|pkg_reborrow|::CallArgumentReborrowRow; 0] = [];
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     _ = |pkg_bor|::validate_package_openings_and_reborrow(
         @conflicting_openings[..],
         false,
@@ -2408,7 +2408,7 @@ public machine test_borrow_factory_package_fields_openings_and_escapes_twins()
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_PACKAGE_OPENING);
 
     let single_opening: [|pkg_open|::SortedNamedOpeningRow; 1] = [|pkg_open|::SortedNamedOpeningRow { owner_symbol: 1u32, witness_signature_hash: 10u64 }];
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     _ = |pkg_bor|::validate_package_openings_and_reborrow(
         @single_opening[..],
         false,
@@ -2428,7 +2428,7 @@ public machine test_borrow_factory_package_fields_openings_and_escapes_twins()
     let witness_sym: |pkg_esc|::SymbolKey = |pkg_esc|::SymbolKey { valid: true, arena_index: 9u32, generation: 1u32 };
     let bindings: [|pkg_esc|::WitnessBinding; 1] = [|pkg_esc|::WitnessBinding { symbol: witness_sym, stale: false }];
     let empty_openings: [|pkg_esc|::StateOpeningRow; 0] = [];
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     require_ok(!|pkg_bor|::validate_witness_bindings_and_escapes(
         @bindings[..],
         @bindings[..],
@@ -4241,7 +4241,7 @@ public machine test_validate_witness_bindings_and_escapes_into_exceeds_64_and_fa
     let witness_80: |pkg_esc|::SymbolKey = |pkg_esc|::SymbolKey { valid: true, arena_index: 80u32, generation: 1u32 };
 
     mutable typed: |tside|::TypedSyntaxSideTable;
-    |tside|::init_typed_side_table(@mutable typed);
+    |tside|::init_for_symbols(@mutable typed, 0u64);
     mutable merged_96: [|pkg_esc|::WitnessBinding; 96];
 
     // Positive twin: 80 merged bindings (> legacy 64 cap) succeed when fresh and reject when invalidated.
@@ -4274,7 +4274,7 @@ public machine test_validate_witness_bindings_and_escapes_into_exceeds_64_and_fa
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_PACKAGE_ESCAPE);
 
     // Negative twin: undersized 64-slot buffer (and legacy wrapper) fail closed with TYPE_REFUSAL_PACKAGE_ESCAPE.
-    |tside|::init_typed_side_table(@mutable typed);
+    typed.refusal = |tside|::TypeRefusal { .. };
     mutable merged_64: [|pkg_esc|::WitnessBinding; 64];
     require_ok(!|pkg_bor|::validate_witness_bindings_and_escapes_into(
         @left_b[..],
