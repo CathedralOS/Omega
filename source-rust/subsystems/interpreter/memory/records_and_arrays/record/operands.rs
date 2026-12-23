@@ -32,8 +32,8 @@ pub(crate) enum ResultClaimOrigin {
 
 pub(crate) struct PreparedConstructorOperands {
     homes: Vec<(Option<semantic_vocabulary::PlaceId>, ArrayRetirement)>, // Whole-place binding (if root consumed) plus subtree retirement plan.
-    frontier: SortedIdSet<StructuralAffineDiscard>,
-    claims: crate::SortedIdMap<semantic_vocabulary::ClaimId, LiveClaim>,
+    frontier: Option<SortedIdSet<StructuralAffineDiscard>>,
+    claims: Option<crate::SortedIdMap<semantic_vocabulary::ClaimId, LiveClaim>>,
 }
 
 impl PreparedConstructorOperands {
@@ -48,8 +48,12 @@ impl PreparedConstructorOperands {
                 execution.structural_values.remove(&place);
             }
         }
-        execution.live_affine_frontier = self.frontier;
-        execution.live_claims = self.claims;
+        if let Some(frontier) = self.frontier {
+            execution.live_affine_frontier = frontier;
+        }
+        if let Some(claims) = self.claims {
+            execution.live_claims = claims;
+        }
         if had_homes {
             execution.mark_retired_storage_dirty_if_needed();
         }
@@ -485,6 +489,15 @@ impl TerminalExecution<'_> {
         frontier: SortedIdSet<StructuralAffineDiscard>,
         consumed: &[StructuralArgument],
         claims: crate::SortedIdMap<semantic_vocabulary::ClaimId, LiveClaim>,
+    ) -> Result<PreparedConstructorOperands, TerminalInterpretError> {
+        self.prepare_constructor_operands_optional(Some(frontier), consumed, Some(claims))
+    }
+
+    pub(crate) fn prepare_constructor_operands_optional(
+        &self,
+        frontier: Option<SortedIdSet<StructuralAffineDiscard>>,
+        consumed: &[StructuralArgument],
+        claims: Option<crate::SortedIdMap<semantic_vocabulary::ClaimId, LiveClaim>>,
     ) -> Result<PreparedConstructorOperands, TerminalInterpretError> {
         let homes = consumed
             .iter()

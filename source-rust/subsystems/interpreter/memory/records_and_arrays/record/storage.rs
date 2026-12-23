@@ -420,40 +420,48 @@ impl ConstructorStorage {
             &terminal_psi::StructuralArgument,
             Vec<StructuralPathSegment>,
         )],
-        mut frontier: crate::SortedIdSet<terminal_psi::StructuralAffineDiscard>,
+        mut frontier: Option<crate::SortedIdSet<terminal_psi::StructuralAffineDiscard>>,
         consumed: &[terminal_psi::StructuralArgument],
+        constructor_fields: Option<(
+            Option<semantic_vocabulary::StructuralCaseId>,
+            &[terminal_psi::RecordFieldInitializer],
+        )>,
     ) -> Result<(), TerminalInterpretError> {
         self.bind_overlay_subtree(execution, &value)?;
-        let claims = execution.stage_constructor_claims(
-            super::ResultClaimOrigin::Construction,
-            result,
-            operands,
-            &mut frontier,
-            &|current| self.case_at_projection(execution, &value, &current.path),
-        )?;
-        if result.multiplicity == terminal_psi::StructuralMultiplicity::Affine
-            && let Some(constructor) = execution
-                .program
-                .machine(execution.current_machine)?
-                .producing_operation(result.place)
-                .ok_or(malformed())?
-                .0
-                .kind
-                .constructor_fields()
+        let claims = if result.claims.is_empty()
+            && execution.live_claims.is_empty()
+            && result.multiplicity != terminal_psi::StructuralMultiplicity::Affine
         {
-            crate::engine::custody::exclude_uninitialized_fields(
-                &execution.structural_types(),
-                &mut frontier,
-                &terminal_psi::StructuralAffineDiscard {
-                    place: result.place,
-                    path: vec![],
-                    structural_type: result.structural_type,
-                },
-                constructor,
+            None
+        } else {
+            let frontier_mut =
+                frontier.get_or_insert_with(|| execution.live_affine_frontier.clone());
+            let staged_claims = execution.stage_constructor_claims(
+                super::ResultClaimOrigin::Construction,
+                result,
+                operands,
+                frontier_mut,
                 &|current| self.case_at_projection(execution, &value, &current.path),
             )?;
-        }
-        let retirement = execution.prepare_constructor_operands(frontier, consumed, claims)?;
+            if result.multiplicity == terminal_psi::StructuralMultiplicity::Affine
+                && let Some(constructor) = constructor_fields
+            {
+                crate::engine::custody::exclude_uninitialized_fields(
+                    &execution.structural_types(),
+                    frontier_mut,
+                    &terminal_psi::StructuralAffineDiscard {
+                        place: result.place,
+                        path: vec![],
+                        structural_type: result.structural_type,
+                    },
+                    constructor,
+                    &|current| self.case_at_projection(execution, &value, &current.path),
+                )?;
+            }
+            Some(staged_claims)
+        };
+        let retirement =
+            execution.prepare_constructor_operands_optional(frontier, consumed, claims)?;
         self.publish(execution)?;
         execution.structural_values.insert(result.place, value)?;
         retirement.commit(execution)
