@@ -2,6 +2,7 @@
 // stop are counts. Prove both inequalities before deriving a new extent.
 use proofs/bounds/branch_bounds.omg as bounds;
 use proofs/bounds/projection_order.omg;
+use proofs/bounds/record_limits.omg as records;
 use proofs/bounds/projection_bounds.omg as projection;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -110,8 +111,18 @@ public machine window(
         length.local,
         true
     ))) || (branch_diff_any.upper_range.known && extent.known && branch_diff_any.upper_range.maximum <= extent.minimum)));
-    let stop_le_length: bool8 = instruction.imm_u64 == 0 || ordered(order(program, machine_idx, stop, stop_length, length, true, branches, positive, negative))
-        || (sum_upper.local != 0u32 && ((sum_upper.is_length && sum_upper.local == length.local) || ordered(parameter_order(
+    let returned: ReturnedOrder = result_order(program, facts, machine_idx, instruction.arg_b, stop_unwrapped as u32, length.local);
+    let stop_le_length: bool8 = instruction.imm_u64 == 0 || returned.bounded || ordered(order(
+        program,
+        machine_idx,
+        stop,
+        stop_length,
+        length,
+        true,
+        branches,
+        positive,
+        negative
+    )) || (sum_upper.local != 0u32 && ((sum_upper.is_length && sum_upper.local == length.local) || ordered(parameter_order(
         program,
         machine_idx,
         sum_upper.local,
@@ -158,7 +169,7 @@ public machine window(
                 false -> difference
             };
             let maximum: u64 = (stop.range.maximum as u64) -| (start.range.minimum as u64);
-            let proven: bool8 = ordered(relation) || |projection_order|::at_most(
+            let proven: bool8 = returned.ordered || ordered(relation) || |projection_order|::at_most(
                 program,
                 history,
                 instruction.arg_b,
@@ -171,6 +182,79 @@ public machine window(
             match !proven || minimum > maximum {
                 true -> |checks|::Interval { .. },
                 false -> |checks|::unsigned_interval(minimum, maximum)
+            }
+        }
+    }
+}
+
+// Keep the two obligations independent. The stop can be bounded even if
+// the start is a constant or comes from a different source.
+data ReturnedOrder [copy] {
+    ordered: bool8;
+    bounded: bool8;
+}
+
+machine result_order(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    machine_idx: u32,
+    start: u32,
+    stop: u32,
+    collection: u32
+) -> ReturnedOrder {
+    let producer: u32 = |records|::result_projection(program, stop);
+    transition producer == 0 || program.ensures_field_bound_count > program.ensures_field_bounds.length {
+        true -> ReturnedOrder { .. },
+        false -> {
+            let call: |ir|::LoweredInst = |records|::instruction(program, producer);
+            let callee: u32 = |ir|::find_machine_by_spec(program, call.arg_a);
+            let owner: u64 = (callee as u64) -| 1;
+            transition callee == 0 || callee > program.machine_count || owner >= program.machines.length || program.residual_ensures[owner] || program.machines[owner].return_type != call.type_id {
+                true -> ReturnedOrder { .. },
+                false -> {
+                    let low: u32 = |bounds|::unique_immutable_init(program, start);
+                    let first: u32 = match |records|::result_projection(program, low) == producer {
+                        true -> |records|::instruction(program, low).arg_b +| 1,
+                        false -> 0
+                    };
+                    let last: u32 = |records|::instruction(program, stop).arg_b;
+                    scan(program, facts, machine_idx, owner, call, first, last, collection, ReturnedOrder { .. }, program.ensures_field_bound_count)
+                }
+            }
+        }
+    }
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        machine_idx: u32,
+        owner: u64,
+        call: |ir|::LoweredInst,
+        first: u32,
+        last: u32,
+        collection: u32,
+        proof: ReturnedOrder,
+        remaining: u64
+    ) -> ReturnedOrder
+        requires remaining <= program.ensures_field_bounds.length
+        terminates by remaining {
+        transition remaining == 0 || (proof.ordered && proof.bounded) {
+            true -> proof,
+            false -> {
+                let row: |ir|::EnsuresFieldBound = program.ensures_field_bounds[remaining - 1];
+                let pair: bool8 = first != 0 && row.owner == owner && row.param_local == 0 && row.result_peer == last +| 1 && row.prefix_depth == 1
+                    && row.prefix_offsets[0] == first -| 1 && !row.has_index && row.suffix_depth == 0 && !row.strict && row.upper && !row.lower
+                    && row.value_param == 0 && !row.value_param_is_length;
+                let actual: u32 = |records|::result_bound_argument(program, call, owner, last, row);
+                let within: bool8 = actual != 0 && collection != 0 && match row.value_param_is_length {
+                    true -> |bounds|::stable_collection_local(program, facts, actual) == collection,
+                    false -> ordered(parameter_order(program, machine_idx, |bounds|::stable_local(program, actual), false, collection, true))
+                };
+                let next: ReturnedOrder = ReturnedOrder {
+                    ordered: proof.ordered || pair,
+                    bounded: proof.bounded || within
+                };
+                scan(program, facts, machine_idx, owner, call, first, last, collection, next, remaining - 1)
             }
         }
     }

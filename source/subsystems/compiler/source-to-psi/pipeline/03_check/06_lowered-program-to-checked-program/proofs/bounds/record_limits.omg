@@ -344,7 +344,7 @@ public machine result_bound_argument(
     bound: |ir|::EnsuresFieldBound
 ) -> u32 {
     transition {
-        bound.owner != owner || bound.param_local != 0 || bound.prefix_depth != 1 || bound.prefix_offsets[0] != field || bound.has_index || bound.suffix_depth != 0 || !bound.upper || bound.lower || bound.strict ->
+        bound.result_peer != 0 || bound.owner != owner || bound.param_local != 0 || bound.prefix_depth != 1 || bound.prefix_offsets[0] != field || bound.has_index || bound.suffix_depth != 0 || !bound.upper || bound.lower || bound.strict ->
             0,
         owner >= program.machines.length || owner >= (program.machine_count as u64) || program.residual_ensures[owner] -> 0,
         _ -> {
@@ -362,17 +362,42 @@ public machine result_bound_argument(
     }
 }
 
+// A projection carries only the guarantees of the call that supplied it.
+// Two evaluations of the same machine need not return the same record.
+public machine result_projection(
+    program: @|ir|::LoweredProgram,
+    id: u32
+) -> u32 {
+    let read: |ir|::LoweredInst = instruction(program, id);
+    transition {
+        read.op != |ir|::OP_FIELD_READ || read.imm_u64 != 0 || read.type_id != |types|::TYPE_U64 || read.arg_b == 4294967295 -> 0,
+        _ -> result_call(program, read.arg_a)
+    }
+}
+
+machine result_call(
+    program: @|ir|::LoweredProgram,
+    record_arg: u32
+) -> u32 {
+    let producer: u32 = |bounds|::unique_immutable_init(program, record_arg);
+    let call: |ir|::LoweredInst = instruction(program, producer);
+    match call.op == |ir|::OP_CALL && producer <= record_arg && call.type_id == instruction(program, record_arg).type_id {
+        true -> producer,
+        false -> 0
+    }
+}
+
 machine returned(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     record_arg: u32,
     limit: Limit
 ) -> bool8 {
-    let producer: u32 = |bounds|::unique_immutable_init(program, record_arg);
-    let call: |ir|::LoweredInst = instruction(program, producer);
-    transition {
-        call.op != |ir|::OP_CALL || producer > record_arg || call.type_id != instruction(program, record_arg).type_id -> false,
-        _ -> {
+    let producer: u32 = result_call(program, record_arg);
+    transition producer == 0 {
+        true -> false,
+        false -> {
+            let call: |ir|::LoweredInst = instruction(program, producer);
             let callee: u32 = |ir|::find_machine_by_spec(program, call.arg_a);
             callee != 0 && scan(program, facts, call, (callee as u64) -| 1, limit, program.ensures_field_bound_count)
         }

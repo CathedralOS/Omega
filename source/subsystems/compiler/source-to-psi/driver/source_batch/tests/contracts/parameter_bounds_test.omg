@@ -627,6 +627,60 @@ machine identity(
     }
 }
 
+public machine test_returned_window_order()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let bounds: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
+    let post: u8 = |verdict|::CHECK_REFUSAL_POSTCONDITION;
+    expect(
+        "data Span [copy] { start: u64; stop: u64; } machine span(n: u64) -> Span ensures result.start <= result.stop && result.stop <= n { Span { start: 0u64, stop: n } } machine read(bytes: @[u8], other: @[u8], end: u64) -> u64 requires end <= bytes.length { let first: Span = span(end); let part: @[u8] = @bytes[first.start..first.stop]; part.length }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Span [copy] { start: u64; stop: u64; } machine span(n: u64) -> Span ensures result.stop >= result.start && result.stop <= n { Span { start: 0u64, stop: n } } machine read(bytes: @[u8], other: @[u8], end: u64) -> u64 requires end <= bytes.length { let first: Span = span(end); let part: @[u8] = @bytes[first.start..first.stop]; part.length }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Span [copy] { start: u64; stop: u64; } machine span(n: u64) -> Span ensures result.start <= result.stop && result.stop <= n { Span { start: 0u64, stop: n } } machine read(bytes: @[u8], other: @[u8], end: u64) -> u64 requires end <= bytes.length { let first: Span = span(end); let part: @[u8] = @other[first.start..first.stop]; part.length }",
+        bounds,
+        @mutable workspace
+    );
+    expect(
+        "data Span [copy] { start: u64; stop: u64; } machine span(n: u64) -> Span ensures result.start <= result.stop && result.stop <= n { Span { start: 0u64, stop: n } } machine read(bytes: @[u8], other: @[u8], end: u64) -> u64 requires end <= bytes.length { let first: Span = span(end); let second: Span = span(end); let part: @[u8] = @bytes[first.start..second.stop]; part.length }",
+        bounds,
+        @mutable workspace
+    );
+    expect(
+        "data Span [copy] { start: u64; stop: u64; } machine span(n: u64) -> Span ensures result.stop <= n { Span { start: 0u64, stop: n } } machine read(bytes: @[u8], other: @[u8], end: u64) -> u64 requires end <= bytes.length { let first: Span = span(end); let part: @[u8] = @bytes[first.start..first.stop]; part.length }",
+        bounds,
+        @mutable workspace
+    );
+    expect(
+        "data Span [copy] { start: u64; stop: u64; } machine span(n: u64) -> Span ensures result.start <= result.stop { Span { start: 0u64, stop: n } } machine read(bytes: @[u8], other: @[u8], end: u64) -> u64 requires end <= bytes.length { let first: Span = span(end); let part: @[u8] = @bytes[first.start..first.stop]; part.length }",
+        bounds,
+        @mutable workspace
+    );
+    expect(
+        "data Span [copy] { start: u64; stop: u64; } machine span(n: u64) -> Span ensures result.start <= result.stop && result.stop <= n { Span { start: n, stop: 0u64 } }",
+        post,
+        @mutable workspace
+    );
+    expect(
+        "data Span [copy] { start: u64; stop: u64; } machine span(a: u64, b: u64) -> Span ensures result.start <= result.stop { transition a <= b { true -> Span { start: a, stop: b }, false -> Span { start: b, stop: a } } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Span [copy] { start: u64; stop: u64; } machine span(a: u64, b: u64) -> Span ensures result.start <= result.stop { transition a <= b { true -> Span { start: a, stop: b }, false -> Span { start: a, stop: b } } }",
+        post,
+        @mutable workspace
+    );
+}
+
 public machine test_record_field_as_scalar_argument()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
