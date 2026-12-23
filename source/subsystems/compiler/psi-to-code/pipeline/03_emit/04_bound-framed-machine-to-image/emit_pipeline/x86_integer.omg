@@ -366,6 +366,61 @@ machine append_x86_scalar_bit_op(
                 _ -> |text|::INVALID_OFFSET
             }
         },
+        aux == |machine_forms|::BIT_OP_COUNT_ONES -> {
+            match width {
+                64u8 -> {
+                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_count_ones_sse42(true, lhs, dst, @mutable workspace.instruction_scratch[..]);
+                    match enc.ok && enc.next_len <= workspace.instruction_scratch.length {
+                        true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, pos, text_store),
+                        false -> |text|::INVALID_OFFSET
+                    }
+                },
+                32u8 -> {
+                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_count_ones_sse42(false, lhs, dst, @mutable workspace.instruction_scratch[..]);
+                    match enc.ok && enc.next_len <= workspace.instruction_scratch.length {
+                        true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, pos, text_store),
+                        false -> |text|::INVALID_OFFSET
+                    }
+                },
+                16u8 -> {
+                    let p1: u64 = append_x86_integer_input(text_store, lhs, dst, 16u16, false, pos, workspace);
+                    transition p1 > |text|::REL32_SPAN {
+                        true -> |text|::INVALID_OFFSET,
+                        false -> {
+                            let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_count_ones_sse42(
+                                false,
+                                dst,
+                                dst,
+                                @mutable workspace.instruction_scratch[..]
+                            );
+                            match enc.ok && enc.next_len <= workspace.instruction_scratch.length {
+                                true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, p1, text_store),
+                                false -> |text|::INVALID_OFFSET
+                            }
+                        }
+                    }
+                },
+                8u8 -> {
+                    let p1: u64 = append_x86_integer_input(text_store, lhs, dst, 8u16, false, pos, workspace);
+                    transition p1 > |text|::REL32_SPAN {
+                        true -> |text|::INVALID_OFFSET,
+                        false -> {
+                            let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_count_ones_sse42(
+                                false,
+                                dst,
+                                dst,
+                                @mutable workspace.instruction_scratch[..]
+                            );
+                            match enc.ok && enc.next_len <= workspace.instruction_scratch.length {
+                                true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, p1, text_store),
+                                false -> |text|::INVALID_OFFSET
+                            }
+                        }
+                    }
+                },
+                _ -> |text|::INVALID_OFFSET
+            }
+        },
         _ -> |text|::INVALID_OFFSET
     }
 }

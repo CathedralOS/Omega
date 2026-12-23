@@ -407,7 +407,8 @@ machine encode_aarch64_instruction(
         op == |machine_forms|::OP_BIT_OP -> {
             let aux: u8 = inst.auxiliary_kind;
             let width: u8 = inst.shift_amount;
-            let valid_aux: bool8 = aux == |machine_forms|::BIT_OP_LEADING_ZEROS || aux == |machine_forms|::BIT_OP_TRAILING_ZEROS || aux == |machine_forms|::BIT_OP_SWAP_BYTES;
+            let valid_aux: bool8 = aux == |machine_forms|::BIT_OP_LEADING_ZEROS || aux == |machine_forms|::BIT_OP_TRAILING_ZEROS || aux == |machine_forms|::BIT_OP_SWAP_BYTES
+                || aux == |machine_forms|::BIT_OP_COUNT_ONES;
             let valid_width: bool8 = width == 8u8 || width == 16u8 || width == 32u8 || width == 64u8;
             transition {
                 dst > 30u8 || lhs > 30u8 ->
@@ -472,6 +473,23 @@ machine encode_aarch64_instruction(
                                     |text|::append_u32_le_text(|opcodes|::ARM64_OPC_CLZ_W | (dst_u << 5u32) | dst_u, p2, text_store)
                                 }
                             },
+                        |machine_forms|::BIT_OP_COUNT_ONES -> {
+                            let p_fmov: u64 = match width {
+                                64u8 -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_FMOV_D31_X | (lhs_u << 5u32), cursor.text_len, text_store),
+                                32u8 -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_FMOV_S31_W | (lhs_u << 5u32), cursor.text_len, text_store),
+                                16u8 -> {
+                                    let p0: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_UXTH_W | (lhs_u << 5u32) | dst_u, cursor.text_len, text_store);
+                                    |text|::append_u32_le_text(|opcodes|::ARM64_OPC_FMOV_S31_W | (dst_u << 5u32), p0, text_store)
+                                },
+                                _ -> {
+                                    let p0: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_UXTB_W | (lhs_u << 5u32) | dst_u, cursor.text_len, text_store);
+                                    |text|::append_u32_le_text(|opcodes|::ARM64_OPC_FMOV_S31_W | (dst_u << 5u32), p0, text_store)
+                                }
+                            };
+                            let p_cnt: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_CNT_V31_8B, p_fmov, text_store);
+                            let p_addv: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_ADDV_B31_8B, p_cnt, text_store);
+                            |text|::append_u32_le_text(|opcodes|::ARM64_OPC_UMOV_W_V31_B0 | dst_u, p_addv, text_store)
+                        },
                         _ ->
                             match width {
                                 64u8 -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_REV_X | (lhs_u << 5u32) | dst_u, cursor.text_len, text_store),

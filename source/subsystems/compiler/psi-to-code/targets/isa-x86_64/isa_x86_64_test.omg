@@ -677,37 +677,7 @@ public machine test_trapping_binary_forms(
     let rem: u8 = |x86_effects|::TRAP_OP_REMAINDER;
     let result16: |sfe|::AppendResult = |sff|::encode_trapping_binary(rem, true, 16, 0, 9, 0, 2, @mutable bufs.sel_buf[..]);
     let expected: [u8; 31] = [
-        77,
-        133,
-        201,
-        117,
-        2,
-        15,
-        11,
-        73,
-        131,
-        249,
-        255,
-        117,
-        10,
-        72,
-        61,
-        0,
-        128,
-        255,
-        255,
-        117,
-        2,
-        15,
-        11,
-        72,
-        153,
-        73,
-        247,
-        249,
-        72,
-        137,
-        208
+        77, 133, 201, 117, 2, 15, 11, 73, 131, 249, 255, 117, 10, 72, 61, 0, 128, 255, 255, 117, 2, 15, 11, 72, 153, 73, 247, 249, 72, 137, 208
     ];
     assert_true(result16.ok && result16.next_len == 31 && same(@bufs.sel_buf[..31], @expected[..], 0));
     let result32: |sfe|::AppendResult = |sff|::encode_trapping_binary(div, true, 32, 0, 9, 0, 2, @mutable bufs.sel_buf[..]);
@@ -865,6 +835,15 @@ public machine test_scalar_integer_forms(
     assert_true(lz.ok && lz.next_len == 16u64 && bufs.sel_buf[2u64] == 189u8 && bufs.sel_buf[15u64] == 31u8);
     let sw: |sfe|::AppendResult = |sff|::encode_swap_bytes(true, 7u8, 0u8, @mutable bufs.sel_buf[..]);
     assert_true(sw.ok && sw.next_len == 6u64 && bufs.sel_buf[4u64] == 15u8 && bufs.sel_buf[5u64] == 200u8);
+    let pc64: |sfe|::AppendResult = |sff|::encode_count_ones_sse42(true, 7u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(pc64.ok && pc64.next_len == 5u64 && bufs.sel_buf[0u64] == 0xf3u8 && bufs.sel_buf[1u64] == 0x48u8 && bufs.sel_buf[2u64] == 0x0fu8
+        && bufs.sel_buf[3u64] == 0xb8u8 && bufs.sel_buf[4u64] == 0xc7u8);
+    let pc32: |sfe|::AppendResult = |sff|::encode_count_ones_sse42(false, 7u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(pc32.ok && pc32.next_len == 4u64 && bufs.sel_buf[0u64] == 0xf3u8 && bufs.sel_buf[1u64] == 0x0fu8 && bufs.sel_buf[2u64] == 0xb8u8
+        && bufs.sel_buf[3u64] == 0xc7u8);
+    let pc32_hi: |sfe|::AppendResult = |sff|::encode_count_ones_sse42(false, 9u8, 8u8, @mutable bufs.sel_buf[..]);
+    assert_true(pc32_hi.ok && pc32_hi.next_len == 5u64 && bufs.sel_buf[0u64] == 0xf3u8 && bufs.sel_buf[1u64] == 0x45u8 && bufs.sel_buf[2u64] == 0x0fu8
+        && bufs.sel_buf[3u64] == 0xb8u8 && bufs.sel_buf[4u64] == 0xc1u8);
     let dv: |sfe|::AppendResult = |sff|::encode_div_rem_mulhi(|sff|::DIV_WRAP_I64, 0u8, 1u8, 0u8, 2u8, @mutable bufs.sel_buf[..]);
     assert_true(dv.ok && dv.next_len == 16u64 && bufs.sel_buf[11u64] == 72u8 && bufs.sel_buf[12u64] == 153u8);
     assert_true(!|sff|::encode_div_rem_mulhi(|sff|::DIV_EXACT_U64, 1u8, 3u8, 0u8, 2u8, @mutable bufs.sel_buf[..]).ok);
@@ -1257,32 +1236,8 @@ public machine test_packed_width_changes(
     // Saturating f32x4 -> i32x4 sequence (6 VEX instructions, 26 bytes, #19154 GNU as reference bytes).
     let sat: |sfe|::AppendResult = |pwc|::encode_saturating_f32x4_to_i32x4(0u8, @mutable bufs.sel_buf[..]);
     let expected_f32x4_sat: [u8; 26] = [
-        0xc5u8,
-        0xfau8,
-        0x5bu8,
-        0xc8u8,
-        0xc5u8,
-        0xf8u8,
-        0xc2u8,
-        0xd0u8,
-        0x00u8,
-        0xc5u8,
-        0xf1u8,
-        0xdbu8,
-        0xcau8,
-        0xc5u8,
-        0xf9u8,
-        0xdfu8,
-        0xd1u8,
-        0xc5u8,
-        0xe9u8,
-        0x72u8,
-        0xe2u8,
-        0x1fu8,
-        0xc5u8,
-        0xf1u8,
-        0xefu8,
-        0xc2u8
+        0xc5u8, 0xfau8, 0x5bu8, 0xc8u8, 0xc5u8, 0xf8u8, 0xc2u8, 0xd0u8, 0x00u8, 0xc5u8, 0xf1u8, 0xdbu8, 0xcau8, 0xc5u8, 0xf9u8, 0xdfu8, 0xd1u8, 0xc5u8, 0xe9u8,
+        0x72u8, 0xe2u8, 0x1fu8, 0xc5u8, 0xf1u8, 0xefu8, 0xc2u8
     ];
     assert_true(sat.ok && sat.next_len == 26u64 && bytes_eq(@bufs.sel_buf[0u64..26u64], @expected_f32x4_sat[..]));
     assert_true(!|pwc|::encode_saturating_f32x4_to_i32x4(16u8, @mutable bufs.sel_buf[..]).ok);
@@ -1500,32 +1455,8 @@ public machine test_packed_avx2_vector256(
     // Saturating f32x8 -> i32x8 (6 insns / 26 bytes when src==ymm0 vs 7 insns / 30 bytes when src!=ymm0, #19154).
     let sat_alias: |sfe|::AppendResult = |pa256|::encode_avx2_saturating_f32x8_to_i32x8(0u8, 0u8, @mutable bufs.sel_buf[..]);
     let expected_f32x8_sat: [u8; 26] = [
-        0xc5u8,
-        0xfeu8,
-        0x5bu8,
-        0xc8u8,
-        0xc5u8,
-        0xfcu8,
-        0xc2u8,
-        0xd0u8,
-        0x00u8,
-        0xc5u8,
-        0xf5u8,
-        0xdbu8,
-        0xcau8,
-        0xc5u8,
-        0xfdu8,
-        0xdfu8,
-        0xd1u8,
-        0xc5u8,
-        0xedu8,
-        0x72u8,
-        0xe2u8,
-        0x1fu8,
-        0xc5u8,
-        0xf5u8,
-        0xefu8,
-        0xc2u8
+        0xc5u8, 0xfeu8, 0x5bu8, 0xc8u8, 0xc5u8, 0xfcu8, 0xc2u8, 0xd0u8, 0x00u8, 0xc5u8, 0xf5u8, 0xdbu8, 0xcau8, 0xc5u8, 0xfdu8, 0xdfu8, 0xd1u8, 0xc5u8, 0xedu8,
+        0x72u8, 0xe2u8, 0x1fu8, 0xc5u8, 0xf5u8, 0xefu8, 0xc2u8
     ];
     assert_true(sat_alias.ok && sat_alias.next_len == 26u64 && bytes_eq(@bufs.sel_buf[0u64..26u64], @expected_f32x8_sat[..]));
     let sat0: |sfe|::AppendResult = |pa256|::encode_avx2_saturating_f32x8_to_i32x8(0u8, 4u8, @mutable bufs.sel_buf[..]);
@@ -1891,24 +1822,7 @@ public machine test_memory_validation_and_effects(
     );
     assert_true(projected.encoded_length == wide.length && !projected.writes_rflags && !projected.may_trap);
     let maximum: [u8; 18] = [
-        72,
-        141,
-        128,
-        255,
-        255,
-        255,
-        127,
-        72,
-        141,
-        128,
-        255,
-        255,
-        255,
-        127,
-        72,
-        141,
-        64,
-        1
+        72, 141, 128, 255, 255, 255, 127, 72, 141, 128, 255, 255, 255, 127, 72, 141, 64, 1
     ];
     let aliased: |mve|::SelectedMemoryFootprint = |mve|::encode_and_validate_ordinary_memory(
         |mbl|::MEM_ADDRESS_OFFSET,

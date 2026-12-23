@@ -2371,6 +2371,32 @@ public machine test_scalar_bit_ops_execute_all_widths_and_reject_invalid()
     check_bit(@code[..], bswap64, 128u64, sign_bit);
     check_bit(@code[..], bswap64, sign_bit, 128u64);
 
+    // 3b. Count ones across u8, u16, u32, u64 (including sign bit, all ones, and upper-bit truncation).
+    op.auxiliary_kind = |machine_forms|::BIT_OP_COUNT_ONES;
+    op.shift_amount = 8u8;
+    let pop8: u64 = emit_bit_op(@func, @op, @mutable code[..]);
+    check_bit(@code[..], pop8, 0u64, 0u64);
+    check_bit(@code[..], pop8, 0xffu64, 8u64);
+    check_bit(@code[..], pop8, 0xff55u64, 4u64);
+
+    op.shift_amount = 16u8;
+    let pop16: u64 = emit_bit_op(@func, @op, @mutable code[..]);
+    check_bit(@code[..], pop16, 0x0f0fu64, 8u64);
+    check_bit(@code[..], pop16, 0xffff_8001u64, 2u64);
+
+    op.shift_amount = 32u8;
+    let pop32: u64 = emit_bit_op(@func, @op, @mutable code[..]);
+    check_bit(@code[..], pop32, 0u64, 0u64);
+    check_bit(@code[..], pop32, 0x0f0f_55aau64, 16u64);
+    check_bit(@code[..], pop32, 0xffff_ffffu64, 32u64);
+
+    op.shift_amount = 64u8;
+    let pop64: u64 = emit_bit_op(@func, @op, @mutable code[..]);
+    check_bit(@code[..], pop64, 0u64, 0u64);
+    check_bit(@code[..], pop64, sign_bit, 1u64);
+    check_bit(@code[..], pop64, 0x0123_4567_89ab_cdefu64, 32u64);
+    check_bit(@code[..], pop64, all_ones, 64u64);
+
     // 4. Negative twins: invalid aux, invalid width, or unexpected rhs fail closed.
     mutable t_bad: |tape|::Tape;
     op.auxiliary_kind = 0u8;

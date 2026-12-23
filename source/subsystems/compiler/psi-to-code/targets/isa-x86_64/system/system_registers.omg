@@ -1050,6 +1050,54 @@ machine emit_push_list_loop(
     }
 }
 
+machine encode_port_or_msr_setup(
+    produces: bool8,
+    first: u8,
+    second: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    requires first < 16u8 && second < 16u8
+    ensures result.next_len <= out.length {
+    transition !produces && second == 10u8 && first != 10u8 {
+        true -> {
+            transition first == 11u8 {
+                true -> {
+                    let s0: |sfe|::AppendResult = mov_reg(out, 0u64, 11u8, 0u8, true);
+                    transition !s0.ok {
+                        true -> s0,
+                        _ -> {
+                            let s1: |sfe|::AppendResult = mov_reg(out, s0.next_len, 10u8, 11u8, true);
+                            transition !s1.ok {
+                                true -> s1,
+                                _ -> mov_reg(out, s1.next_len, 0u8, 10u8, true)
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    let s0: |sfe|::AppendResult = mov_reg(out, 0u64, 10u8, 11u8, true);
+                    transition !s0.ok {
+                        true -> s0,
+                        _ -> mov_reg(out, s0.next_len, first, 10u8, true)
+                    }
+                }
+            }
+        },
+        _ -> {
+            let s0: |sfe|::AppendResult = mov_reg(out, 0u64, first, 10u8, true);
+            transition !s0.ok {
+                true -> s0,
+                _ -> {
+                    transition !produces {
+                        true -> mov_reg(out, s0.next_len, second, 11u8, true),
+                        _ -> s0
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine encode_port_or_msr(
     op: u8,
     first: u8,
@@ -1062,44 +1110,7 @@ machine encode_port_or_msr(
     transition produces && second == 4u8 {
         true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         _ -> {
-            let r0: |sfe|::AppendResult = match !produces && second == 10u8 && first != 10u8 {
-                true -> {
-                    match first == 11u8 {
-                        true -> {
-                            let s0: |sfe|::AppendResult = mov_reg(out, 0u64, 11u8, 0u8, true);
-                            match !s0.ok {
-                                true -> s0,
-                                _ -> {
-                                    let s1: |sfe|::AppendResult = mov_reg(out, s0.next_len, 10u8, 11u8, true);
-                                    match !s1.ok {
-                                        true -> s1,
-                                        _ -> mov_reg(out, s1.next_len, 0u8, 10u8, true)
-                                    }
-                                }
-                            }
-                        },
-                        _ -> {
-                            let s0: |sfe|::AppendResult = mov_reg(out, 0u64, 10u8, 11u8, true);
-                            match !s0.ok {
-                                true -> s0,
-                                _ -> mov_reg(out, s0.next_len, first, 10u8, true)
-                            }
-                        }
-                    }
-                },
-                _ -> {
-                    let s0: |sfe|::AppendResult = mov_reg(out, 0u64, first, 10u8, true);
-                    match !s0.ok {
-                        true -> s0,
-                        _ -> {
-                            match !produces {
-                                true -> mov_reg(out, s0.next_len, second, 11u8, true),
-                                _ -> s0
-                            }
-                        }
-                    }
-                }
-            };
+            let r0: |sfe|::AppendResult = encode_port_or_msr_setup(produces, first, second, out);
             transition !r0.ok {
                 true -> r0,
                 _ -> {
@@ -1373,36 +1384,10 @@ public machine encode_register_access(
                                         true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
                                         _ -> {
                                             let dsts: [u8; 14] = [
-                                                3u8,
-                                                1u8,
-                                                2u8,
-                                                6u8,
-                                                7u8,
-                                                5u8,
-                                                8u8,
-                                                9u8,
-                                                10u8,
-                                                11u8,
-                                                12u8,
-                                                13u8,
-                                                14u8,
-                                                15u8
+                                                3u8, 1u8, 2u8, 6u8, 7u8, 5u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8
                                             ];
                                             let slots: [u8; 14] = [
-                                                1u8,
-                                                2u8,
-                                                3u8,
-                                                4u8,
-                                                5u8,
-                                                6u8,
-                                                7u8,
-                                                8u8,
-                                                9u8,
-                                                10u8,
-                                                11u8,
-                                                12u8,
-                                                13u8,
-                                                14u8
+                                                1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8
                                             ];
                                             let r2: |sfe|::AppendResult = emit_slot_loads_loop(out, r1.next_len, @dsts[..], @slots[..], 0u64, 14u64);
                                             transition !r2.ok {
