@@ -1,4 +1,5 @@
 use strip_pool/strip_pool_state.omg as strip_state;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use thread/thread.omg;
 use virtual_memory/pages.omg;
 use virtual_memory/virtual_memory.omg as vmem;
@@ -254,6 +255,59 @@ public machine dispatch_strips(
         }
     }
 
+    machine copy_slice_words(
+        dst: @mutable [u8],
+        dst_off: u64,
+        src: @[u8],
+        src_off: u64,
+        remaining: u64
+    )
+        requires dst_off <= dst.length, remaining <= dst.length - dst_off, src_off <= src.length, remaining <= src.length - src_off
+        terminates by remaining
+        reaches none {
+        transition remaining >= 32u64 && dst.length >= 32u64 && dst_off <= dst.length - 32u64 && src.length >= 32u64 && src_off <= src.length - 32u64 {
+            true -> {
+                let word0: u64 = |byte_obs|::load_u64_le(src, src_off);
+                let word1: u64 = |byte_obs|::load_u64_le(src, src_off + 8u64);
+                let word2: u64 = |byte_obs|::load_u64_le(src, src_off + 16u64);
+                let word3: u64 = |byte_obs|::load_u64_le(src, src_off + 24u64);
+                |byte_obs|::store_u64_le(dst, dst_off, word0);
+                |byte_obs|::store_u64_le(dst, dst_off + 8u64, word1);
+                |byte_obs|::store_u64_le(dst, dst_off + 16u64, word2);
+                |byte_obs|::store_u64_le(dst, dst_off + 24u64, word3);
+                copy_slice_words(dst, dst_off + 32u64, src, src_off + 32u64, remaining - 32u64)
+            },
+            false -> copy_slice_tail(dst, dst_off, src, src_off, remaining)
+        }
+
+        machine copy_slice_tail(
+            dst: @mutable [u8],
+            dst_off: u64,
+            src: @[u8],
+            src_off: u64,
+            remaining: u64
+        )
+            requires dst_off <= dst.length, remaining <= dst.length - dst_off, src_off <= src.length, remaining <= src.length - src_off
+            terminates by remaining
+            reaches none {
+            transition {
+                remaining >= 8u64 && dst.length >= 8u64 && dst_off <= dst.length - 8u64 && src.length >= 8u64 && src_off <= src.length - 8u64 -> {
+                    |byte_obs|::store_u64_le(dst, dst_off, |byte_obs|::load_u64_le(src, src_off));
+                    copy_slice_tail(dst, dst_off + 8u64, src, src_off + 8u64, remaining - 8u64)
+                },
+                remaining >= 4u64 && dst.length >= 4u64 && dst_off <= dst.length - 4u64 && src.length >= 4u64 && src_off <= src.length - 4u64 -> {
+                    |byte_obs|::store_u32_le(dst, dst_off, |byte_obs|::load_u32_le(src, src_off));
+                    copy_slice_tail(dst, dst_off + 4u64, src, src_off + 4u64, remaining - 4u64)
+                },
+                remaining > 0u64 && dst_off < dst.length && src_off < src.length -> {
+                    dst[dst_off] = src[src_off];
+                    copy_slice_tail(dst, dst_off + 1u64, src, src_off + 1u64, remaining - 1u64)
+                },
+                _ -> noop()
+            }
+        }
+    }
+
     machine copy_bytes_in(
         dst: @mutable [u8; 1048576],
         src: @[u8],
@@ -262,26 +316,8 @@ public machine dispatch_strips(
         i: u64
     )
         requires n <= 1048576u64, src_off <= src.length, n <= src.length - src_off, i <= n
-        terminates by 2 * (n - i) + 1
         reaches none {
-        transition i < n {
-            true -> step(dst, src, src_off, n, i),
-            false -> noop()
-        }
-
-        machine step(
-            dst: @mutable [u8; 1048576],
-            src: @[u8],
-            src_off: u64,
-            n: u64,
-            i: u64
-        )
-            requires n <= 1048576u64, src_off <= src.length, n <= src.length - src_off, i < n
-            terminates by 2 * (n - i)
-            reaches none {
-            dst[i] = src[src_off + i];
-            copy_bytes_in(dst, src, src_off, n, i + 1u64)
-        }
+        copy_slice_words(@mutable dst[..], i, src, src_off + i, n - i);
     }
 
     machine copy_bytes_out(
@@ -292,26 +328,8 @@ public machine dispatch_strips(
         i: u64
     )
         requires n <= 1048576u64, dst_off <= dst.length, n <= dst.length - dst_off, i <= n
-        terminates by 2 * (n - i) + 1
         reaches none {
-        transition i < n {
-            true -> step(dst, dst_off, src, n, i),
-            false -> noop()
-        }
-
-        machine step(
-            dst: @mutable [u8],
-            dst_off: u64,
-            src: @[u8; 1048576],
-            n: u64,
-            i: u64
-        )
-            requires n <= 1048576u64, dst_off <= dst.length, n <= dst.length - dst_off, i < n
-            terminates by 2 * (n - i)
-            reaches none {
-            dst[dst_off + i] = src[i];
-            copy_bytes_out(dst, dst_off, src, n, i + 1u64)
-        }
+        copy_slice_words(dst, dst_off + i, @src[..], i, n - i);
     }
 
     machine checked_mul_u64(
