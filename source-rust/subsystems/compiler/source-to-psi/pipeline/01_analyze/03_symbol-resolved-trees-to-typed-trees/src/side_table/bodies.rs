@@ -1148,7 +1148,7 @@ impl<'input> SideTableTyper<'input> {
                                 let carrier = self.typed.type_pool.peel_references(actual);
                                 let source = original.name.source_span().source_id;
                                 let mut candidates =
-                                    self.ast.roots.items.iter().filter_map(|&item| {
+                                    self.all_domain_items.iter().filter_map(|&item| {
                                         let Item::Domain(candidate_def) = self.ast.items.item(item)
                                         else {
                                             return None;

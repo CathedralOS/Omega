@@ -132,14 +132,12 @@ impl SideTableTyper<'_> {
                     .get(row.data_first)
                     .copied()
                     .or_else(|| {
-                        self.ast.roots.items.iter().find_map(|&handle| {
-                            let Item::Conformance(declaration) = self.ast.items.item(handle) else {
-                                return None;
-                            };
-                            let symbol = self.resolved.item_symbol(self.dense_index, handle)?;
-                            (symbol.raw() == row.data_first)
-                                .then_some(declaration.alias.as_ref()?.as_str(self.ast))
-                        })
+                        let Item::Conformance(declaration) =
+                            self.root_declaration(super::SymbolId::new(row.data_first)?)?
+                        else {
+                            return None;
+                        };
+                        Some(declaration.alias.as_ref()?.as_str(self.ast))
                     })
                     .or_else(|| {
                         self.find_trait_schema(row.data_first)

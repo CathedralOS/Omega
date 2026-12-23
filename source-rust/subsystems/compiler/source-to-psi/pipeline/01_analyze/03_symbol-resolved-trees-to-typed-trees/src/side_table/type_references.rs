@@ -2341,7 +2341,7 @@ impl<'input> SideTableTyper<'input> {
                                 self.lookup_data_symbol_by_name_in(name, fallback_span.source_id)
                                     .or_else(|| self.lookup_data_symbol_by_name(name))
                                     .or_else(|| {
-                                        self.ast.roots.items.iter().copied().find_map(|item| {
+                                        self.type_alias_items.iter().copied().find_map(|item| {
                                             if let Item::TypeAlias(alias) =
                                                 self.ast.items.item(item)
                                                 && alias.name.as_str(self.ast) == name
@@ -2357,7 +2357,7 @@ impl<'input> SideTableTyper<'input> {
                                         })
                                     })
                                     .or_else(|| {
-                                        self.ast.roots.items.iter().copied().find_map(|item| {
+                                        self.type_alias_items.iter().copied().find_map(|item| {
                                             if let Item::TypeAlias(alias) =
                                                 self.ast.items.item(item)
                                                 && alias.name.as_str(self.ast) == name

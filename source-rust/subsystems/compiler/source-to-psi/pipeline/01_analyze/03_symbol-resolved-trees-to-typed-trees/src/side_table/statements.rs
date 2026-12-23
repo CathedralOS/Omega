@@ -350,14 +350,16 @@ impl<'input> SideTableTyper<'input> {
         } else {
             Some(format!("{carrier_prefix}::{name}"))
         };
-        self.ast.roots.items.iter().find_map(|&item| {
+        self.all_domain_items.iter().find_map(|&item| {
             if let Item::Domain(domain) = self.ast.items.item(item) {
                 let dname = domain.name.as_str(self.ast);
                 if dname == name
                     || qualified.as_deref() == Some(dname)
                     || (!carrier_prefix.is_empty()
                         && dname.starts_with(carrier_prefix)
-                        && dname.ends_with(&format!("::{name}")))
+                        && dname
+                            .strip_suffix(name)
+                            .is_some_and(|prefix| prefix.ends_with("::")))
                 {
                     return self.resolved.item_symbol(self.dense_index, item);
                 }
