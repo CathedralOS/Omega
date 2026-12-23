@@ -3271,3 +3271,89 @@ public machine test_unsigned_transfer_preserves_proved_bounds()
         @mutable workspace
     );
 }
+
+public machine test_repeated_projected_indices()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data Row [copy] { block: u64; other: u64; } machine read(xs: @[u8], r: Row, s: Row) -> u8 { transition r.block / 2 < xs.length { true -> { xs[r.block / 2] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } machine read(xs: @[u8], r: Row, s: Row) -> u8 { transition (r.block +| 1) / 2 < xs.length { true -> { xs[(r.block +| 1) / 2] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } machine read(xs: @[u8], r: Row, s: Row) -> u8 { transition r.block +| 1 < xs.length { true -> { xs[r.block +| 1] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } machine read(xs: @[u8], r: Row, s: Row) -> u8 { transition r.block / 2 < xs.length { true -> { xs[r.block / 3] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } machine read(xs: @[u8], r: Row, s: Row) -> u8 { transition r.block / 2 < xs.length { true -> { xs[r.other / 2] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } machine read(xs: @[u8], r: Row, s: Row) -> u8 { transition r.block / 2 < xs.length { true -> { xs[s.block / 2] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } machine read(xs: @[u8], r: Row, s: Row) -> u8 { transition r.block +| 1 < xs.length { true -> { xs[r.block +% 1] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } machine read(xs: @[u8], r: Row, s: Row) -> u8 { transition r.block / 2 <= xs.length { true -> { xs[r.block / 2] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } machine read(xs: @[u8], r: @mutable Row, s: Row) -> u8 { transition r.block / 2 < xs.length { true -> { r.block = 5; xs[r.block / 2] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } machine read(xs: @[u8], r: @mutable Row, s: Row) -> u8 { transition r.block / 2 < xs.length { true -> { r.other = 5; xs[r.block / 2] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine change(s: @mutable [u8]) { transition s.length > 0 { true -> { s[0] = 1; }, false -> {} } } machine read(xs: @mutable [u8], ys: @mutable [u8]) -> u8 { transition xs.length > 0 { true -> { change(xs); xs[0] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine change(s: @mutable [u8]) { transition s.length > 0 { true -> { s[0] = 1; }, false -> {} } } machine read(xs: @mutable [u8], ys: @mutable [u8]) -> u8 { transition xs.length > 0 { true -> { change(xs); ys[0] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } data Wrap [copy] { inner: Row; } machine change(w: @mutable Wrap) { w.inner.block = 4294967296; } machine read(r: @mutable Wrap, s: @mutable Wrap) -> u32 { transition r.inner.block <= 4294967295 { true -> { change(s); r.inner.block as u32 }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } data Wrap [copy] { inner: Row; } machine change(w: @mutable Wrap) { w.inner.block = 4294967296; } machine read(r: @mutable Wrap, s: @mutable Wrap) -> u32 { transition r.inner.block <= 4294967295 { true -> { change(r); r.inner.block as u32 }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } data Wrap [copy] { inner: Row; } machine change(w: @mutable Wrap) { w.inner.block = 4294967296; } machine read(r: @mutable Wrap, s: @mutable Wrap) -> u32 { transition r.inner.block <= 4294967295 { true -> { s.inner.block = 9; r.inner.block as u32 }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { block: u64; other: u64; } data Wrap [copy] { inner: Row; } machine change(w: @mutable Wrap) { w.inner.block = 4294967296; } machine read(r: @mutable Wrap, s: @mutable Wrap) -> u32 { transition r.inner.block <= 4294967295 { true -> { r.inner.block = 4294967296; r.inner.block as u32 }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+}
