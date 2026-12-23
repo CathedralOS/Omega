@@ -604,18 +604,6 @@ public machine inline_array_element_into(
     inline_dfs_step(decls, fields, cases, memo, stack, 0u64, true, elem_type, false, false, 1048576u64)
 }
 
-public machine inline_array_element(
-    decls: @[TypeDecl],
-    fields: @[FieldDecl],
-    cases: @[CaseDecl],
-    elem_type: u64,
-    memo: @mutable [u8]
-) -> InlineCheckResult
-    requires decls.length <= memo.length {
-    mutable stack: [InlineFrame; 64];
-    inline_array_element_into(decls, fields, cases, elem_type, memo, @mutable stack[..])
-}
-
 machine zero_memo(
     memo: @mutable [u8],
     at: u64,
@@ -670,6 +658,7 @@ machine walk_stack_step(
     target_segs: @[|lin|::Segment],
     target_count: u64,
     memo: @mutable [u8],
+    inline_stack: @mutable [InlineFrame],
     stack: @mutable [WalkFrame],
     sp: u64,
     acc: LeafWalkResult,
@@ -732,6 +721,7 @@ machine walk_stack_step(
                                                         target_segs,
                                                         target_count,
                                                         memo,
+                                                        inline_stack,
                                                         stack,
                                                         top_idx,
                                                         next_acc,
@@ -742,7 +732,7 @@ machine walk_stack_step(
                                                     match d.shape_kind == SHAPE_LITERAL_ARRAY {
                                                         true -> {
                                                             let check: InlineCheckResult = match d.b > 1u64 {
-                                                                true -> inline_array_element(decls, fields, cases, d.a, memo),
+                                                                true -> inline_array_element_into(decls, fields, cases, d.a, memo, inline_stack),
                                                                 false -> InlineCheckResult { status: |lin|::STATUS_OK, is_inline: false }
                                                             };
                                                             match check.status == |lin|::STATUS_OK {
@@ -774,6 +764,7 @@ machine walk_stack_step(
                                                                                 target_segs,
                                                                                 target_count,
                                                                                 memo,
+                                                                                inline_stack,
                                                                                 stack,
                                                                                 top_idx,
                                                                                 acc,
@@ -801,6 +792,7 @@ machine walk_stack_step(
                                                                                 target_segs,
                                                                                 target_count,
                                                                                 memo,
+                                                                                inline_stack,
                                                                                 stack,
                                                                                 sp,
                                                                                 acc,
@@ -813,12 +805,13 @@ machine walk_stack_step(
                                                         false ->
                                                             match d.shape_kind == SHAPE_RECORD {
                                                                 true -> {
-                                                                    let check: InlineCheckResult = inline_array_element(
+                                                                    let check: InlineCheckResult = inline_array_element_into(
                                                                         decls,
                                                                         fields,
                                                                         cases,
                                                                         frame.elem_type,
-                                                                        memo
+                                                                        memo,
+                                                                        inline_stack
                                                                     );
                                                                     match check.status == |lin|::STATUS_OK {
                                                                         false ->
@@ -849,6 +842,7 @@ machine walk_stack_step(
                                                                                         target_segs,
                                                                                         target_count,
                                                                                         memo,
+                                                                                        inline_stack,
                                                                                         stack,
                                                                                         top_idx,
                                                                                         acc,
@@ -884,6 +878,7 @@ machine walk_stack_step(
                                                                                                 target_segs,
                                                                                                 target_count,
                                                                                                 memo,
+                                                                                                inline_stack,
                                                                                                 stack,
                                                                                                 sp,
                                                                                                 acc,
@@ -903,12 +898,13 @@ machine walk_stack_step(
                                                                                 visited_count: acc.visited_count
                                                                             },
                                                                         true -> {
-                                                                            let check: InlineCheckResult = inline_array_element(
+                                                                            let check: InlineCheckResult = inline_array_element_into(
                                                                                 decls,
                                                                                 fields,
                                                                                 cases,
                                                                                 frame.elem_type,
-                                                                                memo
+                                                                                memo,
+                                                                                inline_stack
                                                                             );
                                                                             match check.status == |lin|::STATUS_OK {
                                                                                 false ->
@@ -939,6 +935,7 @@ machine walk_stack_step(
                                                                                                 target_segs,
                                                                                                 target_count,
                                                                                                 memo,
+                                                                                                inline_stack,
                                                                                                 stack,
                                                                                                 top_idx,
                                                                                                 acc,
@@ -983,6 +980,7 @@ machine walk_stack_step(
                                                                                                         target_segs,
                                                                                                         target_count,
                                                                                                         memo,
+                                                                                                        inline_stack,
                                                                                                         stack,
                                                                                                         sp,
                                                                                                         after_disc,
@@ -1016,6 +1014,7 @@ machine walk_stack_step(
                                                         target_segs,
                                                         target_count,
                                                         memo,
+                                                        inline_stack,
                                                         stack,
                                                         top_idx,
                                                         acc,
@@ -1061,6 +1060,7 @@ machine walk_stack_step(
                                                                 target_segs,
                                                                 target_count,
                                                                 memo,
+                                                                inline_stack,
                                                                 stack,
                                                                 sp + 1u64,
                                                                 acc,
@@ -1086,6 +1086,7 @@ machine walk_stack_step(
                                                                 target_segs,
                                                                 target_count,
                                                                 memo,
+                                                                inline_stack,
                                                                 stack,
                                                                 top_idx,
                                                                 acc,
@@ -1140,6 +1141,7 @@ machine walk_stack_step(
                                                                                 target_segs,
                                                                                 target_count,
                                                                                 memo,
+                                                                                inline_stack,
                                                                                 stack,
                                                                                 sp + 1u64,
                                                                                 acc,
@@ -1177,6 +1179,7 @@ machine walk_stack_step(
                                                                         target_segs,
                                                                         target_count,
                                                                         memo,
+                                                                        inline_stack,
                                                                         stack,
                                                                         sp,
                                                                         acc,
@@ -1196,6 +1199,7 @@ machine walk_stack_step(
                                                                         target_segs,
                                                                         target_count,
                                                                         memo,
+                                                                        inline_stack,
                                                                         stack,
                                                                         top_idx,
                                                                         acc,
@@ -1227,6 +1231,7 @@ machine walk_stack_step(
                                                                         target_segs,
                                                                         target_count,
                                                                         memo,
+                                                                        inline_stack,
                                                                         stack,
                                                                         sp,
                                                                         acc,
@@ -1264,6 +1269,7 @@ machine walk_stack_step(
                                                                                         target_segs,
                                                                                         target_count,
                                                                                         memo,
+                                                                                        inline_stack,
                                                                                         stack,
                                                                                         sp,
                                                                                         next_acc,
@@ -1308,6 +1314,7 @@ machine walk_stack_step(
                                                                                                         target_segs,
                                                                                                         target_count,
                                                                                                         memo,
+                                                                                                        inline_stack,
                                                                                                         stack,
                                                                                                         sp + 1u64,
                                                                                                         acc,
@@ -1422,6 +1429,7 @@ public machine walk_any_leaf_into(
                                                         target_segs,
                                                         target_count,
                                                         memo,
+                                                        inline_stack,
                                                         walk_stack,
                                                         1u64,
                                                         init,
@@ -1456,6 +1464,7 @@ public machine walk_any_leaf_into(
                                         target_segs,
                                         target_count,
                                         memo,
+                                        inline_stack,
                                         walk_stack,
                                         1u64,
                                         init,
@@ -1499,6 +1508,7 @@ public machine walk_any_leaf_into(
                                                         target_segs,
                                                         target_count,
                                                         memo,
+                                                        inline_stack,
                                                         walk_stack,
                                                         1u64,
                                                         init,
@@ -1512,45 +1522,4 @@ public machine walk_any_leaf_into(
                     }
             }
     }
-}
-
-// 1:1 port of `leaves.rs::any_leaf` using one mutable path buffer, one shared memo, and one flat stack.
-public machine walk_any_leaf(
-    decls: @[TypeDecl],
-    fields: @[FieldDecl],
-    cases: @[CaseDecl],
-    shape: PlaceShape,
-    path_buf: @mutable [|lin|::Segment],
-    initial_len: u64,
-    est_offsets: @[u64],
-    est_segs: @[|lin|::Segment],
-    est_count: u64,
-    target_offsets: @[u64],
-    target_segs: @[|lin|::Segment],
-    target_count: u64,
-    memo: @mutable [u8]
-) -> LeafWalkResult
-    requires initial_len <= path_buf.length
-    requires decls.length <= memo.length
-    requires est_count < est_offsets.length
-    requires target_count < target_offsets.length {
-    mutable inline_stack: [InlineFrame; 64];
-    mutable walk_stack: [WalkFrame; 64];
-    walk_any_leaf_into(
-        decls,
-        fields,
-        cases,
-        shape,
-        path_buf,
-        initial_len,
-        est_offsets,
-        est_segs,
-        est_count,
-        target_offsets,
-        target_segs,
-        target_count,
-        memo,
-        @mutable inline_stack[..],
-        @mutable walk_stack[..]
-    )
 }

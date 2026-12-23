@@ -131,17 +131,6 @@ public machine places_seg_field(
 }
 
 // Wires direct module `leaves`.
-public machine places_inline_array_element(
-    decls: @[|lf|::TypeDecl],
-    fields: @[|lf|::FieldDecl],
-    cases: @[|lf|::CaseDecl],
-    elem_type: u64,
-    memo: @mutable [u8]
-) -> |lf|::InlineCheckResult
-    requires decls.length <= memo.length {
-    |lf|::inline_array_element(decls, fields, cases, elem_type, memo)
-}
-
 public machine places_inline_array_element_into(
     decls: @[|lf|::TypeDecl],
     fields: @[|lf|::FieldDecl],

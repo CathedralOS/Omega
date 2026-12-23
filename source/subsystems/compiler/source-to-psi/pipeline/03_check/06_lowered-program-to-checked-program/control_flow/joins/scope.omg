@@ -505,22 +505,6 @@ public machine in_scope_into(
     }
 }
 
-// 1:1 port of `scope::in_scope` with zero-stack leaf fast path.
-public machine in_scope(
-    places: @[PlaceRootInfo],
-    values: @[ValueRowInfo],
-    doms: @[DomInterval],
-    has_doms: bool8,
-    block: u64,
-    entry_reads: @[u64],
-    nodes: @[PropNode],
-    children: @[u64],
-    root_node: u64
-) -> bool8 {
-    mutable stack: [u64; 64];
-    in_scope_into(places, values, doms, has_doms, block, entry_reads, nodes, children, root_node, @mutable stack[..])
-}
-
 machine u64_asc_is_sorted(
     arr: @[u64],
     count: u64,
@@ -883,21 +867,6 @@ public machine normalize_connective_into(
     }
 }
 
-// 1:1 port of `scope::connective`: flattens nested same-kind connectives,
-// short-circuits on zero, drops units, sorts/dedups, and collapses 0/1 results.
-// Conservatively returns `PROP_TRUTH` on overflow, malformed spans, or invalid node IDs.
-public machine normalize_connective(
-    nodes: @[PropNode],
-    children: @[u64],
-    parts: @[u64],
-    conjunction: bool8,
-    flat_out: @mutable [u64]
-) -> ConnectiveResult
-    ensures result.child_count <= flat_out.length {
-    mutable stack: [u64; 64];
-    normalize_connective_into(nodes, children, parts, conjunction, flat_out, @mutable stack[..])
-}
-
 // Two-pointer O(S + L) sorted intersection: retains elements in `shared[0..s_len]`
 // that also appear in sorted `leaves[0..l_len]`.
 machine intersect_sorted_step(
@@ -1070,23 +1039,6 @@ public machine factor_joined_predicate_into(
             }
         }
     }
-}
-
-// 1:1 port of `scope::joined_predicate` common-conjunct factoring across arrival arms:
-// Extracts every conjunct present in ALL disjunction arms into `common_out` using O(S + L)
-// sorted intersection, returning `PROP_CONJUNCTION` when common facts were factored out.
-public machine factor_joined_predicate(
-    nodes: @[PropNode],
-    children: @[u64],
-    arrivals: @[u64],
-    arms_out: @mutable [u64],
-    common_out: @mutable [u64]
-) -> JoinedPredicateResult
-    ensures result.arm_count <= arms_out.length
-    ensures result.common_count <= common_out.length {
-    mutable stack: [u64; 64];
-    mutable leaves: [u64; 64];
-    factor_joined_predicate_into(nodes, children, arrivals, arms_out, common_out, @mutable stack[..], @mutable leaves[..])
 }
 
 machine find_rename_target(

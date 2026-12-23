@@ -617,7 +617,9 @@ public machine test_leaf_walk_memoized_inline_shortcut_and_validation()
     ];
 
     mutable memo: [u8; 6];
-    let cyc: |lf|::InlineCheckResult = |lf|::inline_array_element(@decls[..], @fields[..], @cases[..], 3u64, @mutable memo[..]);
+    mutable inline_stack: [|lf|::InlineFrame; 16];
+    mutable walk_stack: [|lf|::WalkFrame; 16];
+    let cyc: |lf|::InlineCheckResult = |lf|::inline_array_element_into(@decls[..], @fields[..], @cases[..], 3u64, @mutable memo[..], @mutable inline_stack[..]);
     assert_true(cyc.status == |lin|::STATUS_OK);
     assert_true(!cyc.is_inline);
 
@@ -627,7 +629,7 @@ public machine test_leaf_walk_memoized_inline_shortcut_and_validation()
     let target_off: [u64; 2] = [0u64, 2u64];
     let target_segs: [|lin|::Segment; 2] = [|lin|::seg_fixed_index(2u64), |lin|::seg_field(2u64)];
 
-    let w1: |lf|::LeafWalkResult = |lf|::walk_any_leaf(
+    let w1: |lf|::LeafWalkResult = |lf|::walk_any_leaf_into(
         @decls[..],
         @fields[..],
         @cases[..],
@@ -640,7 +642,9 @@ public machine test_leaf_walk_memoized_inline_shortcut_and_validation()
         @target_off[..],
         @target_segs[..],
         1u64,
-        @mutable memo[..]
+        @mutable memo[..],
+        @mutable inline_stack[..],
+        @mutable walk_stack[..]
     );
     assert_true(w1.status == |lin|::STATUS_OK);
     assert_true(w1.matched);
@@ -649,7 +653,7 @@ public machine test_leaf_walk_memoized_inline_shortcut_and_validation()
 
     // Whole-array established shortcut skips all 6 leaves.
     let est_root_off: [u64; 2] = [0u64, 0u64];
-    let w2: |lf|::LeafWalkResult = |lf|::walk_any_leaf(
+    let w2: |lf|::LeafWalkResult = |lf|::walk_any_leaf_into(
         @decls[..],
         @fields[..],
         @cases[..],
@@ -662,7 +666,9 @@ public machine test_leaf_walk_memoized_inline_shortcut_and_validation()
         @target_off[..],
         @target_segs[..],
         1u64,
-        @mutable memo[..]
+        @mutable memo[..],
+        @mutable inline_stack[..],
+        @mutable walk_stack[..]
     );
     assert_true(w2.status == |lin|::STATUS_OK);
     assert_true(!w2.matched);
@@ -671,7 +677,7 @@ public machine test_leaf_walk_memoized_inline_shortcut_and_validation()
     // Continued shape validation after match: field 0 matches, field 1 triggers ForeignIdentity.
     let t4_off: [u64; 2] = [0u64, 1u64];
     let t4_segs: [|lin|::Segment; 1] = [|lin|::seg_field(0u64)];
-    let w4: |lf|::LeafWalkResult = |lf|::walk_any_leaf(
+    let w4: |lf|::LeafWalkResult = |lf|::walk_any_leaf_into(
         @decls[..],
         @fields[..],
         @cases[..],
@@ -684,7 +690,9 @@ public machine test_leaf_walk_memoized_inline_shortcut_and_validation()
         @t4_off[..],
         @t4_segs[..],
         1u64,
-        @mutable memo[..]
+        @mutable memo[..],
+        @mutable inline_stack[..],
+        @mutable walk_stack[..]
     );
     assert_true(w4.status == |lin|::STATUS_FOREIGN_IDENTITY);
     assert_true(w4.matched);
@@ -692,7 +700,7 @@ public machine test_leaf_walk_memoized_inline_shortcut_and_validation()
     // Sum type visits discriminator [] and case payload [Case(10), Field(0)] -> 2 leaves.
     let sum_t_off: [u64; 2] = [0u64, 2u64];
     let sum_t_segs: [|lin|::Segment; 2] = [|lin|::seg_case(10u64), |lin|::seg_field(0u64)];
-    let w5: |lf|::LeafWalkResult = |lf|::walk_any_leaf(
+    let w5: |lf|::LeafWalkResult = |lf|::walk_any_leaf_into(
         @decls[..],
         @fields[..],
         @cases[..],
@@ -705,7 +713,9 @@ public machine test_leaf_walk_memoized_inline_shortcut_and_validation()
         @sum_t_off[..],
         @sum_t_segs[..],
         1u64,
-        @mutable memo[..]
+        @mutable memo[..],
+        @mutable inline_stack[..],
+        @mutable walk_stack[..]
     );
     assert_true(w5.status == |lin|::STATUS_OK);
     assert_true(w5.matched);
@@ -795,18 +805,7 @@ public machine test_sorted_origin_set_union_merge()
     let tail_src: [u32; 2] = [20u32, 30u32];
     let interleaved_src: [u32; 6] = [1u32, 4u32, 6u32, 7u32, 10u32, 40u32];
     mutable output: [u32; 12] = [
-        99u32,
-        99u32,
-        99u32,
-        99u32,
-        99u32,
-        99u32,
-        99u32,
-        99u32,
-        99u32,
-        99u32,
-        99u32,
-        99u32
+        99u32, 99u32, 99u32, 99u32, 99u32, 99u32, 99u32, 99u32, 99u32, 99u32, 99u32, 99u32
     ];
 
     // Empty source returns unchanged without writing output.
@@ -1119,7 +1118,15 @@ public machine test_wired_stage06_storage_subpackages()
     let no_fields: [|lf|::FieldDecl; 0] = [];
     let no_cases: [|lf|::CaseDecl; 0] = [];
     mutable memo_buf: [u8; 1];
-    let inl_res: |lf|::InlineCheckResult = |se|::places_inline_array_element(@no_decls[..], @no_fields[..], @no_cases[..], 99u64, @mutable memo_buf[..]);
+    mutable inline_stk: [|lf|::InlineFrame; 4];
+    let inl_res: |lf|::InlineCheckResult = |se|::places_inline_array_element_into(
+        @no_decls[..],
+        @no_fields[..],
+        @no_cases[..],
+        99u64,
+        @mutable memo_buf[..],
+        @mutable inline_stk[..]
+    );
     assert_true(!inl_res.is_inline);
     let dst_o: [u32; 2] = [1u32, 5u32];
     let src_o: [u32; 2] = [3u32, 5u32];
@@ -1293,6 +1300,27 @@ public machine test_leaves_into_beyond_64_depth_and_fail_closed()
         @mutable walk_stack80[..]
     );
     assert_true(walk_ok.status == |lin|::STATUS_OK && walk_ok.visited_count == 1u64);
+
+    // Established root shortcut at 70-deep record chain must use caller-owned inline_stack80 and skip all leaves.
+    let est_root_offsets: [u64; 2] = [0u64, 0u64];
+    let walk_est: |lf|::LeafWalkResult = |se|::places_walk_any_leaf_into(
+        @decls[..],
+        @fields[..],
+        @cases[..],
+        shape,
+        @mutable path_buf[..],
+        0u64,
+        @est_root_offsets[..],
+        @est_segs[..],
+        1u64,
+        @target_offsets[..],
+        @target_segs[..],
+        0u64,
+        @mutable memo[..],
+        @mutable inline_stack80[..],
+        @mutable walk_stack80[..]
+    );
+    assert_true(walk_est.status == |lin|::STATUS_OK && walk_est.visited_count == 0u64);
 
     // Undersized walk stack fails closed with STATUS_BUFFER_TOO_SMALL.
     mutable empty_walk: [|lf|::WalkFrame; 0];
