@@ -924,15 +924,71 @@ machine find_block_containing_row_loop(
     blk_index: u64
 ) -> u64
     requires block_starts.length > 0u64 && block_count <= block_starts.length - 1u64 && blk_index <= block_count
-    ensures result <= block_count
-    terminates by block_count - blk_index {
-    transition blk_index < block_count {
-        true ->
-            match row_pos >= block_starts[blk_index] && row_pos < block_starts[blk_index + 1u64] {
-                true -> blk_index,
-                _ -> find_block_containing_row_loop(block_count, block_starts, row_pos, blk_index + 1u64)
-            },
-        _ -> block_count
+    ensures result <= block_count {
+    transition blk_index == 0u64 && block_count > 0u64 {
+        true -> {
+            let hit: u64 = bsearch(block_count, block_starts, row_pos, 0u64, block_count);
+            transition hit < block_count {
+                true -> hit,
+                false -> scan(block_count, block_starts, row_pos, 0u64)
+            }
+        },
+        false -> scan(block_count, block_starts, row_pos, blk_index)
+    }
+
+    machine bsearch(
+        block_count: u64,
+        block_starts: @[u64],
+        row_pos: u64,
+        lo: u64,
+        span: u64
+    ) -> u64
+        requires block_starts.length > 0u64 && block_count <= block_starts.length - 1u64
+        requires lo <= block_count && span <= block_count - lo
+        ensures result <= block_count
+        terminates by span {
+        transition span == 0u64 {
+            true -> block_count,
+            false -> {
+                let last: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                transition half <= last && half < block_count - lo {
+                    false -> block_count,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        transition mid + 1u64 < block_starts.length {
+                            false -> block_count,
+                            true -> {
+                                transition {
+                                    row_pos < block_starts[mid] -> bsearch(block_count, block_starts, row_pos, lo, half),
+                                    row_pos < block_starts[mid + 1u64] -> mid,
+                                    _ -> bsearch(block_count, block_starts, row_pos, mid + 1u64, last - half)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan(
+        block_count: u64,
+        block_starts: @[u64],
+        row_pos: u64,
+        cursor: u64
+    ) -> u64
+        requires block_starts.length > 0u64 && block_count <= block_starts.length - 1u64 && cursor <= block_count
+        ensures result <= block_count
+        terminates by block_count - cursor {
+        transition cursor < block_count {
+            true ->
+                match row_pos >= block_starts[cursor] && row_pos < block_starts[cursor + 1u64] {
+                    true -> cursor,
+                    _ -> scan(block_count, block_starts, row_pos, cursor + 1u64)
+                },
+            _ -> block_count
+        }
     }
 }
 
