@@ -5140,21 +5140,31 @@ machine push_fast_body_expr(
                 true ->
                     match tables.expressions.nodes[expr_slot] {
                         |exprs|::ExpressionNode::Name { .. } -> {
-                            let sym_id: u32 = resolved.expr_syms[expr_slot];
-                            let eval_state: u8 = |pside|::get_const_eval_state(prepared, sym_id);
-                            match {
-                                eval_state == |pside|::CONST_STATE_IN_PROGRESS ->
-                                    |pside|::record_refusal(
-                                        prepared,
-                                        |pside|::PREP_REFUSAL_CONST_CYCLE,
-                                        expr_span_start(tables, expr_slot),
-                                        expr_span_end(tables, expr_slot),
-                                        sym_id
-                                    ),
-                                |pside|::get_sym_const_kind(prepared, sym_id) != |pside|::CONST_NONE -> {
-                                    prepared.expr_const[expr_slot] = |pside|::get_sym_const(prepared, sym_id);
-                                },
-                                _ -> {}
+                            match (prepared.sym_dirty & (|pside|::SYM_DIRTY_CONST | |pside|::SYM_DIRTY_CONST_EVAL_STATE)) != 0u32 {
+                                false -> {},
+                                true -> {
+                                    let sym_id: u32 = resolved.expr_syms[expr_slot];
+                                    match sym_id != 0u32 && ((sym_id - 1u32) as u64) < |pside|::MAX_PREPARED_SYMS {
+                                        false -> {},
+                                        true -> {
+                                            let sym_slot: u64 = (sym_id - 1u32) as u64;
+                                            match {
+                                                (prepared.sym_dirty & |pside|::SYM_DIRTY_CONST_EVAL_STATE) != 0u32 && prepared.const_eval_state[sym_slot] == |pside|::CONST_STATE_IN_PROGRESS ->
+                                                    |pside|::record_refusal(
+                                                        prepared,
+                                                        |pside|::PREP_REFUSAL_CONST_CYCLE,
+                                                        expr_span_start(tables, expr_slot),
+                                                        expr_span_end(tables, expr_slot),
+                                                        sym_id
+                                                    ),
+                                                (prepared.sym_dirty & |pside|::SYM_DIRTY_CONST) != 0u32 && prepared.sym_const[sym_slot].kind != |pside|::CONST_NONE -> {
+                                                    prepared.expr_const[expr_slot] = prepared.sym_const[sym_slot];
+                                                },
+                                                _ -> {}
+                                            };
+                                        }
+                                    };
+                                }
                             };
                         },
                         |exprs|::ExpressionNode::Integer { value,.. } ->
@@ -7658,21 +7668,31 @@ machine expand_name_expr(
     requires expr_slot < resolved.expr_syms.length && expr_slot < |pside|::MAX_PREPARED_EXPRS && expr_slot < tables.expressions.spans.length {
     match fast_body {
         true -> {
-            let sym_id: u32 = resolved.expr_syms[expr_slot];
-            let eval_state: u8 = |pside|::get_const_eval_state(prepared, sym_id);
-            match {
-                eval_state == |pside|::CONST_STATE_IN_PROGRESS ->
-                    |pside|::record_refusal(
-                        prepared,
-                        |pside|::PREP_REFUSAL_CONST_CYCLE,
-                        expr_span_start(tables, expr_slot),
-                        expr_span_end(tables, expr_slot),
-                        sym_id
-                    ),
-                |pside|::get_sym_const_kind(prepared, sym_id) != |pside|::CONST_NONE -> {
-                    prepared.expr_const[expr_slot] = |pside|::get_sym_const(prepared, sym_id);
-                },
-                _ -> {}
+            match (prepared.sym_dirty & (|pside|::SYM_DIRTY_CONST | |pside|::SYM_DIRTY_CONST_EVAL_STATE)) != 0u32 {
+                false -> {},
+                true -> {
+                    let sym_id: u32 = resolved.expr_syms[expr_slot];
+                    match sym_id != 0u32 && ((sym_id - 1u32) as u64) < |pside|::MAX_PREPARED_SYMS {
+                        false -> {},
+                        true -> {
+                            let sym_slot: u64 = (sym_id - 1u32) as u64;
+                            match {
+                                (prepared.sym_dirty & |pside|::SYM_DIRTY_CONST_EVAL_STATE) != 0u32 && prepared.const_eval_state[sym_slot] == |pside|::CONST_STATE_IN_PROGRESS ->
+                                    |pside|::record_refusal(
+                                        prepared,
+                                        |pside|::PREP_REFUSAL_CONST_CYCLE,
+                                        expr_span_start(tables, expr_slot),
+                                        expr_span_end(tables, expr_slot),
+                                        sym_id
+                                    ),
+                                (prepared.sym_dirty & |pside|::SYM_DIRTY_CONST) != 0u32 && prepared.sym_const[sym_slot].kind != |pside|::CONST_NONE -> {
+                                    prepared.expr_const[expr_slot] = prepared.sym_const[sym_slot];
+                                },
+                                _ -> {}
+                            };
+                        }
+                    };
+                }
             };
         },
         false -> {
