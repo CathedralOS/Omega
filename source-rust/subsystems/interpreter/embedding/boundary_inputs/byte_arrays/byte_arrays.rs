@@ -121,7 +121,8 @@ impl TerminalExecution<'_> {
         let machine = self.program.machine(self.current_machine)?;
         let structural_types = self.structural_types();
         let mut storage = RuntimeRows::new(self.account.as_ref());
-        let mut descriptors = RuntimeRows::new(self.account.as_ref());
+        let mut descriptors =
+            crate::storage::runtime_rows::DensePlaceRows::new_local(self.local_account.as_ref());
         for argument in arguments {
             if !argument.path.iter().all(|segment| {
                 matches!(
@@ -221,7 +222,9 @@ impl TerminalExecution<'_> {
         &self,
         place: semantic_vocabulary::PlaceId,
         identity_cursor: &mut Option<u64>,
-        local_array_roots: &mut RuntimeRows<semantic_vocabulary::PlaceId, TerminalStructuralValue>,
+        local_array_roots: &mut crate::storage::runtime_rows::DensePlaceRows<
+            TerminalStructuralValue,
+        >,
     ) -> Result<(TerminalStructuralValue, ArrayStorageHome), TerminalInterpretError> {
         let root = if let Some(array) = self.scalar_array_values.get(&place) {
             if self.structural_values.contains_key(&place) {
@@ -265,7 +268,9 @@ impl TerminalExecution<'_> {
         source: &StructuralArgument,
         backing: CollectionStorage,
         identity_cursor: &mut Option<u64>,
-        local_array_roots: &mut RuntimeRows<semantic_vocabulary::PlaceId, TerminalStructuralValue>,
+        local_array_roots: &mut crate::storage::runtime_rows::DensePlaceRows<
+            TerminalStructuralValue,
+        >,
     ) -> Result<(TerminalStructuralValue, ArrayStorage), TerminalInterpretError> {
         let CollectionStorage {
             collection: selected,
@@ -280,7 +285,10 @@ impl TerminalExecution<'_> {
                     identity_cursor,
                     local_array_roots,
                 )?;
-                let values = RuntimeRows::from_rows(self.account.as_ref(), [(source.place, root)])?;
+                let values = crate::storage::runtime_rows::DensePlaceRows::from_rows(
+                    self.account.as_ref(),
+                    [(source.place, root)],
+                )?;
                 resolve_single_structural_argument(&self.structural_types(), &values, source)?
             }
         };
@@ -455,7 +463,9 @@ impl TerminalExecution<'_> {
                 source,
                 backing,
                 identity_cursor,
-                &mut RuntimeRows::new(self.account.as_ref()),
+                &mut crate::storage::runtime_rows::DensePlaceRows::new_local(
+                    self.local_account.as_ref(),
+                ),
             )
             .map_err(|error| error.in_reference_formation("byte view backing storage"))?;
         let array_type = referent.structural_type;
@@ -506,7 +516,9 @@ impl TerminalExecution<'_> {
         parameter: &StructuralParameterDeclaration,
         argument: &StructuralArgument,
         identity_cursor: &mut Option<u64>,
-        local_array_roots: &mut RuntimeRows<semantic_vocabulary::PlaceId, TerminalStructuralValue>,
+        local_array_roots: &mut crate::storage::runtime_rows::DensePlaceRows<
+            TerminalStructuralValue,
+        >,
     ) -> Result<Option<(TerminalStructuralValue, ByteSequenceBinding)>, TerminalInterpretError>
     {
         if !matches!(
@@ -637,7 +649,9 @@ impl TerminalExecution<'_> {
         parameter: &StructuralParameterDeclaration,
         argument: &StructuralArgument,
         identity_cursor: &mut Option<u64>,
-        local_array_roots: &mut RuntimeRows<semantic_vocabulary::PlaceId, TerminalStructuralValue>,
+        local_array_roots: &mut crate::storage::runtime_rows::DensePlaceRows<
+            TerminalStructuralValue,
+        >,
     ) -> Result<Option<(TerminalStructuralValue, ByteSequenceBinding)>, TerminalInterpretError>
     {
         let root_type = self.live_structural_type(argument.place)?;

@@ -3,7 +3,7 @@
 
 use super::{PackedScalarArrayValue, TerminalScalarArrayValue};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
-use crate::storage::runtime_rows::RuntimeRows;
+use crate::storage::runtime_rows::{DensePlaceRows, LocalAccount};
 use build_model::accounting::EvaluationInvocationAccount;
 use semantic_vocabulary::PlaceId;
 
@@ -13,14 +13,22 @@ struct PackedBinding {
 }
 
 pub(crate) struct ScalarArrayBindings {
-    rows: RuntimeRows<PlaceId, PackedBinding>, // Holds both live and retired-but-still-borrowed places.
+    rows: DensePlaceRows<PackedBinding>, // Holds both live and retired-but-still-borrowed places.
     live_count: usize, // Count of entries with `live == true`; `rows.len() != live_count` signals pending retirement.
 }
 
 impl ScalarArrayBindings {
     pub(crate) fn new(account: Option<&EvaluationInvocationAccount>) -> Self {
         Self {
-            rows: RuntimeRows::new(account),
+            rows: DensePlaceRows::new(account),
+            live_count: 0,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn new_local(account: Option<&LocalAccount>) -> Self {
+        Self {
+            rows: DensePlaceRows::new_local(account),
             live_count: 0,
         }
     }

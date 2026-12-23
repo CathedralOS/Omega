@@ -49,7 +49,7 @@ impl TerminalExecution<'_> {
             result.qualifications.clone(),
         );
         let storage_key = StructuralRuntimePlace::from(&view);
-        let mut staged_value = crate::storage::runtime_rows::RuntimeRows::from_rows(
+        let mut staged_value = crate::storage::runtime_rows::DensePlaceRows::from_rows(
             self.account.as_ref(),
             [(result.place, view)],
         )?;

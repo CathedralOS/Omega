@@ -65,7 +65,7 @@ use crate::storage::activation_storage::RuntimeActivationStorage;
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;
 use crate::storage::provider_storage::RuntimeProviderStorage;
 use crate::storage::reference::{AggregateBacking, ReferenceReferent};
-use crate::storage::runtime_rows::RuntimeRows;
+use crate::storage::runtime_rows::{DensePlaceRows, LocalAccount, RuntimeRows};
 use crate::storage::scalar_array::initialization::ArrayInitialization;
 use crate::storage::scalar_storage::ScalarStorageRows;
 use crate::storage::structural_identities::LocalStructuralIdentities;

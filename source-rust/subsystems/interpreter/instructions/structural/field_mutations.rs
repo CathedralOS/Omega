@@ -845,8 +845,10 @@ impl TerminalExecution<'_> {
             projected_qualifications: selected.projected_qualifications,
             path: Vec::new(),
         };
-        let mut moved_row =
-            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, moved.clone())])?;
+        let mut moved_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+            self.local_account.as_ref(),
+            [(result.place, moved.clone())],
+        )?;
         self.structural_values.validate_append(&moved_row)?;
         self.transplant_subtree(&hole, &StructuralRuntimePlace::from(&moved), true)?;
         self.structural_values.append(&mut moved_row)?;
@@ -1046,7 +1048,9 @@ impl TerminalExecution<'_> {
                 .array_storage_root_staged(
                     destination,
                     &mut identity_cursor,
-                    &mut RuntimeRows::new(self.account.as_ref()),
+                    &mut crate::storage::runtime_rows::DensePlaceRows::new_local(
+                        self.local_account.as_ref(),
+                    ),
                 )
                 .map_err(|error| failure("destination home", error))?;
             let window = self

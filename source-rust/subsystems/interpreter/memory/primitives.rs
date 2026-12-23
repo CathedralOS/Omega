@@ -70,6 +70,7 @@ pub(crate) use delegate_methods;
 
 pub(crate) mod activation_storage;
 mod component_scalar_loans;
+pub(crate) mod flat_ordered_map;
 pub(crate) mod guest_memory;
 mod overlay;
 #[path = "primitives/primitive_storage/primitive_storage.rs"]

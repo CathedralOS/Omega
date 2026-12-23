@@ -132,10 +132,12 @@ impl TerminalExecution<'_> {
         let retirement = self.prepare_constructor_operands(frontier, &consumed, claims)?;
         // Reserve both published homes before any staged storage is
         // made visible. Append transfers those already funded rows.
-        let mut homes =
-            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, descriptor.clone())])?;
-        let mut views = RuntimeRows::from_rows(
-            self.account.as_ref(),
+        let mut homes = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+            self.local_account.as_ref(),
+            [(result.place, descriptor.clone())],
+        )?;
+        let mut views = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+            self.local_account.as_ref(),
             [(
                 result.place,
                 ElementView::immutable_sequence(values, descriptor, result.place),

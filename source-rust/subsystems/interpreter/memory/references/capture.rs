@@ -422,7 +422,9 @@ impl TerminalExecution<'_> {
                 referent_type,
                 &argument,
                 identity_cursor,
-                &mut RuntimeRows::new(self.account.as_ref()),
+                &mut crate::storage::runtime_rows::DensePlaceRows::new_local(
+                    self.local_account.as_ref(),
+                ),
             )
             .map_err(|error| error.in_reference_formation("capture collection backing"))?
         } else {
@@ -471,7 +473,9 @@ impl TerminalExecution<'_> {
                     &parameter,
                     source,
                     identity_cursor,
-                    &mut RuntimeRows::new(self.account.as_ref()),
+                    &mut crate::storage::runtime_rows::DensePlaceRows::new_local(
+                        self.local_account.as_ref(),
+                    ),
                 )?
                 .ok_or(malformed())?,
             )
@@ -764,7 +768,9 @@ impl TerminalExecution<'_> {
                             original_type,
                             &argument,
                             identity_cursor,
-                            &mut RuntimeRows::new(self.account.as_ref()),
+                            &mut crate::storage::runtime_rows::DensePlaceRows::new_local(
+                                self.local_account.as_ref(),
+                            ),
                         )
                         .map_err(|error| {
                             error.in_reference_formation("capture aggregate collection backing")
@@ -1330,7 +1336,9 @@ impl TerminalExecution<'_> {
             array.id,
             &parent,
             identity_cursor,
-            &mut RuntimeRows::new(self.account.as_ref()),
+            &mut crate::storage::runtime_rows::DensePlaceRows::new_local(
+                self.local_account.as_ref(),
+            ),
         )?
         else {
             return Ok(None);
@@ -1512,7 +1520,7 @@ impl TerminalExecution<'_> {
             }
             let exclusive = binding.exclusive_view_descriptor(self, &destination)?;
             (
-                Some(RuntimeRows::from_rows(
+                Some(crate::storage::runtime_rows::DensePlaceRows::from_rows(
                     self.account.as_ref(),
                     [(result.place, exclusive)],
                 )?),
@@ -1525,14 +1533,16 @@ impl TerminalExecution<'_> {
                 .with_descriptor_home(destination.clone());
             (
                 None,
-                Some(RuntimeRows::from_rows(
+                Some(crate::storage::runtime_rows::DensePlaceRows::from_rows(
                     self.account.as_ref(),
                     [(result.place, exclusive)],
                 )?),
             )
         };
-        let mut value_row =
-            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, destination)])?;
+        let mut value_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+            self.local_account.as_ref(),
+            [(result.place, destination)],
+        )?;
         if let Some(byte_row) = &byte_row {
             self.byte_sequence_values.validate_append(byte_row)?;
         }
@@ -1587,8 +1597,10 @@ impl TerminalExecution<'_> {
             self.account.as_ref(),
             [(StructuralRuntimePlace::from(&carrier), prepared.referent)],
         )?;
-        let mut value_row =
-            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, carrier)])?;
+        let mut value_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+            self.local_account.as_ref(),
+            [(result.place, carrier)],
+        )?;
         self.reference_referents.validate_append(&ref_row)?;
         self.structural_values.validate_append(&value_row)?;
         self.reference_referents.append(&mut ref_row)?;

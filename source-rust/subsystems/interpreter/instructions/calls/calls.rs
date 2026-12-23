@@ -46,7 +46,6 @@ use crate::engine::execution::{
     OperationFlow, SuspendedCall, SuspendedCallResult, TerminalExecution, dispatched_operation,
     operation_kind,
 };
-use crate::storage::runtime_rows::RuntimeRows;
 use terminal_psi::{
     ClaimTransfer, OperationKind, StructuralAccess, StructuralMultiplicity, TerminalMachineResult,
 };
@@ -1243,7 +1242,8 @@ impl<'artifact> TerminalExecution<'artifact> {
             recycled_slab,
         )?;
         self.suspend_with_values(SuspendedCallResult::Scalar(result.id), Vec::new(), values)?;
-        self.structural_values = RuntimeRows::new(self.account.as_ref());
+        self.structural_values =
+            crate::storage::runtime_rows::DensePlaceRows::new_local(self.local_account.as_ref());
         self.live_affine_frontier = crate::SortedIdSet::new();
         self.live_claims = crate::SortedIdMap::new();
         self.current_machine = callee_id;

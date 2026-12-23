@@ -4,7 +4,7 @@ use super::*;
 
 pub(crate) fn bind_affine_frontier(
     parameters: &[StructuralParameterDeclaration],
-    values: &RuntimeRows<PlaceId, TerminalStructuralValue>,
+    values: &crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
     structural_types: &crate::embedding::program::ProgramDeclarations<
         '_,
         StructuralTypeDeclaration,
@@ -310,7 +310,7 @@ pub(crate) trait StructuralHomes {
     }
 }
 
-impl StructuralHomes for RuntimeRows<PlaceId, TerminalStructuralValue> {
+impl StructuralHomes for crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue> {
     fn home(&self, place: PlaceId) -> Option<&TerminalStructuralValue> {
         self.get(&place)
     }

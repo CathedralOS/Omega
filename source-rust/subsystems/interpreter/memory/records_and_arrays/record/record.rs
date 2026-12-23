@@ -27,7 +27,6 @@ use crate::boundary::values::StructuralScalarRuntimeField;
 use crate::boundary::values::TerminalStructuralValue;
 use crate::engine::execution::TerminalExecution;
 use crate::engine::scalar_operations::terminal_scalar_belongs_to_type;
-use crate::storage::runtime_rows::RuntimeRows;
 use terminal_psi::StructuralAccess;
 use terminal_psi::StructuralFieldType;
 use terminal_psi::StructuralMultiplicity;
@@ -279,7 +278,7 @@ impl TerminalExecution<'_> {
     pub(crate) fn stage_owned_value_arguments(
         &self,
         parameters: &[StructuralParameterDeclaration],
-        values: &mut RuntimeRows<semantic_vocabulary::PlaceId, TerminalStructuralValue>,
+        values: &mut crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
         cursor: &mut Option<u64>,
     ) -> Result<ConstructorStorage, TerminalInterpretError> {
         if !parameters.iter().any(|parameter| {

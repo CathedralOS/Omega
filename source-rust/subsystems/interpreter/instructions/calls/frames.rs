@@ -9,7 +9,7 @@ use crate::engine::execution::SuspendedCall;
 use crate::engine::execution::SuspendedCallResult;
 use crate::engine::execution::TerminalExecution;
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;
-use crate::storage::runtime_rows::RuntimeRows;
+use crate::storage::runtime_rows::DensePlaceRows;
 use semantic_vocabulary::{EdgeId, MachineId, PlaceId};
 use terminal_psi::{
     ClaimTransfer, StructuralAccess, StructuralArgument, StructuralMultiplicity,
@@ -43,7 +43,7 @@ fn is_direct_borrowed_rebinding(
 pub(crate) fn transferred_call_sources(
     arguments: &[StructuralArgument],
     parameters: &[StructuralParameterDeclaration],
-    values: &RuntimeRows<PlaceId, TerminalStructuralValue>,
+    values: &DensePlaceRows<TerminalStructuralValue>,
 ) -> Result<Vec<PlaceId>, TerminalInterpretError> {
     let mut sources = Vec::new();
     for (argument, parameter) in arguments.iter().zip(parameters) {
@@ -73,7 +73,7 @@ pub(crate) fn transferred_call_sources(
 fn retire_transferred_call_sources(
     arguments: &[StructuralArgument],
     parameters: &[StructuralParameterDeclaration],
-    values: &mut RuntimeRows<PlaceId, TerminalStructuralValue>,
+    values: &mut DensePlaceRows<TerminalStructuralValue>,
 ) -> Result<(), TerminalInterpretError> {
     if arguments.is_empty() {
         return Ok(());
@@ -175,11 +175,13 @@ impl TerminalExecution<'_> {
             },
         };
         let next_values = match self.free_scalar_slabs.pop() {
-            Some(slab) => crate::storage::scalar_slots::ScalarSlots::with_recycled_slab(
-                self.account.as_ref(),
+            Some(slab) => crate::storage::scalar_slots::ScalarSlots::with_recycled_slab_local(
+                self.local_account.as_ref(),
                 slab,
             ),
-            None => crate::storage::scalar_slots::ScalarSlots::new(self.account.as_ref()),
+            None => {
+                crate::storage::scalar_slots::ScalarSlots::new_local(self.local_account.as_ref())
+            }
         };
         let caller_values = std::mem::replace(&mut self.values, next_values);
         let caller = SuspendedCall {
@@ -221,11 +223,13 @@ impl TerminalExecution<'_> {
         loan_completions: Vec<terminal_psi::LoanCompletion>,
     ) -> Result<SuspendedCall, TerminalInterpretError> {
         let next_values = match self.free_scalar_slabs.pop() {
-            Some(slab) => crate::storage::scalar_slots::ScalarSlots::with_recycled_slab(
-                self.account.as_ref(),
+            Some(slab) => crate::storage::scalar_slots::ScalarSlots::with_recycled_slab_local(
+                self.local_account.as_ref(),
                 slab,
             ),
-            None => crate::storage::scalar_slots::ScalarSlots::new(self.account.as_ref()),
+            None => {
+                crate::storage::scalar_slots::ScalarSlots::new_local(self.local_account.as_ref())
+            }
         };
         self.take_frame_with_values(result, loan_completions, next_values)
     }
@@ -364,11 +368,11 @@ impl TerminalExecution<'_> {
         arguments: &[StructuralArgument],
         resolved_arguments: &[TerminalStructuralValue],
         arrival: Option<EdgeId>,
-    ) -> Result<RuntimeRows<PlaceId, ByteSequenceBinding>, TerminalInterpretError> {
+    ) -> Result<DensePlaceRows<ByteSequenceBinding>, TerminalInterpretError> {
         if parameters.len() != arguments.len() || parameters.len() != resolved_arguments.len() {
             return Err(malformed());
         }
-        let mut values = RuntimeRows::new(self.account.as_ref());
+        let mut values = DensePlaceRows::new_local(self.local_account.as_ref());
         for ((parameter, argument), resolved) in
             parameters.iter().zip(arguments).zip(resolved_arguments)
         {
@@ -454,14 +458,12 @@ impl TerminalExecution<'_> {
         parameters: &[StructuralParameterDeclaration],
         arguments: &[StructuralArgument],
         resolved_arguments: &[TerminalStructuralValue],
-    ) -> Result<
-        RuntimeRows<PlaceId, crate::storage::element_views::ElementView>,
-        TerminalInterpretError,
-    > {
+    ) -> Result<DensePlaceRows<crate::storage::element_views::ElementView>, TerminalInterpretError>
+    {
         if parameters.len() != arguments.len() || parameters.len() != resolved_arguments.len() {
             return Err(malformed());
         }
-        let mut values = RuntimeRows::new(self.account.as_ref());
+        let mut values = DensePlaceRows::new_local(self.local_account.as_ref());
         for ((parameter, argument), resolved) in
             parameters.iter().zip(arguments).zip(resolved_arguments)
         {

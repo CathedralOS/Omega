@@ -2,6 +2,7 @@
 
 use crate::boundary::errors::TerminalInterpretError;
 use crate::boundary::values::TerminalScalarValue;
+use crate::storage::runtime_rows::LocalAccount;
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 use build_model::contracts::EvaluationAccountingError;
 use semantic_vocabulary::ValueId;
@@ -12,7 +13,7 @@ const MAX_POOLED_SLAB_CAP: usize = 4096;
 
 fn reserve_row(
     lease: &mut Option<EvaluationStorageLease>,
-    account: Option<&EvaluationInvocationAccount>,
+    account: Option<&LocalAccount>,
 ) -> Result<(), TerminalInterpretError> {
     if let Some(lease) = lease {
         lease.grow(1, 0).map_err(TerminalInterpretError::Storage)?;
@@ -32,11 +33,22 @@ pub(crate) struct ScalarSlots {
     overflow: Vec<(ValueId, TerminalScalarValue)>, // Sorted by `ValueId` for synthetic IDs above `DENSE_LIMIT`.
     live_count: usize, // Total occupied entries across `slots` and `overflow`; keeps `lease` truncation O(1).
     lease: Option<EvaluationStorageLease>,
-    account: Option<EvaluationInvocationAccount>,
+    account: Option<LocalAccount>,
 }
 
 impl ScalarSlots {
     pub(crate) fn new(account: Option<&EvaluationInvocationAccount>) -> Self {
+        Self {
+            slots: Vec::new(),
+            overflow: Vec::new(),
+            live_count: 0,
+            lease: None,
+            account: LocalAccount::from_option(account),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn new_local(account: Option<&LocalAccount>) -> Self {
         Self {
             slots: Vec::new(),
             overflow: Vec::new(),
@@ -48,6 +60,14 @@ impl ScalarSlots {
 
     pub(crate) fn with_recycled_slab(
         account: Option<&EvaluationInvocationAccount>,
+        slab: Vec<Option<TerminalScalarValue>>,
+    ) -> Self {
+        Self::with_recycled_slab_local(LocalAccount::from_option(account).as_ref(), slab)
+    }
+
+    #[inline]
+    pub(crate) fn with_recycled_slab_local(
+        account: Option<&LocalAccount>,
         mut slab: Vec<Option<TerminalScalarValue>>,
     ) -> Self {
         slab.clear();
@@ -384,7 +404,7 @@ impl ScalarSlots {
 pub(crate) struct SparseScalarBindings {
     pairs: Vec<(ValueId, TerminalScalarValue)>,
     lease: Option<EvaluationStorageLease>,
-    account: Option<EvaluationInvocationAccount>,
+    account: Option<LocalAccount>,
 }
 
 impl SparseScalarBindings {
@@ -395,7 +415,7 @@ impl SparseScalarBindings {
         Self {
             pairs: Vec::with_capacity(capacity),
             lease: None,
-            account: account.cloned(),
+            account: LocalAccount::from_option(account),
         }
     }
 

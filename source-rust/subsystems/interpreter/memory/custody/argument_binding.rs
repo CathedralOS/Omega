@@ -119,7 +119,10 @@ pub(crate) fn bind_active_structural_arguments(
     types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
     cases: &impl CaseSelections,
     account: Option<&EvaluationInvocationAccount>,
-) -> Result<RuntimeRows<PlaceId, TerminalStructuralValue>, TerminalInterpretError> {
+) -> Result<
+    crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
+    TerminalInterpretError,
+> {
     bind_existing_structural_places(
         parameters,
         arguments,
@@ -189,7 +192,10 @@ pub(crate) fn bind_active_retained_arguments(
     is_active: &impl Fn(usize, &[StructuralPathSegment]) -> Result<bool, TerminalInterpretError>,
     types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
     account: Option<&EvaluationInvocationAccount>,
-) -> Result<RuntimeRows<PlaceId, TerminalStructuralValue>, TerminalInterpretError> {
+) -> Result<
+    crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
+    TerminalInterpretError,
+> {
     if sources.len() != parameters.len() || provenance.len() != parameters.len() {
         return Err(malformed());
     }
@@ -229,7 +235,10 @@ pub(crate) fn bind_structural_arguments(
     parameters: &[StructuralParameterDeclaration],
     arguments: &[TerminalStructuralValue],
     account: Option<&EvaluationInvocationAccount>,
-) -> Result<RuntimeRows<PlaceId, TerminalStructuralValue>, TerminalInterpretError> {
+) -> Result<
+    crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
+    TerminalInterpretError,
+> {
     bind_existing_structural_places(parameters, arguments, &[], &[], None, account, &|_, _| {
         Ok(true)
     })
@@ -461,11 +470,14 @@ fn bind_existing_structural_places(
     types: Option<&crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>>,
     account: Option<&EvaluationInvocationAccount>,
     is_active: &impl Fn(usize, &[StructuralPathSegment]) -> Result<bool, TerminalInterpretError>,
-) -> Result<RuntimeRows<PlaceId, TerminalStructuralValue>, TerminalInterpretError> {
+) -> Result<
+    crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
+    TerminalInterpretError,
+> {
     validate_existing_structural_places(
         parameters, arguments, sources, provenance, types, is_active,
     )?;
-    let mut values = RuntimeRows::new(account);
+    let mut values = crate::storage::runtime_rows::DensePlaceRows::new(account);
     for (parameter, argument) in parameters.iter().zip(arguments) {
         if values.insert(parameter.place, argument.clone())?.is_some() {
             return Err(malformed());
@@ -480,7 +492,7 @@ pub(crate) fn bind_structural_primitive_values(
         '_,
         StructuralTypeDeclaration,
     >,
-    structural_values: &RuntimeRows<PlaceId, TerminalStructuralValue>,
+    structural_values: &crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
     arguments: &[TerminalStructuralPrimitiveValue],
     mut storage: crate::storage::scalar_storage::ScalarStorageRows<StructuralRuntimePlace>,
     zero_initialized_arguments: &[u32],

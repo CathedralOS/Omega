@@ -53,6 +53,7 @@ pub struct TerminalExecution<'artifact> {
     pub(crate) scalar_entry_checks: Option<psi_scalar_applications::ScalarEntryChecks>,
     pub(crate) entry_results: Option<crate::boundary::entry_results::EntryResults>,
     pub(crate) account: Option<EvaluationInvocationAccount>, // Sponsor storage/budget lease; `None` enables the un-accounted fast path.
+    pub(crate) local_account: Option<LocalAccount>, // Single-threaded Rc share of `account` eliminating per-table/per-frame atomic RMWs.
     pub(crate) failure: Option<TerminalInterpretError>, // Latched fatal error; once set, every subsequent resume returns this error.
     pub(crate) provider_storage: RuntimeProviderStorage,
     pub(crate) entry_storage_open: bool, // Cleared on the first resume right after `capture_entry_reference_backings`.
@@ -71,12 +72,12 @@ pub struct TerminalExecution<'artifact> {
     // Active frame registers and per-frame value bindings (swapped with `SuspendedCall` across calls).
     pub(crate) values: crate::storage::scalar_slots::ScalarSlots,
     pub(crate) free_scalar_slabs: Vec<Vec<Option<TerminalScalarValue>>>, // Recycled scalar register slabs reused across calls to avoid per-call Vec allocation.
-    pub(crate) structural_values: RuntimeRows<PlaceId, TerminalStructuralValue>,
-    pub(crate) linear_homes: RuntimeRows<PlaceId, TerminalStructuralValue>,
+    pub(crate) structural_values: DensePlaceRows<TerminalStructuralValue>,
+    pub(crate) linear_homes: DensePlaceRows<TerminalStructuralValue>,
     /// Strictly increasing entry argument indices. Owned arguments have no row.
     pub(crate) borrowed_entry_storage: Box<[(u32, PlaceId, TerminalStructuralValue)]>,
     pub(crate) private_entry_ram: Vec<crate::storage::reference::placed::PrivateEntryRamAllocation>,
-    pub(crate) aggregate_argument_backings: RuntimeRows<PlaceId, AggregateBacking>,
+    pub(crate) aggregate_argument_backings: DensePlaceRows<AggregateBacking>,
 
     // Execution-wide storage, reference, and component-borrowing tables.
     pub(crate) original_storage_roots:
@@ -127,11 +128,10 @@ pub struct TerminalExecution<'artifact> {
     pub(crate) mem_arena: crate::memory::mem_arena::LeafPsiMemArena,
     pub(crate) next_host_atom_collection_size: usize,
     pub(crate) scalar_array_values: crate::storage::scalar_array::ScalarArrayBindings,
-    pub(crate) byte_sequence_values: RuntimeRows<PlaceId, ByteSequenceBinding>,
+    pub(crate) byte_sequence_values: DensePlaceRows<ByteSequenceBinding>,
     pub(crate) primitive_loan_values:
-        RuntimeRows<PlaceId, crate::storage::primitive_storage::PrimitiveLoan>,
-    pub(crate) element_view_values:
-        RuntimeRows<PlaceId, crate::storage::element_views::ElementView>,
+        DensePlaceRows<crate::storage::primitive_storage::PrimitiveLoan>,
+    pub(crate) element_view_values: DensePlaceRows<crate::storage::element_views::ElementView>,
 
     // Custody, control cursor, call stack, and terminal outcomes.
     pub(crate) live_affine_frontier: crate::SortedIdSet<StructuralAffineDiscard>,
@@ -199,15 +199,14 @@ pub(crate) struct SuspendedCall {
         crate::SortedIdMap<TerminalAccessViewInput, AccessViewOccurrence>,
     pub(crate) loan_completions: Vec<terminal_psi::LoanCompletion>,
     pub(crate) values: crate::storage::scalar_slots::ScalarSlots,
-    pub(crate) structural_values: RuntimeRows<PlaceId, TerminalStructuralValue>,
-    pub(crate) linear_homes: RuntimeRows<PlaceId, TerminalStructuralValue>,
-    pub(crate) aggregate_argument_backings: RuntimeRows<PlaceId, AggregateBacking>,
+    pub(crate) structural_values: DensePlaceRows<TerminalStructuralValue>,
+    pub(crate) linear_homes: DensePlaceRows<TerminalStructuralValue>,
+    pub(crate) aggregate_argument_backings: DensePlaceRows<AggregateBacking>,
     pub(crate) scalar_array_values: crate::storage::scalar_array::ScalarArrayBindings,
-    pub(crate) byte_sequence_values: RuntimeRows<PlaceId, ByteSequenceBinding>,
+    pub(crate) byte_sequence_values: DensePlaceRows<ByteSequenceBinding>,
     pub(crate) primitive_loan_values:
-        RuntimeRows<PlaceId, crate::storage::primitive_storage::PrimitiveLoan>,
-    pub(crate) element_view_values:
-        RuntimeRows<PlaceId, crate::storage::element_views::ElementView>,
+        DensePlaceRows<crate::storage::primitive_storage::PrimitiveLoan>,
+    pub(crate) element_view_values: DensePlaceRows<crate::storage::element_views::ElementView>,
     pub(crate) live_affine_frontier: crate::SortedIdSet<StructuralAffineDiscard>,
     pub(crate) live_claims: crate::SortedIdMap<ClaimId, LiveClaim>,
     pub(crate) current_machine: MachineId,

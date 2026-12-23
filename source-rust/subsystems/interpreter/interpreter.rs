@@ -60,8 +60,8 @@ pub(crate) mod engine {
 pub(crate) mod storage {
     pub(crate) use crate::memory::bytes_and_views::{byte_sequences, element_views};
     pub(crate) use crate::memory::primitives::{
-        activation_storage, primitive_storage, runtime_rows, scalar_slots, scalar_storage,
-        storage_addresses, structural_identities,
+        activation_storage, flat_ordered_map, primitive_storage, runtime_rows, scalar_slots,
+        scalar_storage, storage_addresses, structural_identities,
     };
     pub(crate) use crate::memory::providers as provider_storage;
     pub(crate) use crate::memory::records_and_arrays::{record, scalar_array, structural_storage};

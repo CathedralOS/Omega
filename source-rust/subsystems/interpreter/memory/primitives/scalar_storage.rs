@@ -1,6 +1,8 @@
 // Defines `ScalarCell` (local value vs. resident `TerminalScalarBacking`), checked reference wrappers, and `ScalarStorageRows` with resident-preserving updates.
 
 use crate::engine::scalar_operations::terminal_scalar_belongs_to_type;
+use crate::storage::flat_ordered_map::FlatOrderedMap;
+use crate::storage::runtime_rows::LocalAccount;
 use crate::{
     boundary::effects::TerminalEffectRejection,
     boundary::errors::{TerminalInterpretError, malformed},
@@ -9,7 +11,7 @@ use crate::{
 };
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 use semantic_vocabulary::ScalarType;
-use std::{collections::BTreeMap, rc::Rc};
+use std::rc::Rc;
 
 pub(crate) use super::component_scalar_loans::{
     ScalarLoanAccess, ScalarLoanScope, is_guest_atomic_backing,
@@ -241,6 +243,15 @@ impl<Key: Ord> ScalarStorageRows<Key> {
         }
     }
 
+    #[inline]
+    pub(crate) fn new_local(account: Option<&LocalAccount>) -> Self {
+        Self {
+            rows: RuntimeRows::new_local(account),
+            may_have_residents: false,
+            version: 0,
+        }
+    }
+
     pub(crate) const fn new_detached() -> Self {
         Self {
             rows: RuntimeRows::new_detached(),
@@ -357,7 +368,7 @@ impl<Key: Ord> ScalarStorageRows<Key> {
         }
         let mut resident_writes: Vec<(Key, TerminalScalarValue)> = Vec::new();
         let mut local_updates: Vec<(Key, ScalarCell)> = Vec::new();
-        let mut new_entries: BTreeMap<Key, ScalarCell> = BTreeMap::new();
+        let mut new_entries: FlatOrderedMap<Key, ScalarCell> = FlatOrderedMap::new();
         for (key, cell) in batch {
             if let Some(existing) = self.rows.get(&key) {
                 if let ScalarCell::Resident { scalar_type, .. } = existing {
@@ -375,7 +386,7 @@ impl<Key: Ord> ScalarStorageRows<Key> {
                 new_entries.insert(key, cell);
             }
         }
-        let mut staged_new = RuntimeRows::from_rows(self.rows.account(), new_entries)?;
+        let mut staged_new = RuntimeRows::from_rows_local(self.rows.local_account(), new_entries)?;
         self.rows.validate_append(&staged_new)?;
         let incoming_resident = local_updates
             .iter()
@@ -546,9 +557,74 @@ impl<Key: Ord> ScalarStorageRows<Key> {
     }
 }
 
-impl<Key> std::borrow::Borrow<BTreeMap<Key, ScalarCell>> for ScalarStorageRows<Key> {
-    fn borrow(&self) -> &BTreeMap<Key, ScalarCell> {
+impl<Key> std::borrow::Borrow<FlatOrderedMap<Key, ScalarCell>> for ScalarStorageRows<Key> {
+    fn borrow(&self) -> &FlatOrderedMap<Key, ScalarCell> {
         self.rows.borrow()
+    }
+}
+
+impl ScalarStorageRows<crate::boundary::values::StructuralScalarRuntimeField> {
+    #[inline]
+    pub(crate) fn get_by_scalar_field(
+        &self,
+        opaque_identity: u64,
+        path: &[terminal_psi::StructuralPathSegment],
+        namespace: crate::boundary::values::StructuralFieldNamespace,
+        field: semantic_vocabulary::StructuralFieldId,
+    ) -> Option<&ScalarCell> {
+        self.rows.get_by(|existing| {
+            crate::storage::flat_ordered_map::cmp_scalar_runtime_field(
+                existing,
+                opaque_identity,
+                path,
+                namespace,
+                field,
+            )
+        })
+    }
+
+    #[inline]
+    pub(crate) fn contains_key_by_scalar_field(
+        &self,
+        opaque_identity: u64,
+        path: &[terminal_psi::StructuralPathSegment],
+        namespace: crate::boundary::values::StructuralFieldNamespace,
+        field: semantic_vocabulary::StructuralFieldId,
+    ) -> bool {
+        self.rows.contains_key_by(|existing| {
+            crate::storage::flat_ordered_map::cmp_scalar_runtime_field(
+                existing,
+                opaque_identity,
+                path,
+                namespace,
+                field,
+            )
+        })
+    }
+
+    #[inline]
+    pub(crate) fn write_local_in_place_by_scalar_field(
+        &mut self,
+        opaque_identity: u64,
+        path: &[terminal_psi::StructuralPathSegment],
+        namespace: crate::boundary::values::StructuralFieldNamespace,
+        field: semantic_vocabulary::StructuralFieldId,
+        value: TerminalScalarValue,
+    ) -> bool {
+        if let Some(ScalarCell::Local(stored)) = self.rows.get_mut_by(|existing| {
+            crate::storage::flat_ordered_map::cmp_scalar_runtime_field(
+                existing,
+                opaque_identity,
+                path,
+                namespace,
+                field,
+            )
+        }) {
+            *stored = value;
+            true
+        } else {
+            false
+        }
     }
 }
 

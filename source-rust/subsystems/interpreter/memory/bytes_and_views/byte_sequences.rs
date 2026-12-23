@@ -317,7 +317,6 @@ impl crate::engine::execution::TerminalExecution<'_> {
         bytes: ByteSequenceView,
     ) -> Result<(), crate::boundary::errors::TerminalInterpretError> {
         use crate::boundary::values::TerminalStructuralValue;
-        use crate::storage::runtime_rows::RuntimeRows;
         let mut cursor = self.local_structural_identities.cursor();
         let value = TerminalStructuralValue::minted(
             self.local_structural_identities
@@ -327,8 +326,14 @@ impl crate::engine::execution::TerminalExecution<'_> {
         );
         let binding =
             binding::ByteSequenceBinding::Immutable(bytes.with_descriptor_home(value.clone()));
-        let mut byte_row = RuntimeRows::from_rows(self.account.as_ref(), [(place, binding)])?;
-        let mut value_row = RuntimeRows::from_rows(self.account.as_ref(), [(place, value)])?;
+        let mut byte_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+            self.local_account.as_ref(),
+            [(place, binding)],
+        )?;
+        let mut value_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+            self.local_account.as_ref(),
+            [(place, value)],
+        )?;
         self.byte_sequence_values.validate_append(&byte_row)?;
         self.structural_values.validate_append(&value_row)?;
         self.byte_sequence_values.append(&mut byte_row)?;

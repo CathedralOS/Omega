@@ -340,13 +340,16 @@ impl TerminalExecution<'_> {
                             return Err(malformed());
                         }
                         let mut value_row =
-                            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, value)])?;
+                            crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+                                self.local_account.as_ref(),
+                                [(result.place, value)],
+                            )?;
                         let byte_row = completed
                             .byte_sequence
                             .as_ref()
                             .map(|binding| {
-                                RuntimeRows::from_rows(
-                                    self.account.as_ref(),
+                                crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+                                    self.local_account.as_ref(),
                                     [(result.place, binding.clone())],
                                 )
                             })
@@ -355,8 +358,8 @@ impl TerminalExecution<'_> {
                             .element_view
                             .as_ref()
                             .map(|binding| {
-                                RuntimeRows::from_rows(
-                                    self.account.as_ref(),
+                                crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+                                    self.local_account.as_ref(),
                                     [(result.place, binding.clone())],
                                 )
                             })

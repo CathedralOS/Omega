@@ -572,8 +572,10 @@ impl TerminalExecution<'_> {
             self.account.as_ref(),
             [(StructuralRuntimePlace::from(&carrier), referent)],
         )?;
-        let mut value_row =
-            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, carrier)])?;
+        let mut value_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+            self.local_account.as_ref(),
+            [(result.place, carrier)],
+        )?;
         self.reference_referents.validate_append(&ref_row)?;
         self.structural_values.validate_append(&value_row)?;
         self.reference_referents.append(&mut ref_row)?;

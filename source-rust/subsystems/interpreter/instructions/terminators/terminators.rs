@@ -104,7 +104,9 @@ impl TerminalExecution<'_> {
 
     fn stored_case_at_discard(
         &self,
-        structural_values: &RuntimeRows<PlaceId, crate::boundary::values::TerminalStructuralValue>,
+        structural_values: &crate::storage::runtime_rows::DensePlaceRows<
+            crate::boundary::values::TerminalStructuralValue,
+        >,
         discard: &StructuralAffineDiscard,
     ) -> Option<semantic_vocabulary::StructuralCaseId> {
         crate::boundary::structural_inputs::case_membership::stored_case_at_projection(
