@@ -1314,6 +1314,45 @@ machine valid_utf8_second_for_4byte(
     }
 }
 
+machine utf8_sequence_len(
+    remaining_slice: @[u8],
+    max_remaining: u64
+) -> u64
+    requires max_remaining >= 1u64 && max_remaining <= remaining_slice.length
+    ensures result <= max_remaining {
+    let lead_octet: u8 = remaining_slice[0u64];
+    match 0u8 {
+        _ if lead_octet < 128u8 -> 1u64,
+        _ if lead_octet >= 194u8 && lead_octet <= 223u8 ->
+            match max_remaining >= 2u64 {
+                false -> 0u64,
+                true ->
+                    match is_utf8_continuation(remaining_slice[1u64]) {
+                        true -> 2u64,
+                        false -> 0u64
+                    }
+            },
+        _ if lead_octet >= 224u8 && lead_octet <= 239u8 ->
+            match max_remaining >= 3u64 {
+                false -> 0u64,
+                true ->
+                    match valid_utf8_second_for_3byte(lead_octet, remaining_slice[1u64]) && is_utf8_continuation(remaining_slice[2u64]) {
+                        true -> 3u64,
+                        false -> 0u64
+                    }
+            },
+        _ ->
+            match lead_octet >= 240u8 && lead_octet <= 244u8 && max_remaining >= 4u64 {
+                false -> 0u64,
+                true ->
+                    match valid_utf8_second_for_4byte(lead_octet, remaining_slice[1u64]) && is_utf8_continuation(remaining_slice[2u64]) && is_utf8_continuation(remaining_slice[3u64]) {
+                        true -> 4u64,
+                        false -> 0u64
+                    }
+            }
+    }
+}
+
 machine bytes_are_valid_utf8_step(
     bytes: @[u8],
     start_offset: u64,
@@ -1328,54 +1367,10 @@ machine bytes_are_valid_utf8_step(
         true -> {
             let base_pos: u64 = start_offset + step_index;
             let remaining_slice: @[u8] = @bytes[base_pos..bytes.length];
-            let lead_octet: u8 = remaining_slice[0u64];
-            match lead_octet < 128u8 {
-                true -> bytes_are_valid_utf8_step(bytes, start_offset, byte_count, step_index + 1u64),
-                false ->
-                    match lead_octet >= 194u8 && lead_octet <= 223u8 {
-                        true ->
-                            match byte_count - step_index >= 2u64 && remaining_slice.length >= 2u64 {
-                                false -> false,
-                                true ->
-                                    match is_utf8_continuation(remaining_slice[1u64]) {
-                                        false -> false,
-                                        true -> bytes_are_valid_utf8_step(bytes, start_offset, byte_count, step_index + 2u64)
-                                    }
-                            },
-                        false ->
-                            match lead_octet >= 224u8 && lead_octet <= 239u8 {
-                                true ->
-                                    match byte_count - step_index >= 3u64 && remaining_slice.length >= 3u64 {
-                                        false -> false,
-                                        true -> {
-                                            let second_octet: u8 = remaining_slice[1u64];
-                                            let third_octet: u8 = remaining_slice[2u64];
-                                            match valid_utf8_second_for_3byte(lead_octet, second_octet) && is_utf8_continuation(third_octet) {
-                                                false -> false,
-                                                true -> bytes_are_valid_utf8_step(bytes, start_offset, byte_count, step_index + 3u64)
-                                            }
-                                        }
-                                    },
-                                false ->
-                                    match lead_octet >= 240u8 && lead_octet <= 244u8 {
-                                        true ->
-                                            match byte_count - step_index >= 4u64 && remaining_slice.length >= 4u64 {
-                                                false -> false,
-                                                true -> {
-                                                    let second_octet: u8 = remaining_slice[1u64];
-                                                    let third_octet: u8 = remaining_slice[2u64];
-                                                    let fourth_octet: u8 = remaining_slice[3u64];
-                                                    match valid_utf8_second_for_4byte(lead_octet, second_octet) && is_utf8_continuation(third_octet)
-                                                            && is_utf8_continuation(fourth_octet) {
-                                                        false -> false,
-                                                        true -> bytes_are_valid_utf8_step(bytes, start_offset, byte_count, step_index + 4u64)
-                                                    }
-                                                }
-                                            },
-                                        false -> false
-                                    }
-                            }
-                    }
+            let seq_len: u64 = utf8_sequence_len(remaining_slice, byte_count - step_index);
+            match seq_len == 0u64 {
+                true -> false,
+                false -> bytes_are_valid_utf8_step(bytes, start_offset, byte_count, step_index + seq_len)
             }
         }
     }
@@ -1656,136 +1651,86 @@ machine resolve_byte_read_condition(
     }
 }
 
+machine empty_byte_read_predicate_premises(
+    status: u64
+) -> ByteReadPredicatePremiseResult {
+    ByteReadPredicatePremiseResult {
+        status: status,
+        emit_ascii_upper_bound: false,
+        ascii_condition: empty_predicate_term(),
+        ascii_upper_limit: 0u64,
+        emit_no_nul_lower_bound: false,
+        no_nul_condition: empty_predicate_term(),
+        no_nul_lower_limit: 0u64
+    }
+}
+
+machine evaluate_u8_byte_read_predicate_premises(
+    input: ByteReadPredicatePremiseInput
+) -> ByteReadPredicatePremiseResult {
+    let ascii_res: ByteSourceResult = resolve_byte_read_condition(
+        input.ascii_source_status,
+        input.ascii_source_term,
+        input.has_known_argument_predicates,
+        input.known_argument_predicate_mask,
+        BYTE_PRED_BIT_ASCII_ONLY
+    );
+    match ascii_res.status != VIEW_STATUS_OK && ascii_res.status != VIEW_STATUS_UNPROVED {
+        true -> empty_byte_read_predicate_premises(ascii_res.status),
+        false -> {
+            let no_nul_res: ByteSourceResult = resolve_byte_read_condition(
+                input.no_nul_source_status,
+                input.no_nul_source_term,
+                input.has_known_argument_predicates,
+                input.known_argument_predicate_mask,
+                BYTE_PRED_BIT_NO_NUL
+            );
+            match no_nul_res.status != VIEW_STATUS_OK && no_nul_res.status != VIEW_STATUS_UNPROVED {
+                true -> empty_byte_read_predicate_premises(no_nul_res.status),
+                false -> {
+                    let emit_ascii: bool8 = ascii_res.status == VIEW_STATUS_OK;
+                    let emit_no_nul: bool8 = no_nul_res.status == VIEW_STATUS_OK;
+                    ByteReadPredicatePremiseResult {
+                        status: VIEW_STATUS_OK,
+                        emit_ascii_upper_bound: emit_ascii,
+                        ascii_condition: ascii_res.term,
+                        ascii_upper_limit: match emit_ascii {
+                            true -> 127u64,
+                            false -> 0u64
+                        },
+                        emit_no_nul_lower_bound: emit_no_nul,
+                        no_nul_condition: no_nul_res.term,
+                        no_nul_lower_limit: match emit_no_nul {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // 1:1 port of `byte_views.rs::byte_read_predicate_premises`.
 public machine evaluate_byte_read_predicate_premises(
     input: ByteReadPredicatePremiseInput
 ) -> ByteReadPredicatePremiseResult {
     let is_byte_read: bool8 = input.op_kind == |view_cells|::OP_BYTE_SEQ_READ;
     let is_field_read: bool8 = input.op_kind == |view_cells|::OP_STRUCT_BYTE_FIELD_READ;
-    match is_byte_read || is_field_read {
-        false ->
-            ByteReadPredicatePremiseResult {
-                status: VIEW_STATUS_OK,
-                emit_ascii_upper_bound: false,
-                ascii_condition: empty_predicate_term(),
-                ascii_upper_limit: 0u64,
-                emit_no_nul_lower_bound: false,
-                no_nul_condition: empty_predicate_term(),
-                no_nul_lower_limit: 0u64
-            },
-        true ->
-            match is_field_read && !input.field_declared {
-                true ->
-                    ByteReadPredicatePremiseResult {
-                        status: VIEW_STATUS_FOREIGN,
-                        emit_ascii_upper_bound: false,
-                        ascii_condition: empty_predicate_term(),
-                        ascii_upper_limit: 0u64,
-                        emit_no_nul_lower_bound: false,
-                        no_nul_condition: empty_predicate_term(),
-                        no_nul_lower_limit: 0u64
-                    },
-                false ->
-                    match input.result_has_scalar {
-                        false ->
-                            ByteReadPredicatePremiseResult {
-                                status: VIEW_STATUS_FOREIGN,
-                                emit_ascii_upper_bound: false,
-                                ascii_condition: empty_predicate_term(),
-                                ascii_upper_limit: 0u64,
-                                emit_no_nul_lower_bound: false,
-                                no_nul_condition: empty_predicate_term(),
-                                no_nul_lower_limit: 0u64
-                            },
-                        true -> {
-                            let is_u8: bool8 = is_plain_byte_carrier(
-                                input.result_is_integer,
-                                input.result_is_unsigned,
-                                input.result_is_address,
-                                input.result_bits
-                            );
-                            match is_u8 {
-                                false -> {
-                                    let is_wide_word: bool8 = is_byte_read && input.result_is_integer && input.result_is_unsigned && !input.result_is_address
-                                        && (input.result_bits == 32u64 || input.result_bits == 64u64);
-                                    ByteReadPredicatePremiseResult {
-                                        status: match is_wide_word {
-                                            true -> VIEW_STATUS_OK,
-                                            false -> VIEW_STATUS_FOREIGN
-                                        },
-                                        emit_ascii_upper_bound: false,
-                                        ascii_condition: empty_predicate_term(),
-                                        ascii_upper_limit: 0u64,
-                                        emit_no_nul_lower_bound: false,
-                                        no_nul_condition: empty_predicate_term(),
-                                        no_nul_lower_limit: 0u64
-                                    }
-                                },
-                                true -> {
-                                    let ascii_res: ByteSourceResult = resolve_byte_read_condition(
-                                        input.ascii_source_status,
-                                        input.ascii_source_term,
-                                        input.has_known_argument_predicates,
-                                        input.known_argument_predicate_mask,
-                                        BYTE_PRED_BIT_ASCII_ONLY
-                                    );
-                                    match ascii_res.status != VIEW_STATUS_OK && ascii_res.status != VIEW_STATUS_UNPROVED {
-                                        true ->
-                                            ByteReadPredicatePremiseResult {
-                                                status: ascii_res.status,
-                                                emit_ascii_upper_bound: false,
-                                                ascii_condition: empty_predicate_term(),
-                                                ascii_upper_limit: 0u64,
-                                                emit_no_nul_lower_bound: false,
-                                                no_nul_condition: empty_predicate_term(),
-                                                no_nul_lower_limit: 0u64
-                                            },
-                                        false -> {
-                                            let no_nul_res: ByteSourceResult = resolve_byte_read_condition(
-                                                input.no_nul_source_status,
-                                                input.no_nul_source_term,
-                                                input.has_known_argument_predicates,
-                                                input.known_argument_predicate_mask,
-                                                BYTE_PRED_BIT_NO_NUL
-                                            );
-                                            match no_nul_res.status != VIEW_STATUS_OK && no_nul_res.status != VIEW_STATUS_UNPROVED {
-                                                true ->
-                                                    ByteReadPredicatePremiseResult {
-                                                        status: no_nul_res.status,
-                                                        emit_ascii_upper_bound: false,
-                                                        ascii_condition: empty_predicate_term(),
-                                                        ascii_upper_limit: 0u64,
-                                                        emit_no_nul_lower_bound: false,
-                                                        no_nul_condition: empty_predicate_term(),
-                                                        no_nul_lower_limit: 0u64
-                                                    },
-                                                false -> {
-                                                    let emit_ascii: bool8 = ascii_res.status == VIEW_STATUS_OK;
-                                                    let emit_no_nul: bool8 = no_nul_res.status == VIEW_STATUS_OK;
-                                                    ByteReadPredicatePremiseResult {
-                                                        status: VIEW_STATUS_OK,
-                                                        emit_ascii_upper_bound: emit_ascii,
-                                                        ascii_condition: ascii_res.term,
-                                                        ascii_upper_limit: match emit_ascii {
-                                                            true -> 127u64,
-                                                            false -> 0u64
-                                                        },
-                                                        emit_no_nul_lower_bound: emit_no_nul,
-                                                        no_nul_condition: no_nul_res.term,
-                                                        no_nul_lower_limit: match emit_no_nul {
-                                                            true -> 1u64,
-                                                            false -> 0u64
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-            }
+    let is_u8: bool8 = is_plain_byte_carrier(input.result_is_integer, input.result_is_unsigned, input.result_is_address, input.result_bits);
+    let is_wide_word: bool8 = is_byte_read && input.result_is_integer && input.result_is_unsigned && !input.result_is_address && (input.result_bits == 32u64
+        || input.result_bits == 64u64);
+    match 0u8 {
+        _ if !is_byte_read && !is_field_read -> empty_byte_read_predicate_premises(VIEW_STATUS_OK),
+        _ if (is_field_read && !input.field_declared) || !input.result_has_scalar -> empty_byte_read_predicate_premises(VIEW_STATUS_FOREIGN),
+        _ if !is_u8 ->
+            empty_byte_read_predicate_premises(
+                match is_wide_word {
+                    true -> VIEW_STATUS_OK,
+                    false -> VIEW_STATUS_FOREIGN
+                }
+            ),
+        _ -> evaluate_u8_byte_read_predicate_premises(input)
     }
 }
 
@@ -1845,111 +1790,109 @@ public machine check_byte_array_presentation(
     }
 }
 
+machine representation_count_err(
+    status: u64
+) -> RepresentationCountResult {
+    RepresentationCountResult {
+        status: status,
+        source_length_value: 0u64,
+        factor: 0u64,
+        source_extent_kind: EXTENT_FIXED,
+        source_fixed_extent: 0u64
+    }
+}
+
+machine check_representation_count_after_backing(
+    input: RepresentationCountInput,
+    tiling: RepresentationTilingResult
+) -> RepresentationCountResult {
+    let plain_target_ok: bool8 = input.target_element_requires_empty && !input.target_element_has_scalar_restriction;
+    let quals_ok: bool8 = input.restorable_selection_valid && input.restorable_whole_empty && input.restorable_projected_empty && input.additional_input_qualifications_empty;
+    let borrowed_ok: bool8 = input.backing_storage_kind == STORAGE_BORROWED && input.storage_access_shared_ok;
+    let preceding_is_len: bool8 = input.preceding_op_kind == BYTE_OP_ELEMENT_VIEW_LENGTH || input.preceding_op_kind == BYTE_OP_BYTE_SEQUENCE_LENGTH;
+    let measured_ok: bool8 = input.after_position >= 2u64 && preceding_is_len && input.preceding_same_coordinate && input.preceding_has_scalar_result
+        && input.preceding_result_id == input.source_length_value && input.preceding_result_is_u64;
+    match plain_target_ok && quals_ok && borrowed_ok {
+        false -> representation_count_err(VIEW_STATUS_VIOLATION),
+        true ->
+            match measured_ok && tiling.factor > 0u64 {
+                false -> representation_count_err(VIEW_STATUS_FOREIGN),
+                true ->
+                    RepresentationCountResult {
+                        status: VIEW_STATUS_OK,
+                        source_length_value: input.source_length_value,
+                        factor: tiling.factor,
+                        source_extent_kind: input.backing_extent_kind,
+                        source_fixed_extent: input.backing_fixed_extent
+                    }
+            }
+    }
+}
+
 // 1:1 port of `byte_views.rs::representation_count`.
 public machine check_representation_count(
     input: RepresentationCountInput,
     source_leaves: @[ScalarLeafLayout],
     target_leaves: @[ScalarLeafLayout]
 ) -> RepresentationCountResult {
-    match input.op_kind == BYTE_OP_ESTABLISH_ELEMENT_VIEW && input.region_kind == REGION_WHOLE_REPRESENTATION {
-        false ->
-            RepresentationCountResult {
-                status: VIEW_STATUS_FOREIGN,
-                source_length_value: 0u64,
-                factor: 0u64,
-                source_extent_kind: EXTENT_FIXED,
-                source_fixed_extent: 0u64
-            },
+    match input.op_kind == BYTE_OP_ESTABLISH_ELEMENT_VIEW && input.region_kind == REGION_WHOLE_REPRESENTATION && input.has_selected_tip {
+        false -> representation_count_err(VIEW_STATUS_FOREIGN),
+        true -> {
+            let tiling: RepresentationTilingResult = check_whole_representation_tiling(input.source_layout, input.target_layout, source_leaves, target_leaves);
+            let geometry_valid: bool8 = input.source_access == |view_cells|::ACCESS_SHARED_BORROW && tiling.valid;
+            match 0u8 {
+                _ if !geometry_valid || input.selected_shape_kind != VIEW_SHAPE_ELEMENT_VIEW -> representation_count_err(VIEW_STATUS_VIOLATION),
+                _ if !input.has_structural_result || !input.result_collection_backing_valid -> representation_count_err(VIEW_STATUS_FOREIGN),
+                _ -> {
+                    let backing_status: u64 = check_collection_backing_source(input.backing_source);
+                    match backing_status == VIEW_STATUS_OK {
+                        false -> representation_count_err(backing_status),
+                        true -> check_representation_count_after_backing(input, tiling)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine array_view_formation_err(
+    status: u64
+) -> ArrayViewFormationResult {
+    ArrayViewFormationResult {
+        status: status,
+        extent_kind: EXTENT_FIXED,
+        fixed_extent: 0u64
+    }
+}
+
+machine check_owned_array_view_whole_collection(
+    input: ArrayViewFormationInput,
+    typed: bool8
+) -> ArrayViewFormationResult {
+    match input.selected_shape_kind == VIEW_SHAPE_FIXED_ARRAY && input.selected_element_id == input.element_type_id {
+        false -> array_view_formation_err(VIEW_STATUS_FOREIGN),
         true ->
-            match input.has_selected_tip {
-                false ->
-                    RepresentationCountResult {
-                        status: VIEW_STATUS_FOREIGN,
-                        source_length_value: 0u64,
-                        factor: 0u64,
-                        source_extent_kind: EXTENT_FIXED,
-                        source_fixed_extent: 0u64
+            match input.backing_extent_kind == EXTENT_PARAMETER || input.backing_extent_kind == EXTENT_APPLICATION {
+                true ->
+                    match typed == input.element_is_plain_byte || input.source_path_has_range_or_all_or_repr {
+                        true -> array_view_formation_err(VIEW_STATUS_FOREIGN),
+                        false -> ArrayViewFormationResult {
+                                status: VIEW_STATUS_OK,
+                                extent_kind: input.backing_extent_kind,
+                                fixed_extent: 0u64
+                            }
                     },
-                true -> {
-                    let tiling: RepresentationTilingResult = check_whole_representation_tiling(
-                        input.source_layout,
-                        input.target_layout,
-                        source_leaves,
-                        target_leaves
-                    );
-                    let geometry_valid: bool8 = input.source_access == |view_cells|::ACCESS_SHARED_BORROW && tiling.valid;
-                    match geometry_valid && input.selected_shape_kind == VIEW_SHAPE_ELEMENT_VIEW {
-                        false ->
-                            RepresentationCountResult {
-                                status: VIEW_STATUS_VIOLATION,
-                                source_length_value: 0u64,
-                                factor: 0u64,
-                                source_extent_kind: EXTENT_FIXED,
-                                source_fixed_extent: 0u64
-                            },
-                        true ->
-                            match input.has_structural_result && input.result_collection_backing_valid {
-                                false ->
-                                    RepresentationCountResult {
-                                        status: VIEW_STATUS_FOREIGN,
-                                        source_length_value: 0u64,
-                                        factor: 0u64,
-                                        source_extent_kind: EXTENT_FIXED,
-                                        source_fixed_extent: 0u64
-                                    },
-                                true -> {
-                                    let backing_status: u64 = check_collection_backing_source(input.backing_source);
-                                    match backing_status == VIEW_STATUS_OK {
-                                        false ->
-                                            RepresentationCountResult {
-                                                status: backing_status,
-                                                source_length_value: 0u64,
-                                                factor: 0u64,
-                                                source_extent_kind: EXTENT_FIXED,
-                                                source_fixed_extent: 0u64
-                                            },
-                                        true -> {
-                                            let plain_target_ok: bool8 = input.target_element_requires_empty && !input.target_element_has_scalar_restriction;
-                                            let quals_ok: bool8 = input.restorable_selection_valid && input.restorable_whole_empty && input.restorable_projected_empty
-                                                && input.additional_input_qualifications_empty;
-                                            let borrowed_ok: bool8 = input.backing_storage_kind == STORAGE_BORROWED && input.storage_access_shared_ok;
-                                            match plain_target_ok && quals_ok && borrowed_ok {
-                                                false ->
-                                                    RepresentationCountResult {
-                                                        status: VIEW_STATUS_VIOLATION,
-                                                        source_length_value: 0u64,
-                                                        factor: 0u64,
-                                                        source_extent_kind: EXTENT_FIXED,
-                                                        source_fixed_extent: 0u64
-                                                    },
-                                                true -> {
-                                                    let preceding_is_len: bool8 = input.preceding_op_kind == BYTE_OP_ELEMENT_VIEW_LENGTH || input.preceding_op_kind == BYTE_OP_BYTE_SEQUENCE_LENGTH;
-                                                    let measured_ok: bool8 = input.after_position >= 2u64 && preceding_is_len && input.preceding_same_coordinate
-                                                        && input.preceding_has_scalar_result && input.preceding_result_id == input.source_length_value
-                                                        && input.preceding_result_is_u64;
-                                                    match measured_ok && tiling.factor > 0u64 {
-                                                        false ->
-                                                            RepresentationCountResult {
-                                                                status: VIEW_STATUS_FOREIGN,
-                                                                source_length_value: 0u64,
-                                                                factor: 0u64,
-                                                                source_extent_kind: EXTENT_FIXED,
-                                                                source_fixed_extent: 0u64
-                                                            },
-                                                        true ->
-                                                            RepresentationCountResult {
-                                                                status: VIEW_STATUS_OK,
-                                                                source_length_value: input.source_length_value,
-                                                                factor: tiling.factor,
-                                                                source_extent_kind: input.backing_extent_kind,
-                                                                source_fixed_extent: input.backing_fixed_extent
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                false -> {
+                    let typed_byte_array_conflict: bool8 = typed && input.selected_has_fixed_byte_extent;
+                    let byte_window_extent_ok: bool8 = typed || (input.selected_has_fixed_byte_extent && input.selected_fixed_byte_extent == input.window_backing_length);
+                    let window_valid: bool8 = !typed_byte_array_conflict && input.has_storage_window && byte_window_extent_ok && input.window_backing_path_matches_source
+                        && input.window_offset == 0u64 && input.window_length == input.window_backing_length;
+                    match window_valid {
+                        false -> array_view_formation_err(VIEW_STATUS_FOREIGN),
+                        true -> ArrayViewFormationResult {
+                                status: VIEW_STATUS_OK,
+                                extent_kind: EXTENT_FIXED,
+                                fixed_extent: input.window_length
                             }
                     }
                 }
@@ -1963,104 +1906,26 @@ machine check_array_view_whole_collection(
     typed: bool8
 ) -> ArrayViewFormationResult {
     match input.has_selected_tip && input.has_collection_backing {
-        false -> ArrayViewFormationResult {
-                status: VIEW_STATUS_FOREIGN,
-                extent_kind: EXTENT_FIXED,
-                fixed_extent: 0u64
-            },
+        false -> array_view_formation_err(VIEW_STATUS_FOREIGN),
         true -> {
             let backing_status: u64 = check_collection_backing_source(input.backing_source);
-            match backing_status == VIEW_STATUS_OK {
-                false -> ArrayViewFormationResult {
-                        status: backing_status,
-                        extent_kind: EXTENT_FIXED,
-                        fixed_extent: 0u64
-                    },
-                true ->
-                    match input.restorable_selection_valid {
-                        false -> ArrayViewFormationResult {
-                                status: VIEW_STATUS_VIOLATION,
-                                extent_kind: EXTENT_FIXED,
+            let shared_predicate_backing: bool8 = access == |view_cells|::ACCESS_SHARED_BORROW && !typed && input.all_whole_are_pure_predicate_domains_for_selected;
+            let whole_rejected: bool8 = !input.restorable_whole_empty && !shared_predicate_backing;
+            let projected_rejected: bool8 = !input.restorable_projected_empty && (!typed || input.any_projected_non_element_membership);
+            match 0u8 {
+                _ if backing_status != VIEW_STATUS_OK -> array_view_formation_err(backing_status),
+                _ if !input.restorable_selection_valid || whole_rejected || projected_rejected || !input.additional_input_qualifications_empty ->
+                    array_view_formation_err(VIEW_STATUS_VIOLATION),
+                _ if input.backing_storage_kind == STORAGE_BORROWED ->
+                    match input.storage_access_ok && input.descriptor_reborrow_shapes_match {
+                        true -> ArrayViewFormationResult {
+                                status: VIEW_STATUS_OK,
+                                extent_kind: input.backing_extent_kind,
                                 fixed_extent: 0u64
                             },
-                        true -> {
-                            let shared_predicate_backing: bool8 = access == |view_cells|::ACCESS_SHARED_BORROW && !typed && input.all_whole_are_pure_predicate_domains_for_selected;
-                            let whole_rejected: bool8 = !input.restorable_whole_empty && !shared_predicate_backing;
-                            let projected_rejected: bool8 = !input.restorable_projected_empty && (!typed || input.any_projected_non_element_membership);
-                            match whole_rejected || projected_rejected || !input.additional_input_qualifications_empty {
-                                true -> ArrayViewFormationResult {
-                                        status: VIEW_STATUS_VIOLATION,
-                                        extent_kind: EXTENT_FIXED,
-                                        fixed_extent: 0u64
-                                    },
-                                false ->
-                                    match input.backing_storage_kind == STORAGE_BORROWED {
-                                        true ->
-                                            match input.storage_access_ok && input.descriptor_reborrow_shapes_match {
-                                                true ->
-                                                    ArrayViewFormationResult {
-                                                        status: VIEW_STATUS_OK,
-                                                        extent_kind: input.backing_extent_kind,
-                                                        fixed_extent: 0u64
-                                                    },
-                                                false ->
-                                                    ArrayViewFormationResult {
-                                                        status: VIEW_STATUS_VIOLATION,
-                                                        extent_kind: EXTENT_FIXED,
-                                                        fixed_extent: 0u64
-                                                    }
-                                            },
-                                        false ->
-                                            match input.selected_shape_kind == VIEW_SHAPE_FIXED_ARRAY && input.selected_element_id == input.element_type_id {
-                                                false -> ArrayViewFormationResult {
-                                                        status: VIEW_STATUS_FOREIGN,
-                                                        extent_kind: EXTENT_FIXED,
-                                                        fixed_extent: 0u64
-                                                    },
-                                                true ->
-                                                    match input.backing_extent_kind == EXTENT_PARAMETER || input.backing_extent_kind == EXTENT_APPLICATION {
-                                                        true ->
-                                                            match typed == input.element_is_plain_byte || input.source_path_has_range_or_all_or_repr {
-                                                                true ->
-                                                                    ArrayViewFormationResult {
-                                                                        status: VIEW_STATUS_FOREIGN,
-                                                                        extent_kind: EXTENT_FIXED,
-                                                                        fixed_extent: 0u64
-                                                                    },
-                                                                false ->
-                                                                    ArrayViewFormationResult {
-                                                                        status: VIEW_STATUS_OK,
-                                                                        extent_kind: input.backing_extent_kind,
-                                                                        fixed_extent: 0u64
-                                                                    }
-                                                            },
-                                                        false -> {
-                                                            let typed_byte_array_conflict: bool8 = typed && input.selected_has_fixed_byte_extent;
-                                                            let byte_window_extent_ok: bool8 = typed || (input.selected_has_fixed_byte_extent
-                                                                && input.selected_fixed_byte_extent == input.window_backing_length);
-                                                            let window_valid: bool8 = !typed_byte_array_conflict && input.has_storage_window && byte_window_extent_ok
-                                                                && input.window_backing_path_matches_source && input.window_offset == 0u64 && input.window_length == input.window_backing_length;
-                                                            match window_valid {
-                                                                false ->
-                                                                    ArrayViewFormationResult {
-                                                                        status: VIEW_STATUS_FOREIGN,
-                                                                        extent_kind: EXTENT_FIXED,
-                                                                        fixed_extent: 0u64
-                                                                    },
-                                                                true ->
-                                                                    ArrayViewFormationResult {
-                                                                        status: VIEW_STATUS_OK,
-                                                                        extent_kind: EXTENT_FIXED,
-                                                                        fixed_extent: input.window_length
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                    }
-                            }
-                        }
-                    }
+                        false -> array_view_formation_err(VIEW_STATUS_VIOLATION)
+                    },
+                _ -> check_owned_array_view_whole_collection(input, typed)
             }
         }
     }
@@ -2652,6 +2517,76 @@ machine authenticate_projected_backing(
     }
 }
 
+machine authenticate_backing_argument_origin(
+    origin: BackingOriginEntry,
+    path_nodes: @[BackingPathHopNode],
+    typed: bool8,
+    has_expected_element: bool8,
+    expected_element_id: u64,
+    requested_access: u64,
+    current_machine_id: u64,
+    converted_source: u64
+) -> bool8 {
+    let param_short_circuit: bool8 = origin.root_is_parameter && origin.has_direct_param_shape && origin.direct_param_storage_access_ok && descriptor_matches_with_arrival(
+        origin.direct_param_shape_kind,
+        origin.direct_param_element_id,
+        origin.direct_param_has_access,
+        origin.direct_param_access,
+        origin.direct_param_arrives_with_element || (converted_source != 0u64 && converted_source == origin.direct_param_element_id),
+        typed,
+        has_expected_element,
+        expected_element_id,
+        requested_access
+    );
+    match param_short_circuit {
+        true -> true,
+        false ->
+            authenticate_projected_backing(
+                origin,
+                path_nodes,
+                typed,
+                has_expected_element,
+                expected_element_id,
+                requested_access,
+                current_machine_id,
+                converted_source
+            )
+    }
+}
+
+machine authenticate_provider_origin(
+    origin: BackingOriginEntry,
+    typed: bool8,
+    has_expected_element: bool8,
+    expected_element_id: u64,
+    requested_access: u64
+) -> bool8 {
+    match origin.origin_kind == |backing_and_writes|::PAYLOAD_ORIGIN_PROVIDER && origin.provider_has_boundary && origin.has_resolved_shape {
+        false -> false,
+        true -> {
+            let shape_ok: bool8 = descriptor_matches_with_arrival(
+                origin.resolved_shape_kind,
+                origin.resolved_shape_element_id,
+                origin.resolved_shape_has_access,
+                origin.resolved_shape_access,
+                origin.resolved_shape_arrives_with_element,
+                typed,
+                has_expected_element,
+                expected_element_id,
+                requested_access
+            );
+            match origin.provider_output_kind == PROVIDER_OUTPUT_RESULT {
+                true -> shape_ok,
+                false ->
+                    origin.provider_output_kind == PROVIDER_OUTPUT_STORED && origin.provider_has_stored_output && access_admits_referent(
+                        requested_access,
+                        origin.provider_stored_output_access
+                    ) && shape_ok
+            }
+        }
+    }
+}
+
 machine authenticate_single_origin(
     origin: BackingOriginEntry,
     path_nodes: @[BackingPathHopNode],
@@ -2669,126 +2604,63 @@ machine authenticate_single_origin(
         true -> origin.converted_source_element,
         false -> 0u64
     };
-    match origin.origin_kind == |backing_and_writes|::PAYLOAD_ORIGIN_BACKING_ARGUMENT {
-        true -> {
-            let param_short_circuit: bool8 = origin.root_is_parameter && origin.has_direct_param_shape && origin.direct_param_storage_access_ok
-                && descriptor_matches_with_arrival(
-                origin.direct_param_shape_kind,
-                origin.direct_param_element_id,
-                origin.direct_param_has_access,
-                origin.direct_param_access,
-                origin.direct_param_arrives_with_element || (converted_source != 0u64 && converted_source == origin.direct_param_element_id),
+    match 0u8 {
+        _ if origin.origin_kind == |backing_and_writes|::PAYLOAD_ORIGIN_BACKING_ARGUMENT ->
+            authenticate_backing_argument_origin(
+                origin,
+                path_nodes,
+                typed,
+                has_expected_element,
+                expected_element_id,
+                requested_access,
+                current_machine_id,
+                converted_source
+            ),
+        _ if origin.origin_kind == |backing_and_writes|::PAYLOAD_ORIGIN_BACKING_LITERAL ->
+            !typed && requested_access == |view_cells|::ACCESS_SHARED_BORROW && origin.literal_place_is_byte_literal,
+        _ if origin.origin_kind == |backing_and_writes|::PAYLOAD_ORIGIN_BACKING_ACCESS_FORMATION ->
+            origin.has_resolved_shape && descriptor_matches_with_arrival(
+                origin.resolved_shape_kind,
+                origin.resolved_shape_element_id,
+                origin.resolved_shape_has_access,
+                origin.resolved_shape_access,
+                origin.resolved_shape_arrives_with_element,
                 typed,
                 has_expected_element,
                 expected_element_id,
                 requested_access
-            );
-            match param_short_circuit {
-                true -> true,
-                false ->
-                    authenticate_projected_backing(
-                        origin,
-                        path_nodes,
-                        typed,
-                        has_expected_element,
-                        expected_element_id,
-                        requested_access,
-                        current_machine_id,
-                        converted_source
-                    )
-            }
-        },
-        false ->
-            match origin.origin_kind == |backing_and_writes|::PAYLOAD_ORIGIN_BACKING_LITERAL {
-                true -> !typed && requested_access == |view_cells|::ACCESS_SHARED_BORROW && origin.literal_place_is_byte_literal,
-                false ->
-                    match origin.origin_kind == |backing_and_writes|::PAYLOAD_ORIGIN_BACKING_ACCESS_FORMATION {
+            ),
+        _ if origin.origin_kind == |backing_and_writes|::PAYLOAD_ORIGIN_INCOMING_SLOT ->
+            origin.root_is_parameter && origin.has_descriptor_path && authenticate_backing_path_hops(
+                path_nodes,
+                origin.backing_path_start_hop,
+                typed,
+                has_expected_element,
+                expected_element_id,
+                requested_access,
+                current_machine_id
+            ),
+        _ if origin.origin_kind == |backing_and_writes|::PAYLOAD_ORIGIN_INCOMING_CONTENTS ->
+            match origin.root_is_parameter {
+                false -> false,
+                true ->
+                    match origin.has_descriptor_path || origin.has_indexed_inline_window_array {
                         true ->
-                            origin.has_resolved_shape && descriptor_matches_with_arrival(
-                                origin.resolved_shape_kind,
-                                origin.resolved_shape_element_id,
-                                origin.resolved_shape_has_access,
-                                origin.resolved_shape_access,
-                                origin.resolved_shape_arrives_with_element,
+                            authenticate_projected_backing(
+                                origin,
+                                path_nodes,
                                 typed,
                                 has_expected_element,
                                 expected_element_id,
-                                requested_access
+                                requested_access,
+                                current_machine_id,
+                                converted_source
                             ),
-                        false ->
-                            match origin.origin_kind == |backing_and_writes|::PAYLOAD_ORIGIN_INCOMING_SLOT {
-                                true ->
-                                    origin.root_is_parameter && origin.has_descriptor_path && authenticate_backing_path_hops(
-                                        path_nodes,
-                                        origin.backing_path_start_hop,
-                                        typed,
-                                        has_expected_element,
-                                        expected_element_id,
-                                        requested_access,
-                                        current_machine_id
-                                    ),
-                                false ->
-                                    match origin.origin_kind == |backing_and_writes|::PAYLOAD_ORIGIN_INCOMING_CONTENTS {
-                                        true ->
-                                            match origin.root_is_parameter {
-                                                false -> false,
-                                                true ->
-                                                    match origin.has_descriptor_path || origin.has_indexed_inline_window_array {
-                                                        true ->
-                                                            authenticate_projected_backing(
-                                                                origin,
-                                                                path_nodes,
-                                                                typed,
-                                                                has_expected_element,
-                                                                expected_element_id,
-                                                                requested_access,
-                                                                current_machine_id,
-                                                                converted_source
-                                                            ),
-                                                        false -> origin.incoming_view_backing_ok && origin.root_storage_access_ok
-                                                    }
-                                            },
-                                        false ->
-                                            match origin.origin_kind == |backing_and_writes|::PAYLOAD_ORIGIN_OWNER_BACKING {
-                                                true -> origin.incoming_view_backing_ok && origin.root_storage_access_ok,
-                                                false ->
-                                                    match origin.origin_kind == |backing_and_writes|::PAYLOAD_ORIGIN_PROVIDER && origin.provider_has_boundary {
-                                                        false -> false,
-                                                        true ->
-                                                            match origin.provider_output_kind == PROVIDER_OUTPUT_RESULT {
-                                                                true ->
-                                                                    origin.has_resolved_shape && descriptor_matches_with_arrival(
-                                                                        origin.resolved_shape_kind,
-                                                                        origin.resolved_shape_element_id,
-                                                                        origin.resolved_shape_has_access,
-                                                                        origin.resolved_shape_access,
-                                                                        origin.resolved_shape_arrives_with_element,
-                                                                        typed,
-                                                                        has_expected_element,
-                                                                        expected_element_id,
-                                                                        requested_access
-                                                                    ),
-                                                                false ->
-                                                                    origin.provider_output_kind == PROVIDER_OUTPUT_STORED && origin.provider_has_stored_output
-                                                                        && access_admits_referent(requested_access, origin.provider_stored_output_access)
-                                                                        && origin.has_resolved_shape && descriptor_matches_with_arrival(
-                                                                        origin.resolved_shape_kind,
-                                                                        origin.resolved_shape_element_id,
-                                                                        origin.resolved_shape_has_access,
-                                                                        origin.resolved_shape_access,
-                                                                        origin.resolved_shape_arrives_with_element,
-                                                                        typed,
-                                                                        has_expected_element,
-                                                                        expected_element_id,
-                                                                        requested_access
-                                                                    )
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
+                        false -> origin.incoming_view_backing_ok && origin.root_storage_access_ok
                     }
-            }
+            },
+        _ if origin.origin_kind == |backing_and_writes|::PAYLOAD_ORIGIN_OWNER_BACKING -> origin.incoming_view_backing_ok && origin.root_storage_access_ok,
+        _ -> authenticate_provider_origin(origin, typed, has_expected_element, expected_element_id, requested_access)
     }
 }
 
@@ -3062,6 +2934,27 @@ machine push_cfg_predecessors_step(
     }
 }
 
+machine push_block_cfg_predecessors(
+    current_block: u64,
+    block_count: u64,
+    pred_offsets: @[u64],
+    pred_blocks: @[u64],
+    seen: @mutable [bool8],
+    pending_stack: @mutable [u64],
+    top_index: u64
+) -> PredPushResult
+    requires current_block < block_count && block_count <= seen.length && block_count < pred_offsets.length
+    requires top_index <= pending_stack.length
+    ensures result.len <= pending_stack.length {
+    seen[current_block] = true;
+    let edge_start: u64 = pred_offsets[current_block];
+    let edge_end: u64 = pred_offsets[current_block + 1u64];
+    match edge_start <= edge_end && edge_end <= pred_blocks.length {
+        false -> PredPushResult { ok: false, len: 0u64 },
+        true -> push_cfg_predecessors_step(pred_blocks, edge_start, edge_end, edge_start, block_count, pending_stack, top_index)
+    }
+}
+
 machine repeated_extent_dfs_step(
     origin_block: u64,
     block_count: u64,
@@ -3075,70 +2968,43 @@ machine repeated_extent_dfs_step(
     requires block_count <= seen.length && block_count < pred_offsets.length
     requires pending_count <= pending_stack.length
     terminates by steps_remaining {
-    match pending_count == 0u64 {
-        true -> false,
-        false ->
-            match steps_remaining == 0u64 {
-                true -> true,
-                false -> {
-                    let top_index: u64 = pending_count - 1u64;
-                    let current_block: u64 = pending_stack[top_index];
-                    match current_block == origin_block {
-                        true -> true,
-                        false ->
-                            match current_block < block_count {
-                                false -> true,
-                                true ->
-                                    match seen[current_block] {
-                                        true ->
-                                            repeated_extent_dfs_step(
-                                                origin_block,
-                                                block_count,
-                                                pred_offsets,
-                                                pred_blocks,
-                                                seen,
-                                                pending_stack,
-                                                top_index,
-                                                steps_remaining - 1u64
-                                            ),
-                                        false -> {
-                                            seen[current_block] = true;
-                                            let edge_start: u64 = pred_offsets[current_block];
-                                            let edge_end: u64 = pred_offsets[current_block + 1u64];
-                                            match edge_start <= edge_end && edge_end <= pred_blocks.length {
-                                                false -> true,
-                                                true -> {
-                                                    let pushed: PredPushResult = push_cfg_predecessors_step(
-                                                        pred_blocks,
-                                                        edge_start,
-                                                        edge_end,
-                                                        edge_start,
-                                                        block_count,
-                                                        pending_stack,
-                                                        top_index
-                                                    );
-                                                    match pushed.ok {
-                                                        false -> true,
-                                                        true ->
-                                                            repeated_extent_dfs_step(
-                                                                origin_block,
-                                                                block_count,
-                                                                pred_offsets,
-                                                                pred_blocks,
-                                                                seen,
-                                                                pending_stack,
-                                                                pushed.len,
-                                                                steps_remaining - 1u64
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
+    match 0u8 {
+        _ if pending_count == 0u64 -> false,
+        _ if steps_remaining == 0u64 -> true,
+        _ -> {
+            let top_index: u64 = pending_count - 1u64;
+            let current_block: u64 = pending_stack[top_index];
+            match 0u8 {
+                _ if current_block == origin_block || current_block >= block_count -> true,
+                _ if seen[current_block] ->
+                    repeated_extent_dfs_step(origin_block, block_count, pred_offsets, pred_blocks, seen, pending_stack, top_index, steps_remaining - 1u64),
+                _ -> {
+                    let pushed: PredPushResult = push_block_cfg_predecessors(
+                        current_block,
+                        block_count,
+                        pred_offsets,
+                        pred_blocks,
+                        seen,
+                        pending_stack,
+                        top_index
+                    );
+                    match pushed.ok {
+                        false -> true,
+                        true ->
+                            repeated_extent_dfs_step(
+                                origin_block,
+                                block_count,
+                                pred_offsets,
+                                pred_blocks,
+                                seen,
+                                pending_stack,
+                                pushed.len,
+                                steps_remaining - 1u64
+                            )
                     }
                 }
             }
+        }
     }
 }
 
@@ -3177,6 +3043,144 @@ public machine is_repeated_extent_block(
     }
 }
 
+machine extent_contents_none(
+    status: u64
+) -> ExtentContentsResult {
+    ExtentContentsResult {
+        status: status,
+        term_kind: EXTENT_TERM_NONE,
+        primary_value: 0u64,
+        secondary_value: 0u64
+    }
+}
+
+machine extent_node_is_stale_loop(
+    node: ExtentProducerNode
+) -> bool8 {
+    (!node.current_extent_trace_ok || !node.current_extent_history_ok) && node.is_repeated_extent
+}
+
+machine extent_node_is_whole_representation(
+    node: ExtentProducerNode
+) -> bool8 {
+    node.op_kind == BYTE_OP_ESTABLISH_ELEMENT_VIEW && node.region_kind == REGION_WHOLE_REPRESENTATION
+}
+
+machine extent_node_is_general_element_view(
+    node: ExtentProducerNode
+) -> bool8 {
+    (node.op_kind == BYTE_OP_ESTABLISH_ELEMENT_VIEW || node.op_kind == BYTE_OP_ESTABLISH_MUTABLE_ELEMENT_VIEW) && !extent_node_is_whole_representation(node)
+}
+
+machine extent_node_chains_previous_producer(
+    node: ExtentProducerNode
+) -> bool8 {
+    let dynamic_extent: bool8 = node.formation_extent_kind != EXTENT_FIXED && node.formation_extent_kind != EXTENT_PARAMETER && node.formation_extent_kind != EXTENT_APPLICATION
+        && node.formation_extent_kind != EXTENT_LIVE_LENGTH;
+    extent_node_is_general_element_view(node) && node.formation_status == VIEW_STATUS_OK && dynamic_extent && !extent_node_is_stale_loop(node)
+        && node.reached_kind == REACHED_EXTENT_PREVIOUS
+}
+
+machine resolve_element_view_extent_terminal(
+    node: ExtentProducerNode
+) -> ExtentContentsResult {
+    match node.formation_status == VIEW_STATUS_OK {
+        false -> extent_contents_none(node.formation_status),
+        true ->
+            match 0u8 {
+                _ if node.formation_extent_kind == EXTENT_FIXED ->
+                    ExtentContentsResult {
+                        status: VIEW_STATUS_OK,
+                        term_kind: EXTENT_TERM_CONST,
+                        primary_value: node.formation_fixed_extent,
+                        secondary_value: 0u64
+                    },
+                _ if node.formation_extent_kind == EXTENT_PARAMETER ->
+                    ExtentContentsResult {
+                        status: VIEW_STATUS_OK,
+                        term_kind: EXTENT_TERM_DECLARED_PARAM,
+                        primary_value: node.declared_extent_id,
+                        secondary_value: 0u64
+                    },
+                _ if node.formation_extent_kind == EXTENT_APPLICATION ->
+                    ExtentContentsResult {
+                        status: VIEW_STATUS_OK,
+                        term_kind: EXTENT_TERM_DECLARED_APP,
+                        primary_value: node.declared_extent_id,
+                        secondary_value: 0u64
+                    },
+                _ if node.formation_extent_kind == EXTENT_LIVE_LENGTH -> extent_contents_none(VIEW_STATUS_FOREIGN),
+                _ ->
+                    match extent_node_is_stale_loop(node) || node.reached_kind != REACHED_EXTENT_VALUE {
+                        true -> extent_contents_none(VIEW_STATUS_OK),
+                        false ->
+                            match node.reached_value_is_u64 {
+                                true ->
+                                    ExtentContentsResult {
+                                        status: VIEW_STATUS_OK,
+                                        term_kind: EXTENT_TERM_VALUE,
+                                        primary_value: node.reached_value_id,
+                                        secondary_value: 0u64
+                                    },
+                                false -> extent_contents_none(VIEW_STATUS_FOREIGN)
+                            }
+                    }
+            }
+    }
+}
+
+machine resolve_extent_contents_terminal(
+    node: ExtentProducerNode
+) -> ExtentContentsResult {
+    match 0u8 {
+        _ if node.op_kind == BYTE_OP_ESTABLISH_BYTE_LITERAL ->
+            ExtentContentsResult {
+                status: VIEW_STATUS_OK,
+                term_kind: EXTENT_TERM_CONST,
+                primary_value: node.literal_byte_length,
+                secondary_value: 0u64
+            },
+        _ if node.op_kind == BYTE_OP_ESTABLISH_STRUCTURAL_ARRAY ->
+            ExtentContentsResult {
+                status: VIEW_STATUS_OK,
+                term_kind: EXTENT_TERM_CONST,
+                primary_value: node.array_element_count,
+                secondary_value: 0u64
+            },
+        _ if node.op_kind == BYTE_OP_BYTE_SEQUENCE_SUBSLICE || node.op_kind == BYTE_OP_ELEMENT_VIEW_SUBSLICE ->
+            match extent_node_is_stale_loop(node) {
+                true -> extent_contents_none(VIEW_STATUS_OK),
+                false ->
+                    ExtentContentsResult {
+                        status: VIEW_STATUS_OK,
+                        term_kind: EXTENT_TERM_EXACT_SUBTRACT,
+                        primary_value: node.subslice_end_value,
+                        secondary_value: node.subslice_start_value
+                    }
+            },
+        _ if extent_node_is_whole_representation(node) ->
+            match extent_node_is_stale_loop(node) {
+                true -> extent_contents_none(VIEW_STATUS_OK),
+                false ->
+                    match node.formation_status == VIEW_STATUS_OK {
+                        false -> extent_contents_none(node.formation_status),
+                        true ->
+                            ExtentContentsResult {
+                                status: VIEW_STATUS_OK,
+                                term_kind: EXTENT_TERM_EXACT_MULTIPLY,
+                                primary_value: node.repr_source_length_value,
+                                secondary_value: node.repr_factor
+                            }
+                    }
+            },
+        _ ->
+            match extent_node_is_general_element_view(node) {
+                true -> resolve_element_view_extent_terminal(node),
+                false -> extent_contents_none(VIEW_STATUS_OK)
+            }
+    }
+}
+
 machine resolve_extent_contents_step(
     producer_index: u64,
     nodes: @[ExtentProducerNode],
@@ -3184,204 +3188,15 @@ machine resolve_extent_contents_step(
 ) -> ExtentContentsResult
     terminates by budget_remaining {
     match budget_remaining == 0u64 {
-        true -> ExtentContentsResult {
-                status: VIEW_STATUS_OK,
-                term_kind: EXTENT_TERM_NONE,
-                primary_value: 0u64,
-                secondary_value: 0u64
-            },
+        true -> extent_contents_none(VIEW_STATUS_OK),
         false ->
             match producer_index < nodes.length {
-                false -> ExtentContentsResult {
-                        status: VIEW_STATUS_FOREIGN,
-                        term_kind: EXTENT_TERM_NONE,
-                        primary_value: 0u64,
-                        secondary_value: 0u64
-                    },
+                false -> extent_contents_none(VIEW_STATUS_FOREIGN),
                 true -> {
                     let node: ExtentProducerNode = nodes[producer_index];
-                    match node.op_kind == BYTE_OP_ESTABLISH_BYTE_LITERAL {
-                        true ->
-                            ExtentContentsResult {
-                                status: VIEW_STATUS_OK,
-                                term_kind: EXTENT_TERM_CONST,
-                                primary_value: node.literal_byte_length,
-                                secondary_value: 0u64
-                            },
-                        false ->
-                            match node.op_kind == BYTE_OP_ESTABLISH_STRUCTURAL_ARRAY {
-                                true ->
-                                    ExtentContentsResult {
-                                        status: VIEW_STATUS_OK,
-                                        term_kind: EXTENT_TERM_CONST,
-                                        primary_value: node.array_element_count,
-                                        secondary_value: 0u64
-                                    },
-                                false ->
-                                    match node.op_kind == BYTE_OP_BYTE_SEQUENCE_SUBSLICE || node.op_kind == BYTE_OP_ELEMENT_VIEW_SUBSLICE {
-                                        true -> {
-                                            let stale_loop: bool8 = (!node.current_extent_trace_ok || !node.current_extent_history_ok) && node.is_repeated_extent;
-                                            match stale_loop {
-                                                true ->
-                                                    ExtentContentsResult {
-                                                        status: VIEW_STATUS_OK,
-                                                        term_kind: EXTENT_TERM_NONE,
-                                                        primary_value: 0u64,
-                                                        secondary_value: 0u64
-                                                    },
-                                                false ->
-                                                    ExtentContentsResult {
-                                                        status: VIEW_STATUS_OK,
-                                                        term_kind: EXTENT_TERM_EXACT_SUBTRACT,
-                                                        primary_value: node.subslice_end_value,
-                                                        secondary_value: node.subslice_start_value
-                                                    }
-                                            }
-                                        },
-                                        false ->
-                                            match node.op_kind == BYTE_OP_ESTABLISH_ELEMENT_VIEW && node.region_kind == REGION_WHOLE_REPRESENTATION {
-                                                true -> {
-                                                    let stale_loop: bool8 = (!node.current_extent_trace_ok || !node.current_extent_history_ok)
-                                                        && node.is_repeated_extent;
-                                                    match stale_loop {
-                                                        true ->
-                                                            ExtentContentsResult {
-                                                                status: VIEW_STATUS_OK,
-                                                                term_kind: EXTENT_TERM_NONE,
-                                                                primary_value: 0u64,
-                                                                secondary_value: 0u64
-                                                            },
-                                                        false ->
-                                                            match node.formation_status == VIEW_STATUS_OK {
-                                                                false ->
-                                                                    ExtentContentsResult {
-                                                                        status: node.formation_status,
-                                                                        term_kind: EXTENT_TERM_NONE,
-                                                                        primary_value: 0u64,
-                                                                        secondary_value: 0u64
-                                                                    },
-                                                                true ->
-                                                                    ExtentContentsResult {
-                                                                        status: VIEW_STATUS_OK,
-                                                                        term_kind: EXTENT_TERM_EXACT_MULTIPLY,
-                                                                        primary_value: node.repr_source_length_value,
-                                                                        secondary_value: node.repr_factor
-                                                                    }
-                                                            }
-                                                    }
-                                                },
-                                                false ->
-                                                    match node.op_kind == BYTE_OP_ESTABLISH_ELEMENT_VIEW || node.op_kind == BYTE_OP_ESTABLISH_MUTABLE_ELEMENT_VIEW {
-                                                        false ->
-                                                            ExtentContentsResult {
-                                                                status: VIEW_STATUS_OK,
-                                                                term_kind: EXTENT_TERM_NONE,
-                                                                primary_value: 0u64,
-                                                                secondary_value: 0u64
-                                                            },
-                                                        true ->
-                                                            match node.formation_status == VIEW_STATUS_OK {
-                                                                false ->
-                                                                    ExtentContentsResult {
-                                                                        status: node.formation_status,
-                                                                        term_kind: EXTENT_TERM_NONE,
-                                                                        primary_value: 0u64,
-                                                                        secondary_value: 0u64
-                                                                    },
-                                                                true ->
-                                                                    match node.formation_extent_kind == EXTENT_FIXED {
-                                                                        true ->
-                                                                            ExtentContentsResult {
-                                                                                status: VIEW_STATUS_OK,
-                                                                                term_kind: EXTENT_TERM_CONST,
-                                                                                primary_value: node.formation_fixed_extent,
-                                                                                secondary_value: 0u64
-                                                                            },
-                                                                        false ->
-                                                                            match node.formation_extent_kind == EXTENT_PARAMETER {
-                                                                                true ->
-                                                                                    ExtentContentsResult {
-                                                                                        status: VIEW_STATUS_OK,
-                                                                                        term_kind: EXTENT_TERM_DECLARED_PARAM,
-                                                                                        primary_value: node.declared_extent_id,
-                                                                                        secondary_value: 0u64
-                                                                                    },
-                                                                                false ->
-                                                                                    match node.formation_extent_kind == EXTENT_APPLICATION {
-                                                                                        true ->
-                                                                                            ExtentContentsResult {
-                                                                                                status: VIEW_STATUS_OK,
-                                                                                                term_kind: EXTENT_TERM_DECLARED_APP,
-                                                                                                primary_value: node.declared_extent_id,
-                                                                                                secondary_value: 0u64
-                                                                                            },
-                                                                                        false ->
-                                                                                            match node.formation_extent_kind == EXTENT_LIVE_LENGTH {
-                                                                                                true ->
-                                                                                                    ExtentContentsResult {
-                                                                                                        status: VIEW_STATUS_FOREIGN,
-                                                                                                        term_kind: EXTENT_TERM_NONE,
-                                                                                                        primary_value: 0u64,
-                                                                                                        secondary_value: 0u64
-                                                                                                    },
-                                                                                                false -> {
-                                                                                                    let stale_loop: bool8 = (!node.current_extent_trace_ok
-                                                                                                        || !node.current_extent_history_ok) && node.is_repeated_extent;
-                                                                                                    match stale_loop {
-                                                                                                        true ->
-                                                                                                            ExtentContentsResult {
-                                                                                                                status: VIEW_STATUS_OK,
-                                                                                                                term_kind: EXTENT_TERM_NONE,
-                                                                                                                primary_value: 0u64,
-                                                                                                                secondary_value: 0u64
-                                                                                                            },
-                                                                                                        false ->
-                                                                                                            match node.reached_kind == REACHED_EXTENT_PREVIOUS {
-                                                                                                                true ->
-                                                                                                                    resolve_extent_contents_step(
-                                                                                                                        node.reached_previous_producer,
-                                                                                                                        nodes,
-                                                                                                                        budget_remaining - 1u64
-                                                                                                                    ),
-                                                                                                                false ->
-                                                                                                                    match node.reached_kind == REACHED_EXTENT_VALUE {
-                                                                                                                        false ->
-                                                                                                                            ExtentContentsResult {
-                                                                                                                                status: VIEW_STATUS_OK,
-                                                                                                                                term_kind: EXTENT_TERM_NONE,
-                                                                                                                                primary_value: 0u64,
-                                                                                                                                secondary_value: 0u64
-                                                                                                                            },
-                                                                                                                        true ->
-                                                                                                                            match node.reached_value_is_u64 {
-                                                                                                                                true ->
-                                                                                                                                    ExtentContentsResult {
-                                                                                                                                        status: VIEW_STATUS_OK,
-                                                                                                                                        term_kind: EXTENT_TERM_VALUE,
-                                                                                                                                        primary_value: node.reached_value_id,
-                                                                                                                                        secondary_value: 0u64
-                                                                                                                                    },
-                                                                                                                                false ->
-                                                                                                                                    ExtentContentsResult {
-                                                                                                                                        status: VIEW_STATUS_FOREIGN,
-                                                                                                                                        term_kind: EXTENT_TERM_NONE,
-                                                                                                                                        primary_value: 0u64,
-                                                                                                                                        secondary_value: 0u64
-                                                                                                                                    }
-                                                                                                                            }
-                                                                                                                    }
-                                                                                                            }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
+                    match extent_node_chains_previous_producer(node) {
+                        true -> resolve_extent_contents_step(node.reached_previous_producer, nodes, budget_remaining - 1u64),
+                        false -> resolve_extent_contents_terminal(node)
                     }
                 }
             }
@@ -3736,6 +3551,34 @@ machine collect_record_initializer_sources_step(
     }
 }
 
+machine collect_store_predicate_view_source(
+    carrier_is_record_or_payload: bool8,
+    declared_fields: @[DeclaredFieldEntry],
+    target_field_id: u64,
+    store_source_place: u64,
+    out_sources: @mutable [CollectedPredicateViewSource]
+) -> PredicateViewSourcesResult
+    ensures result.source_count <= out_sources.length {
+    match carrier_is_record_or_payload {
+        false -> PredicateViewSourcesResult { status: VIEW_STATUS_FOREIGN, source_count: 0u64 },
+        true -> {
+            let found_field: CheckedU64 = find_declared_field_predicate_step(declared_fields, target_field_id, 0u64);
+            match 0u8 {
+                _ if !found_field.ok -> PredicateViewSourcesResult { status: VIEW_STATUS_FOREIGN, source_count: 0u64 },
+                _ if found_field.value == 0u64 -> PredicateViewSourcesResult { status: VIEW_STATUS_OK, source_count: 0u64 },
+                _ if out_sources.length == 0u64 -> PredicateViewSourcesResult { status: VIEW_STATUS_BUFFER_TOO_SMALL, source_count: 0u64 },
+                _ -> {
+                    out_sources[0u64] = CollectedPredicateViewSource {
+                        predicate_mask: found_field.value,
+                        source_place: store_source_place
+                    };
+                    PredicateViewSourcesResult { status: VIEW_STATUS_OK, source_count: 1u64 }
+                }
+            }
+        }
+    }
+}
+
 // 1:1 port of `byte_predicates.rs::predicate_view_sources`.
 public machine collect_predicate_view_sources(
     op_kind: u64,
@@ -3758,31 +3601,7 @@ public machine collect_predicate_view_sources(
         false ->
             match (op_kind == BYTE_OP_STORE_STRUCTURAL_FIELD || op_kind == BYTE_OP_STRUCTURAL_BYTE_VIEW_FIELD_STORE) && store_has_field {
                 false -> PredicateViewSourcesResult { status: VIEW_STATUS_OK, source_count: 0u64 },
-                true ->
-                    match carrier_is_record_or_payload {
-                        false -> PredicateViewSourcesResult { status: VIEW_STATUS_FOREIGN, source_count: 0u64 },
-                        true -> {
-                            let found_field: CheckedU64 = find_declared_field_predicate_step(declared_fields, target_field_id, 0u64);
-                            match found_field.ok {
-                                false -> PredicateViewSourcesResult { status: VIEW_STATUS_FOREIGN, source_count: 0u64 },
-                                true ->
-                                    match found_field.value == 0u64 {
-                                        true -> PredicateViewSourcesResult { status: VIEW_STATUS_OK, source_count: 0u64 },
-                                        false ->
-                                            match out_sources.length > 0u64 {
-                                                false -> PredicateViewSourcesResult { status: VIEW_STATUS_BUFFER_TOO_SMALL, source_count: 0u64 },
-                                                true -> {
-                                                    out_sources[0u64] = CollectedPredicateViewSource {
-                                                        predicate_mask: found_field.value,
-                                                        source_place: store_source_place
-                                                    };
-                                                    PredicateViewSourcesResult { status: VIEW_STATUS_OK, source_count: 1u64 }
-                                                }
-                                            }
-                                    }
-                            }
-                        }
-                    }
+                true -> collect_store_predicate_view_source(carrier_is_record_or_payload, declared_fields, target_field_id, store_source_place, out_sources)
             }
     }
 }
@@ -3833,14 +3652,35 @@ machine commit_byte_source_chain_step(
     }
 }
 
+machine evaluate_operation_result_byte_source(
+    predicate_kind: u64,
+    place_index: u64,
+    node: ByteSourcePlaceNode
+) -> ByteSourceResult {
+    let admitted_op: bool8 = node.producer_op_kind == BYTE_OP_CALL_STRUCTURAL_PAIR || node.producer_op_kind == BYTE_OP_CALL_MACHINE || node.producer_op_kind == BYTE_OP_BOUNDARY_CALL
+        || node.producer_op_kind == BYTE_OP_ESTABLISH_ELEMENT_VIEW || node.producer_op_kind == BYTE_OP_BYTE_SEQUENCE_SUBSLICE || node.producer_op_kind == BYTE_OP_STRUCTURAL_LEAF_COPY
+        || node.producer_op_kind == BYTE_OP_MOVE_STRUCTURAL_VALUE;
+    let conditional_op: bool8 = node.producer_op_kind == BYTE_OP_BOUNDARY_CALL || node.producer_op_kind == BYTE_OP_BYTE_SEQUENCE_SUBSLICE;
+    match 0u8 {
+        _ if !admitted_op -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() },
+        _ if node.establishes_predicate -> ByteSourceResult { status: VIEW_STATUS_OK, term: boolean_predicate_term(true) },
+        _ if conditional_op && node.is_shared_readable_byte_view ->
+            ByteSourceResult {
+                status: VIEW_STATUS_OK,
+                term: symbolic_predicate_term(predicate_kind, place_index, false)
+            },
+        _ -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() }
+    }
+}
+
 machine evaluate_non_forwarding_byte_source(
     predicate_kind: u64,
     place_index: u64,
     node: ByteSourcePlaceNode,
     literal_pool: @[u8]
 ) -> ByteSourceResult {
-    match node.root_kind == ROOT_KIND_BYTE_LITERAL {
-        true ->
+    match 0u8 {
+        _ if node.root_kind == ROOT_KIND_BYTE_LITERAL ->
             match node.has_exact_literal {
                 false -> ByteSourceResult { status: VIEW_STATUS_FOREIGN, term: empty_predicate_term() },
                 true ->
@@ -3849,65 +3689,47 @@ machine evaluate_non_forwarding_byte_source(
                         term: boolean_predicate_term(byte_predicate_holds_for_slice(predicate_kind, literal_pool, node.literal_offset, node.literal_length))
                     }
             },
-        false ->
-            match node.root_kind == ROOT_KIND_PARAMETER {
-                true ->
-                    match node.is_shared_borrow_parameter && node.is_shared_readable_byte_view {
-                        true -> ByteSourceResult {
-                                status: VIEW_STATUS_OK,
-                                term: symbolic_predicate_term(predicate_kind, place_index, false)
-                            },
-                        false -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() }
+        _ if node.root_kind == ROOT_KIND_PARAMETER ->
+            match node.is_shared_borrow_parameter && node.is_shared_readable_byte_view {
+                true -> ByteSourceResult {
+                        status: VIEW_STATUS_OK,
+                        term: symbolic_predicate_term(predicate_kind, place_index, false)
                     },
-                false ->
-                    match node.root_kind == ROOT_KIND_BLOCK_PARAMETER {
-                        true ->
-                            match node.has_arrival_formal {
-                                false -> ByteSourceResult { status: VIEW_STATUS_FOREIGN, term: empty_predicate_term() },
-                                true ->
-                                    match node.is_shared_readable_byte_view {
-                                        false -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() },
-                                        true ->
-                                            match node.establishes_predicate {
-                                                true -> ByteSourceResult { status: VIEW_STATUS_OK, term: boolean_predicate_term(true) },
-                                                false ->
-                                                    ByteSourceResult {
-                                                        status: VIEW_STATUS_OK,
-                                                        term: symbolic_predicate_term(predicate_kind, place_index, false)
-                                                    }
-                                            }
-                                    }
-                            },
-                        false ->
-                            match node.root_kind == ROOT_KIND_OPERATION_RESULT {
-                                false -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() },
-                                true -> {
-                                    let admitted_op: bool8 = node.producer_op_kind == BYTE_OP_CALL_STRUCTURAL_PAIR || node.producer_op_kind == BYTE_OP_CALL_MACHINE
-                                        || node.producer_op_kind == BYTE_OP_BOUNDARY_CALL || node.producer_op_kind == BYTE_OP_ESTABLISH_ELEMENT_VIEW
-                                        || node.producer_op_kind == BYTE_OP_BYTE_SEQUENCE_SUBSLICE || node.producer_op_kind == BYTE_OP_STRUCTURAL_LEAF_COPY
-                                        || node.producer_op_kind == BYTE_OP_MOVE_STRUCTURAL_VALUE;
-                                    match admitted_op {
-                                        false -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() },
-                                        true ->
-                                            match node.establishes_predicate {
-                                                true -> ByteSourceResult { status: VIEW_STATUS_OK, term: boolean_predicate_term(true) },
-                                                false -> {
-                                                    let conditional_op: bool8 = node.producer_op_kind == BYTE_OP_BOUNDARY_CALL || node.producer_op_kind == BYTE_OP_BYTE_SEQUENCE_SUBSLICE;
-                                                    match conditional_op && node.is_shared_readable_byte_view {
-                                                        true ->
-                                                            ByteSourceResult {
-                                                                status: VIEW_STATUS_OK,
-                                                                term: symbolic_predicate_term(predicate_kind, place_index, false)
-                                                            },
-                                                        false -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() }
-                                                    }
-                                                }
-                                            }
-                                    }
-                                }
-                            }
+                false -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() }
+            },
+        _ if node.root_kind == ROOT_KIND_BLOCK_PARAMETER ->
+            match 0u8 {
+                _ if !node.has_arrival_formal -> ByteSourceResult { status: VIEW_STATUS_FOREIGN, term: empty_predicate_term() },
+                _ if !node.is_shared_readable_byte_view -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() },
+                _ if node.establishes_predicate -> ByteSourceResult { status: VIEW_STATUS_OK, term: boolean_predicate_term(true) },
+                _ -> ByteSourceResult {
+                        status: VIEW_STATUS_OK,
+                        term: symbolic_predicate_term(predicate_kind, place_index, false)
                     }
-            }
+            },
+        _ if node.root_kind == ROOT_KIND_OPERATION_RESULT -> evaluate_operation_result_byte_source(predicate_kind, place_index, node),
+        _ -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() }
+    }
+}
+
+machine evaluate_and_commit_byte_source(
+    predicate_kind: u64,
+    current_place: u64,
+    node: ByteSourcePlaceNode,
+    literal_pool: @[u8],
+    place_states: @mutable [u64],
+    cached_terms: @mutable [BytePredicateTerm],
+    chain_places: @[u64],
+    next_chain_len: u64
+) -> ByteSourceResult
+    requires next_chain_len <= chain_places.length {
+    let evaluated: ByteSourceResult = evaluate_non_forwarding_byte_source(predicate_kind, current_place, node, literal_pool);
+    match evaluated.status == VIEW_STATUS_OK {
+        false -> evaluated,
+        true -> {
+            let _committed: u64 = commit_byte_source_chain_step(chain_places, next_chain_len, 0u64, evaluated.term, place_states, cached_terms);
+            evaluated
+        }
     }
 }
 
@@ -3925,78 +3747,61 @@ machine resolve_byte_source_chain_step(
     requires places.length <= place_states.length && places.length <= cached_terms.length
     requires chain_len <= chain_places.length
     terminates by steps_remaining {
-    match steps_remaining == 0u64 {
-        true -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() },
-        false ->
-            match current_place < places.length {
-                false -> ByteSourceResult { status: VIEW_STATUS_FOREIGN, term: empty_predicate_term() },
-                true -> {
-                    let state: u64 = place_states[current_place];
-                    match state == PRED_STATE_RESOLVED {
+    match 0u8 {
+        _ if steps_remaining == 0u64 -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() },
+        _ if current_place >= places.length -> ByteSourceResult { status: VIEW_STATUS_FOREIGN, term: empty_predicate_term() },
+        _ -> {
+            let state: u64 = place_states[current_place];
+            match 0u8 {
+                _ if state == PRED_STATE_RESOLVED -> {
+                    let resolved: BytePredicateTerm = cached_terms[current_place];
+                    let _committed: u64 = commit_byte_source_chain_step(chain_places, chain_len, 0u64, resolved, place_states, cached_terms);
+                    ByteSourceResult { status: VIEW_STATUS_OK, term: resolved }
+                },
+                _ if state == PRED_STATE_VISITING -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() },
+                _ -> {
+                    place_states[current_place] = PRED_STATE_VISITING;
+                    match chain_len < chain_places.length {
+                        false -> ByteSourceResult {
+                                status: VIEW_STATUS_BUFFER_TOO_SMALL,
+                                term: empty_predicate_term()
+                            },
                         true -> {
-                            let resolved: BytePredicateTerm = cached_terms[current_place];
-                            let _committed: u64 = commit_byte_source_chain_step(chain_places, chain_len, 0u64, resolved, place_states, cached_terms);
-                            ByteSourceResult { status: VIEW_STATUS_OK, term: resolved }
-                        },
-                        false ->
-                            match state == PRED_STATE_VISITING {
-                                true -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() },
-                                false -> {
-                                    place_states[current_place] = PRED_STATE_VISITING;
-                                    match chain_len < chain_places.length {
-                                        false -> ByteSourceResult {
-                                                status: VIEW_STATUS_BUFFER_TOO_SMALL,
-                                                term: empty_predicate_term()
-                                            },
-                                        true -> {
-                                            chain_places[chain_len] = current_place;
-                                            let next_chain_len: u64 = chain_len + 1u64;
-                                            let node: ByteSourcePlaceNode = places[current_place];
-                                            let is_forward: bool8 = node.root_kind == ROOT_KIND_OPERATION_RESULT && node.forwards_whole_source
-                                                && (node.producer_op_kind == BYTE_OP_MOVE_STRUCTURAL_VALUE || node.producer_op_kind == BYTE_OP_STRUCTURAL_LEAF_COPY);
-                                            match is_forward {
-                                                true ->
-                                                    resolve_byte_source_chain_step(
-                                                        predicate_kind,
-                                                        node.forward_source_place,
-                                                        places,
-                                                        literal_pool,
-                                                        place_states,
-                                                        cached_terms,
-                                                        chain_places,
-                                                        next_chain_len,
-                                                        steps_remaining - 1u64
-                                                    ),
-                                                false -> {
-                                                    let evaluated: ByteSourceResult = evaluate_non_forwarding_byte_source(
-                                                        predicate_kind,
-                                                        current_place,
-                                                        node,
-                                                        literal_pool
-                                                    );
-                                                    match evaluated.status == VIEW_STATUS_OK {
-                                                        false -> evaluated,
-                                                        true -> {
-                                                            let _committed: u64 = commit_byte_source_chain_step(
-                                                                chain_places,
-                                                                next_chain_len,
-                                                                0u64,
-                                                                evaluated.term,
-                                                                place_states,
-                                                                cached_terms
-                                                            );
-                                                            evaluated
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            chain_places[chain_len] = current_place;
+                            let next_chain_len: u64 = chain_len + 1u64;
+                            let node: ByteSourcePlaceNode = places[current_place];
+                            let is_forward: bool8 = node.root_kind == ROOT_KIND_OPERATION_RESULT && node.forwards_whole_source && (node.producer_op_kind == BYTE_OP_MOVE_STRUCTURAL_VALUE
+                                || node.producer_op_kind == BYTE_OP_STRUCTURAL_LEAF_COPY);
+                            match is_forward {
+                                true ->
+                                    resolve_byte_source_chain_step(
+                                        predicate_kind,
+                                        node.forward_source_place,
+                                        places,
+                                        literal_pool,
+                                        place_states,
+                                        cached_terms,
+                                        chain_places,
+                                        next_chain_len,
+                                        steps_remaining - 1u64
+                                    ),
+                                false ->
+                                    evaluate_and_commit_byte_source(
+                                        predicate_kind,
+                                        current_place,
+                                        node,
+                                        literal_pool,
+                                        place_states,
+                                        cached_terms,
+                                        chain_places,
+                                        next_chain_len
+                                    )
                             }
+                        }
                     }
                 }
             }
+        }
     }
 }
 
@@ -4123,6 +3928,74 @@ machine trace_saved_predicate_alias_step(
     }
 }
 
+data SavedCandidateDecision [copy] {
+    action: u64;
+    status: u64;
+}
+
+machine classify_saved_predicate_candidate(
+    predicate_kind: u64,
+    target_lineage_id: u64,
+    candidate: SavedPredicateCandidate,
+    alias_hops: @[AliasHopNode]
+) -> SavedCandidateDecision {
+    match candidate.predicate_kind == predicate_kind && candidate.operand_argument_valid {
+        false -> SavedCandidateDecision { action: 0u64, status: VIEW_STATUS_OK },
+        true -> {
+            let trace: AliasTraceOutcome = trace_saved_predicate_alias_step(
+                alias_hops,
+                candidate.start_alias_hop,
+                target_lineage_id,
+                false,
+                MAX_SAVED_PREDICATE_ALIAS_HOPS
+            );
+            let ignorable_backing_err: bool8 = candidate.payload_backings_status == VIEW_STATUS_UNSUPPORTED || candidate.payload_backings_status == VIEW_STATUS_UNESTABLISHED;
+            let unchanged: bool8 = match trace.used_reborrow_origin {
+                true -> candidate.payloads_unchanged_since_reborrow,
+                false -> candidate.payloads_unchanged_since_candidate
+            };
+            match 0u8 {
+                _ if !trace.matched_target || !candidate.dominates_use || !candidate.descriptor_position_valid ->
+                    SavedCandidateDecision { action: 0u64, status: VIEW_STATUS_OK },
+                _ if candidate.payload_backings_status != VIEW_STATUS_OK && !ignorable_backing_err ->
+                    SavedCandidateDecision { action: 3u64, status: candidate.payload_backings_status },
+                _ if candidate.payload_backings_status != VIEW_STATUS_OK || !candidate.payload_backings_non_empty ->
+                    SavedCandidateDecision { action: 0u64, status: VIEW_STATUS_OK },
+                _ if !unchanged -> SavedCandidateDecision { action: 1u64, status: VIEW_STATUS_OK },
+                _ if !candidate.has_scalar_result -> SavedCandidateDecision { action: 3u64, status: VIEW_STATUS_FOREIGN },
+                _ -> SavedCandidateDecision { action: 2u64, status: VIEW_STATUS_OK }
+            }
+        }
+    }
+}
+
+machine finalize_saved_predicate_scan(
+    has_saved: bool8,
+    saved_value_id: u64,
+    saved_operation_id: u64,
+    retired: bool8
+) -> SavedBytePredicateResult {
+    match has_saved {
+        true ->
+            SavedBytePredicateResult {
+                status: VIEW_STATUS_OK,
+                saved_kind: SAVED_PRED_CURRENT,
+                saved_value_id: saved_value_id,
+                winning_operation_id: saved_operation_id
+            },
+        false ->
+            SavedBytePredicateResult {
+                status: VIEW_STATUS_OK,
+                saved_kind: match retired {
+                    true -> SAVED_PRED_RETIRED,
+                    false -> SAVED_PRED_ABSENT
+                },
+                saved_value_id: 0u64,
+                winning_operation_id: 0u64
+            }
+    }
+}
+
 machine scan_saved_predicate_candidates_step(
     predicate_kind: u64,
     target_lineage_id: u64,
@@ -4138,37 +4011,46 @@ machine scan_saved_predicate_candidates_step(
     requires step_index <= candidates.length
     terminates by candidates.length - step_index {
     match step_index < candidates.length {
-        false ->
-            match has_saved {
-                true ->
-                    SavedBytePredicateResult {
-                        status: VIEW_STATUS_OK,
-                        saved_kind: SAVED_PRED_CURRENT,
-                        saved_value_id: saved_value_id,
-                        winning_operation_id: saved_operation_id
-                    },
-                false ->
-                    match retired {
-                        true ->
-                            SavedBytePredicateResult {
-                                status: VIEW_STATUS_OK,
-                                saved_kind: SAVED_PRED_RETIRED,
-                                saved_value_id: 0u64,
-                                winning_operation_id: 0u64
-                            },
-                        false ->
-                            SavedBytePredicateResult {
-                                status: VIEW_STATUS_OK,
-                                saved_kind: SAVED_PRED_ABSENT,
-                                saved_value_id: 0u64,
-                                winning_operation_id: 0u64
-                            }
-                    }
-            },
+        false -> finalize_saved_predicate_scan(has_saved, saved_value_id, saved_operation_id, retired),
         true -> {
             let candidate: SavedPredicateCandidate = candidates[step_index];
-            match candidate.predicate_kind == predicate_kind && candidate.operand_argument_valid {
-                false ->
+            let dec: SavedCandidateDecision = classify_saved_predicate_candidate(predicate_kind, target_lineage_id, candidate, alias_hops);
+            match 0u8 {
+                _ if dec.action == 3u64 ->
+                    SavedBytePredicateResult {
+                        status: dec.status,
+                        saved_kind: SAVED_PRED_ABSENT,
+                        saved_value_id: 0u64,
+                        winning_operation_id: 0u64
+                    },
+                _ if dec.action == 2u64 -> {
+                    let is_later: bool8 = !has_saved || candidate.dominates_rank >= saved_dominates_rank;
+                    let next_val: u64 = match is_later {
+                        true -> candidate.result_value_id,
+                        false -> saved_value_id
+                    };
+                    let next_op: u64 = match is_later {
+                        true -> candidate.operation_id,
+                        false -> saved_operation_id
+                    };
+                    let next_rank: u64 = match is_later {
+                        true -> candidate.dominates_rank,
+                        false -> saved_dominates_rank
+                    };
+                    scan_saved_predicate_candidates_step(
+                        predicate_kind,
+                        target_lineage_id,
+                        candidates,
+                        alias_hops,
+                        step_index + 1u64,
+                        true,
+                        next_val,
+                        next_op,
+                        next_rank,
+                        retired
+                    )
+                },
+                _ ->
                     scan_saved_predicate_candidates_step(
                         predicate_kind,
                         target_lineage_id,
@@ -4179,118 +4061,8 @@ machine scan_saved_predicate_candidates_step(
                         saved_value_id,
                         saved_operation_id,
                         saved_dominates_rank,
-                        retired
-                    ),
-                true -> {
-                    let trace: AliasTraceOutcome = trace_saved_predicate_alias_step(
-                        alias_hops,
-                        candidate.start_alias_hop,
-                        target_lineage_id,
-                        false,
-                        MAX_SAVED_PREDICATE_ALIAS_HOPS
-                    );
-                    match trace.matched_target && candidate.dominates_use && candidate.descriptor_position_valid {
-                        false ->
-                            scan_saved_predicate_candidates_step(
-                                predicate_kind,
-                                target_lineage_id,
-                                candidates,
-                                alias_hops,
-                                step_index + 1u64,
-                                has_saved,
-                                saved_value_id,
-                                saved_operation_id,
-                                saved_dominates_rank,
-                                retired
-                            ),
-                        true -> {
-                            let ignorable_backing_err: bool8 = candidate.payload_backings_status == VIEW_STATUS_UNSUPPORTED || candidate.payload_backings_status == VIEW_STATUS_UNESTABLISHED;
-                            match candidate.payload_backings_status != VIEW_STATUS_OK && !ignorable_backing_err {
-                                true ->
-                                    SavedBytePredicateResult {
-                                        status: candidate.payload_backings_status,
-                                        saved_kind: SAVED_PRED_ABSENT,
-                                        saved_value_id: 0u64,
-                                        winning_operation_id: 0u64
-                                    },
-                                false ->
-                                    match candidate.payload_backings_status == VIEW_STATUS_OK && candidate.payload_backings_non_empty {
-                                        false ->
-                                            scan_saved_predicate_candidates_step(
-                                                predicate_kind,
-                                                target_lineage_id,
-                                                candidates,
-                                                alias_hops,
-                                                step_index + 1u64,
-                                                has_saved,
-                                                saved_value_id,
-                                                saved_operation_id,
-                                                saved_dominates_rank,
-                                                retired
-                                            ),
-                                        true -> {
-                                            let unchanged: bool8 = match trace.used_reborrow_origin {
-                                                true -> candidate.payloads_unchanged_since_reborrow,
-                                                false -> candidate.payloads_unchanged_since_candidate
-                                            };
-                                            match unchanged {
-                                                false ->
-                                                    scan_saved_predicate_candidates_step(
-                                                        predicate_kind,
-                                                        target_lineage_id,
-                                                        candidates,
-                                                        alias_hops,
-                                                        step_index + 1u64,
-                                                        has_saved,
-                                                        saved_value_id,
-                                                        saved_operation_id,
-                                                        saved_dominates_rank,
-                                                        true
-                                                    ),
-                                                true ->
-                                                    match candidate.has_scalar_result {
-                                                        false ->
-                                                            SavedBytePredicateResult {
-                                                                status: VIEW_STATUS_FOREIGN,
-                                                                saved_kind: SAVED_PRED_ABSENT,
-                                                                saved_value_id: 0u64,
-                                                                winning_operation_id: 0u64
-                                                            },
-                                                        true -> {
-                                                            let is_later: bool8 = !has_saved || candidate.dominates_rank >= saved_dominates_rank;
-                                                            let next_val: u64 = match is_later {
-                                                                true -> candidate.result_value_id,
-                                                                false -> saved_value_id
-                                                            };
-                                                            let next_op: u64 = match is_later {
-                                                                true -> candidate.operation_id,
-                                                                false -> saved_operation_id
-                                                            };
-                                                            let next_rank: u64 = match is_later {
-                                                                true -> candidate.dominates_rank,
-                                                                false -> saved_dominates_rank
-                                                            };
-                                                            scan_saved_predicate_candidates_step(
-                                                                predicate_kind,
-                                                                target_lineage_id,
-                                                                candidates,
-                                                                alias_hops,
-                                                                step_index + 1u64,
-                                                                true,
-                                                                next_val,
-                                                                next_op,
-                                                                next_rank,
-                                                                retired
-                                                            )
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                            }
-                        }
-                    }
-                }
+                        retired || dec.action == 1u64
+                    )
             }
         }
     }
@@ -4430,78 +4202,75 @@ machine emit_inherited_premises_for_predicate(
     }
 }
 
+machine emit_all_subslice_predicate_premises(
+    input: SubslicePredicatePremisesInput,
+    out_premises: @mutable [SubslicePredicatePremise]
+) -> SubslicePredicatePremisesResult
+    ensures result.emitted_count <= out_premises.length {
+    let step_utf8: SubslicePredicatePremisesResult = emit_inherited_premises_for_predicate(
+        BYTE_PRED_VALID_UTF8,
+        input.subslice_is_whole,
+        input.utf8_status,
+        input.utf8_term,
+        input.result_place,
+        out_premises,
+        0u64
+    );
+    match step_utf8.status == VIEW_STATUS_OK {
+        false -> step_utf8,
+        true -> {
+            let step_no_nul: SubslicePredicatePremisesResult = emit_inherited_premises_for_predicate(
+                BYTE_PRED_NO_NUL,
+                input.subslice_is_whole,
+                input.no_nul_status,
+                input.no_nul_term,
+                input.result_place,
+                out_premises,
+                step_utf8.emitted_count
+            );
+            match step_no_nul.status == VIEW_STATUS_OK {
+                false -> step_no_nul,
+                true -> {
+                    let step_ascii: SubslicePredicatePremisesResult = emit_inherited_premises_for_predicate(
+                        BYTE_PRED_ASCII_ONLY,
+                        input.subslice_is_whole,
+                        input.ascii_status,
+                        input.ascii_term,
+                        input.result_place,
+                        out_premises,
+                        step_no_nul.emitted_count
+                    );
+                    match step_ascii.status == VIEW_STATUS_OK {
+                        false -> step_ascii,
+                        true ->
+                            emit_inherited_premises_for_predicate(
+                                BYTE_PRED_NON_EMPTY,
+                                input.subslice_is_whole,
+                                input.non_empty_status,
+                                input.non_empty_term,
+                                input.result_place,
+                                out_premises,
+                                step_ascii.emitted_count
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
 // 1:1 port of `byte_predicates.rs::subslice_predicate_premises`.
 public machine collect_subslice_predicate_premises(
     input: SubslicePredicatePremisesInput,
     out_premises: @mutable [SubslicePredicatePremise]
 ) -> SubslicePredicatePremisesResult
     ensures result.emitted_count <= out_premises.length {
-    match input.op_kind == BYTE_OP_BYTE_SEQUENCE_SUBSLICE {
-        false -> SubslicePredicatePremisesResult { status: VIEW_STATUS_OK, emitted_count: 0u64 },
-        true ->
-            match input.has_structural_result {
-                false -> SubslicePredicatePremisesResult { status: VIEW_STATUS_FOREIGN, emitted_count: 0u64 },
-                true ->
-                    match input.result_is_shared_readable_byte_view {
-                        false -> SubslicePredicatePremisesResult { status: VIEW_STATUS_OK, emitted_count: 0u64 },
-                        true ->
-                            match input.after_position > 0u64 {
-                                false -> SubslicePredicatePremisesResult { status: VIEW_STATUS_FOREIGN, emitted_count: 0u64 },
-                                true -> {
-                                    let step_utf8: SubslicePredicatePremisesResult = emit_inherited_premises_for_predicate(
-                                        BYTE_PRED_VALID_UTF8,
-                                        input.subslice_is_whole,
-                                        input.utf8_status,
-                                        input.utf8_term,
-                                        input.result_place,
-                                        out_premises,
-                                        0u64
-                                    );
-                                    match step_utf8.status == VIEW_STATUS_OK {
-                                        false -> step_utf8,
-                                        true -> {
-                                            let step_no_nul: SubslicePredicatePremisesResult = emit_inherited_premises_for_predicate(
-                                                BYTE_PRED_NO_NUL,
-                                                input.subslice_is_whole,
-                                                input.no_nul_status,
-                                                input.no_nul_term,
-                                                input.result_place,
-                                                out_premises,
-                                                step_utf8.emitted_count
-                                            );
-                                            match step_no_nul.status == VIEW_STATUS_OK {
-                                                false -> step_no_nul,
-                                                true -> {
-                                                    let step_ascii: SubslicePredicatePremisesResult = emit_inherited_premises_for_predicate(
-                                                        BYTE_PRED_ASCII_ONLY,
-                                                        input.subslice_is_whole,
-                                                        input.ascii_status,
-                                                        input.ascii_term,
-                                                        input.result_place,
-                                                        out_premises,
-                                                        step_no_nul.emitted_count
-                                                    );
-                                                    match step_ascii.status == VIEW_STATUS_OK {
-                                                        false -> step_ascii,
-                                                        true ->
-                                                            emit_inherited_premises_for_predicate(
-                                                                BYTE_PRED_NON_EMPTY,
-                                                                input.subslice_is_whole,
-                                                                input.non_empty_status,
-                                                                input.non_empty_term,
-                                                                input.result_place,
-                                                                out_premises,
-                                                                step_ascii.emitted_count
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    }
-            }
+    match 0u8 {
+        _ if input.op_kind != BYTE_OP_BYTE_SEQUENCE_SUBSLICE -> SubslicePredicatePremisesResult { status: VIEW_STATUS_OK, emitted_count: 0u64 },
+        _ if !input.has_structural_result -> SubslicePredicatePremisesResult { status: VIEW_STATUS_FOREIGN, emitted_count: 0u64 },
+        _ if !input.result_is_shared_readable_byte_view -> SubslicePredicatePremisesResult { status: VIEW_STATUS_OK, emitted_count: 0u64 },
+        _ if input.after_position == 0u64 -> SubslicePredicatePremisesResult { status: VIEW_STATUS_FOREIGN, emitted_count: 0u64 },
+        _ -> emit_all_subslice_predicate_premises(input, out_premises)
     }
 }
 
@@ -4552,6 +4321,194 @@ public machine resolve_literal_bytes_slice(
     }
 }
 
+data LiteralDfsStepAction [copy] {
+    continue_dfs: bool8;
+    next_depth: u64;
+    has_agreed: bool8;
+    agreed_byte: u8;
+}
+
+machine literal_byte_dfs_fail(
+) -> LiteralDfsStepAction
+    ensures result.next_depth == 0u64 {
+    LiteralDfsStepAction {
+        continue_dfs: false,
+        next_depth: 0u64,
+        has_agreed: false,
+        agreed_byte: 0u8
+    }
+}
+
+machine literal_byte_dfs_step_literal(
+    byte_offset: u64,
+    current_place: u64,
+    node: LiteralBytePlaceNode,
+    places_len: u64,
+    literal_defs: @[LiteralDefinitionEntry],
+    literal_pool: @[u8],
+    node_state: @mutable [u64],
+    top_index: u64,
+    has_agreed: bool8,
+    agreed_byte: u8
+) -> LiteralDfsStepAction
+    requires current_place < node_state.length && top_index < places_len
+    ensures result.next_depth <= places_len {
+    let range: LiteralBytesRangeResult = resolve_literal_bytes_slice(current_place, node.root_kind, literal_defs);
+    let in_bounds: bool8 = range.found && byte_offset < range.byte_length && range.byte_offset <= literal_pool.length && range.byte_length <= literal_pool.length - range.byte_offset;
+    match in_bounds {
+        false -> literal_byte_dfs_fail(),
+        true -> {
+            let octet: u8 = literal_pool[range.byte_offset + byte_offset];
+            match has_agreed && agreed_byte != octet {
+                true -> literal_byte_dfs_fail(),
+                false -> {
+                    node_state[current_place] = 2u64;
+                    LiteralDfsStepAction {
+                        continue_dfs: true,
+                        next_depth: top_index,
+                        has_agreed: true,
+                        agreed_byte: octet
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine literal_byte_dfs_step_forward(
+    current_place: u64,
+    node: LiteralBytePlaceNode,
+    places_len: u64,
+    node_state: @mutable [u64],
+    frame_place: @mutable [u64],
+    frame_cursor: @mutable [u64],
+    stack_depth: u64,
+    has_agreed: bool8,
+    agreed_byte: u8
+) -> LiteralDfsStepAction
+    requires places_len <= node_state.length && places_len <= frame_place.length && places_len <= frame_cursor.length
+    requires current_place < places_len && stack_depth > 0u64 && stack_depth <= places_len
+    ensures result.next_depth <= places_len {
+    let top_index: u64 = stack_depth - 1u64;
+    let cursor: u64 = frame_cursor[top_index];
+    match cursor != 0u64 {
+        true -> {
+            node_state[current_place] = 2u64;
+            LiteralDfsStepAction {
+                continue_dfs: true,
+                next_depth: top_index,
+                has_agreed: has_agreed,
+                agreed_byte: agreed_byte
+            }
+        },
+        false -> {
+            let child_place: u64 = node.forward_source_place;
+            match child_place < places_len {
+                false -> literal_byte_dfs_fail(),
+                true -> {
+                    let child_state: u64 = node_state[child_place];
+                    match 0u8 {
+                        _ if child_state == 1u64 -> literal_byte_dfs_fail(),
+                        _ if child_state == 2u64 -> {
+                            node_state[current_place] = 2u64;
+                            LiteralDfsStepAction {
+                                continue_dfs: true,
+                                next_depth: top_index,
+                                has_agreed: has_agreed,
+                                agreed_byte: agreed_byte
+                            }
+                        },
+                        _ if stack_depth >= places_len -> literal_byte_dfs_fail(),
+                        _ -> {
+                            frame_cursor[top_index] = 1u64;
+                            node_state[child_place] = 1u64;
+                            frame_place[stack_depth] = child_place;
+                            frame_cursor[stack_depth] = 0u64;
+                            LiteralDfsStepAction {
+                                continue_dfs: true,
+                                next_depth: stack_depth + 1u64,
+                                has_agreed: has_agreed,
+                                agreed_byte: agreed_byte
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine literal_byte_dfs_step_block_param(
+    current_place: u64,
+    node: LiteralBytePlaceNode,
+    places_len: u64,
+    arrival_edges: @[LiteralArrivalEdge],
+    node_state: @mutable [u64],
+    frame_place: @mutable [u64],
+    frame_cursor: @mutable [u64],
+    stack_depth: u64,
+    has_agreed: bool8,
+    agreed_byte: u8
+) -> LiteralDfsStepAction
+    requires places_len <= node_state.length && places_len <= frame_place.length && places_len <= frame_cursor.length
+    requires current_place < places_len && stack_depth > 0u64 && stack_depth <= places_len
+    ensures result.next_depth <= places_len {
+    let valid_arrivals: bool8 = node.arrival_count > 0u64 && node.arrival_offset <= arrival_edges.length && node.arrival_count <= arrival_edges.length - node.arrival_offset;
+    match valid_arrivals {
+        false -> literal_byte_dfs_fail(),
+        true -> {
+            let top_index: u64 = stack_depth - 1u64;
+            let cursor: u64 = frame_cursor[top_index];
+            match cursor < node.arrival_count {
+                false -> {
+                    node_state[current_place] = 2u64;
+                    LiteralDfsStepAction {
+                        continue_dfs: true,
+                        next_depth: top_index,
+                        has_agreed: has_agreed,
+                        agreed_byte: agreed_byte
+                    }
+                },
+                true -> {
+                    let edge: LiteralArrivalEdge = arrival_edges[node.arrival_offset + cursor];
+                    match edge.has_argument && edge.path_empty && edge.source_place < places_len {
+                        false -> literal_byte_dfs_fail(),
+                        true -> {
+                            let child_place: u64 = edge.source_place;
+                            let child_state: u64 = node_state[child_place];
+                            match 0u8 {
+                                _ if child_state == 1u64 -> literal_byte_dfs_fail(),
+                                _ if child_state == 2u64 -> {
+                                    frame_cursor[top_index] = cursor + 1u64;
+                                    LiteralDfsStepAction {
+                                        continue_dfs: true,
+                                        next_depth: stack_depth,
+                                        has_agreed: has_agreed,
+                                        agreed_byte: agreed_byte
+                                    }
+                                },
+                                _ if stack_depth >= places_len -> literal_byte_dfs_fail(),
+                                _ -> {
+                                    frame_cursor[top_index] = cursor + 1u64;
+                                    node_state[child_place] = 1u64;
+                                    frame_place[stack_depth] = child_place;
+                                    frame_cursor[stack_depth] = 0u64;
+                                    LiteralDfsStepAction {
+                                        continue_dfs: true,
+                                        next_depth: stack_depth + 1u64,
+                                        has_agreed: has_agreed,
+                                        agreed_byte: agreed_byte
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Explicit DFS frame states for `resolve_literal_byte_at`:
 // node_state: 0 = unseen, 1 = on active stack (cycle if revisited), 2 = verified agreeing
 machine literal_byte_dfs_step(
@@ -4583,203 +4540,64 @@ machine literal_byte_dfs_step(
                         false -> LiteralByteResult { found: false, byte_value: 0u8 },
                         true -> {
                             let node: LiteralBytePlaceNode = places[current_place];
-                            match node.root_kind == ROOT_KIND_BYTE_LITERAL {
-                                true -> {
-                                    let range: LiteralBytesRangeResult = resolve_literal_bytes_slice(current_place, node.root_kind, literal_defs);
-                                    let in_bounds: bool8 = range.found && byte_offset < range.byte_length && range.byte_offset <= literal_pool.length
-                                        && range.byte_length <= literal_pool.length - range.byte_offset;
-                                    match in_bounds {
-                                        false -> LiteralByteResult { found: false, byte_value: 0u8 },
-                                        true -> {
-                                            let octet: u8 = literal_pool[range.byte_offset + byte_offset];
-                                            match has_agreed && agreed_byte != octet {
-                                                true -> LiteralByteResult { found: false, byte_value: 0u8 },
-                                                false -> {
-                                                    node_state[current_place] = 2u64;
-                                                    literal_byte_dfs_step(
-                                                        byte_offset,
-                                                        places,
-                                                        literal_defs,
-                                                        literal_pool,
-                                                        arrival_edges,
-                                                        node_state,
-                                                        frame_place,
-                                                        frame_cursor,
-                                                        top_index,
-                                                        true,
-                                                        octet,
-                                                        steps_remaining - 1u64
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                false ->
-                                    match node.root_kind == ROOT_KIND_OPERATION_RESULT && node.forwards_whole_source {
-                                        true -> {
-                                            let cursor: u64 = frame_cursor[top_index];
-                                            match cursor == 0u64 {
-                                                false -> {
-                                                    node_state[current_place] = 2u64;
-                                                    literal_byte_dfs_step(
-                                                        byte_offset,
-                                                        places,
-                                                        literal_defs,
-                                                        literal_pool,
-                                                        arrival_edges,
-                                                        node_state,
-                                                        frame_place,
-                                                        frame_cursor,
-                                                        top_index,
-                                                        has_agreed,
-                                                        agreed_byte,
-                                                        steps_remaining - 1u64
-                                                    )
-                                                },
-                                                true -> {
-                                                    let child_place: u64 = node.forward_source_place;
-                                                    match child_place < places.length {
-                                                        false -> LiteralByteResult { found: false, byte_value: 0u8 },
-                                                        true -> {
-                                                            let child_state: u64 = node_state[child_place];
-                                                            match child_state == 1u64 {
-                                                                true -> LiteralByteResult { found: false, byte_value: 0u8 },
-                                                                false ->
-                                                                    match child_state == 2u64 {
-                                                                        true -> {
-                                                                            node_state[current_place] = 2u64;
-                                                                            literal_byte_dfs_step(
-                                                                                byte_offset,
-                                                                                places,
-                                                                                literal_defs,
-                                                                                literal_pool,
-                                                                                arrival_edges,
-                                                                                node_state,
-                                                                                frame_place,
-                                                                                frame_cursor,
-                                                                                top_index,
-                                                                                has_agreed,
-                                                                                agreed_byte,
-                                                                                steps_remaining - 1u64
-                                                                            )
-                                                                        },
-                                                                        false ->
-                                                                            match stack_depth < places.length {
-                                                                                false -> LiteralByteResult { found: false, byte_value: 0u8 },
-                                                                                true -> {
-                                                                                    frame_cursor[top_index] = 1u64;
-                                                                                    node_state[child_place] = 1u64;
-                                                                                    frame_place[stack_depth] = child_place;
-                                                                                    frame_cursor[stack_depth] = 0u64;
-                                                                                    literal_byte_dfs_step(
-                                                                                        byte_offset,
-                                                                                        places,
-                                                                                        literal_defs,
-                                                                                        literal_pool,
-                                                                                        arrival_edges,
-                                                                                        node_state,
-                                                                                        frame_place,
-                                                                                        frame_cursor,
-                                                                                        stack_depth + 1u64,
-                                                                                        has_agreed,
-                                                                                        agreed_byte,
-                                                                                        steps_remaining - 1u64
-                                                                                    )
-                                                                                }
-                                                                            }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        false ->
-                                            match node.root_kind == ROOT_KIND_BLOCK_PARAMETER && node.arrival_count > 0u64 && node.arrival_offset <= arrival_edges.length
-                                                    && node.arrival_count <= arrival_edges.length - node.arrival_offset {
-                                                false -> LiteralByteResult { found: false, byte_value: 0u8 },
-                                                true -> {
-                                                    let cursor: u64 = frame_cursor[top_index];
-                                                    match cursor < node.arrival_count {
-                                                        false -> {
-                                                            node_state[current_place] = 2u64;
-                                                            literal_byte_dfs_step(
-                                                                byte_offset,
-                                                                places,
-                                                                literal_defs,
-                                                                literal_pool,
-                                                                arrival_edges,
-                                                                node_state,
-                                                                frame_place,
-                                                                frame_cursor,
-                                                                top_index,
-                                                                has_agreed,
-                                                                agreed_byte,
-                                                                steps_remaining - 1u64
-                                                            )
-                                                        },
-                                                        true -> {
-                                                            let edge: LiteralArrivalEdge = arrival_edges[node.arrival_offset + cursor];
-                                                            match edge.has_argument && edge.path_empty && edge.source_place < places.length {
-                                                                false -> LiteralByteResult { found: false, byte_value: 0u8 },
-                                                                true -> {
-                                                                    let child_place: u64 = edge.source_place;
-                                                                    let child_state: u64 = node_state[child_place];
-                                                                    match child_state == 1u64 {
-                                                                        true -> LiteralByteResult { found: false, byte_value: 0u8 },
-                                                                        false ->
-                                                                            match child_state == 2u64 {
-                                                                                true -> {
-                                                                                    frame_cursor[top_index] = cursor + 1u64;
-                                                                                    literal_byte_dfs_step(
-                                                                                        byte_offset,
-                                                                                        places,
-                                                                                        literal_defs,
-                                                                                        literal_pool,
-                                                                                        arrival_edges,
-                                                                                        node_state,
-                                                                                        frame_place,
-                                                                                        frame_cursor,
-                                                                                        stack_depth,
-                                                                                        has_agreed,
-                                                                                        agreed_byte,
-                                                                                        steps_remaining - 1u64
-                                                                                    )
-                                                                                },
-                                                                                false ->
-                                                                                    match stack_depth < places.length {
-                                                                                        false -> LiteralByteResult { found: false, byte_value: 0u8 },
-                                                                                        true -> {
-                                                                                            frame_cursor[top_index] = cursor + 1u64;
-                                                                                            node_state[child_place] = 1u64;
-                                                                                            frame_place[stack_depth] = child_place;
-                                                                                            frame_cursor[stack_depth] = 0u64;
-                                                                                            literal_byte_dfs_step(
-                                                                                                byte_offset,
-                                                                                                places,
-                                                                                                literal_defs,
-                                                                                                literal_pool,
-                                                                                                arrival_edges,
-                                                                                                node_state,
-                                                                                                frame_place,
-                                                                                                frame_cursor,
-                                                                                                stack_depth + 1u64,
-                                                                                                has_agreed,
-                                                                                                agreed_byte,
-                                                                                                steps_remaining - 1u64
-                                                                                            )
-                                                                                        }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                    }
+                            let act: LiteralDfsStepAction = match 0u8 {
+                                _ if node.root_kind == ROOT_KIND_BYTE_LITERAL ->
+                                    literal_byte_dfs_step_literal(
+                                        byte_offset,
+                                        current_place,
+                                        node,
+                                        places.length,
+                                        literal_defs,
+                                        literal_pool,
+                                        node_state,
+                                        top_index,
+                                        has_agreed,
+                                        agreed_byte
+                                    ),
+                                _ if node.root_kind == ROOT_KIND_OPERATION_RESULT && node.forwards_whole_source ->
+                                    literal_byte_dfs_step_forward(
+                                        current_place,
+                                        node,
+                                        places.length,
+                                        node_state,
+                                        frame_place,
+                                        frame_cursor,
+                                        stack_depth,
+                                        has_agreed,
+                                        agreed_byte
+                                    ),
+                                _ if node.root_kind == ROOT_KIND_BLOCK_PARAMETER ->
+                                    literal_byte_dfs_step_block_param(
+                                        current_place,
+                                        node,
+                                        places.length,
+                                        arrival_edges,
+                                        node_state,
+                                        frame_place,
+                                        frame_cursor,
+                                        stack_depth,
+                                        has_agreed,
+                                        agreed_byte
+                                    ),
+                                _ -> literal_byte_dfs_fail()
+                            };
+                            match act.continue_dfs {
+                                false -> LiteralByteResult { found: false, byte_value: 0u8 },
+                                true ->
+                                    literal_byte_dfs_step(
+                                        byte_offset,
+                                        places,
+                                        literal_defs,
+                                        literal_pool,
+                                        arrival_edges,
+                                        node_state,
+                                        frame_place,
+                                        frame_cursor,
+                                        act.next_depth,
+                                        act.has_agreed,
+                                        act.agreed_byte,
+                                        steps_remaining - 1u64
+                                    )
                             }
                         }
                     }
