@@ -131,6 +131,7 @@ public const MAX_SELECTED_FUNCTIONS: u64 = 128u64;
 public const MAX_SELECTED_VREGS: u64 = 2049u64;
 public const MAX_SELECTED_INSTRUCTIONS: u64 = 8192u64;
 public const MAX_SELECTED_BLOCKS: u64 = 2048u64;
+public const MAX_SELECTED_TRAPPING: u64 = 512u64;
 
 // A selected call owns a range of virtual registers in argument order.
 // Rewriting an operand never changes the admitted input or another call.
@@ -191,7 +192,6 @@ public data TrappingInteger [copy] {
 }
 
 public data SelectedInstructionEntry [copy] {
-    trapping: TrappingInteger;
     immediate_value: u64;
     call_target_id: u64;
     memory_offset: u32;
@@ -208,6 +208,8 @@ public data SelectedInstructionEntry [copy] {
     result_storage_bytes: u16;
     // Unlike the transient result area, each local gets its own slot.
     local_storage_bytes: u16;
+    // One-based index into `SelectedInstructionProgram::trapping_records` (0 = absent).
+    trapping_index: u16;
     saturating: |arithmetic|::SaturatingForm;
     word_extension: |arithmetic|::IntegerWordExtension;
     opcode: u8;
@@ -280,6 +282,36 @@ public data SelectedInstructionProgram {
     blocks: [SelectedBlockEntry; MAX_SELECTED_BLOCKS];
     instructions: [SelectedInstructionEntry; MAX_SELECTED_INSTRUCTIONS];
     terminators: [SelectedTerminatorEntry; MAX_SELECTED_BLOCKS];
+    trapping_count: u64;
+    trapping_records: [TrappingInteger; MAX_SELECTED_TRAPPING];
+}
+
+// Record rare trapping integer metadata out of the 64-byte instruction row.
+// Returns a one-based index, or 0 when the side-table is full (caller fails closed).
+public machine record_trapping(
+    program: @mutable SelectedInstructionProgram,
+    record: TrappingInteger
+) -> u16 {
+    let index: u64 = program.trapping_count;
+    transition index < MAX_SELECTED_TRAPPING {
+        false -> 0u16,
+        true -> {
+            program.trapping_records[index] = record;
+            program.trapping_count = index + 1u64;
+            (index + 1u64) as u16
+        }
+    }
+}
+
+public machine trapping_of(
+    program: @SelectedInstructionProgram,
+    inst: @SelectedInstructionEntry
+) -> TrappingInteger {
+    let index: u64 = inst.trapping_index as u64;
+    transition index > 0u64 && index <= MAX_SELECTED_TRAPPING {
+        false -> TrappingInteger { .. },
+        true -> program.trapping_records[index - 1u64]
+    }
 }
 
 public machine selected_program_has_opcode(

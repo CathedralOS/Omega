@@ -109,6 +109,7 @@ machine clear_selection(
     out_selected.function_count = 0u64;
     out_selected.block_count = 0u64;
     out_selected.instruction_count = 0u64;
+    out_selected.trapping_count = 0u64;
     out_selected.arguments.count = 0;
     out_selected.literals.count = 0;
     out_selected.vreg_count = 0u64;
@@ -324,7 +325,15 @@ machine select_trapping_integer(
                 |abstract_ir|::signed_integer(form.operand_type) -> |arithmetic|::TRAP_OP_CONVERT_SIGNED,
                 _ -> |arithmetic|::TRAP_OP_CONVERT_UNSIGNED
             };
-            let emitted: bool8 = |word|::append(
+            let trapping_slot: u16 = |selected_ir|::record_trapping(
+                out_selected,
+                |selected_ir|::TrappingInteger {
+                    psi_operation: operation.psi_operation,
+                    form: |arithmetic|::TrappingForm { operation: opcode, carrier: value.carrier },
+                    operand_carrier: operand.carrier
+                }
+            );
+            let emitted: bool8 = trapping_slot != 0u16 && |word|::append(
                 out_selected,
                 |selected_ir|::SelectedInstructionEntry {
                     opcode: |selected_ir|::SEL_OP_TRAPPING_INTEGER,
@@ -333,11 +342,7 @@ machine select_trapping_integer(
                     source_right_vreg: (operation.right_value_id) as u16,
                     destination_vreg: (operation.result_value_id) as u16,
                     writes_flags: target_arch != |abstract_ir|::TARGET_ARCH_ALPHA,
-                    trapping: |selected_ir|::TrappingInteger {
-                        psi_operation: operation.psi_operation,
-                        form: |arithmetic|::TrappingForm { operation: opcode, carrier: value.carrier },
-                        operand_carrier: operand.carrier
-                    },
+                    trapping_index: trapping_slot,
                     ..
                 }
             );
