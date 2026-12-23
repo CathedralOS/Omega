@@ -12,6 +12,23 @@ data Search {
     count: u64;
 }
 
+machine same_collection_length(
+    program: @|ir|::LoweredProgram,
+    history: @|projection|::History,
+    left: u32,
+    right: u32
+) -> bool8 {
+    let local: u32 = |bounds|::stable_collection_local(program, @program.types, left);
+    (local != 0u32 && local == |bounds|::stable_collection_local(program, @program.types, right)) || |projection|::same_path(
+        program,
+        history,
+        left,
+        right,
+        0,
+        program.insts.length
+    )
+}
+
 machine same_count(
     program: @|ir|::LoweredProgram,
     history: @|projection|::History,
@@ -21,7 +38,7 @@ machine same_count(
     let a: u32 = |bounds|::measured_collection(program, left);
     let b: u32 = |bounds|::measured_collection(program, right);
     transition {
-        a != 0 || b != 0 -> a != 0 && b != 0 && |projection|::same_path(program, history, a, b, 0, program.insts.length),
+        a != 0 || b != 0 -> a != 0 && b != 0 && same_collection_length(program, history, a, b),
         _ -> |projection|::same_path(program, history, left, right, 0, program.insts.length)
     }
 }
@@ -57,7 +74,7 @@ machine at_most(
         requires cursor <= |flow|::MAX_MACHINE_BLOCKS
         terminates by |flow|::MAX_MACHINE_BLOCKS - cursor {
         let matched: bool8 = match high_is_collection {
-            true -> |projection|::same_path(program, history, |bounds|::measured_collection(program, value), high, 0, program.insts.length),
+            true -> same_collection_length(program, history, |bounds|::measured_collection(program, value), high),
             false -> same_count(program, history, value, high)
         };
         transition {
