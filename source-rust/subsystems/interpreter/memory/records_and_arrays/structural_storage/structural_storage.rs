@@ -31,8 +31,8 @@
 use crate::boundary::values::{
     StructuralByteSequenceRuntimeField, StructuralRuntimePlace, StructuralScalarRuntimeField,
 };
+use crate::storage::flat_ordered_map::{FlatOrderedMap, cmp_runtime_place};
 use semantic_vocabulary::StructuralFieldId;
-use std::collections::BTreeMap;
 use std::ops::Bound::{Excluded, Included, Unbounded};
 
 pub(crate) mod contents;
@@ -89,7 +89,7 @@ impl StorageKey for StructuralByteSequenceRuntimeField {
     }
 }
 pub(crate) fn cells<'a, K: StorageKey + 'a, V: 'a>(
-    map: &'a impl std::borrow::Borrow<BTreeMap<K, V>>,
+    map: &'a impl std::borrow::Borrow<FlatOrderedMap<K, V>>,
     root: &StructuralRuntimePlace,
 ) -> impl Iterator<Item = (&'a K, &'a V)> {
     let lower = Included(K::subtree_start(root));
@@ -103,7 +103,7 @@ pub(crate) fn cells<'a, K: StorageKey + 'a, V: 'a>(
 }
 
 pub(crate) fn identity_cells<'a, K: StorageKey + 'a, V: 'a>(
-    map: &'a impl std::borrow::Borrow<BTreeMap<K, V>>,
+    map: &'a impl std::borrow::Borrow<FlatOrderedMap<K, V>>,
     identity: u64,
 ) -> impl Iterator<Item = (&'a K, &'a V)> {
     let lower = Included(K::identity_start(identity));
@@ -115,7 +115,7 @@ pub(crate) fn identity_cells<'a, K: StorageKey + 'a, V: 'a>(
 
 #[inline]
 pub(crate) fn identity_has_cells<K: StorageKey, V>(
-    map: &impl std::borrow::Borrow<BTreeMap<K, V>>,
+    map: &impl std::borrow::Borrow<FlatOrderedMap<K, V>>,
     identity: u64,
 ) -> bool {
     let map = map.borrow();
@@ -127,7 +127,7 @@ pub(crate) fn identity_has_cells<K: StorageKey, V>(
 
 #[inline]
 pub(crate) fn identity_span<K: StorageKey, V>(
-    map: &impl std::borrow::Borrow<BTreeMap<K, V>>,
+    map: &impl std::borrow::Borrow<FlatOrderedMap<K, V>>,
 ) -> Option<(u64, u64)> {
     let map = map.borrow();
     let (first, _) = map.first_key_value()?;
@@ -138,7 +138,7 @@ pub(crate) fn identity_span<K: StorageKey, V>(
     ))
 }
 #[cfg(test)]
-fn prune<K: StorageKey, V>(map: &mut BTreeMap<K, V>, root: &StructuralRuntimePlace) {
+fn prune<K: StorageKey, V>(map: &mut FlatOrderedMap<K, V>, root: &StructuralRuntimePlace) {
     let keys: Vec<_> = cells(map, root).map(|(key, _)| key.clone()).collect();
     for key in keys {
         map.remove(&key);
@@ -150,11 +150,15 @@ fn prune<K: StorageKey, V>(map: &mut BTreeMap<K, V>, root: &StructuralRuntimePla
 // goes through RuntimeRows so the invocation gets its storage cells back.
 pub(crate) fn retain_identities<K: StorageKey, V>(
     rows: &mut crate::storage::runtime_rows::RuntimeRows<K, V>,
-    mut keep: impl FnMut(u64, &BTreeMap<K, V>) -> bool,
+    mut keep: impl FnMut(u64, &FlatOrderedMap<K, V>) -> bool,
 ) {
     let mut start = 0;
-    while let Some((key, _)) = rows.as_map().range(K::identity_start(start)..).next() {
-        let identity = key.parent().opaque_identity;
+    while let Some(identity) = {
+        rows.as_map()
+            .range(K::identity_start(start)..)
+            .next()
+            .map(|(key, _)| key.parent().opaque_identity)
+    } {
         let next = identity.checked_add(1);
         if !keep(identity, rows.as_map()) {
             let lower = Included(K::identity_start(identity));
@@ -281,15 +285,17 @@ impl crate::engine::execution::TerminalExecution<'_> {
         if self.structural_host_atoms.is_empty() {
             return Ok(());
         }
-        let home = StructuralRuntimePlace::from(&*value);
         if let Some(
             HostStructuralPayload::Opaque(identity) | HostStructuralPayload::Materialized(identity),
-        ) = self.structural_host_atoms.get(&home)
+        ) = self
+            .structural_host_atoms
+            .get_by(|existing| cmp_runtime_place(existing, value.opaque_identity, &value.path))
         {
             value.opaque_identity = *identity;
             value.path.clear();
             return Ok(());
         }
+        let home = StructuralRuntimePlace::from(&*value);
         let lower = StructuralRuntimePlace::identity_start(home.opaque_identity);
         if self
             .structural_host_atoms
@@ -316,9 +322,11 @@ impl crate::engine::execution::TerminalExecution<'_> {
         if self.structural_host_atoms.is_empty() {
             return None;
         }
-        let home = StructuralRuntimePlace::from(&*value);
-        if let Some(HostStructuralPayload::Opaque(identity)) = self.structural_host_atoms.get(&home)
+        if let Some(HostStructuralPayload::Opaque(identity)) = self
+            .structural_host_atoms
+            .get_by(|existing| cmp_runtime_place(existing, value.opaque_identity, &value.path))
         {
+            let home = StructuralRuntimePlace::from(&*value);
             value.opaque_identity = *identity;
             value.path.clear();
             Some(home)

@@ -11,7 +11,6 @@ use crate::storage::byte_sequences::{
 };
 use crate::storage::runtime_rows::RuntimeRows;
 use access_vocabulary::extent_contracts::ActivationClaimSiteId;
-use build_model::accounting::EvaluationInvocationAccount;
 use semantic_vocabulary::{MachineId, OperationId};
 use terminal_psi::{Operation, OperationKind, StructuralPathSegment};
 use terminal_semantics::resource_bounds::ActivationClaimBranch;
@@ -184,13 +183,14 @@ impl RuntimeActivationStorage {
         !self.ledgers.is_empty()
     }
 
-    pub(crate) fn new(account: Option<&EvaluationInvocationAccount>) -> Self {
+    #[inline]
+    pub(crate) fn new_local(account: Option<&crate::storage::runtime_rows::LocalAccount>) -> Self {
         Self {
-            ledgers: RuntimeRows::new(account),
-            grants: RuntimeRows::new(account),
-            owners: RuntimeRows::new(account),
-            claim_descriptors: RuntimeRows::new(account),
-            split_children: RuntimeRows::new(account),
+            ledgers: RuntimeRows::new_local(account),
+            grants: RuntimeRows::new_local(account),
+            owners: RuntimeRows::new_local(account),
+            claim_descriptors: RuntimeRows::new_local(account),
+            split_children: RuntimeRows::new_local(account),
         }
     }
 }
@@ -200,7 +200,7 @@ struct PreparedActivationDivision {
         StructuralRuntimePlace,
         crate::boundary::structural_inputs::case_membership::StructuralCaseContents,
     >,
-    values: RuntimeRows<semantic_vocabulary::PlaceId, TerminalStructuralValue>,
+    values: crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
     descriptors: RuntimeRows<StructuralRuntimePlace, ByteSequenceBinding>,
 }
 
@@ -466,8 +466,8 @@ impl TerminalExecution<'_> {
             owned_places.dedup();
         }
         let frame_has_loan =
-            |bindings: &RuntimeRows<semantic_vocabulary::PlaceId, ByteSequenceBinding>,
-             values: &RuntimeRows<semantic_vocabulary::PlaceId, TerminalStructuralValue>,
+            |bindings: &crate::storage::runtime_rows::DensePlaceRows<ByteSequenceBinding>,
+             values: &crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
              honor_retired: bool|
              -> Result<bool, TerminalInterpretError> {
                 for (place, binding) in bindings {
@@ -728,7 +728,8 @@ impl TerminalExecution<'_> {
             );
             descriptors.insert(place, descriptor_binding)?;
         }
-        let mut values = RuntimeRows::new(self.account.as_ref());
+        let mut values =
+            crate::storage::runtime_rows::DensePlaceRows::new_local(self.local_account.as_ref());
         values.insert(result.place, value)?;
         self.structural_cases.validate_append(&cases)?;
         self.structural_values.validate_append(&values)?;

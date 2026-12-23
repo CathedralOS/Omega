@@ -9,7 +9,6 @@ use crate::engine::execution::TerminalExecution;
 use crate::storage::element_views::{ElementView, immutable_sequence::ImmutableStructuralSequence};
 use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
 use crate::storage::record::storage::ConstructorStorage;
-use crate::storage::runtime_rows::RuntimeRows;
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, MachineId, ScalarType};
 use terminal_psi::{
     Operation, StructuralAccess, StructuralFieldType, StructuralMultiplicity,
@@ -171,7 +170,10 @@ impl TerminalExecution<'_> {
         let descriptor_place = StructuralRuntimePlace::from(&descriptor);
         let view = ElementView::immutable_sequence(elements, descriptor, result.place);
         storage.stage_element_view(descriptor_place, view)?;
-        let mut value_row = RuntimeRows::from_rows(self.account.as_ref(), [(result.place, value)])?;
+        let mut value_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+            self.local_account.as_ref(),
+            [(result.place, value)],
+        )?;
         self.structural_values.validate_append(&value_row)?;
         storage.publish(self)?;
         self.structural_values.append(&mut value_row)?;

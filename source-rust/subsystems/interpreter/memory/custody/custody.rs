@@ -320,11 +320,11 @@ use crate::boundary::values::{
 };
 use crate::engine::execution::LiveClaim;
 use crate::engine::scalar_operations::terminal_scalar_belongs_to_type;
+use crate::storage::flat_ordered_map::FlatOrderedMap;
 use crate::storage::reference;
 use crate::storage::runtime_rows::RuntimeRows;
 use build_model::accounting::EvaluationInvocationAccount;
 use semantic_vocabulary::{ClaimId, PlaceId, ScalarType, StructuralFieldId, StructuralTypeId};
-use std::collections::BTreeMap;
 use terminal_psi::TerminalMachine;
 use terminal_psi::{
     BoundaryMachineDeclaration, ClaimTransfer, CompletionReceipt, EntryClaim, StructuralAccess,
@@ -589,7 +589,10 @@ pub(crate) fn whole_path_discard(
 }
 
 pub(crate) fn has_live_loan(
-    references: &BTreeMap<StructuralRuntimePlace, crate::storage::reference::ReferenceReferent>,
+    references: &FlatOrderedMap<
+        StructuralRuntimePlace,
+        crate::storage::reference::ReferenceReferent,
+    >,
     value: &TerminalStructuralValue,
 ) -> bool {
     references.values().any(|referent| {
@@ -605,8 +608,8 @@ pub(crate) fn commit_cleanup_action(
     >,
     structural_cases: &impl CaseSelections,
     current_machine: &TerminalMachine,
-    structural_values: &mut RuntimeRows<PlaceId, TerminalStructuralValue>,
-    linear_homes: &mut RuntimeRows<PlaceId, TerminalStructuralValue>,
+    structural_values: &mut crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
+    linear_homes: &mut crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
     scalar_arrays: &mut crate::storage::scalar_array::ScalarArrayBindings,
     reference_referents: &mut RuntimeRows<
         StructuralRuntimePlace,
@@ -692,7 +695,7 @@ pub(crate) fn commit_cleanup_action(
 }
 
 pub(crate) fn retire_cleanup_home(
-    values: &mut RuntimeRows<PlaceId, TerminalStructuralValue>,
+    values: &mut crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
     scalar_arrays: &mut crate::storage::scalar_array::ScalarArrayBindings,
     frontier: &mut crate::SortedIdSet<StructuralAffineDiscard>,
     claims: &crate::SortedIdMap<ClaimId, LiveClaim>,
@@ -734,8 +737,11 @@ pub(crate) fn retiring_structural_home(
 /// keeps its own claims and is consumed through the ordinary projection machinery.
 pub(crate) fn decompose_owned_subject(
     types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
-    values: &RuntimeRows<PlaceId, TerminalStructuralValue>,
-    references: &BTreeMap<StructuralRuntimePlace, crate::storage::reference::ReferenceReferent>,
+    values: &crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
+    references: &FlatOrderedMap<
+        StructuralRuntimePlace,
+        crate::storage::reference::ReferenceReferent,
+    >,
     cases: &impl CaseSelections,
     frontier: &mut crate::SortedIdSet<StructuralAffineDiscard>,
     claims: &mut crate::SortedIdMap<ClaimId, LiveClaim>,
@@ -939,7 +945,7 @@ pub(crate) fn bind_entry_claims(
     entry_claims: &[EntryClaim],
     content_entry_claims: &[terminal_psi::ContentEntryClaim],
     parameters: &[StructuralParameterDeclaration],
-    values: &RuntimeRows<PlaceId, TerminalStructuralValue>,
+    values: &crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
 ) -> Result<crate::SortedIdMap<ClaimId, LiveClaim>, TerminalInterpretError> {
     let mut claims = crate::SortedIdMap::new();
     for entry_claim in entry_claims {
@@ -980,7 +986,7 @@ pub(crate) fn bind_entry_claims(
 }
 
 pub(crate) fn verified_structural_place<'v, V: 'v>(
-    values: &'v RuntimeRows<PlaceId, V>,
+    values: &'v crate::storage::runtime_rows::DensePlaceRows<V>,
     place: PlaceId,
 ) -> Result<&'v V, TerminalInterpretError> {
     values
@@ -995,7 +1001,7 @@ pub(crate) fn resolve_single_structural_argument(
         '_,
         StructuralTypeDeclaration,
     >,
-    values: &RuntimeRows<PlaceId, TerminalStructuralValue>,
+    values: &crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
     argument: &StructuralArgument,
 ) -> Result<TerminalStructuralValue, TerminalInterpretError> {
     let value = verified_structural_place(values, argument.place)?;
@@ -1102,7 +1108,7 @@ pub(crate) fn transfer_claims(
     callee_parameters: &[StructuralParameterDeclaration],
     callee_entry_claims: &[EntryClaim],
     callee_content_entry_claims: &[terminal_psi::ContentEntryClaim],
-    callee_values: &RuntimeRows<PlaceId, TerminalStructuralValue>,
+    callee_values: &crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
 ) -> Result<
     (
         crate::SortedIdMap<ClaimId, LiveClaim>,

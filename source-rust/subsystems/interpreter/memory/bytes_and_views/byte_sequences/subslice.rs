@@ -116,11 +116,11 @@ impl TerminalExecution<'_> {
             self.byte_sequence_values.insert(result.place, view)?;
             self.structural_values.insert(result.place, destination)?;
         } else {
-            let mut staged_bytes = crate::storage::runtime_rows::RuntimeRows::from_rows(
+            let mut staged_bytes = crate::storage::runtime_rows::DensePlaceRows::from_rows(
                 self.account.as_ref(),
                 [(result.place, view)],
             )?;
-            let mut staged_value = crate::storage::runtime_rows::RuntimeRows::from_rows(
+            let mut staged_value = crate::storage::runtime_rows::DensePlaceRows::from_rows(
                 self.account.as_ref(),
                 [(result.place, destination)],
             )?;

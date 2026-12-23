@@ -17,7 +17,7 @@ use crate::engine::execution::TerminalExecution;
 use crate::extents::Extent;
 use crate::storage::runtime_rows::RuntimeRows;
 use crate::storage_access::AdmittedResourceProfile;
-use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
+use build_model::accounting::EvaluationStorageLease;
 
 pub(crate) mod backing;
 pub(crate) mod core_each;
@@ -99,11 +99,12 @@ pub(crate) struct RuntimeProviderStorage {
 }
 
 impl RuntimeProviderStorage {
-    pub(crate) fn new(account: Option<&EvaluationInvocationAccount>) -> Self {
+    #[inline]
+    pub(crate) fn new_local(account: Option<&crate::storage::runtime_rows::LocalAccount>) -> Self {
         Self {
             allocations: Default::default(),
-            descriptors: RuntimeRows::new(account),
-            completed_profiles: RuntimeRows::new(account),
+            descriptors: RuntimeRows::new_local(account),
+            completed_profiles: RuntimeRows::new_local(account),
         }
     }
 

@@ -602,7 +602,7 @@ impl TerminalExecution<'_> {
                 },
             )],
         )?;
-        let mut value_row = crate::storage::runtime_rows::RuntimeRows::from_rows(
+        let mut value_row = crate::storage::runtime_rows::DensePlaceRows::from_rows(
             self.account.as_ref(),
             [(result.place, carrier)],
         )?;

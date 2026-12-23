@@ -3,7 +3,6 @@
 
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{StructuralRuntimePlace, TerminalStructuralValue};
-use crate::storage::runtime_rows::RuntimeRows;
 use semantic_vocabulary::{MachineId, StructuralDomainId, StructuralTypeId};
 use terminal_psi::{StructuralAccess, TerminalAccessViewInput, TerminalModule};
 
@@ -209,7 +208,7 @@ impl crate::engine::execution::TerminalExecution<'_> {
         &self,
         callee: MachineId,
         arguments: &[terminal_psi::StructuralArgument],
-        values: &RuntimeRows<semantic_vocabulary::PlaceId, TerminalStructuralValue>,
+        values: &crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
     ) -> Result<
         crate::SortedIdMap<TerminalAccessViewInput, AccessViewOccurrence>,
         TerminalInterpretError,

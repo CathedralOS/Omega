@@ -3772,15 +3772,18 @@ impl TerminalExecution<'_> {
                             return Ok(None);
                         }
                         let copied_bytes = if let Some(field_id) = field {
-                            let field_place = StructuralRuntimePlace {
-                                opaque_identity: source_val.opaque_identity,
-                                path: vec![StructuralPathSegment::Field(*field_id)],
-                            };
+                            let field_segment = [StructuralPathSegment::Field(*field_id)];
                             let Some(
                                 crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
                                     bytes,
                                 ),
-                            ) = self.structural_byte_descriptors.get(&field_place)
+                            ) = self.structural_byte_descriptors.get_by(|existing| {
+                                crate::storage::flat_ordered_map::cmp_runtime_place(
+                                    existing,
+                                    source_val.opaque_identity,
+                                    &field_segment,
+                                )
+                            })
                             else {
                                 return Ok(None);
                             };
@@ -3821,11 +3824,15 @@ impl TerminalExecution<'_> {
                             return Ok(None);
                         }
                         let copied_view = if let Some(field_id) = field {
-                            let field_place = StructuralRuntimePlace {
-                                opaque_identity: source_val.opaque_identity,
-                                path: vec![StructuralPathSegment::Field(*field_id)],
-                            };
-                            let Some(view) = self.structural_element_view_fields.get(&field_place)
+                            let field_segment = [StructuralPathSegment::Field(*field_id)];
+                            let Some(view) =
+                                self.structural_element_view_fields.get_by(|existing| {
+                                    crate::storage::flat_ordered_map::cmp_runtime_place(
+                                        existing,
+                                        source_val.opaque_identity,
+                                        &field_segment,
+                                    )
+                                })
                             else {
                                 return Ok(None);
                             };
@@ -3911,12 +3918,13 @@ impl TerminalExecution<'_> {
                 {
                     return Ok(None);
                 }
-                let source_root = match parent_field {
-                    None => StructuralRuntimePlace::from(source_val),
-                    Some(field_id) => StructuralRuntimePlace {
-                        opaque_identity: source_val.opaque_identity,
-                        path: vec![StructuralPathSegment::Field(*field_id)],
-                    },
+                let parent_segment;
+                let source_path: &[StructuralPathSegment] = match parent_field {
+                    None => source_val.path.as_slice(),
+                    Some(field_id) => {
+                        parent_segment = [StructuralPathSegment::Field(*field_id)];
+                        &parent_segment
+                    }
                 };
                 let mut inline_vals: [Option<TerminalScalarValue>; 8] = [const { None }; 8];
                 let mut overflow_vals = Vec::new();
@@ -3924,12 +3932,13 @@ impl TerminalExecution<'_> {
                     for (slot_out, &field_id) in
                         inline_vals[..fields.len()].iter_mut().zip(fields.iter())
                     {
-                        let Some(crate::storage::scalar_storage::ScalarCell::Local(val)) = self
-                            .structural_scalar_fields
-                            .get(&StructuralScalarRuntimeField::member(
-                                source_root.clone(),
+                        let Some(crate::storage::scalar_storage::ScalarCell::Local(val)) =
+                            self.structural_scalar_fields.get_by_scalar_field(
+                                source_val.opaque_identity,
+                                source_path,
+                                crate::boundary::values::StructuralFieldNamespace::Member,
                                 field_id,
-                            ))
+                            )
                         else {
                             return Ok(None);
                         };
@@ -3938,12 +3947,13 @@ impl TerminalExecution<'_> {
                 } else {
                     overflow_vals.reserve(fields.len());
                     for &field_id in fields.iter() {
-                        let Some(crate::storage::scalar_storage::ScalarCell::Local(val)) = self
-                            .structural_scalar_fields
-                            .get(&StructuralScalarRuntimeField::member(
-                                source_root.clone(),
+                        let Some(crate::storage::scalar_storage::ScalarCell::Local(val)) =
+                            self.structural_scalar_fields.get_by_scalar_field(
+                                source_val.opaque_identity,
+                                source_path,
+                                crate::boundary::values::StructuralFieldNamespace::Member,
                                 field_id,
-                            ))
+                            )
                         else {
                             return Ok(None);
                         };
@@ -4121,24 +4131,22 @@ impl TerminalExecution<'_> {
                     match existing_dest_identity {
                         None => 1 + fields.len(),
                         Some(dest_identity) => {
-                            let probe_root = match parent_field {
-                                None => StructuralRuntimePlace {
-                                    opaque_identity: dest_identity,
-                                    path: Vec::new(),
-                                },
-                                Some(field_id) => StructuralRuntimePlace {
-                                    opaque_identity: dest_identity,
-                                    path: vec![StructuralPathSegment::Field(*field_id)],
-                                },
+                            let probe_segment;
+                            let probe_path: &[StructuralPathSegment] = match parent_field {
+                                None => &[],
+                                Some(field_id) => {
+                                    probe_segment = [StructuralPathSegment::Field(*field_id)];
+                                    &probe_segment
+                                }
                             };
                             fields
                                 .iter()
                                 .filter(|&&field_id| {
-                                    !self.structural_scalar_fields.contains_key(
-                                        &StructuralScalarRuntimeField::member(
-                                            probe_root.clone(),
-                                            field_id,
-                                        ),
+                                    !self.structural_scalar_fields.contains_key_by_scalar_field(
+                                        dest_identity,
+                                        probe_path,
+                                        crate::boundary::values::StructuralFieldNamespace::Member,
+                                        field_id,
                                     )
                                 })
                                 .count()
@@ -4591,11 +4599,12 @@ impl TerminalExecution<'_> {
                         self.values.set_dense(*dst, cached.clone())?;
                         return Ok(Some(OperationFlow::Advance));
                     }
-                    let key = StructuralScalarRuntimeField::member(
-                        StructuralRuntimePlace::from(sv),
+                    let Some(cell) = self.structural_scalar_fields.get_by_scalar_field(
+                        identity,
+                        &[],
+                        crate::boundary::values::StructuralFieldNamespace::Member,
                         *field,
-                    );
-                    let Some(cell) = self.structural_scalar_fields.get(&key) else {
+                    ) else {
                         return Ok(None);
                     };
                     let is_local =
@@ -4613,9 +4622,12 @@ impl TerminalExecution<'_> {
                     self.values.set_dense(*dst, value)?;
                     return Ok(Some(OperationFlow::Advance));
                 }
-                let key =
-                    StructuralScalarRuntimeField::member(StructuralRuntimePlace::from(sv), *field);
-                let Some(cell) = self.structural_scalar_fields.get(&key) else {
+                let Some(cell) = self.structural_scalar_fields.get_by_scalar_field(
+                    sv.opaque_identity,
+                    &sv.path,
+                    crate::boundary::values::StructuralFieldNamespace::Member,
+                    *field,
+                ) else {
                     return Ok(None);
                 };
                 let value = cell.read()?;
@@ -4656,28 +4668,40 @@ impl TerminalExecution<'_> {
                 }
                 let identity = parent.opaque_identity;
                 let empty_path = parent.path.is_empty();
-                let key = StructuralScalarRuntimeField::member(
-                    StructuralRuntimePlace::from(parent),
-                    *field,
-                );
                 let should_update_fast_field = empty_path
                     && usize::try_from(field.get())
                         .is_ok_and(|field_index| field_index < FastFieldTable::MAX_FIELD_INDEX);
                 let val = val.clone();
                 if self
                     .structural_scalar_fields
-                    .write_local_in_place(&key, val.clone())
+                    .write_local_in_place_by_scalar_field(
+                        identity,
+                        &parent.path,
+                        crate::boundary::values::StructuralFieldNamespace::Member,
+                        *field,
+                        val.clone(),
+                    )
                 {
                     if should_update_fast_field {
                         let version = self.structural_scalar_fields.version();
                         self.fast_field_table.set(version, identity, *field, val);
                     }
-                } else if let Some(cell) = self.structural_scalar_fields.get_mut(&key) {
-                    cell.write(val)?;
-                } else if self.array_initialization.rows.is_empty() {
-                    self.structural_scalar_fields.insert(key, val)?;
                 } else {
-                    return Ok(None);
+                    let parent_path = parent.path.clone();
+                    let key = StructuralScalarRuntimeField::member(
+                        StructuralRuntimePlace {
+                            opaque_identity: identity,
+                            path: parent_path,
+                        },
+                        *field,
+                    );
+                    if let Some(cell) = self.structural_scalar_fields.get_mut(&key) {
+                        cell.write(val)?;
+                    } else if self.array_initialization.rows.is_empty() {
+                        self.structural_scalar_fields.insert(key, val)?;
+                    } else {
+                        return Ok(None);
+                    }
                 }
                 Ok(Some(OperationFlow::Advance))
             }
@@ -4903,24 +4927,14 @@ impl TerminalExecution<'_> {
         if self.structural_values.len() < retire_places.len() {
             let first_raw = first_retire.get();
             let is_contiguous = last_retire.get() - first_raw == last_index as u64;
-            for (&place, _) in self
-                .structural_values
-                .as_map()
-                .range(first_retire..=last_retire)
-            {
-                if is_contiguous || place == first_retire || place == last_retire {
-                    return true;
-                }
-                if last_index > 1 {
-                    let offset = (place.get() - first_raw) as usize;
-                    if (offset < last_index && retire_places[offset] == place)
-                        || retire_places[1..last_index].binary_search(&place).is_ok()
-                    {
-                        return true;
-                    }
-                }
+            if is_contiguous {
+                return self
+                    .structural_values
+                    .range_has_any(first_retire, last_retire);
             }
-            false
+            retire_places
+                .iter()
+                .any(|place| self.structural_values.contains_key(place))
         } else {
             retire_places
                 .iter()

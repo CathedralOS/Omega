@@ -8,10 +8,10 @@ use crate::boundary::values::{
 };
 use crate::engine::custody::resolve_structural_path_type;
 use crate::engine::execution::TerminalExecution;
+use crate::storage::flat_ordered_map::{FlatOrderedMap, cmp_runtime_place};
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, PlaceId, StructuralCaseId, StructuralTypeId,
 };
-use std::collections::BTreeMap;
 use terminal_psi::{
     StructuralAccess, StructuralFieldDeclaration, StructuralPathSegment, StructuralTypeDeclaration,
     StructuralTypeShape, field_by_identity,
@@ -30,15 +30,40 @@ pub(crate) trait CaseSelections {
         types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
         home: &StructuralRuntimePlace,
     ) -> Option<StructuralCaseContents>;
+
+    fn selected_by(
+        &self,
+        types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
+        opaque_identity: u64,
+        path: &[StructuralPathSegment],
+    ) -> Option<StructuralCaseContents> {
+        self.selected(
+            types,
+            &StructuralRuntimePlace {
+                opaque_identity,
+                path: path.to_vec(),
+            },
+        )
+    }
 }
 
-impl CaseSelections for BTreeMap<StructuralRuntimePlace, StructuralCaseContents> {
+impl CaseSelections for FlatOrderedMap<StructuralRuntimePlace, StructuralCaseContents> {
     fn selected(
         &self,
         _types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
         home: &StructuralRuntimePlace,
     ) -> Option<StructuralCaseContents> {
         self.get(home).copied()
+    }
+
+    fn selected_by(
+        &self,
+        _types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
+        opaque_identity: u64,
+        path: &[StructuralPathSegment],
+    ) -> Option<StructuralCaseContents> {
+        self.get_by(|existing| cmp_runtime_place(existing, opaque_identity, path))
+            .copied()
     }
 }
 
@@ -61,9 +86,15 @@ pub(crate) fn stored_case_at_projection(
 ) -> Option<StructuralCaseId> {
     let selected_type = resolve_structural_path_type(types, root.structural_type, path).ok()?;
     let suffix = structural_storage_path(path);
-    let mut home = case_home(root, suffix.len());
-    home.path.extend_from_slice(suffix);
-    let contents = cases.selected(types, &home)?;
+    let contents = if suffix.is_empty() {
+        cases.selected_by(types, root.opaque_identity, &root.path)?
+    } else if root.path.is_empty() {
+        cases.selected_by(types, root.opaque_identity, suffix)?
+    } else {
+        let mut home = case_home(root, suffix.len());
+        home.path.extend_from_slice(suffix);
+        cases.selected(types, &home)?
+    };
     let declared_cases = types.get(&selected_type)?.shape.sum_cases()?;
     (contents.structural_type == selected_type
         && terminal_psi::find_structural_case(declared_cases, contents.case).is_some())
@@ -718,7 +749,7 @@ fn reference_qualifications_keep_active_paths_in_order_and_reject_missing_cases(
     };
     let declarations = [declaration];
     let types = crate::embedding::program::ProgramDeclarations::new(&declarations);
-    let cases = BTreeMap::from([(
+    let cases = FlatOrderedMap::from([(
         StructuralRuntimePlace::from(&root),
         StructuralCaseContents {
             structural_type: root.structural_type,
@@ -737,7 +768,7 @@ fn reference_qualifications_keep_active_paths_in_order_and_reject_missing_cases(
         [row(2, 2), row(2, 4)]
     );
     assert!(matches!(
-        active_projected_qualifications(&types, &root, &BTreeMap::new(), vec![row(1, 1)]),
+        active_projected_qualifications(&types, &root, &FlatOrderedMap::new(), vec![row(1, 1)]),
         Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
     ));
 }

@@ -7,11 +7,10 @@ use crate::engine::custody::project_structural_value;
 use crate::engine::execution::TerminalExecution;
 use crate::storage::reference::{ReferenceReferent, access_covers};
 use crate::storage::runtime_rows::RuntimeRows;
-use semantic_vocabulary::PlaceId;
 use terminal_psi::{StructuralArgument, StructuralOperationResult, StructuralTypeShape};
 
 pub(super) struct ComponentReferenceReturn {
-    values: RuntimeRows<PlaceId, TerminalStructuralValue>, // Staged caller result carrier, uncommitted until validation passes.
+    values: crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>, // Staged caller result carrier, uncommitted until validation passes.
     fields: RuntimeRows<StructuralRuntimePlace, ReferenceReferent>, // Staged referent rows for each reference field inside the carrier.
     cases: RuntimeRows<StructuralRuntimePlace, StructuralCaseContents>,
     cursor: Option<u64>, // Staged identity allocator cursor committed only after both tables append.
@@ -217,7 +216,8 @@ impl TerminalExecution<'_> {
         if projected_count != result.projected_qualifications.len() {
             return Err(unsupported);
         }
-        let mut values = RuntimeRows::new(self.account.as_ref());
+        let mut values =
+            crate::storage::runtime_rows::DensePlaceRows::new_local(self.local_account.as_ref());
         values.insert_vacant(result.place, carrier)?;
         Ok(Some(ComponentReferenceReturn {
             values,

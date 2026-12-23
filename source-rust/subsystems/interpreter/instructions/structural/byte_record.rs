@@ -1,9 +1,8 @@
 // Decodes a scalar record from a byte array during `StructuralLeafCopy` only after footprint, field ranges, and record requirements all pass.
 
 use super::{
-    OperationFlow, RuntimeRows, StructuralPathSegment, StructuralRuntimePlace,
-    StructuralScalarRuntimeField, TerminalExecution, TerminalInterpretError,
-    TerminalStructuralValue, malformed,
+    OperationFlow, StructuralPathSegment, StructuralRuntimePlace, StructuralScalarRuntimeField,
+    TerminalExecution, TerminalInterpretError, TerminalStructuralValue, malformed,
 };
 use crate::boundary::structural_inputs::byte_arrays::storage::{
     StructuralByteArrayStorage, checked_frame_byte_slice,
@@ -117,8 +116,10 @@ impl TerminalExecution<'_> {
             )?;
         }
         cells.bind_overlay_subtree(self, &copied)?;
-        let mut result_row =
-            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, copied)])?;
+        let mut result_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+            self.local_account.as_ref(),
+            [(result.place, copied)],
+        )?;
         self.structural_scalar_fields.validate_append(&cells)?;
         self.structural_values.validate_append(&result_row)?;
         self.structural_scalar_fields.append(&mut cells)?;

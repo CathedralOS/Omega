@@ -9,7 +9,6 @@ use crate::boundary::values::{
 use crate::engine::custody::resolve_single_structural_argument;
 use crate::engine::execution::TerminalExecution;
 use crate::storage::byte_sequences::{ByteSequenceView, binding::ByteSequenceBinding};
-use crate::storage::runtime_rows::RuntimeRows;
 use semantic_vocabulary::{
     ClosedScalarType, IeeeFloatFormat, IntegerSign, IntegerType, IntegerValue, PlaceId, ScalarType,
     StructuralTypeId,
@@ -360,9 +359,14 @@ impl TerminalExecution<'_> {
             let (root, home) = self.array_storage_root_staged(
                 source.place,
                 &mut cursor,
-                &mut RuntimeRows::new(self.account.as_ref()),
+                &mut crate::storage::runtime_rows::DensePlaceRows::new_local(
+                    self.local_account.as_ref(),
+                ),
             )?;
-            let values = RuntimeRows::from_rows(self.account.as_ref(), [(source.place, root)])?;
+            let values = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+                self.local_account.as_ref(),
+                [(source.place, root)],
+            )?;
             let referent =
                 resolve_single_structural_argument(&self.structural_types(), &values, source)?;
             if referent.structural_type != collection || !referent.qualifications.is_empty() {

@@ -279,7 +279,7 @@ impl TerminalExecution<'_> {
             self.account.as_ref(),
             [(referent_key, prepared.referent)],
         )?;
-        let mut staged_value = crate::storage::runtime_rows::RuntimeRows::from_rows(
+        let mut staged_value = crate::storage::runtime_rows::DensePlaceRows::from_rows(
             self.account.as_ref(),
             [(result.place, carrier)],
         )?;

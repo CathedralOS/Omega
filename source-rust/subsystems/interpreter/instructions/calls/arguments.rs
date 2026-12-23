@@ -6,22 +6,20 @@ use crate::boundary::values::TerminalStructuralValue;
 use crate::engine::custody::StructuralArgumentSources;
 use crate::engine::execution::TerminalExecution;
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;
-use crate::storage::runtime_rows::RuntimeRows;
+use crate::storage::runtime_rows::DensePlaceRows;
 use crate::storage::scalar_array::ScalarArrayBindings;
-use semantic_vocabulary::{MachineId, PlaceId};
+use semantic_vocabulary::MachineId;
 use terminal_psi::{StructuralAccess, StructuralArgument, StructuralParameterDeclaration};
 
 pub(crate) struct StructuralCallArguments {
     pub(crate) local_identity_cursor: Option<u64>, // Snapshot cursor committed only once the call actually enters.
     pub(crate) descriptor_parameters: Option<Vec<StructuralParameterDeclaration>>, // `None` means all callee formals are in `values` (`scalar_arrays` is empty); `Some` holds the non-scalar-array subset.
-    pub(crate) values: RuntimeRows<PlaceId, TerminalStructuralValue>,
-    pub(crate) aggregate_backings:
-        RuntimeRows<PlaceId, crate::storage::reference::AggregateBacking>,
-    pub(crate) byte_sequences: RuntimeRows<PlaceId, ByteSequenceBinding>,
-    pub(crate) primitive_loans:
-        RuntimeRows<PlaceId, crate::storage::primitive_storage::PrimitiveLoan>,
+    pub(crate) values: DensePlaceRows<TerminalStructuralValue>,
+    pub(crate) aggregate_backings: DensePlaceRows<crate::storage::reference::AggregateBacking>,
+    pub(crate) byte_sequences: DensePlaceRows<ByteSequenceBinding>,
+    pub(crate) primitive_loans: DensePlaceRows<crate::storage::primitive_storage::PrimitiveLoan>,
     pub(crate) scalar_arrays: ScalarArrayBindings, // Owned scalar-array formals bypass descriptor staging.
-    pub(crate) element_views: RuntimeRows<PlaceId, crate::storage::element_views::ElementView>,
+    pub(crate) element_views: DensePlaceRows<crate::storage::element_views::ElementView>,
 }
 
 impl StructuralCallArguments {
@@ -94,17 +92,17 @@ impl TerminalExecution<'_> {
                 actual: arguments.len(),
             });
         }
-        let mut scalar_arrays = ScalarArrayBindings::new(self.account.as_ref());
+        let mut scalar_arrays = ScalarArrayBindings::new_local(self.local_account.as_ref());
         if arguments.is_empty() {
             return Ok(StructuralCallArguments {
                 local_identity_cursor: self.local_structural_identities.cursor(),
                 descriptor_parameters: None,
-                values: RuntimeRows::new(self.account.as_ref()),
-                aggregate_backings: RuntimeRows::new(self.account.as_ref()),
-                byte_sequences: RuntimeRows::new(self.account.as_ref()),
-                primitive_loans: RuntimeRows::new(self.account.as_ref()),
+                values: DensePlaceRows::new_local(self.local_account.as_ref()),
+                aggregate_backings: DensePlaceRows::new_local(self.local_account.as_ref()),
+                byte_sequences: DensePlaceRows::new_local(self.local_account.as_ref()),
+                primitive_loans: DensePlaceRows::new_local(self.local_account.as_ref()),
                 scalar_arrays,
-                element_views: RuntimeRows::new(self.account.as_ref()),
+                element_views: DensePlaceRows::new_local(self.local_account.as_ref()),
             });
         }
         let types = self.structural_types();
@@ -205,12 +203,12 @@ impl TerminalExecution<'_> {
             return Ok(StructuralCallArguments {
                 local_identity_cursor: self.local_structural_identities.cursor(),
                 descriptor_parameters: Some(Vec::new()),
-                values: RuntimeRows::new(self.account.as_ref()),
-                aggregate_backings: RuntimeRows::new(self.account.as_ref()),
-                byte_sequences: RuntimeRows::new(self.account.as_ref()),
-                primitive_loans: RuntimeRows::new(self.account.as_ref()),
+                values: DensePlaceRows::new_local(self.local_account.as_ref()),
+                aggregate_backings: DensePlaceRows::new_local(self.local_account.as_ref()),
+                byte_sequences: DensePlaceRows::new_local(self.local_account.as_ref()),
+                primitive_loans: DensePlaceRows::new_local(self.local_account.as_ref()),
                 scalar_arrays,
-                element_views: RuntimeRows::new(self.account.as_ref()),
+                element_views: DensePlaceRows::new_local(self.local_account.as_ref()),
             });
         }
         let provenance = self.structural_argument_provenance(opaque_arguments)?;

@@ -144,7 +144,10 @@ impl TerminalExecution<'_> {
                 ),
             )],
         )?;
-        let mut value_row = RuntimeRows::from_rows(self.account.as_ref(), [(result.place, value)])?;
+        let mut value_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+            self.local_account.as_ref(),
+            [(result.place, value)],
+        )?;
         self.reference_referents.validate_append(&ref_row)?;
         self.structural_host_atoms.validate_append(&atom_row)?;
         self.structural_values.validate_append(&value_row)?;
@@ -783,8 +786,10 @@ impl TerminalExecution<'_> {
             projected_qualifications: result.projected_qualifications.clone(),
             path: Vec::new(),
         };
-        let mut value_row =
-            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, value.clone())])?;
+        let mut value_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+            self.local_account.as_ref(),
+            [(result.place, value.clone())],
+        )?;
         self.structural_values.validate_append(&value_row)?;
         self.materialize_zeroed_structural_storage(result.place, &value)?;
         self.structural_values.append(&mut value_row)?;

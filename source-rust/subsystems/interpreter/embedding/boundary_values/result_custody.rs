@@ -48,7 +48,7 @@ impl<'storage> ResultCustody<'storage> {
 
     pub(crate) fn rows<K: StorageKey, Value>(
         &mut self,
-        rows: &impl std::borrow::Borrow<std::collections::BTreeMap<K, Value>>,
+        rows: &impl std::borrow::Borrow<crate::storage::flat_ordered_map::FlatOrderedMap<K, Value>>,
         root: &StructuralRuntimePlace,
     ) -> Result<(), TerminalInterpretError> {
         self.add_cells(cells(rows, root).count())
@@ -56,7 +56,9 @@ impl<'storage> ResultCustody<'storage> {
 
     fn rows_with<K: StorageKey + 'storage, Value: 'storage>(
         &mut self,
-        rows: &'storage impl std::borrow::Borrow<std::collections::BTreeMap<K, Value>>,
+        rows: &'storage impl std::borrow::Borrow<
+            crate::storage::flat_ordered_map::FlatOrderedMap<K, Value>,
+        >,
         root: &StructuralRuntimePlace,
         mut visit: impl FnMut(&mut Self, &'storage Value) -> Result<(), TerminalInterpretError>,
     ) -> Result<(), TerminalInterpretError> {
