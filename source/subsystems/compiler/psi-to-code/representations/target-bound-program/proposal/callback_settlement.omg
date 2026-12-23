@@ -579,6 +579,50 @@ public machine find_callback_operation(
     }
 }
 
+machine selections_sorted_by_boundary_loop(
+    selections: @[RegistrarSelectionInfo],
+    count: u64,
+    idx: u64
+) -> bool8
+    requires count <= selections.length && idx <= count
+    terminates by count - idx {
+    transition idx >= count {
+        true -> true,
+        false -> {
+            transition idx == 0u64 {
+                true -> selections_sorted_by_boundary_loop(selections, count, 1u64),
+                false -> {
+                    transition selections[idx - 1u64].boundary_id > selections[idx].boundary_id {
+                        true -> false,
+                        false -> selections_sorted_by_boundary_loop(selections, count, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine selections_lower_bound_loop(
+    selections: @[RegistrarSelectionInfo],
+    lo: u64,
+    hi: u64,
+    boundary_id: u64
+) -> u64
+    requires lo <= hi && hi <= selections.length
+    ensures result <= hi
+    terminates by hi - lo {
+    transition lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition selections[mid].boundary_id < boundary_id {
+                true -> selections_lower_bound_loop(selections, mid + 1u64, hi, boundary_id),
+                false -> selections_lower_bound_loop(selections, lo, mid, boundary_id)
+            }
+        }
+    }
+}
+
 machine find_selection_for_boundary_loop(
     selections: @[RegistrarSelectionInfo],
     sel_count: u64,
@@ -609,10 +653,89 @@ machine find_selection_for_boundary(
     selections: @[RegistrarSelectionInfo],
     sel_count: u64,
     boundary_id: u64,
-    idx: u64
+    selections_sorted: bool8
 ) -> u64
-    requires sel_count <= selections.length && idx <= sel_count {
-    find_selection_for_boundary_loop(selections, sel_count, boundary_id, idx, 0u64, sel_count)
+    requires sel_count <= selections.length {
+    transition selections_sorted {
+        false -> find_selection_for_boundary_loop(selections, sel_count, boundary_id, 0u64, 0u64, sel_count),
+        true -> {
+            let lb: u64 = selections_lower_bound_loop(selections, 0u64, sel_count, boundary_id);
+            transition lb >= sel_count || selections[lb].boundary_id != boundary_id {
+                true -> sel_count,
+                false -> {
+                    transition lb + 1u64 < sel_count && selections[lb + 1u64].boundary_id == boundary_id {
+                        true -> sel_count,
+                        false -> lb
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine calling_sorted_by_abi_loop(
+    calling: @[CallingAppSummary],
+    count: u64,
+    idx: u64
+) -> bool8
+    requires count <= calling.length && idx <= count
+    terminates by count - idx {
+    transition idx >= count {
+        true -> true,
+        false -> {
+            transition idx == 0u64 {
+                true -> calling_sorted_by_abi_loop(calling, count, 1u64),
+                false -> {
+                    transition calling[idx - 1u64].abi_hash > calling[idx].abi_hash {
+                        true -> false,
+                        false -> calling_sorted_by_abi_loop(calling, count, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine calling_lower_bound_loop(
+    calling: @[CallingAppSummary],
+    lo: u64,
+    hi: u64,
+    abi_hash: u64
+) -> u64
+    requires lo <= hi && hi <= calling.length
+    ensures result <= hi
+    terminates by hi - lo {
+    transition lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition calling[mid].abi_hash < abi_hash {
+                true -> calling_lower_bound_loop(calling, mid + 1u64, hi, abi_hash),
+                false -> calling_lower_bound_loop(calling, lo, mid, abi_hash)
+            }
+        }
+    }
+}
+
+machine calling_upper_bound_loop(
+    calling: @[CallingAppSummary],
+    lo: u64,
+    hi: u64,
+    abi_hash: u64
+) -> u64
+    requires lo <= hi && hi <= calling.length
+    ensures lo <= result && result <= hi
+    terminates by hi - lo {
+    transition lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition calling[mid].abi_hash <= abi_hash {
+                true -> calling_upper_bound_loop(calling, mid + 1u64, hi, abi_hash),
+                false -> calling_upper_bound_loop(calling, lo, mid, abi_hash)
+            }
+        }
+    }
 }
 
 machine match_calling_app(
@@ -708,6 +831,57 @@ machine find_unique_calling_app_loop(
     }
 }
 
+machine find_unique_calling_app(
+    calling: @[CallingAppSummary],
+    calling_count: u64,
+    calling_sorted: bool8,
+    abi_hash: u64,
+    check_owner: bool8,
+    owner_hash: u64,
+    check_expected: bool8,
+    expected_commitment: u64,
+    expected_fingerprint: u64
+) -> u64
+    requires calling_count <= calling.length {
+    transition calling_sorted {
+        false ->
+            find_unique_calling_app_loop(
+                calling,
+                calling_count,
+                abi_hash,
+                check_owner,
+                owner_hash,
+                check_expected,
+                expected_commitment,
+                expected_fingerprint,
+                0u64,
+                0u64,
+                calling_count
+            ),
+        true -> {
+            let lb: u64 = calling_lower_bound_loop(calling, 0u64, calling_count, abi_hash);
+            let ub: u64 = calling_upper_bound_loop(calling, lb, calling_count, abi_hash);
+            let res: u64 = find_unique_calling_app_loop(
+                calling,
+                ub,
+                abi_hash,
+                check_owner,
+                owner_hash,
+                check_expected,
+                expected_commitment,
+                expected_fingerprint,
+                lb,
+                0u64,
+                ub
+            );
+            match res >= ub {
+                true -> calling_count,
+                false -> res
+            }
+        }
+    }
+}
+
 public machine validate_private_materialization(
     app: CallbackApplicationSummary,
     registrar: CallingAppSummary
@@ -788,6 +962,7 @@ machine settle_one_native_callback(
     sel: RegistrarSelectionInfo,
     calling: @[CallingAppSummary],
     calling_count: u64,
+    calling_sorted: bool8,
     out_len: u64,
     out: @mutable [NativeCallbackPlacement]
 ) -> CallbackPlacementOutcome
@@ -798,18 +973,16 @@ machine settle_one_native_callback(
             transition (!app.has_inbound_boundary) {
                 true -> CallbackPlacementOutcome { status: CB_ERR_NO_INBOUND_BOUNDARY, len: out_len },
                 false -> {
-                    let inbound_idx: u64 = find_unique_calling_app_loop(
+                    let inbound_idx: u64 = find_unique_calling_app(
                         calling,
                         calling_count,
+                        calling_sorted,
                         app.inbound_abi_hash,
                         true,
                         app.calling_owner_hash,
                         false,
                         0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        calling_count
+                        0u64
                     );
                     transition (inbound_idx >= calling_count) {
                         true -> CallbackPlacementOutcome { status: CB_ERR_NO_UNIQUE_CALLING_APP, len: out_len },
@@ -817,18 +990,16 @@ machine settle_one_native_callback(
                             transition (calling[inbound_idx].dispatch_only_formal) {
                                 true -> CallbackPlacementOutcome { status: CB_ERR_DISPATCH_ONLY_FORMAL, len: out_len },
                                 false -> {
-                                    let reg_idx: u64 = find_unique_calling_app_loop(
+                                    let reg_idx: u64 = find_unique_calling_app(
                                         calling,
                                         calling_count,
+                                        calling_sorted,
                                         sel.registrar_abi_hash,
                                         false,
                                         0u64,
                                         true,
                                         sel.expected_commitment,
-                                        sel.expected_report_fingerprint,
-                                        0u64,
-                                        0u64,
-                                        calling_count
+                                        sel.expected_report_fingerprint
                                     );
                                     transition (reg_idx >= calling_count) {
                                         true -> CallbackPlacementOutcome { status: CB_ERR_NO_UNIQUE_CALLING_APP, len: out_len },
@@ -879,8 +1050,10 @@ machine settle_native_callbacks_loop(
     table_len: u64,
     selections: @[RegistrarSelectionInfo],
     sel_count: u64,
+    selections_sorted: bool8,
     calling: @[CallingAppSummary],
     calling_count: u64,
+    calling_sorted: bool8,
     idx: u64,
     out_len: u64,
     out: @mutable [NativeCallbackPlacement]
@@ -905,7 +1078,7 @@ machine settle_native_callbacks_loop(
                     transition (op.kind != CB_OP_BOUNDARY_CALL) {
                         true -> CallbackPlacementOutcome { status: CB_ERR_REGISTRAR_NOT_BOUNDARY, len: out_len },
                         false -> {
-                            let sel_idx: u64 = find_selection_for_boundary(selections, sel_count, op.boundary_id, 0u64);
+                            let sel_idx: u64 = find_selection_for_boundary(selections, sel_count, op.boundary_id, selections_sorted);
                             transition (sel_idx >= sel_count) {
                                 true -> CallbackPlacementOutcome { status: CB_ERR_MISSING_BOUNDARY_DECL, len: out_len },
                                 false -> {
@@ -926,8 +1099,10 @@ machine settle_native_callbacks_loop(
                                                         table_len,
                                                         selections,
                                                         sel_count,
+                                                        selections_sorted,
                                                         calling,
                                                         calling_count,
+                                                        calling_sorted,
                                                         idx + 1u64,
                                                         out_len,
                                                         out
@@ -938,6 +1113,7 @@ machine settle_native_callbacks_loop(
                                                         sel,
                                                         calling,
                                                         calling_count,
+                                                        calling_sorted,
                                                         out_len,
                                                         out
                                                     );
@@ -953,8 +1129,10 @@ machine settle_native_callbacks_loop(
                                                                 table_len,
                                                                 selections,
                                                                 sel_count,
+                                                                selections_sorted,
                                                                 calling,
                                                                 calling_count,
+                                                                calling_sorted,
                                                                 idx + 1u64,
                                                                 step.len,
                                                                 out
@@ -1001,7 +1179,9 @@ public machine settle_native_callback_placements_with_scratch(
                     let table_len: u64 = build_callback_terminal_operations(@keys_scratch[..], app_count, ops, op_count, table_scratch);
                     transition (table_len == CALLBACK_TABLE_OVERFLOW || table_len > table_scratch.length) {
                         true -> CallbackPlacementOutcome { status: CB_ERR_CAPACITY, len: 0u64 },
-                        false ->
+                        false -> {
+                            let selections_sorted: bool8 = selections_sorted_by_boundary_loop(selections, sel_count, 0u64);
+                            let calling_sorted: bool8 = calling_sorted_by_abi_loop(calling, calling_count, 0u64);
                             settle_native_callbacks_loop(
                                 apps,
                                 app_count,
@@ -1011,12 +1191,15 @@ public machine settle_native_callback_placements_with_scratch(
                                 table_len,
                                 selections,
                                 sel_count,
+                                selections_sorted,
                                 calling,
                                 calling_count,
+                                calling_sorted,
                                 0u64,
                                 0u64,
                                 out
                             )
+                        }
                     }
                 }
             }
@@ -1061,6 +1244,7 @@ machine settle_installed_reg_callbacks_loop(
     app_count: u64,
     calling: @[CallingAppSummary],
     calling_count: u64,
+    calling_sorted: bool8,
     cb_offset: u64,
     timer_count: u64,
     out_len: u64,
@@ -1089,18 +1273,16 @@ machine settle_installed_reg_callbacks_loop(
                     transition (!app.has_inbound_boundary) {
                         true -> CallbackPlacementOutcome { status: CB_ERR_NO_INBOUND_BOUNDARY, len: out_len },
                         false -> {
-                            let inbound_idx: u64 = find_unique_calling_app_loop(
+                            let inbound_idx: u64 = find_unique_calling_app(
                                 calling,
                                 calling_count,
+                                calling_sorted,
                                 app.inbound_abi_hash,
                                 true,
                                 app.calling_owner_hash,
                                 false,
                                 0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                calling_count
+                                0u64
                             );
                             transition (inbound_idx >= calling_count) {
                                 true -> CallbackPlacementOutcome { status: CB_ERR_NO_UNIQUE_CALLING_APP, len: out_len },
@@ -1153,6 +1335,7 @@ machine settle_installed_reg_callbacks_loop(
                                                                                         app_count,
                                                                                         calling,
                                                                                         calling_count,
+                                                                                        calling_sorted,
                                                                                         cb_offset + 1u64,
                                                                                         next_timer,
                                                                                         out_len + 1u64,
@@ -1193,25 +1376,25 @@ public machine settle_installed_callback_placements(
         && calling_count <= calling.length
         && reg.first_callback <= app_count
         && reg.callback_count <= app_count - reg.first_callback {
-    let reg_idx: u64 = find_unique_calling_app_loop(
+    let calling_sorted: bool8 = calling_sorted_by_abi_loop(calling, calling_count, 0u64);
+    let reg_idx: u64 = find_unique_calling_app(
         calling,
         calling_count,
+        calling_sorted,
         reg.registrar_abi_hash,
         true,
         reg.registrar_application_hash,
         false,
         0u64,
-        0u64,
-        0u64,
-        0u64,
-        calling_count
+        0u64
     );
     transition (reg_idx >= calling_count) {
         true -> CallbackPlacementOutcome { status: CB_ERR_NO_UNIQUE_CALLING_APP, len: 0u64 },
         false -> {
             transition (calling[reg_idx].target_id != target_id) {
                 true -> CallbackPlacementOutcome { status: CB_ERR_INSTALLED_TARGET_MISMATCH, len: 0u64 },
-                false -> settle_installed_reg_callbacks_loop(reg, target_id, reg_idx, apps, app_count, calling, calling_count, 0u64, 0u64, 0u64, out)
+                false ->
+                    settle_installed_reg_callbacks_loop(reg, target_id, reg_idx, apps, app_count, calling, calling_count, calling_sorted, 0u64, 0u64, 0u64, out)
             }
         }
     }
@@ -1241,6 +1424,89 @@ machine count_closed_realizations_loop(
     }
 }
 
+machine count_closed_realizations(
+    calling: @[CallingAppSummary],
+    calling_count: u64,
+    calling_sorted: bool8,
+    abi_hash: u64,
+    commitment: u64
+) -> u64
+    requires calling_count <= calling.length {
+    transition calling_sorted {
+        false -> count_closed_realizations_loop(calling, calling_count, abi_hash, commitment, 0u64, 0u64),
+        true -> {
+            let lb: u64 = calling_lower_bound_loop(calling, 0u64, calling_count, abi_hash);
+            let ub: u64 = calling_upper_bound_loop(calling, lb, calling_count, abi_hash);
+            count_closed_realizations_loop(calling, ub, abi_hash, commitment, lb, 0u64)
+        }
+    }
+}
+
+machine import_rows_sorted_by_req_loop(
+    rows: @[ExternalImportRow],
+    count: u64,
+    idx: u64
+) -> bool8
+    requires count <= rows.length && idx <= count
+    terminates by count - idx {
+    transition idx >= count {
+        true -> true,
+        false -> {
+            transition idx == 0u64 {
+                true -> import_rows_sorted_by_req_loop(rows, count, 1u64),
+                false -> {
+                    transition rows[idx - 1u64].requirement_hash > rows[idx].requirement_hash {
+                        true -> false,
+                        false -> import_rows_sorted_by_req_loop(rows, count, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine import_rows_lower_bound_loop(
+    rows: @[ExternalImportRow],
+    lo: u64,
+    hi: u64,
+    req_hash: u64
+) -> u64
+    requires lo <= hi && hi <= rows.length
+    ensures result <= hi
+    terminates by hi - lo {
+    transition lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition rows[mid].requirement_hash < req_hash {
+                true -> import_rows_lower_bound_loop(rows, mid + 1u64, hi, req_hash),
+                false -> import_rows_lower_bound_loop(rows, lo, mid, req_hash)
+            }
+        }
+    }
+}
+
+machine import_rows_upper_bound_loop(
+    rows: @[ExternalImportRow],
+    lo: u64,
+    hi: u64,
+    req_hash: u64
+) -> u64
+    requires lo <= hi && hi <= rows.length
+    ensures lo <= result && result <= hi
+    terminates by hi - lo {
+    transition lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition rows[mid].requirement_hash <= req_hash {
+                true -> import_rows_upper_bound_loop(rows, mid + 1u64, hi, req_hash),
+                false -> import_rows_upper_bound_loop(rows, lo, mid, req_hash)
+            }
+        }
+    }
+}
+
 machine find_matching_import_row_loop(
     rows: @[ExternalImportRow],
     row_count: u64,
@@ -1263,6 +1529,31 @@ machine find_matching_import_row_loop(
             transition (matched) {
                 true -> find_matching_import_row_loop(rows, row_count, selected_req_hash, idx + 1u64, found_count + 1u64, idx),
                 false -> find_matching_import_row_loop(rows, row_count, selected_req_hash, idx + 1u64, found_count, found_idx)
+            }
+        }
+    }
+}
+
+machine find_matching_import_row(
+    rows: @[ExternalImportRow],
+    row_count: u64,
+    rows_sorted: bool8,
+    selected_req_hash: u64
+) -> CallbackOpLookupResult
+    requires row_count <= rows.length {
+    transition rows_sorted {
+        false -> find_matching_import_row_loop(rows, row_count, selected_req_hash, 0u64, 0u64, row_count),
+        true -> {
+            let lb: u64 = import_rows_lower_bound_loop(rows, 0u64, row_count, selected_req_hash);
+            let ub: u64 = import_rows_upper_bound_loop(rows, lb, row_count, selected_req_hash);
+            let res: CallbackOpLookupResult = find_matching_import_row_loop(rows, ub, selected_req_hash, lb, 0u64, ub);
+            match res.op_index >= ub {
+                true -> CallbackOpLookupResult {
+                        found: res.found,
+                        op_index: row_count,
+                        match_count: res.match_count
+                    },
+                false -> res
             }
         }
     }
@@ -1299,10 +1590,13 @@ machine settle_registrar_imports_loop(
     table_len: u64,
     selections: @[RegistrarSelectionInfo],
     sel_count: u64,
+    selections_sorted: bool8,
     calling: @[CallingAppSummary],
     calling_count: u64,
+    calling_sorted: bool8,
     idx: u64,
     row_count: u64,
+    rows_sorted: bool8,
     rows: @mutable [ExternalImportRow]
 ) -> u32
     requires placement_count <= placements.length
@@ -1333,29 +1627,26 @@ machine settle_registrar_imports_loop(
                                     transition (op.kind != CB_OP_BOUNDARY_CALL) {
                                         true -> CB_ERR_REGISTRAR_NOT_BOUNDARY,
                                         false -> {
-                                            let sel_idx: u64 = find_selection_for_boundary(selections, sel_count, op.boundary_id, 0u64);
+                                            let sel_idx: u64 = find_selection_for_boundary(selections, sel_count, op.boundary_id, selections_sorted);
                                             transition (sel_idx >= sel_count) {
                                                 true -> CB_ERR_MISSING_BOUNDARY_DECL,
                                                 false -> {
                                                     let sel: RegistrarSelectionInfo = selections[sel_idx];
-                                                    let real_count: u64 = count_closed_realizations_loop(
+                                                    let real_count: u64 = count_closed_realizations(
                                                         calling,
                                                         calling_count,
+                                                        calling_sorted,
                                                         sel.registrar_abi_hash,
-                                                        placement.registrar_commitment,
-                                                        0u64,
-                                                        0u64
+                                                        placement.registrar_commitment
                                                     );
                                                     transition (real_count != 1u64) {
                                                         true -> CB_ERR_IMPORT_REALIZATION_COUNT,
                                                         false -> {
-                                                            let row_match: CallbackOpLookupResult = find_matching_import_row_loop(
-                                                                rows,
+                                                            let row_match: CallbackOpLookupResult = find_matching_import_row(
+                                                                @rows[..],
                                                                 row_count,
-                                                                sel.selected_requirement_hash,
-                                                                0u64,
-                                                                0u64,
-                                                                row_count
+                                                                rows_sorted,
+                                                                sel.selected_requirement_hash
                                                             );
                                                             transition (row_match.match_count == 0u64) {
                                                                 true ->
@@ -1370,10 +1661,13 @@ machine settle_registrar_imports_loop(
                                                                         table_len,
                                                                         selections,
                                                                         sel_count,
+                                                                        selections_sorted,
                                                                         calling,
                                                                         calling_count,
+                                                                        calling_sorted,
                                                                         idx + 1u64,
                                                                         row_count,
+                                                                        rows_sorted,
                                                                         rows
                                                                     ),
                                                                 false -> {
@@ -1402,10 +1696,13 @@ machine settle_registrar_imports_loop(
                                                                                         table_len,
                                                                                         selections,
                                                                                         sel_count,
+                                                                                        selections_sorted,
                                                                                         calling,
                                                                                         calling_count,
+                                                                                        calling_sorted,
                                                                                         idx + 1u64,
                                                                                         row_count,
+                                                                                        rows_sorted,
                                                                                         rows
                                                                                     )
                                                                                 }
@@ -1465,7 +1762,10 @@ public machine settle_callback_registrar_imports_with_scratch(
                     let table_len: u64 = build_callback_terminal_operations(@keys_scratch[..], occ_count, ops, op_count, table_scratch);
                     transition (table_len == CALLBACK_TABLE_OVERFLOW || table_len > table_scratch.length) {
                         true -> CB_ERR_CAPACITY,
-                        false ->
+                        false -> {
+                            let selections_sorted: bool8 = selections_sorted_by_boundary_loop(selections, sel_count, 0u64);
+                            let calling_sorted: bool8 = calling_sorted_by_abi_loop(calling, calling_count, 0u64);
+                            let rows_sorted: bool8 = import_rows_sorted_by_req_loop(@rows[..], row_count, 0u64);
                             settle_registrar_imports_loop(
                                 placements,
                                 placement_count,
@@ -1477,12 +1777,16 @@ public machine settle_callback_registrar_imports_with_scratch(
                                 table_len,
                                 selections,
                                 sel_count,
+                                selections_sorted,
                                 calling,
                                 calling_count,
+                                calling_sorted,
                                 0u64,
                                 row_count,
+                                rows_sorted,
                                 rows
                             )
+                        }
                     }
                 }
             }
