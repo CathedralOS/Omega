@@ -429,14 +429,6 @@ public machine fe_content_projection_scalar_is_leaf(
     |scont|::content_projection_scalar_is_leaf(scalar_kind)
 }
 
-// 35. semantic-records/storage/value_ids.omg
-public machine fe_value_set_contains(
-    set: @|vids|::ValueIdOccurrenceSet,
-    value_id: u64
-) -> bool8 {
-    |vids|::value_set_contains(set, value_id)
-}
-
 // 36. worker-budget/worker_budget.omg
 public machine fe_clamp_budget_workers(
     requested: u64

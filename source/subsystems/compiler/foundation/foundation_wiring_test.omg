@@ -28,7 +28,6 @@ use semantic-records/proofs/float_meaning_clauses.omg as fmc;
 use semantic-records/proofs/proof_terms.omg as pterm;
 use semantic-records/proofs/propositions.omg as props;
 use semantic-records/scalars/scalar_terms.omg as sterms;
-use semantic-records/storage/value_ids.omg as vids;
 use foundation.omg as fe;
 use foundation_wiring.omg as fw;
 use declaration-identity/symbol.omg as sym;
@@ -374,8 +373,8 @@ public machine test_wired_remaining_foundation_entrypoints()
     require_true(!|fe|::fe_content_projection_scalar_is_leaf(255u8));
 
     // 35. semantic-records/storage/value_ids.omg
-    let empty_vset: |vids|::ValueIdOccurrenceSet = zero_value::<|vids|::ValueIdOccurrenceSet>();
-    require_true(!|fe|::fe_value_set_contains(@empty_vset, 1u64));
+    let empty_vids: [u64; 0] = [];
+    require_true(!|fe|::fe_value_set_contains_slice(@empty_vids[..], 0u64, 1u64));
 
     // 36. worker-budget/worker_budget.omg
     require_true(|fe|::fe_clamp_budget_workers(0u64) == 1u64);

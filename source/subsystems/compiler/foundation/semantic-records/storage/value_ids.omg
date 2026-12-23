@@ -37,14 +37,6 @@ public const FULL_PROP_PORT_WRITTEN: u8 = 24u8;
 public const FULL_PROP_MSR_WRITTEN: u8 = 25u8;
 public const FULL_PROP_CPU_SUPPORTS: u8 = 26u8;
 
-public const MAX_FULL_PROP_NODES: u64 = 32u64;
-public const MAX_FULL_PROP_CHILDREN: u64 = 32u64;
-public const MAX_FULL_PROP_SCALAR_REFS: u64 = 32u64;
-public const MAX_VALUE_ID_ENTRIES: u64 = 32u64;
-public const MAX_REMAP_ENTRIES: u64 = 32u64;
-public const MAX_WALK_STACK: u64 = 64u64;
-public const MAX_WALK_STEPS_UNBOUNDED: u64 = 1024u64;
-
 // Walk outcome status codes mirroring `Option<bool>` / `WalkOutcome`.
 public const WALK_STATUS_COMPLETE: u8 = 0u8;
 public const WALK_STATUS_STOPPED: u8 = 1u8;
@@ -72,35 +64,14 @@ public data FullPropNode [copy] {
     right_field_path: |scalar_terms|::StructuralPathSlice;
 }
 
-public data FullPropArena {
-    nodes: [FullPropNode; 32];
-    node_len: u64;
-    children: [u16; 32];
-    child_len: u64;
-    scalar_refs: [u16; 32];
-    scalar_ref_len: u64;
-}
-
 public data PropBuildResult [copy] {
     some: bool8;
     node_index: u16;
 }
 
-public data ValueIdOccurrenceSet {
-    ids: [u64; 32];
-    len: u64;
-}
-
 public data ValueIdRemapEntry [copy] {
     old_id: u64;
     new_id: u64;
-}
-
-public data ValueIdRemapTable {
-    entries: [ValueIdRemapEntry; 32];
-    len: u64;
-    use_offset: bool8;
-    add_offset: u64;
 }
 
 public data WalkPendingItem [copy] {
@@ -113,18 +84,6 @@ public data WalkPendingItem [copy] {
 public data WalkScratchCounts [copy] {
     visited_value_len: u64;
     visited_scalar_len: u64;
-    visited_math_len: u64;
-    synthetic_math_value_count: u64;
-    overflowed: bool8;
-}
-
-public data WalkScratch {
-    pending: [WalkPendingItem; 64];
-    visited_values: [u64; 32];
-    visited_value_len: u64;
-    visited_scalars: [u16; 32];
-    visited_scalar_len: u64;
-    visited_maths: [u16; 32];
     visited_math_len: u64;
     synthetic_math_value_count: u64;
     overflowed: bool8;
@@ -198,13 +157,6 @@ public machine full_prop_push_into(
     }
 }
 
-public machine full_prop_push(
-    arena: @mutable FullPropArena,
-    node: FullPropNode
-) -> PropBuildResult {
-    full_prop_push_into(@mutable arena.nodes[..], @mutable arena.node_len, node)
-}
-
 public machine full_prop_push_nary_into(
     nodes: @mutable [FullPropNode],
     node_len: @mutable u64,
@@ -253,14 +205,6 @@ public machine full_prop_push_nary_into(
         machine done() {
         }
     }
-}
-
-public machine full_prop_push_nary(
-    arena: @mutable FullPropArena,
-    kind: u8,
-    members: @[u16]
-) -> PropBuildResult {
-    full_prop_push_nary_into(@mutable arena.nodes[..], @mutable arena.node_len, @mutable arena.children[..], @mutable arena.child_len, kind, members)
 }
 
 public machine full_prop_push_decl_identity_into(
@@ -317,23 +261,6 @@ public machine full_prop_push_decl_identity_into(
     }
 }
 
-public machine full_prop_push_decl_identity(
-    arena: @mutable FullPropArena,
-    clause_digest_id: u64,
-    has_opaque_operand: bool8,
-    scalar_inputs: @[u16]
-) -> PropBuildResult {
-    full_prop_push_decl_identity_into(
-        @mutable arena.nodes[..],
-        @mutable arena.node_len,
-        @mutable arena.scalar_refs[..],
-        @mutable arena.scalar_ref_len,
-        clause_digest_id,
-        has_opaque_operand,
-        scalar_inputs
-    )
-}
-
 // ---------------------------------------------------------------------------
 // ValueId occurrence set & remap table operations
 // ---------------------------------------------------------------------------
@@ -367,13 +294,6 @@ public machine value_set_contains_slice(
     }
 }
 
-public machine value_set_contains(
-    set: @ValueIdOccurrenceSet,
-    value_id: u64
-) -> bool8 {
-    value_set_contains_slice(@set.ids[..], set.len, value_id)
-}
-
 public machine value_set_insert_into(
     ids: @mutable [u64],
     len: @mutable u64,
@@ -396,13 +316,6 @@ public machine value_set_insert_into(
                     }
             }
     }
-}
-
-public machine value_set_insert(
-    set: @mutable ValueIdOccurrenceSet,
-    value_id: u64
-) -> bool8 {
-    value_set_insert_into(@mutable set.ids[..], @mutable set.len, value_id)
 }
 
 public machine value_set_union_slice_into(
@@ -434,13 +347,6 @@ public machine value_set_union_slice_into(
                 }
         }
     }
-}
-
-public machine value_set_union_into(
-    target: @mutable ValueIdOccurrenceSet,
-    other: @ValueIdOccurrenceSet
-) -> bool8 {
-    value_set_union_slice_into(@mutable target.ids[..], @mutable target.len, @other.ids[..], other.len)
 }
 
 public machine remap_table_insert_into(
@@ -488,14 +394,6 @@ public machine remap_table_insert_into(
     }
 }
 
-public machine remap_table_insert(
-    table: @mutable ValueIdRemapTable,
-    old_id: u64,
-    new_id: u64
-) -> bool8 {
-    remap_table_insert_into(@mutable table.entries[..], @mutable table.len, old_id, new_id)
-}
-
 public data RemapApplyResult [copy] {
     ok: bool8;
     value: u64;
@@ -540,13 +438,6 @@ public machine remap_table_try_apply_slice(
     }
 }
 
-public machine remap_table_try_apply(
-    table: @ValueIdRemapTable,
-    value_id: u64
-) -> RemapApplyResult {
-    remap_table_try_apply_slice(@table.entries[..], table.len, table.use_offset, table.add_offset, value_id)
-}
-
 public machine remap_table_apply_slice(
     entries: @[ValueIdRemapEntry],
     len: u64,
@@ -563,13 +454,6 @@ public machine remap_table_apply_slice(
                 false -> value_id
             }
     }
-}
-
-public machine remap_table_apply(
-    table: @ValueIdRemapTable,
-    value_id: u64
-) -> u64 {
-    remap_table_apply_slice(@table.entries[..], table.len, table.use_offset, table.add_offset, value_id)
 }
 
 data PropChildSpan [copy] {
@@ -2707,76 +2591,6 @@ machine run_occurrence_walk_into(
     }
 }
 
-machine clamp_u64(
-    v: u64,
-    cap: u64
-) -> u64
-    ensures result <= cap {
-    match v <= cap {
-        true -> v,
-        false -> cap
-    }
-}
-
-machine run_occurrence_walk(
-    props: @FullPropArena,
-    maths: @|scalar_terms|::MathArena,
-    scalars: @|scalar_terms|::FullScalarArena,
-    start_kind: u8,
-    start_index: u16,
-    bounded: bool8,
-    initial_budget: u64,
-    stop_on_match: bool8,
-    match_target_id: u64,
-    scratch: @mutable WalkScratch
-) -> WalkResult {
-    let pnode_len: u64 = clamp_u64(props.node_len, MAX_FULL_PROP_NODES);
-    let pchild_len: u64 = clamp_u64(props.child_len, MAX_FULL_PROP_CHILDREN);
-    let psref_len: u64 = clamp_u64(props.scalar_ref_len, MAX_FULL_PROP_SCALAR_REFS);
-    let mnode_len: u64 = clamp_u64(maths.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let snode_len: u64 = clamp_u64(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let sproj_len: u64 = clamp_u64(scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let sarg_len: u64 = clamp_u64(scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let step_cap: u64 = match bounded && initial_budget < MAX_WALK_STEPS_UNBOUNDED {
-        true -> initial_budget + MAX_WALK_STACK + 1u64,
-        false -> MAX_WALK_STEPS_UNBOUNDED
-    };
-    mutable counts: WalkScratchCounts = WalkScratchCounts {
-        visited_value_len: 0u64,
-        visited_scalar_len: 0u64,
-        visited_math_len: 0u64,
-        synthetic_math_value_count: 0u64,
-        overflowed: false
-    };
-    let result: WalkResult = run_occurrence_walk_into(
-        @props.nodes[0u64..pnode_len],
-        @props.children[0u64..pchild_len],
-        @props.scalar_refs[0u64..psref_len],
-        @maths.nodes[0u64..mnode_len],
-        @scalars.nodes[0u64..snode_len],
-        @scalars.projections[0u64..sproj_len],
-        @scalars.arguments[0u64..sarg_len],
-        start_kind,
-        start_index,
-        bounded,
-        initial_budget,
-        stop_on_match,
-        match_target_id,
-        step_cap,
-        @mutable scratch.pending[..],
-        @mutable scratch.visited_values[..],
-        @mutable scratch.visited_scalars[..],
-        @mutable scratch.visited_maths[..],
-        @mutable counts
-    );
-    scratch.visited_value_len = counts.visited_value_len;
-    scratch.visited_scalar_len = counts.visited_scalar_len;
-    scratch.visited_math_len = counts.visited_math_len;
-    scratch.synthetic_math_value_count = counts.synthetic_math_value_count;
-    scratch.overflowed = counts.overflowed;
-    result
-}
-
 // Mirrors `Proposition::visit_value_ids`, `visit_scalar_terms`, and `visit_integer_math_terms` over caller slices.
 public machine prop_visit_value_ids_into(
     prop_nodes: @[FullPropNode],
@@ -2815,17 +2629,6 @@ public machine prop_visit_value_ids_into(
         visited_maths,
         counts
     )
-}
-
-// Mirrors `Proposition::visit_value_ids`, `visit_scalar_terms`, and `visit_integer_math_terms`.
-public machine prop_visit_value_ids(
-    props: @FullPropArena,
-    maths: @|scalar_terms|::MathArena,
-    scalars: @|scalar_terms|::FullScalarArena,
-    root_prop: u16,
-    scratch: @mutable WalkScratch
-) -> WalkResult {
-    run_occurrence_walk(props, maths, scalars, PENDING_PROP, root_prop, false, 0u64, false, 0u64, scratch)
 }
 
 // Mirrors `Proposition::visit_value_ids_bounded` with exact per-node budget accounting over caller slices.
@@ -2869,18 +2672,6 @@ public machine prop_visit_value_ids_bounded_into(
     )
 }
 
-// Mirrors `Proposition::visit_value_ids_bounded` with exact per-node budget accounting.
-public machine prop_visit_value_ids_bounded(
-    props: @FullPropArena,
-    maths: @|scalar_terms|::MathArena,
-    scalars: @|scalar_terms|::FullScalarArena,
-    root_prop: u16,
-    budget: u64,
-    scratch: @mutable WalkScratch
-) -> WalkResult {
-    run_occurrence_walk(props, maths, scalars, PENDING_PROP, root_prop, true, budget, false, 0u64, scratch)
-}
-
 // Mirrors `Proposition::any_value_id` stopping at the first matching ValueId in occurrence order over caller slices.
 public machine prop_any_value_id_into(
     prop_nodes: @[FullPropNode],
@@ -2920,18 +2711,6 @@ public machine prop_any_value_id_into(
         visited_maths,
         counts
     )
-}
-
-// Mirrors `Proposition::any_value_id` stopping at the first matching ValueId in occurrence order.
-public machine prop_any_value_id(
-    props: @FullPropArena,
-    maths: @|scalar_terms|::MathArena,
-    scalars: @|scalar_terms|::FullScalarArena,
-    root_prop: u16,
-    target_value_id: u64,
-    scratch: @mutable WalkScratch
-) -> WalkResult {
-    run_occurrence_walk(props, maths, scalars, PENDING_PROP, root_prop, false, 0u64, true, target_value_id, scratch)
 }
 
 // Mirrors `ScalarTerm::visit_terms` (occurrence order over a scalar term and its operands) over caller slices.
@@ -2974,17 +2753,6 @@ public machine scalar_visit_terms_into(
     )
 }
 
-// Mirrors `ScalarTerm::visit_terms` (occurrence order over a scalar term and its operands).
-public machine scalar_visit_terms(
-    props: @FullPropArena,
-    maths: @|scalar_terms|::MathArena,
-    scalars: @|scalar_terms|::FullScalarArena,
-    root_scalar: u16,
-    scratch: @mutable WalkScratch
-) -> WalkResult {
-    run_occurrence_walk(props, maths, scalars, PENDING_SCALAR, root_scalar, false, 0u64, false, 0u64, scratch)
-}
-
 // Collects all visited ValueIds from `visited_values[0..visited_value_len]` into a deduplicated caller slice.
 // Returns `false` if `visited_value_len > visited_values.length` or `out_ids` overflows.
 public machine collect_visited_value_set_into(
@@ -3017,15 +2785,6 @@ public machine collect_visited_value_set_into(
                 }
         }
     }
-}
-
-// Collects all visited ValueIds from `scratch` into a deduplicated `ValueIdOccurrenceSet`.
-public machine collect_visited_value_set(
-    scratch: @WalkScratch,
-    output: @mutable ValueIdOccurrenceSet
-) {
-    let limit: u64 = clamp_u64(scratch.visited_value_len, MAX_VALUE_ID_ENTRIES);
-    _ = collect_visited_value_set_into(@scratch.visited_values[..], limit, @mutable output.ids[..], @mutable output.len);
 }
 
 // ---------------------------------------------------------------------------
@@ -3070,16 +2829,6 @@ public machine remap_scalar_nodes_value_ids_into(
     }
 }
 
-// Remaps every `SCALAR_KIND_VALUE` in `scalars` via `table`. Returns remapped count.
-public machine remap_scalar_arena_value_ids(
-    scalars: @mutable |scalar_terms|::FullScalarArena,
-    table: @ValueIdRemapTable
-) -> u64
-    ensures result <= |scalar_terms|::MAX_FULL_SCALAR_NODES {
-    let limit: u64 = clamp_u64(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    remap_scalar_nodes_value_ids_into(@mutable scalars.nodes[0u64..limit], @table.entries[..], table.len, table.use_offset, table.add_offset)
-}
-
 // Remaps every `MATH_KIND_VALUE` in `nodes` via a caller-owned remap table slice. Returns remapped count.
 public machine remap_math_nodes_value_ids_into(
     nodes: @mutable [|scalar_terms|::MathNode],
@@ -3118,61 +2867,103 @@ public machine remap_math_nodes_value_ids_into(
     }
 }
 
-// Remaps every `MATH_KIND_VALUE` in `maths` via `table`. Returns remapped count.
-public machine remap_math_arena_value_ids(
-    maths: @mutable |scalar_terms|::MathArena,
-    table: @ValueIdRemapTable
-) -> u64
-    ensures result <= |scalar_terms|::MAX_MATH_NODES {
-    let limit: u64 = clamp_u64(maths.node_len, |scalar_terms|::MAX_MATH_NODES);
-    remap_math_nodes_value_ids_into(@mutable maths.nodes[0u64..limit], @table.entries[..], table.len, table.use_offset, table.add_offset)
-}
-
 // Mirrors `Proposition::remap_value_ids`: remaps all scalar and math ValueIds
-// and restores canonical operand order on symmetric `ScalarIeeeFloatComparison`
-// and `IntegerMathEqual` nodes (swapping `left`/`right` when `left > right`).
-public machine remap_prop_arenas_value_ids(
-    props: @mutable FullPropArena,
-    maths: @mutable |scalar_terms|::MathArena,
-    scalars: @mutable |scalar_terms|::FullScalarArena,
-    table: @ValueIdRemapTable,
-    expr_scratch: @mutable |expression_ops|::ExprWorkScratch,
-    math_scratch: @mutable |expression_ops|::ExprWorkScratch
+// across caller-owned slices and restores canonical operand order on symmetric
+// `ScalarIeeeFloatComparison` and `IntegerMathEqual` nodes (swapping `left`/`right`
+// when `left > right`).
+public machine remap_prop_nodes_value_ids_into(
+    prop_nodes: @mutable [FullPropNode],
+    math_nodes: @mutable [|scalar_terms|::MathNode],
+    scalar_nodes: @mutable [|scalar_terms|::FullScalarNode],
+    scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    scalar_arguments: @[u16],
+    scalar_limbs: @[u64],
+    remap_entries: @[ValueIdRemapEntry],
+    remap_len: u64,
+    use_offset: bool8,
+    add_offset: u64,
+    step_budget: u64,
+    math_steps: @mutable [|expression_ops|::ExprPairStep],
+    scalar_steps: @mutable [|expression_ops|::ExprPairStep],
+    overflowed: @mutable bool8
 ) -> u64 {
-    let scalar_count: u64 = remap_scalar_arena_value_ids(scalars, table);
-    let math_count: u64 = remap_math_arena_value_ids(maths, table);
-    let limit: u64 = match props.node_len <= MAX_FULL_PROP_NODES {
-        true -> props.node_len,
-        false -> MAX_FULL_PROP_NODES
-    };
-    canonicalize_props(props, maths, scalars, expr_scratch, math_scratch, 0u64, limit);
-    scalar_count + math_count
+    let scalar_count: u64 = remap_scalar_nodes_value_ids_into(scalar_nodes, remap_entries, remap_len, use_offset, add_offset);
+    let math_count: u64 = remap_math_nodes_value_ids_into(math_nodes, remap_entries, remap_len, use_offset, add_offset);
+    $overflowed = false;
+    canonicalize_props(
+        prop_nodes,
+        @math_nodes[..],
+        @scalar_nodes[..],
+        scalar_projections,
+        scalar_path_segments,
+        scalar_arguments,
+        scalar_limbs,
+        step_budget,
+        math_steps,
+        scalar_steps,
+        overflowed,
+        0u64
+    );
+    match scalar_count <= 18446744073709551615u64 - math_count {
+        true -> scalar_count + math_count,
+        false -> 18446744073709551615u64
+    }
 
     machine canonicalize_props(
-        props: @mutable FullPropArena,
-        maths: @|scalar_terms|::MathArena,
-        scalars: @|scalar_terms|::FullScalarArena,
-        expr_scratch: @mutable |expression_ops|::ExprWorkScratch,
-        math_scratch: @mutable |expression_ops|::ExprWorkScratch,
-        prop_index: u64,
-        limit: u64
+        prop_nodes: @mutable [FullPropNode],
+        math_nodes: @[|scalar_terms|::MathNode],
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        scalar_arguments: @[u16],
+        scalar_limbs: @[u64],
+        step_budget: u64,
+        math_steps: @mutable [|expression_ops|::ExprPairStep],
+        scalar_steps: @mutable [|expression_ops|::ExprPairStep],
+        overflowed: @mutable bool8,
+        prop_index: u64
     )
-        requires prop_index <= limit && limit <= MAX_FULL_PROP_NODES
-        terminates by limit - prop_index {
-        match prop_index < limit {
+        requires prop_index <= prop_nodes.length
+        terminates by prop_nodes.length - prop_index {
+        match prop_index < prop_nodes.length {
             false -> done(),
             true -> {
-                let kind: u8 = props.nodes[prop_index].kind;
+                let kind: u8 = prop_nodes[prop_index].kind;
                 match kind == FULL_PROP_SCALAR_IEEE_FLOAT_CMP {
                     true ->
-                        match |scalar_terms|::ieee_float_cmp_is_symmetric(props.nodes[prop_index].float_cmp_kind) {
+                        match |scalar_terms|::ieee_float_cmp_is_symmetric(prop_nodes[prop_index].float_cmp_kind) {
                             true -> {
-                                let left_node: u16 = props.nodes[prop_index].left_node;
-                                let right_node: u16 = props.nodes[prop_index].right_node;
-                                match |expression_ops|::scalar_term_cmp(scalars, left_node, scalars, right_node, expr_scratch) == |expression_ops|::EXPR_CMP_GT {
+                                let left_node: u16 = prop_nodes[prop_index].left_node;
+                                let right_node: u16 = prop_nodes[prop_index].right_node;
+                                mutable cmp_ovf: bool8 = false;
+                                let ord: u8 = |expression_ops|::scalar_term_cmp_into(
+                                    scalar_nodes,
+                                    scalar_projections,
+                                    scalar_path_segments,
+                                    scalar_arguments,
+                                    scalar_limbs,
+                                    left_node,
+                                    scalar_nodes,
+                                    scalar_projections,
+                                    scalar_path_segments,
+                                    scalar_arguments,
+                                    scalar_limbs,
+                                    right_node,
+                                    step_budget,
+                                    scalar_steps,
+                                    @mutable cmp_ovf
+                                );
+                                match cmp_ovf {
                                     true -> {
-                                        props.nodes[prop_index].left_node = right_node;
-                                        props.nodes[prop_index].right_node = left_node;
+                                        $overflowed = true;
+                                    },
+                                    false -> {}
+                                };
+                                match ord == |expression_ops|::EXPR_CMP_GT {
+                                    true -> {
+                                        prop_nodes[prop_index].left_node = right_node;
+                                        prop_nodes[prop_index].right_node = left_node;
                                     },
                                     false -> {}
                                 };
@@ -3182,12 +2973,39 @@ public machine remap_prop_arenas_value_ids(
                     false ->
                         match kind == FULL_PROP_MATH_EQUAL {
                             true -> {
-                                let left_node: u16 = props.nodes[prop_index].left_node;
-                                let right_node: u16 = props.nodes[prop_index].right_node;
-                                match |expression_ops|::integer_math_cmp(maths, scalars, left_node, maths, scalars, right_node, math_scratch, expr_scratch) == |expression_ops|::EXPR_CMP_GT {
+                                let left_node: u16 = prop_nodes[prop_index].left_node;
+                                let right_node: u16 = prop_nodes[prop_index].right_node;
+                                mutable cmp_ovf: bool8 = false;
+                                let ord: u8 = |expression_ops|::integer_math_cmp_into(
+                                    math_nodes,
+                                    scalar_nodes,
+                                    scalar_projections,
+                                    scalar_path_segments,
+                                    scalar_arguments,
+                                    scalar_limbs,
+                                    left_node,
+                                    math_nodes,
+                                    scalar_nodes,
+                                    scalar_projections,
+                                    scalar_path_segments,
+                                    scalar_arguments,
+                                    scalar_limbs,
+                                    right_node,
+                                    step_budget,
+                                    math_steps,
+                                    scalar_steps,
+                                    @mutable cmp_ovf
+                                );
+                                match cmp_ovf {
                                     true -> {
-                                        props.nodes[prop_index].left_node = right_node;
-                                        props.nodes[prop_index].right_node = left_node;
+                                        $overflowed = true;
+                                    },
+                                    false -> {}
+                                };
+                                match ord == |expression_ops|::EXPR_CMP_GT {
+                                    true -> {
+                                        prop_nodes[prop_index].left_node = right_node;
+                                        prop_nodes[prop_index].right_node = left_node;
                                     },
                                     false -> {}
                                 };
@@ -3195,7 +3013,20 @@ public machine remap_prop_arenas_value_ids(
                             false -> {}
                         }
                 };
-                canonicalize_props(props, maths, scalars, expr_scratch, math_scratch, prop_index + 1u64, limit)
+                canonicalize_props(
+                    prop_nodes,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    step_budget,
+                    math_steps,
+                    scalar_steps,
+                    overflowed,
+                    prop_index + 1u64
+                )
             }
         }
 
