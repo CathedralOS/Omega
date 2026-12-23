@@ -8,8 +8,7 @@ use optimization::PsiOptimizationSelections;
 use prepared_source::side_table::SpecId;
 use prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection;
 use prepared_typed_trees_to_lowered_program::{
-    SideTableLoweringInput, lower_from_side_tables_entry_only,
-    lower_from_side_tables_entry_only_with_providers, lower_from_side_tables_initializer,
+    SideTableLoweringInput, lower_from_side_tables_entry_only_with_providers,
     lower_from_side_tables_initializer_with_providers,
 };
 use symbol_resolved_trees_to_typed_trees::LATE_CODE_LAYOUT_REASON;
@@ -100,8 +99,8 @@ fn lower_invocation(
         entry_specialization,
     };
     match initializer {
-        Some(item) => lower_from_side_tables_initializer(input, item),
-        None => lower_from_side_tables_entry_only(input),
+        Some(item) => lower_from_side_tables_initializer_with_providers(input, item, &[], &[]),
+        None => lower_from_side_tables_entry_only_with_providers(input, &[], &[]),
     }
     .map_err(|refusal| {
         vec![
