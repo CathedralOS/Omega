@@ -41,12 +41,11 @@ machine supplied_domain(
                 0,
             _ -> {
                 let slot: u64 = index - 1;
-                let node: |exprs|::ExpressionNode = expressions.nodes[slot];
                 let policy: u32 = policy_integer_domain(typed, slot);
                 transition policy != 0 {
                     true -> policy,
                     false ->
-                        match node {
+                        match expressions.nodes[slot] {
                             |exprs|::ExpressionNode::Name { .. } -> {
                                 let symbol: u32 = resolved.expr_syms[slot];
                                 let row: u64 = (symbol -| 1) as u64;

@@ -31,8 +31,7 @@ public machine operand(
         transition id > 0 && id <= table.count && id <= table.nodes.length && current.generation == outer.generation {
             false -> outer,
             true -> {
-                let node: |exprs|::ExpressionNode = table.nodes[id - 1];
-                match node {
+                match table.nodes[id - 1] {
                     |exprs|::ExpressionNode::Cast { expression } ->
                         match |semantics|::cast_form_has_entry(expression.form) && expression.value.arena_index < current.arena_index {
                             true -> walk(table, outer, expression.value),
@@ -362,8 +361,7 @@ machine collect(
         id == 0 || id > tables.expressions.nodes.length || id > tables.expressions.count || id > typed.expr_types.length || id > typed.membership_domains.length ->
             false,
         _ -> {
-            let node: |exprs|::ExpressionNode = tables.expressions.nodes[id - 1];
-            match node {
+            match tables.expressions.nodes[id - 1] {
                 |exprs|::ExpressionNode::Cast { expression } -> {
                     let entry: |semantics|::CastEntry = expression.form.entry;
                     let target: u64 = expression.target_type.arena_index as u64;
@@ -438,8 +436,7 @@ machine publish(
             transition {
                 id == 0 || id > table.nodes.length || id > typed.membership_domains.length || id > typed.expr_types.length -> false,
                 _ -> {
-                    let node: |exprs|::ExpressionNode = table.nodes[id - 1];
-                    match node {
+                    match table.nodes[id - 1] {
                         |exprs|::ExpressionNode::Cast { expression } -> {
                             let target: u64 = expression.target_type.arena_index as u64;
                             match (site.atom_id as u64) < domains.length && land_target(typed, target, carrier) {

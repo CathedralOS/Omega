@@ -234,8 +234,7 @@ machine check_widths(
                 let id: u64 = handle.arena_index as u64;
                 let established: bool8 = match id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && handle.generation == tables.text.sources[0].generation {
                     true -> {
-                        let node: |exprs|::ExpressionNode = tables.expressions.nodes[id - 1];
-                        match node {
+                        match tables.expressions.nodes[id - 1] {
                             |exprs|::ExpressionNode::Binary { expression } -> {
                                 let greater: bool8 = expression.operator in |exprs|::BinaryOperator::Greater;
                                 let less: bool8 = expression.operator in |exprs|::BinaryOperator::Less;
@@ -251,8 +250,7 @@ machine check_widths(
                                         && subject <= tables.expressions.nodes.length && tables.expressions.nodes[subject - 1] in |exprs|::ExpressionNode::Name
                                         && bound > 0 && bound <= tables.expressions.nodes.length {
                                     true -> {
-                                        let limit: |exprs|::ExpressionNode = tables.expressions.nodes[bound - 1];
-                                        match limit {
+                                        match tables.expressions.nodes[bound - 1] {
                                             |exprs|::ExpressionNode::Integer { value,.. } -> !value.negative && !value.is_large && value.magnitude == 0,
                                             _ -> false
                                         }

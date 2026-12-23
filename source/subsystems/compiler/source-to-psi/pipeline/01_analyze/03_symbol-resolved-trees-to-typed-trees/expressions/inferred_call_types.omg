@@ -222,8 +222,7 @@ machine infer_const_from_array_equation(
                     false -> |types|::TYPE_NONE
                 },
             false -> {
-                let node: |exprs|::ExpressionNode = tables.expressions.nodes[index];
-                transition node {
+                transition tables.expressions.nodes[index] {
                     |exprs|::ExpressionNode::Binary { expression } -> {
                         transition expression.operator in |exprs|::BinaryOperator::Equal {
                             false ->

@@ -1813,8 +1813,7 @@ machine array_alias_offset(
             transition {
                 index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length -> unknown,
                 _ -> {
-                    let operation: |exprs|::ExpressionNode = tables.expressions.nodes[index - 1];
-                    match operation {
+                    match tables.expressions.nodes[index - 1] {
                         |exprs|::ExpressionNode::Binary { expression } -> {
                             let left: u64 = expression.left.arena_index as u64;
                             let right: u64 = expression.right.arena_index as u64;
