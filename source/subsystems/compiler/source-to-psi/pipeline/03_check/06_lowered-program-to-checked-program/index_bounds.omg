@@ -523,28 +523,53 @@ machine index_proved_below_length(
             let idx_slot: u64 = (index_val - 1u32) as u64;
             let idx_inst: |lpir|::LoweredInst = program.insts[idx_slot];
             let idx_range: |cverdict|::Interval = verdict.ranges[idx_slot];
-            let lhs_id: u32 = unwrap_identity_cast(program, |value_origins|::resolve_immutable_local_init(program, block_idx, idx_inst.arg_a));
             let rhs_id: u32 = unwrap_identity_cast(program, |value_origins|::resolve_immutable_local_init(program, block_idx, idx_inst.arg_b));
-            // Exact unsigned subtraction `len - k` (`k >= 1`) or exact unsigned
-            // remainder `value % len` with `len = collection.length` on the same
-            // unmodified collection guarantees `0 <= index < len`.
             transition {
-                idx_inst.op == |lpir|::OP_SUB && verdict.exact_arithmetic_proved[idx_slot] && idx_range.known && idx_range.minimum >= 0i128 && lhs_id > 0u32 && ((lhs_id - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS && idx_inst.arg_b > 0u32 && ((idx_inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES -> {
-                    let lhs_inst: |lpir|::LoweredInst = program.insts[(lhs_id - 1u32) as u64];
-                    let rhs_range: |cverdict|::Interval = verdict.ranges[(idx_inst.arg_b - 1u32) as u64];
-                    lhs_inst.op == |lpir|::OP_COLLECTION_LENGTH && rhs_range.known && rhs_range.minimum >= 1i128 && same_extent(
-                        program,
-                        facts,
-                        workspace,
-                        lhs_inst.arg_a,
-                        collection_val
-                    )
-                },
+                idx_inst.op == |lpir|::OP_SUB -> below_extent(program, facts, workspace, verdict, block_idx, collection_val, index_val, false),
                 idx_inst.op == |lpir|::OP_MOD && verdict.exact_arithmetic_proved[idx_slot] && idx_range.known && idx_range.minimum >= 0i128 && rhs_id > 0u32 && ((rhs_id - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS -> {
                     let rhs_inst: |lpir|::LoweredInst = program.insts[(rhs_id - 1u32) as u64];
                     rhs_inst.op == |lpir|::OP_COLLECTION_LENGTH && same_extent(program, facts, workspace, rhs_inst.arg_a, collection_val)
                 },
                 _ -> false
+            }
+        }
+    }
+
+    // Walk a decreasing chain of exact unsigned differences. Each
+    // subtraction is non-increasing. At least one must be strict before
+    // the original length can serve as an exclusive index bound.
+    machine below_extent(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        block_idx: u32,
+        collection: u32,
+        value: u32,
+        strict: bool8
+    ) -> bool8
+        terminates by value {
+        let id: u64 = value as u64;
+        transition {
+            id == 0 || id > program.inst_count || id > program.insts.length || id > verdict.ranges.length -> false,
+            _ -> {
+                let row: |lpir|::LoweredInst = program.insts[id - 1];
+                let amount: u64 = row.arg_b as u64;
+                transition {
+                    row.type_id != |lowered_types|::TYPE_U64 -> false,
+                    row.op == |lpir|::OP_COLLECTION_LENGTH -> strict && same_extent(program, facts, workspace, row.arg_a, collection),
+                    row.op != |lpir|::OP_SUB || !verdict.exact_arithmetic_proved[id - 1] || !verdict.ranges[id - 1].known || verdict.ranges[id - 1].minimum < 0 ->
+                        false,
+                    amount == 0 || amount >= id || amount > verdict.ranges.length || program.insts[amount - 1].type_id != row.type_id -> false,
+                    _ -> {
+                        let source: u32 = unwrap_identity_cast(program, |value_origins|::resolve_immutable_local_init(program, block_idx, row.arg_a));
+                        let step: |cverdict|::Interval = verdict.ranges[amount - 1];
+                        transition source < value && step.known && step.minimum >= 0 {
+                            false -> false,
+                            true -> below_extent(program, facts, workspace, verdict, block_idx, collection, source, strict || step.minimum > 0)
+                        }
+                    }
+                }
             }
         }
     }
@@ -777,7 +802,7 @@ machine guarded_index_below_length(
                     false,
                 |lowered_types|::type_kind(@facts.pool, slice) != |lowered_types|::TY_KIND_SLICE -> false,
                 below_limit(program, facts, workspace, verdict, block, sum, index_op, field_index, receiver, true) -> true,
-                width == 1 && |order_proof|::below(program, machine_idx, index_op, |order_proof|::Limit::Parameter { local: receiver, length: true }, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) ->
+                width == 1 && |order_proof|::below(program, machine_idx, |lowered_types|::TYPE_U64, index_op, |order_proof|::Limit::Parameter { local: receiver, length: true }, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) ->
                     true,
                 width == 1 && |record_index|::bounded_sum(program, facts, machine_idx, sum, |record_index|::Use::Index { receiver: receiver }, @workspace.branches[..], @workspace.dominators[block]) ->
                     true,

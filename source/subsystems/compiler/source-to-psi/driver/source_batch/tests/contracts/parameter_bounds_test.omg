@@ -2665,3 +2665,77 @@ public machine test_argument_field_writes()
         @mutable workspace
     );
 }
+
+public machine test_unsigned_parameter_successors()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let refused: u8 = |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
+    expect("machine next(i: u8, n: u8) -> u8 requires i <= n { transition i == n { true -> i, false -> i + 1u8 } }", ok, @mutable workspace);
+    expect("machine next(i: u16, n: u16) -> u16 requires i <= n { transition i == n { true -> i, false -> i + 1u16 } }", ok, @mutable workspace);
+    expect("machine next(i: u32, n: u32) -> u32 requires i <= n { transition i == n { true -> i, false -> i + 1u32 } }", ok, @mutable workspace);
+    expect("machine next(i: u64, n: u64) -> u64 requires i <= n { transition i == n { true -> i, false -> i + 1u64 } }", ok, @mutable workspace);
+    expect("machine next(i: u32, n: u32) -> u32 { transition i < n { true -> 1u32 + i, false -> n } }", ok, @mutable workspace);
+    expect("machine next(i: u32, n: u32) -> u32 requires i <= n { i + 1u32 }", refused, @mutable workspace);
+    expect("machine next(i: u32, n: u32) -> u32 { transition i != n { true -> i + 1u32, false -> n } }", refused, @mutable workspace);
+    expect("machine next(i: u32, n: u32) -> u32 requires i <= n { transition i != n { true -> i + 2u32, false -> n } }", refused, @mutable workspace);
+    expect("machine next(i: u8, n: u64) -> u8 { transition (i as u64) < n { true -> i + 1u8, false -> i } }", refused, @mutable workspace);
+    expect("machine next(i: u8, s: @[u8]) -> u8 { transition (i as u64) < s.length { true -> i + 1u8, false -> i } }", refused, @mutable workspace);
+}
+
+public machine test_unsigned_order_after_widening()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let bounds: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
+    let call: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
+    expect(
+        "machine run(i: u32, n: u32) -> u32 requires i <= n { transition i == n { true -> n, false -> take(i + 1u32, n) } } machine take(j: u32, n: u32) -> u32 requires j <= n { j }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "machine run(i: u32, n: u32) -> u32 requires i <= n { transition i == n { true -> n, false -> take(i + 1u32, n) } } machine take(j: u32, n: u32) -> u32 requires j < n { j }",
+        call,
+        @mutable workspace
+    );
+    expect("machine run(xs: @[u8], i: u32) -> u8 { transition (i as u64) >= xs.length { true -> 0, false -> xs[i as u64] } }", ok, @mutable workspace);
+    expect("machine run(xs: @[u8], i: u8) -> u8 { transition ((i as u32) as u64) < xs.length { true -> xs[i as u64], false -> 0 } }", ok, @mutable workspace);
+    expect(
+        "machine run(xs: @[u8], i: u32, j: u32) -> u8 { transition (i as u64) >= xs.length { true -> 0, false -> xs[j as u64] } }",
+        bounds,
+        @mutable workspace
+    );
+    expect(
+        "machine run(xs: @[u8], i: u32) -> u8 { transition ((i as u8) as u64) >= xs.length { true -> 0, false -> xs[i as u64] } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect("machine run(xs: @[u8], i: u32) -> u8 { transition (i as u64) <= xs.length { true -> xs[i as u64], false -> 0 } }", bounds, @mutable workspace);
+}
+
+public machine test_reverse_collection_indices()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let bounds: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
+    let overflow: u8 = |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
+    expect(
+        "machine back(s: @[u8], n: u64) -> u8 requires n <= s.length { transition n >= s.length { true -> 0, false -> s[s.length - n - 1u64] } }",
+        ok,
+        @mutable workspace
+    );
+    expect("machine back(s: @[u8], n: u64) -> u8 { transition n < s.length { true -> s[s.length - 1u64 - n], false -> 0 } }", ok, @mutable workspace);
+    expect("machine back(s: @[u8]) -> u8 { transition s.length >= 3u64 { true -> s[s.length - 1u64 - 1u64 - 1u64], false -> 0 } }", ok, @mutable workspace);
+    expect("machine back(s: @[u8], n: u64) -> u8 requires n <= s.length { s[s.length - n - 1u64] }", overflow, @mutable workspace);
+    expect(
+        "machine back(s: @[u8], t: @[u8], n: u64) -> u8 { transition n < s.length { true -> t[s.length - n - 1u64], false -> 0 } }",
+        bounds,
+        @mutable workspace
+    );
+    expect("machine back(s: @[u8]) -> u8 { s[s.length - 0u64 - 0u64] }", bounds, @mutable workspace);
+    expect("machine back(s: @[u8], i: u64) -> u8 { transition i < s.length { true -> s[s.length -% i -% 1u64], false -> 0 } }", bounds, @mutable workspace);
+}

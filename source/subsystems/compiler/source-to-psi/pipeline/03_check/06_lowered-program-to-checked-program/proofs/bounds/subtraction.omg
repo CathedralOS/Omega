@@ -30,7 +30,9 @@ machine order(
         false -> |bounds|::relative(branches, @dominators.positive, @dominators.negative, left, right)
     };
     transition {
-        inst.arg_a == inst.arg_b || is_signed -> edge,
+        // Keep a strict branch fact. Replacing it with a non-strict
+        // upper bound would lose positivity of the exact difference.
+        inst.arg_a == inst.arg_b || is_signed || (!edge.less && !edge.equal) -> edge,
         _ -> {
             let rhs: u32 = |bounds|::unique_immutable_init(program, inst.arg_b);
             transition {

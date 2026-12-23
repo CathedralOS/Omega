@@ -522,41 +522,6 @@ public data Observation [copy] {
     case Value;
 }
 
-// Match a comparison to the original projection only when its conversion
-// preserves every value of the source type. Keep the operand ranges and
-// the comparison itself in the carrier in which they were checked.
-machine before_widening(
-    program: @|ir|::LoweredProgram,
-    value: u32
-) -> u32
-    terminates by value {
-    let id: u64 = value as u64;
-    transition {
-        id == 0 || id > program.insts.length -> value,
-        _ -> {
-            let cast: |ir|::LoweredInst = program.insts[id - 1];
-            let source: u64 = cast.arg_a as u64;
-            transition {
-                cast.op != |ir|::OP_CAST || cast.imm_u64 != 0 || cast.selection != 0 || cast.arg_b != 0 || source == 0 || source >= id -> value,
-                _ -> {
-                    let from: u32 = program.insts[source - 1].type_id;
-                    let to: u32 = cast.type_id;
-                    let width: u32 = |types|::type_data_b(@program.types.pool, from);
-                    let target: u32 = |types|::type_data_b(@program.types.pool, to);
-                    transition |types|::type_kind(@program.types.pool, from) == |types|::TY_KIND_INT && |types|::type_kind(@program.types.pool, to) == |types|::TY_KIND_INT
-                            && width > 0 && width < target && target <= 64 && (|types|::type_data_a(@program.types.pool, from) == 0 || |types|::type_data_a(
-                            @program.types.pool,
-                            to
-                        ) == 1) {
-                        true -> before_widening(program, cast.arg_a),
-                        false -> value
-                    }
-                }
-            }
-        }
-    }
-}
-
 public machine interval(
     program: @|ir|::LoweredProgram,
     history: @History,
@@ -599,11 +564,11 @@ public machine interval(
                         let branch: |bounds|::Branch = branches[slot];
                         let a: u32 = match observation {
                             Observation::Length -> branch.left_collection,
-                            Observation::Value -> before_widening(program, branch.left_value)
+                            Observation::Value -> |bounds|::before_widening(program, branch.left_value)
                         };
                         let b: u32 = match observation {
                             Observation::Length -> branch.right_collection,
-                            Observation::Value -> before_widening(program, branch.right_value)
+                            Observation::Value -> |bounds|::before_widening(program, branch.right_value)
                         };
                         let left_s: ShiftedMatch = match observation {
                             Observation::Length -> ShiftedMatch {

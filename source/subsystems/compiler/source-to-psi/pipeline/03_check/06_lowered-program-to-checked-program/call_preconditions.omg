@@ -1081,9 +1081,11 @@ machine comparison_holds_direct(
                         false,
                         right_local,
                         eff_right_length
-                    ) || (carrier == |lowered_types|::TYPE_U64 && block < workspace.dominators.length && |order_proof|::below(
+                    ) || (|lowered_types|::type_kind(@facts.pool, carrier) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(@facts.pool, carrier) == 0
+                        && block < workspace.dominators.length && |order_proof|::below(
                         program,
                         caller_machine_idx,
+                        carrier,
                         |branch_bounds|::Operand { local: base, .. },
                         |order_proof|::Limit::Parameter { local: right_local, length: eff_right_length },
                         @workspace.branches[..],

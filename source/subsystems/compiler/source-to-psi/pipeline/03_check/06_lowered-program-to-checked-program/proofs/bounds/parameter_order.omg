@@ -187,13 +187,14 @@ data Limit [copy] {
 machine below(
     program: @|ir|::LoweredProgram,
     machine_id: u32,
+    carrier: u32,
     value: |branches|::Operand,
     target: Limit,
     edges: @[|branches|::Branch],
     positive: @|branches|::BlockSet,
     negative: @|branches|::BlockSet
 ) -> bool8 {
-    ordered(program, machine_id, value, target, true, edges, positive, negative)
+    ordered(program, machine_id, carrier, value, target, true, edges, positive, negative)
 }
 
 // The end of a prefix may equal the collection length. Reuse the
@@ -208,12 +209,13 @@ machine at_most(
     positive: @|branches|::BlockSet,
     negative: @|branches|::BlockSet
 ) -> bool8 {
-    ordered(program, machine_id, value, Limit::Parameter { local: local, length: length }, false, edges, positive, negative)
+    ordered(program, machine_id, |types|::TYPE_U64, value, Limit::Parameter { local: local, length: length }, false, edges, positive, negative)
 }
 
 machine ordered(
     program: @|ir|::LoweredProgram,
     machine_id: u32,
+    carrier: u32,
     value: |branches|::Operand,
     target: Limit,
     strict: bool8,
@@ -231,8 +233,9 @@ machine ordered(
                 owner: id - 1,
                 first: row.param_start as u64,
                 count: row.param_count as u64,
-                carrier: |types|::TYPE_U64,
-                lengths: true,
+                // A wider endpoint cannot prove room in a smaller carrier.
+                carrier: carrier,
+                lengths: carrier == |types|::TYPE_U64,
                 ..
             };
             transition query.count <= 64 && query.first <= program.locals.length && query.count <= program.locals.length - query.first {

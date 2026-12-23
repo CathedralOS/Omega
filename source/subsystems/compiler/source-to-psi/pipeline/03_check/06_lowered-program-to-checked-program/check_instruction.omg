@@ -116,19 +116,24 @@ machine successor_fits(
     branches: @[|branch_bounds|::Branch],
     dominators: @|check_workspace|::Dominators
 ) -> bool8 {
-    transition inst.op == |lpir|::OP_ADD && inst.type_id == |lowered_types|::TYPE_U64 {
+    transition inst.op == |lpir|::OP_ADD && |lowered_types|::type_kind(@facts.pool, inst.type_id) == |lowered_types|::TY_KIND_INT && !|scalar_facts|::int_type_is_signed(
+            facts,
+            inst.type_id
+        ) && |scalar_facts|::int_type_bit_width(facts, inst.type_id) <= 64 && inst.arg_a > 0 && inst.arg_a <= program.insts.length && program.insts[(inst.arg_a as u64) - 1].type_id == inst.type_id
+            && inst.arg_b > 0 && inst.arg_b <= program.insts.length && program.insts[(inst.arg_b as u64) - 1].type_id == inst.type_id {
         false -> false,
         true -> {
             let base: u32 = |order_proof|::successor_base(program, inst);
             base != 0 && (|order_proof|::below(
                 program,
                 machine_idx,
+                inst.type_id,
                 |branch_bounds|::affine_operand(program, facts, verdict, base),
                 |order_proof|::Limit::Any,
                 branches,
                 @dominators.positive,
                 @dominators.negative
-            ) || |record_limits|::bounded_cursor(
+            ) || (inst.type_id == |lowered_types|::TYPE_U64 && |record_limits|::bounded_cursor(
                 program,
                 machine_idx,
                 |branch_bounds|::stable_local(program, base),
@@ -136,7 +141,7 @@ machine successor_fits(
                 branches,
                 @dominators.positive,
                 @dominators.negative
-            ))
+            )))
         }
     }
 }
