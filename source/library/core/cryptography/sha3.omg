@@ -1,6 +1,7 @@
 // Pure-Omega allocation-free FIPS 202 (SHA-3 and SHAKE) implementation.
 // Provides Keccak-f[1600], streaming absorb/squeeze sponges, and one-shot
 // SHA3-256, SHA3-512, SHAKE128, and SHAKE256.
+use collections/byte_observation.omg as byte_obs;
 use math/nat.omg;
 
 public const SHA3_256_DIGEST_LEN: u64 = 32u64;
@@ -21,47 +22,12 @@ public data Sponge {
     squeezing: bool8;
 }
 
-machine rotl64(
-    value: u64,
-    shift: u64
-) -> u64
-    requires shift >= 1u64 && shift <= 63u64
-    reaches none {
-    (value <<% shift) | (value >>(64u64 - shift))
-}
-
-machine round_constant(
-    round_index: u64
-) -> u64
-    requires round_index < 24u64
-    reaches none {
-    match round_index {
-        0u64 -> 0x0000000000000001u64,
-        1u64 -> 0x0000000000008082u64,
-        2u64 -> 0x800000000000808au64,
-        3u64 -> 0x8000000080008000u64,
-        4u64 -> 0x000000000000808bu64,
-        5u64 -> 0x0000000080000001u64,
-        6u64 -> 0x8000000080008081u64,
-        7u64 -> 0x8000000000008009u64,
-        8u64 -> 0x000000000000008au64,
-        9u64 -> 0x0000000000000088u64,
-        10u64 -> 0x0000000080008009u64,
-        11u64 -> 0x000000008000000au64,
-        12u64 -> 0x000000008000808bu64,
-        13u64 -> 0x800000000000008bu64,
-        14u64 -> 0x8000000000008089u64,
-        15u64 -> 0x8000000000008003u64,
-        16u64 -> 0x8000000000008002u64,
-        17u64 -> 0x8000000000000080u64,
-        18u64 -> 0x000000000000800au64,
-        19u64 -> 0x800000008000000au64,
-        20u64 -> 0x8000000080008081u64,
-        21u64 -> 0x8000000000008080u64,
-        22u64 -> 0x0000000080000001u64,
-        _ -> 0x8000000080008008u64
-    }
-}
+const KECCAK_RC: [u64; 24] = [
+    0x0000000000000001u64, 0x0000000000008082u64, 0x800000000000808au64, 0x8000000080008000u64, 0x000000000000808bu64, 0x0000000080000001u64,
+    0x8000000080008081u64, 0x8000000000008009u64, 0x000000000000008au64, 0x0000000000000088u64, 0x0000000080008009u64, 0x000000008000000au64,
+    0x000000008000808bu64, 0x800000000000008bu64, 0x8000000000008089u64, 0x8000000000008003u64, 0x8000000000008002u64, 0x8000000000000080u64,
+    0x000000000000800au64, 0x800000008000000au64, 0x8000000080008081u64, 0x8000000000008080u64, 0x0000000080000001u64, 0x8000000080008008u64
+];
 
 machine keccak_round(
     lanes: @mutable [u64; 25],
@@ -75,42 +41,66 @@ machine keccak_round(
     let col3: u64 = lanes[3] ^ lanes[8] ^ lanes[13] ^ lanes[18] ^ lanes[23];
     let col4: u64 = lanes[4] ^ lanes[9] ^ lanes[14] ^ lanes[19] ^ lanes[24];
 
-    let diff0: u64 = col4 ^ rotl64(col1, 1u64);
-    let diff1: u64 = col0 ^ rotl64(col2, 1u64);
-    let diff2: u64 = col1 ^ rotl64(col3, 1u64);
-    let diff3: u64 = col2 ^ rotl64(col4, 1u64);
-    let diff4: u64 = col3 ^ rotl64(col0, 1u64);
+    let diff0: u64 = col4 ^ ((col1 <<% 1u64) | (col1 >> 63u64));
+    let diff1: u64 = col0 ^ ((col2 <<% 1u64) | (col2 >> 63u64));
+    let diff2: u64 = col1 ^ ((col3 <<% 1u64) | (col3 >> 63u64));
+    let diff3: u64 = col2 ^ ((col4 <<% 1u64) | (col4 >> 63u64));
+    let diff4: u64 = col3 ^ ((col0 <<% 1u64) | (col0 >> 63u64));
 
     // Rho and Pi combined
     let b0: u64 = lanes[0] ^ diff0;
-    let b10: u64 = rotl64(lanes[1] ^ diff1, 1u64);
-    let b20: u64 = rotl64(lanes[2] ^ diff2, 62u64);
-    let b5: u64 = rotl64(lanes[3] ^ diff3, 28u64);
-    let b15: u64 = rotl64(lanes[4] ^ diff4, 27u64);
+    let t_b10: u64 = lanes[1] ^ diff1;
+    let b10: u64 = (t_b10 <<% 1u64) | (t_b10 >> 63u64);
+    let t_b20: u64 = lanes[2] ^ diff2;
+    let b20: u64 = (t_b20 <<% 62u64) | (t_b20 >> 2u64);
+    let t_b5: u64 = lanes[3] ^ diff3;
+    let b5: u64 = (t_b5 <<% 28u64) | (t_b5 >> 36u64);
+    let t_b15: u64 = lanes[4] ^ diff4;
+    let b15: u64 = (t_b15 <<% 27u64) | (t_b15 >> 37u64);
 
-    let b16: u64 = rotl64(lanes[5] ^ diff0, 36u64);
-    let b1: u64 = rotl64(lanes[6] ^ diff1, 44u64);
-    let b11: u64 = rotl64(lanes[7] ^ diff2, 6u64);
-    let b21: u64 = rotl64(lanes[8] ^ diff3, 55u64);
-    let b6: u64 = rotl64(lanes[9] ^ diff4, 20u64);
+    let t_b16: u64 = lanes[5] ^ diff0;
+    let b16: u64 = (t_b16 <<% 36u64) | (t_b16 >> 28u64);
+    let t_b1: u64 = lanes[6] ^ diff1;
+    let b1: u64 = (t_b1 <<% 44u64) | (t_b1 >> 20u64);
+    let t_b11: u64 = lanes[7] ^ diff2;
+    let b11: u64 = (t_b11 <<% 6u64) | (t_b11 >> 58u64);
+    let t_b21: u64 = lanes[8] ^ diff3;
+    let b21: u64 = (t_b21 <<% 55u64) | (t_b21 >> 9u64);
+    let t_b6: u64 = lanes[9] ^ diff4;
+    let b6: u64 = (t_b6 <<% 20u64) | (t_b6 >> 44u64);
 
-    let b7: u64 = rotl64(lanes[10] ^ diff0, 3u64);
-    let b17: u64 = rotl64(lanes[11] ^ diff1, 10u64);
-    let b2: u64 = rotl64(lanes[12] ^ diff2, 43u64);
-    let b12: u64 = rotl64(lanes[13] ^ diff3, 25u64);
-    let b22: u64 = rotl64(lanes[14] ^ diff4, 39u64);
+    let t_b7: u64 = lanes[10] ^ diff0;
+    let b7: u64 = (t_b7 <<% 3u64) | (t_b7 >> 61u64);
+    let t_b17: u64 = lanes[11] ^ diff1;
+    let b17: u64 = (t_b17 <<% 10u64) | (t_b17 >> 54u64);
+    let t_b2: u64 = lanes[12] ^ diff2;
+    let b2: u64 = (t_b2 <<% 43u64) | (t_b2 >> 21u64);
+    let t_b12: u64 = lanes[13] ^ diff3;
+    let b12: u64 = (t_b12 <<% 25u64) | (t_b12 >> 39u64);
+    let t_b22: u64 = lanes[14] ^ diff4;
+    let b22: u64 = (t_b22 <<% 39u64) | (t_b22 >> 25u64);
 
-    let b23: u64 = rotl64(lanes[15] ^ diff0, 41u64);
-    let b8: u64 = rotl64(lanes[16] ^ diff1, 45u64);
-    let b18: u64 = rotl64(lanes[17] ^ diff2, 15u64);
-    let b3: u64 = rotl64(lanes[18] ^ diff3, 21u64);
-    let b13: u64 = rotl64(lanes[19] ^ diff4, 8u64);
+    let t_b23: u64 = lanes[15] ^ diff0;
+    let b23: u64 = (t_b23 <<% 41u64) | (t_b23 >> 23u64);
+    let t_b8: u64 = lanes[16] ^ diff1;
+    let b8: u64 = (t_b8 <<% 45u64) | (t_b8 >> 19u64);
+    let t_b18: u64 = lanes[17] ^ diff2;
+    let b18: u64 = (t_b18 <<% 15u64) | (t_b18 >> 49u64);
+    let t_b3: u64 = lanes[18] ^ diff3;
+    let b3: u64 = (t_b3 <<% 21u64) | (t_b3 >> 43u64);
+    let t_b13: u64 = lanes[19] ^ diff4;
+    let b13: u64 = (t_b13 <<% 8u64) | (t_b13 >> 56u64);
 
-    let b14: u64 = rotl64(lanes[20] ^ diff0, 18u64);
-    let b24: u64 = rotl64(lanes[21] ^ diff1, 2u64);
-    let b9: u64 = rotl64(lanes[22] ^ diff2, 61u64);
-    let b19: u64 = rotl64(lanes[23] ^ diff3, 56u64);
-    let b4: u64 = rotl64(lanes[24] ^ diff4, 14u64);
+    let t_b14: u64 = lanes[20] ^ diff0;
+    let b14: u64 = (t_b14 <<% 18u64) | (t_b14 >> 46u64);
+    let t_b24: u64 = lanes[21] ^ diff1;
+    let b24: u64 = (t_b24 <<% 2u64) | (t_b24 >> 62u64);
+    let t_b9: u64 = lanes[22] ^ diff2;
+    let b9: u64 = (t_b9 <<% 61u64) | (t_b9 >> 3u64);
+    let t_b19: u64 = lanes[23] ^ diff3;
+    let b19: u64 = (t_b19 <<% 56u64) | (t_b19 >> 8u64);
+    let t_b4: u64 = lanes[24] ^ diff4;
+    let b4: u64 = (t_b4 <<% 14u64) | (t_b4 >> 50u64);
 
     // Chi and Iota
     let mask: u64 = 0xffffffffffffffffu64;
@@ -171,7 +161,7 @@ public machine keccak_f1600(
         requires round_index < 24u64
         reaches none
         terminates by round_index -> |nat|::Nat::IncreasingTo(24u64) {
-        keccak_round(lanes, round_constant(round_index));
+        keccak_round(lanes, KECCAK_RC[round_index]);
         loop_rounds(lanes, round_index + 1u64)
     }
 
@@ -302,6 +292,25 @@ public machine absorb_byte(
     }
 }
 
+machine xor_full_block(
+    lanes: @mutable [u64; 25],
+    block: @[u8],
+    lane_index: u64,
+    lane_count: u64
+)
+    requires lane_count <= 25u64 && lane_index <= lane_count && block.length >= lane_count * 8u64
+    reaches none
+    terminates by lane_count - lane_index {
+    transition lane_index < lane_count {
+        true -> {
+            let offset: u64 = lane_index * 8u64;
+            lanes[lane_index] = lanes[lane_index] ^ |byte_obs|::load_u64_le(block, offset);
+            xor_full_block(lanes, block, lane_index + 1u64, lane_count)
+        },
+        _ -> {}
+    }
+}
+
 public machine absorb(
     sponge: @mutable Sponge,
     input: @[u8]
@@ -320,8 +329,20 @@ public machine absorb(
         ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing
         reaches none
         terminates by input.length - byte_index {
-        transition byte_index < input.length {
-            true -> absorb_step(sponge, input, byte_index),
+        let rate: u64 = sponge.rate;
+        transition {
+            sponge.position == 0u64 && (rate % 8u64) == 0u64 && input.length - byte_index >= rate -> {
+                let lane_count: u64 = rate / 8u64;
+                match lane_count <= 25u64 && rate >= lane_count * 8u64 {
+                    true -> {
+                        xor_full_block(@mutable sponge.lanes, @input[byte_index..byte_index + rate], 0u64, lane_count);
+                    },
+                    false -> {}
+                };
+                keccak_f1600(@mutable sponge.lanes);
+                absorb_loop(sponge, input, byte_index + rate)
+            },
+            byte_index < input.length -> absorb_step(sponge, input, byte_index),
             _ -> {}
         }
     }
@@ -392,8 +413,16 @@ public machine squeeze(
         ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing
         reaches none
         terminates by output.length - byte_index {
-        transition byte_index < output.length {
-            true -> squeeze_step(sponge, output, byte_index),
+        let pos: u64 = sponge.position;
+        let rate: u64 = sponge.rate;
+        transition {
+            (pos & 7u64) == 0u64 && rate - pos >= 8u64 && output.length - byte_index >= 8u64 && pos / 8u64 < 25u64 -> {
+                let lane_index: u64 = pos / 8u64;
+                |byte_obs|::store_u64_le(@mutable output[byte_index..byte_index + 8u64], 0u64, sponge.lanes[lane_index]);
+                sponge.position = pos + 8u64;
+                squeeze_loop(sponge, output, byte_index + 8u64)
+            },
+            byte_index < output.length -> squeeze_step(sponge, output, byte_index),
             _ -> {}
         }
     }
