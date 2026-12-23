@@ -93,12 +93,33 @@ public machine clear(
     roots.qualifiers.used = 0;
 }
 
+// Caller-owned scratch reused across parsed files so per-file parsing skips
+// zero-initializing the qualifier queue and parser stacks on every file.
+public data ParseScratch {
+    pending: |qualifiers|::Pending;
+    seq_stack: |body|::SequenceStack;
+    mitem_stack: |machine_items|::Stack;
+}
+
 public machine parse_into(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     source_id: u32,
     generation: u32,
     roots: @mutable ParsedRootItems
+) -> ParseResult
+    crashes? Trap {
+    mutable scratch: ParseScratch;
+    parse_into_reusing(source, stream, source_id, generation, roots, @mutable scratch)
+}
+
+public machine parse_into_reusing(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    source_id: u32,
+    generation: u32,
+    roots: @mutable ParsedRootItems,
+    scratch: @mutable ParseScratch
 ) -> ParseResult
     crashes? Trap {
     clear(roots);
@@ -108,19 +129,17 @@ public machine parse_into(
             roots.tables.spellings.length = source.length;
             mutable cursor: |input|::ParserCursor = |input|::cursor_new(stream, source_id);
             cursor.source_owner = |owner|::owner_retain(@mutable roots.tables.text, generation, 0u32, stream.source_len);
-            mutable pending: |qualifiers|::Pending;
-            pending.count = 0;
-            mutable seq_stack: |body|::SequenceStack;
-            mutable mitem_stack: |machine_items|::Stack;
+            scratch.pending.count = 0;
+            scratch.seq_stack.depth = 0;
             let result: ParseResult = parse_input_items(
                 source,
                 stream,
                 cursor,
                 generation,
                 roots,
-                @mutable seq_stack,
-                @mutable mitem_stack,
-                @mutable pending,
+                @mutable scratch.seq_stack,
+                @mutable scratch.mitem_stack,
+                @mutable scratch.pending,
                 0u64
             );
             match result {

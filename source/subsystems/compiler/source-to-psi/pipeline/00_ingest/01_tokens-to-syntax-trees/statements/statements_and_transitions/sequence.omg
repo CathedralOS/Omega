@@ -215,6 +215,7 @@ public data SequenceStack {
     step_operand: Operand;
     result: Result;
     parser: |refs|::Stack;
+    local_parser: |refs|::Stack;
     blocks: [Block; 128];
     depth: u64;
 }
@@ -1248,7 +1249,7 @@ machine local_or_expression_fast(
         }
     };
     transition is_plain_ident_colon {
-        false -> local_or_expression_fallback(source, stream, cursor, generation, table, stack),
+        false -> local_or_expression(source, stream, cursor, generation, table, stack),
         true -> {
             let type_start: |input|::ParserCursor = |input|::cursor_advance(stream, after_name);
             let simple_type: |refs|::SimpleTypeResult = |refs|::try_parse_simple_type_compact(
@@ -1281,7 +1282,7 @@ machine local_or_expression_fast(
                         false -> terminated(stream, after, @mutable table.statements, stack, |flow|::StatementNode::LocalData { value: binding })
                     }
                 },
-                false -> local_or_expression_fallback(source, stream, cursor, generation, table, stack)
+                false -> local_or_expression(source, stream, cursor, generation, table, stack)
             }
         }
     }
@@ -1372,18 +1373,6 @@ machine fast_init_local(
     }
 }
 
-machine local_or_expression_fallback(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor,
-    generation: u32,
-    table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable SequenceStack
-) -> u8 {
-    mutable ref_stack: |refs|::Stack;
-    local_or_expression(source, stream, cursor, generation, table, stack, @mutable ref_stack)
-}
-
 machine crash_statement(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -1466,8 +1455,7 @@ machine local_or_expression(
     cursor: |input|::ParserCursor,
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable SequenceStack,
-    ref_stack: @mutable |refs|::Stack
+    stack: @mutable SequenceStack
 ) -> u8 {
     transition stream.finished && cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
         false -> set_incomplete(stack),
@@ -1479,7 +1467,7 @@ machine local_or_expression(
                 |locals|::LET_FORM_RETIRED_PROOF_PACKAGE -> set_refused(stack, Issue::RetiredProofPackage, cursor),
                 |locals|::LET_FORM_RETIRED_LET_MUTABLE -> set_refused(stack, Issue::RetiredLetMutable, name),
                 |locals|::LET_FORM_PROOF_OUTPUT_BINDING -> {
-                    transition |proof_outputs|::parse_proof_output_binding(source, stream, name, generation, table, ref_stack) {
+                    transition |proof_outputs|::parse_proof_output_binding(source, stream, name, generation, table, @mutable stack.local_parser) {
                         |proof_outputs|::Result::Incomplete -> set_incomplete(stack),
                         // Rust falls back to a named local at the opening parenthesis.
                         |proof_outputs|::Result::NoMatch -> set_refused(stack, Issue::Expected { code: |tokens|::KIND_IDENTIFIER }, name),
@@ -1487,11 +1475,11 @@ machine local_or_expression(
                             terminated(stream, rest, @mutable table.statements, stack, |flow|::StatementNode::ProofOutputBindingStatement { value: value })
                     }
                 },
-                |locals|::LET_FORM_POSITIONAL_DESTRUCTURE -> parse_data_pattern_let(source, stream, name, generation, table, stack, ref_stack, form),
-                |locals|::LET_FORM_NAMED_DESTRUCTURE -> parse_data_pattern_let(source, stream, name, generation, table, stack, ref_stack, form),
-                |locals|::LET_FORM_TYPED_DESTRUCTURE -> parse_data_pattern_let(source, stream, name, generation, table, stack, ref_stack, form),
+                |locals|::LET_FORM_POSITIONAL_DESTRUCTURE -> parse_data_pattern_let(source, stream, name, generation, table, stack, form),
+                |locals|::LET_FORM_NAMED_DESTRUCTURE -> parse_data_pattern_let(source, stream, name, generation, table, stack, form),
+                |locals|::LET_FORM_TYPED_DESTRUCTURE -> parse_data_pattern_let(source, stream, name, generation, table, stack, form),
                 |locals|::LET_FORM_ORDINARY_LOCAL ->
-                    parse_local_data(source, stream, name, generation, table, stack, ref_stack, |input|::cursor_code(stream, cursor) != |locals|::KW_LET),
+                    parse_local_data(source, stream, name, generation, table, stack, |input|::cursor_code(stream, cursor) != |locals|::KW_LET),
                 _ -> set_incomplete(stack)
             }
         }
@@ -1505,11 +1493,19 @@ machine parse_data_pattern_let(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable SequenceStack,
-    ref_stack: @mutable |refs|::Stack,
     form: u8
 ) -> u8 {
     let head: |refs|::TypeResult = match form == |locals|::LET_FORM_TYPED_DESTRUCTURE {
-        true -> |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |refs|::TypePosition::WithoutDomainSuffix, table, ref_stack),
+        true ->
+            |refs|::parse_type_reference_handle_with_stack(
+                source,
+                stream,
+                cursor,
+                generation,
+                |refs|::TypePosition::WithoutDomainSuffix,
+                table,
+                @mutable stack.local_parser
+            ),
         false -> |refs|::TypeResult::Parsed { handle: |spans|::PageHandle { .. }, rest: cursor }
     };
     transition head {
@@ -1554,7 +1550,6 @@ machine parse_local_data(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable SequenceStack,
-    ref_stack: @mutable |refs|::Stack,
     writable: bool8
 ) -> u8 {
     transition |input|::take_identifier(stream, name, generation) {
@@ -1588,7 +1583,7 @@ machine parse_local_data(
                     }
                 },
                 false -> {
-                    transition |callable|::parse_binding_annotation_with_stack(source, stream, rest, generation, table, ref_stack) {
+                    transition |callable|::parse_binding_annotation_with_stack(source, stream, rest, generation, table, @mutable stack.local_parser) {
                         |callable|::BindingAnnotation::Incomplete -> set_incomplete(stack),
                         |callable|::BindingAnnotation::Missing { site } -> set_refused(stack, Issue::MissingLocalType, site),
                         |callable|::BindingAnnotation::Refused { error, site } -> set_refused(stack, Issue::Binding { error: error }, site),
