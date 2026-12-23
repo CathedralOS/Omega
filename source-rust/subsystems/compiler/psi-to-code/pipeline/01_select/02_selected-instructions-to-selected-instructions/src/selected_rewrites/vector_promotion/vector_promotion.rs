@@ -189,9 +189,14 @@ pub(crate) fn promote_and_simplify_tracking_changes(
         (
             contracts.map(|program| MachineContexts::new(program, environment)),
             cleanup::DceScratch::default(),
+            crate::aegraph::AeGraphBodyScratch::default(),
         )
     };
-    let run = |(machines, dce_scratch): &mut (Option<MachineContexts<'_>>, cleanup::DceScratch),
+    let run = |(machines, dce_scratch, aegraph_scratch): &mut (
+        Option<MachineContexts<'_>>,
+        cleanup::DceScratch,
+        crate::aegraph::AeGraphBodyScratch,
+    ),
                (index, function): (usize, &mut SelectedFunction)| {
         let mut facts = PromotionFacts::default();
         let mut isa = LoopIsa::Unavailable;
@@ -233,6 +238,7 @@ pub(crate) fn promote_and_simplify_tracking_changes(
             gpr64_class,
             PromotionMode::Explicit(ranges, admitted),
             dce_scratch,
+            aegraph_scratch,
         )?;
         // Inlining and packed promotion can expose a sign extension that
         // selection saw as a conversion helper. The original scalar path
@@ -970,6 +976,7 @@ fn promote_function(
     gpr64_class: RegisterClassId,
     mode: PromotionMode<'_>,
     dce_scratch: &mut cleanup::DceScratch,
+    aegraph_scratch: &mut crate::aegraph::AeGraphBodyScratch,
 ) -> Result<bool, StructuralRewriteError> {
     if function.blocks.is_empty() {
         return Ok(false);
@@ -997,7 +1004,7 @@ fn promote_function(
         // Skip slot and vector rewrites, but keep independent scalar regions
         // eligible. The graph treats foreign argument homes, call operations
         // and result transport as barriers.
-        let changed = crate::aegraph::optimize_function_aegraph_with_model(
+        let changed = crate::aegraph::optimize_function_aegraph_with_scratch(
             function,
             environment,
             keys,
@@ -1005,6 +1012,7 @@ fn promote_function(
             proved_value_ranges,
             &crate::aegraph::dp_extract::TargetCostModel::for_target(environment.target()),
             machine,
+            aegraph_scratch,
         );
         if changed {
             prune_dead_metadata(function);
@@ -1237,7 +1245,9 @@ fn promote_function(
         publication,
         |v| post_multi_def.contains(&v),
     );
-    cleanup::fold_scalar_immediates(function, environment, keys, |v| post_multi_def.contains(&v));
+    let mid_fold = cleanup::fold_scalar_immediates(function, environment, keys, |v| {
+        post_multi_def.contains(&v)
+    });
     let mid_bool =
         cleanup::fold_boolean_branches(function, environment, |v| post_multi_def.contains(&v));
     let mid_const = cleanup::fold_constant_branches(
@@ -1247,21 +1257,23 @@ fn promote_function(
         |v| post_multi_def.contains(&v),
         true,
     );
-    if split_tbl || elided_mul || mid_bool || mid_const {
+    let mid_rewrote = split_tbl || elided_mul || mid_fold || mid_bool || mid_const;
+    if mid_rewrote {
         machine_fresh = false;
         dirty_for_machine = true;
         dirty_since_renumber = true;
     }
-    let mid_dce_changed = cleanup::dce_and_copy_prop_with_scratch(
-        function,
-        &slot_sizes,
-        &all_non_escaping,
-        &all_edge_reads,
-        |v| post_multi_def.contains(&v),
-        |id| folded_ext_load_ids.contains(&id),
-        true,
-        dce_scratch,
-    );
+    let mid_dce_changed = mid_rewrote
+        && cleanup::dce_and_copy_prop_with_scratch(
+            function,
+            &slot_sizes,
+            &all_non_escaping,
+            &all_edge_reads,
+            |v| post_multi_def.contains(&v),
+            |id| folded_ext_load_ids.contains(&id),
+            true,
+            dce_scratch,
+        );
     let movemask_fused = fuse_movemask_bitwise_ops(
         function,
         environment,
@@ -1528,7 +1540,7 @@ fn promote_function(
         machine.refresh(function);
     }
     let model = crate::aegraph::dp_extract::TargetCostModel::for_target(environment.target());
-    let aeg_changed = crate::aegraph::optimize_function_aegraph_with_model(
+    let aeg_changed = crate::aegraph::optimize_function_aegraph_with_scratch(
         function,
         environment,
         keys,
@@ -1536,6 +1548,7 @@ fn promote_function(
         proved_value_ranges.and_then(|ranges| ranges.with_remapped_parameters(remapped.as_ref())),
         &model,
         machine,
+        aegraph_scratch,
     );
     let strength_reduced = aeg_changed
         | strength_reduce::strength_reduce_constant_multiplies(

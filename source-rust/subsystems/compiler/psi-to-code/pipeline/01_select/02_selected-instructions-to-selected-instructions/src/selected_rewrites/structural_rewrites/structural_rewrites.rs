@@ -126,9 +126,17 @@ impl StructuralRewrite {
                 model.search = policy.resolved();
                 // Assembly edges observe intermediate register versions even when
                 // the scalar result graph only consumes the final definition.
-                let contexts = || MachineContexts::new(contracts, environment);
+                let contexts = || {
+                    (
+                        MachineContexts::new(contracts, environment),
+                        crate::aegraph::AeGraphBodyScratch::default(),
+                    )
+                };
                 let optimize =
-                    |machines: &mut MachineContexts<'_>,
+                    |(machines, aegraph_scratch): &mut (
+                        MachineContexts<'_>,
+                        crate::aegraph::AeGraphBodyScratch,
+                    ),
                      (index, function): (usize, &mut SelectedFunction)| {
                         if requires_assembly_sequence(function.machine) {
                             return None;
@@ -138,7 +146,7 @@ impl StructuralRewrite {
                         // The surviving intervals name this exact input until we rewrite it.
                         let ranges =
                             crate::aegraph::EntryRanges::for_machine(contracts, function.machine);
-                        if crate::aegraph::optimize_function_aegraph_with_model(
+                        if crate::aegraph::optimize_function_aegraph_with_scratch(
                             function,
                             environment,
                             &keys,
@@ -146,6 +154,7 @@ impl StructuralRewrite {
                             ranges,
                             &model,
                             machine,
+                            aegraph_scratch,
                         ) {
                             selected_instructions::compaction::prune_dead_metadata(function);
                             selected_instructions::compaction::renumber_function(function);
