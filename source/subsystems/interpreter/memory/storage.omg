@@ -1088,20 +1088,26 @@ machine copy_region_words(
     )
         requires dst_off <= dst.length, remaining <= dst.length - dst_off, src_off <= src.length, remaining <= src.length - src_off
         terminates by remaining {
-        transition {
-            remaining >= 8u64 && dst.length >= 8u64 && dst_off <= dst.length - 8u64 && src.length >= 8u64 && src_off <= src.length - 8u64 -> {
+        transition remaining >= 8u64 && dst.length >= 8u64 && dst_off <= dst.length - 8u64 && src.length >= 8u64 && src_off <= src.length - 8u64 {
+            true -> {
                 |byte_obs|::store_u64_le(dst, dst_off, |byte_obs|::load_u64_le(src, src_off));
                 copy_region_tail(dst, dst_off + 8u64, src, src_off + 8u64, remaining - 8u64)
             },
-            remaining >= 4u64 && dst.length >= 4u64 && dst_off <= dst.length - 4u64 && src.length >= 4u64 && src_off <= src.length - 4u64 -> {
-                |byte_obs|::store_u32_le(dst, dst_off, |byte_obs|::load_u32_le(src, src_off));
-                copy_region_tail(dst, dst_off + 4u64, src, src_off + 4u64, remaining - 4u64)
-            },
-            remaining > 0u64 && dst_off < dst.length && src_off < src.length -> {
-                dst[dst_off] = src[src_off];
-                copy_region_tail(dst, dst_off + 1u64, src, src_off + 1u64, remaining - 1u64)
-            },
-            _ -> {}
+            false ->
+                match remaining >= 4u64 && dst.length >= 4u64 && dst_off <= dst.length - 4u64 && src.length >= 4u64 && src_off <= src.length - 4u64 {
+                    true -> {
+                        |byte_obs|::store_u32_le(dst, dst_off, |byte_obs|::load_u32_le(src, src_off));
+                        copy_region_tail(dst, dst_off + 4u64, src, src_off + 4u64, remaining - 4u64)
+                    },
+                    false ->
+                        match remaining > 0u64 && dst_off < dst.length && src_off < src.length {
+                            true -> {
+                                dst[dst_off] = src[src_off];
+                                copy_region_tail(dst, dst_off + 1u64, src, src_off + 1u64, remaining - 1u64)
+                            },
+                            false -> {}
+                        }
+                }
         }
     }
 }
