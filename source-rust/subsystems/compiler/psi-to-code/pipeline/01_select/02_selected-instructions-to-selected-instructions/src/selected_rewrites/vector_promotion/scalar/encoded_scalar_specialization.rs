@@ -270,11 +270,30 @@ fn mark_ptr_escaped(
     }
 }
 
+#[derive(Default)]
+struct AnalyzeScratch {
+    def_count: StampMap<u32>,
+    prop_edges: Vec<(VirtualRegisterId, VirtualRegisterId, Option<u32>)>,
+    load64_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)>,
+    outgoing_addr_taken: FlatSet<(semantic_vocabulary::InvocationSite, u32)>,
+}
+
+#[cfg(test)]
 fn analyze_function(
     function: &SelectedFunction,
     machine_to_idx: &FlatMap<MachineId, usize>,
 ) -> FuncAnalysis {
-    let mut def_count: StampMap<u32> = StampMap::with_capacity(function.virtual_registers.len());
+    let mut scratch = AnalyzeScratch::default();
+    analyze_function_with_scratch(function, machine_to_idx, &mut scratch)
+}
+
+fn analyze_function_with_scratch(
+    function: &SelectedFunction,
+    machine_to_idx: &FlatMap<MachineId, usize>,
+    scratch: &mut AnalyzeScratch,
+) -> FuncAnalysis {
+    scratch.def_count.clear();
+    let def_count = &mut scratch.def_count;
     let mut has_encoded_scalar = false;
     for reg in &function.virtual_registers {
         if reg.origin.is_entry_defined()
@@ -370,9 +389,10 @@ fn analyze_function(
     // Pass 1 collects roots and propagates in-order while recording CopyI64/AddressOffset
     // edges; then a worklist replays edges until convergence for arbitrary multi-hop
     // backward-ordered chains.
-    let mut prop_edges: Vec<(VirtualRegisterId, VirtualRegisterId, Option<u32>)> = Vec::new();
-    let mut outgoing_addr_taken: FlatSet<(semantic_vocabulary::InvocationSite, u32)> =
-        FlatSet::new();
+    scratch.prop_edges.clear();
+    scratch.outgoing_addr_taken.clear();
+    let prop_edges = &mut scratch.prop_edges;
+    let outgoing_addr_taken = &mut scratch.outgoing_addr_taken;
     for block in &function.blocks {
         for inst in &block.instructions {
             #[allow(clippy::wildcard_enum_match_arm)]
@@ -514,7 +534,7 @@ fn analyze_function(
     }
     if !prop_edges.is_empty() && ptr_origin.len() > 0 {
         let seeds: Vec<VirtualRegisterId> = ptr_origin.iter().map(|(v, _)| v).collect();
-        propagate_ptr_worklist(seeds, &prop_edges, &mut ptr_origin);
+        propagate_ptr_worklist(seeds, prop_edges, &mut ptr_origin);
     }
 
     // Track SSA qword loads and register-passed entry params.
@@ -529,7 +549,8 @@ fn analyze_function(
     for (v, &c) in const_gpr.iter() {
         vreg_qword.insert(v, QwordSource::Const(c));
     }
-    let mut load64_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
+    scratch.load64_edges.clear();
+    let load64_edges = &mut scratch.load64_edges;
     let mut any_incoming_deref = false;
     for block in &function.blocks {
         for inst in &block.instructions {
@@ -641,9 +662,9 @@ fn analyze_function(
                     matches!(orig, PtrOriginKind::IncomingDeref { .. }).then_some(v)
                 })
                 .collect();
-            propagate_ptr_worklist(deref_seeds, &prop_edges, &mut ptr_origin);
+            propagate_ptr_worklist(deref_seeds, prop_edges, &mut ptr_origin);
         }
-        for &(ptr, dst, byte_offset) in &load64_edges {
+        for &(ptr, dst, byte_offset) in load64_edges.iter() {
             if let Some(&orig) = ptr_origin.get(&ptr)
                 && let Some(total_off) = match orig {
                     PtrOriginKind::Local { offset, .. }
@@ -1554,15 +1575,16 @@ pub(super) fn specialize_encoded_scalar_codecs(
         return;
     }
 
-    let mut machine_to_idx: FlatMap<MachineId, usize> = FlatMap::new();
-    for (i, f) in functions.iter().enumerate() {
-        machine_to_idx.insert(f.machine, i);
-    }
+    let machine_to_idx: FlatMap<MachineId, usize> = functions
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.machine, i))
+        .collect();
 
     // Each summary reads the unchanged program. Keep the input order for
     // the caller lattice and its bounded worklist.
-    let analyze = |function: &SelectedFunction| {
-        let analysis = analyze_function(function, &machine_to_idx);
+    let analyze = |scratch: &mut AnalyzeScratch, function: &SelectedFunction| {
+        let analysis = analyze_function_with_scratch(function, &machine_to_idx, scratch);
         let mut taken_indices = Vec::new();
         let mut take_all = false;
         for block in &function.blocks {
@@ -1601,9 +1623,13 @@ pub(super) fn specialize_encoded_scalar_codecs(
     };
     let analyzed: Vec<(FuncAnalysis, Vec<usize>, bool)> = if parallel {
         use worker_budget::prelude::*;
-        functions.par_iter().map(analyze).collect()
+        functions
+            .par_iter()
+            .map_init(AnalyzeScratch::default, analyze)
+            .collect()
     } else {
-        functions.iter().map(analyze).collect()
+        let mut scratch = AnalyzeScratch::default();
+        functions.iter().map(|f| analyze(&mut scratch, f)).collect()
     };
 
     // 1. Determine which functions may be called externally / indirectly.

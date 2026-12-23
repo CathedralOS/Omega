@@ -33,6 +33,10 @@ pub struct FromFlowScratch {
     frag_touched: Vec<(u32, u32)>,
     frag_exit: Vec<u64>,
     frag_param: Vec<u64>,
+    arch_open_unit_end: Vec<u32>,
+    arch_touched_units: Vec<(usize, usize)>,
+    arch_effect_indices: Vec<usize>,
+    arch_high_unit_indices: Vec<u32>,
     interference: super::interference::InterferenceScratch,
 }
 
@@ -539,6 +543,10 @@ pub(crate) fn compute_function_from_flow_with_scratch(
         flow,
         block_first_pos,
         &block_domains,
+        &mut scratch.arch_open_unit_end,
+        &mut scratch.arch_touched_units,
+        &mut scratch.arch_effect_indices,
+        &mut scratch.arch_high_unit_indices,
     )?;
 
     let raw_interference = super::interference::interference_with_domains_scratch(
@@ -970,95 +978,164 @@ fn register_fragments_from_flow(
     Ok(fragments)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn architectural_units_from_flow(
     _function_index: usize,
     selected: &SelectedFunction,
     flow: &FunctionFlow,
     block_first_pos: &[u32],
     block_domains: &[BlockPointDomain],
+    open_unit_end: &mut Vec<u32>,
+    touched_units: &mut Vec<(usize, usize)>,
+    unit_effect_indices: &mut Vec<usize>,
+    high_unit_indices: &mut Vec<u32>,
 ) -> Result<Vec<ArchitecturalUnitLiveRange>, LiveRangeError> {
     let mut fast_unit_indices = [u32::MAX; RegisterMask::CAPACITY];
-    let mut high_unit_indices = Vec::<u32>::new();
+    high_unit_indices.clear();
     let mut rows = Vec::<ArchitecturalUnitLiveRange>::new();
-    let mut open_unit_end = Vec::<u32>::new();
-    let mut touched_units = Vec::<(usize, usize)>::new();
-    let mut unit_effect_indices = Vec::<usize>::new();
+    open_unit_end.clear();
+    touched_units.clear();
 
     // Calls clobber most units, so a few units collect one action per call.
     // Count each unit's actions and connectors first and allocate them once.
     // Every counted unit receives a row below, and rows are sorted at the end.
     let mut action_counts = [0usize; RegisterMask::CAPACITY];
     let mut connector_counts = [0usize; RegisterMask::CAPACITY];
-    let count_unit = |counts: &mut [usize; RegisterMask::CAPACITY], unit: RegisterUnitId| {
-        if let Some(count) = counts.get_mut(usize::from(unit.0)) {
-            *count += 1;
-        }
-    };
+    let mut any_unit_effect = false;
     for (block_index, block) in selected.blocks.iter().enumerate() {
         for instruction in block
             .instructions
             .iter()
             .chain(std::iter::once(terminator_instruction(&block.terminator)))
         {
-            for &unit in instruction
-                .implicit_uses
-                .iter()
-                .chain(instruction.implicit_defs.iter())
-                .chain(instruction.clobbers.iter())
+            if instruction.implicit_uses.is_empty()
+                && instruction.implicit_defs.is_empty()
+                && instruction.clobbers.is_empty()
             {
-                count_unit(&mut action_counts, unit);
+                continue;
+            }
+            any_unit_effect = true;
+            for &unit in &instruction.implicit_uses {
+                if let Some(count) = action_counts.get_mut(usize::from(unit.0)) {
+                    *count += 1;
+                }
+            }
+            for &unit in &instruction.implicit_defs {
+                if let Some(count) = action_counts.get_mut(usize::from(unit.0)) {
+                    *count += 1;
+                }
+            }
+            for &unit in &instruction.clobbers {
+                if let Some(count) = action_counts.get_mut(usize::from(unit.0)) {
+                    *count += 1;
+                }
             }
         }
-        for ordinal in 0..terminator_successors(&block.terminator).len() {
+        let succ_count = terminator_successors(&block.terminator).len();
+        for ordinal in 0..succ_count {
             let (target, _) = flow.edge_target_and_subs(block_index, ordinal);
-            for &unit in &flow.blocks[target].unit_entry {
-                count_unit(&mut connector_counts, unit);
+            let unit_entry = &flow.blocks[target].unit_entry;
+            if unit_entry.is_empty() {
+                continue;
+            }
+            any_unit_effect = true;
+            for &unit in unit_entry {
+                if let Some(count) = connector_counts.get_mut(usize::from(unit.0)) {
+                    *count += 1;
+                }
             }
         }
     }
-    let counted = |index: &usize| action_counts[*index] != 0 || connector_counts[*index] != 0;
-    let counted_units = (0..RegisterMask::CAPACITY).filter(counted).count();
-    rows.reserve_exact(counted_units);
-    open_unit_end.reserve_exact(counted_units);
-    for (index, unit) in (0..RegisterMask::CAPACITY).zip((0..).map(RegisterUnitId)) {
-        if counted(&index) {
-            let slot = ensure_unit(
-                unit,
-                &mut fast_unit_indices,
-                &mut high_unit_indices,
-                &mut rows,
-                &mut open_unit_end,
-            );
-            rows[slot].actions.reserve_exact(action_counts[index]);
-            rows[slot]
-                .edge_connectors
-                .reserve_exact(connector_counts[index]);
+    if !any_unit_effect {
+        return Ok(rows);
+    }
+    let mut counted_units = 0usize;
+    for index in 0..RegisterMask::CAPACITY {
+        if action_counts[index] != 0 || connector_counts[index] != 0 {
+            counted_units += 1;
         }
+    }
+    rows.reserve_exact(counted_units);
+    open_unit_end.reserve(counted_units);
+    for index in 0..RegisterMask::CAPACITY {
+        if action_counts[index] != 0 || connector_counts[index] != 0 {
+            let unit = RegisterUnitId(index as u16);
+            let slot = rows.len();
+            fast_unit_indices[index] = slot as u32;
+            rows.push(ArchitecturalUnitLiveRange {
+                unit,
+                actions: Vec::with_capacity(action_counts[index]),
+                fragments: Vec::new(),
+                edge_connectors: Vec::with_capacity(connector_counts[index]),
+            });
+            open_unit_end.push(u32::MAX);
+        }
+    }
+
+    // Exact bitmask mirror of `open_unit_end[fast_unit_indices[u]] != u32::MAX` for units < 256.
+    // On call instructions (30-60 clobbers), almost no units are live across the call, so checking
+    // this 32-byte mask skips `unit_in_set`, `fast_unit_indices`, and `open_unit_end` loads.
+    let mut live_low_words = [0u64; 4];
+    let mut live_high_count = 0usize;
+
+    #[inline]
+    fn slot_of(
+        unit: RegisterUnitId,
+        fast_unit_indices: &mut [u32; RegisterMask::CAPACITY],
+        high_unit_indices: &mut Vec<u32>,
+        rows: &mut Vec<ArchitecturalUnitLiveRange>,
+        open_unit_end: &mut Vec<u32>,
+    ) -> usize {
+        let index = usize::from(unit.0);
+        if index < RegisterMask::CAPACITY {
+            let existing_slot = fast_unit_indices[index];
+            if existing_slot != u32::MAX {
+                return existing_slot as usize;
+            }
+        }
+        ensure_unit(
+            unit,
+            fast_unit_indices,
+            high_unit_indices,
+            rows,
+            open_unit_end,
+        )
     }
 
     for (block_index, block) in selected.blocks.iter().enumerate() {
         let state = &flow.blocks[block_index];
-        for &unit in state.unit_entry.iter().chain(&state.unit_exit) {
-            ensure_unit(
-                unit,
-                &mut fast_unit_indices,
-                &mut high_unit_indices,
-                &mut rows,
-                &mut open_unit_end,
-            );
-        }
         let block_start = block_domains[block_index].start.0;
         let block_end = block_domains[block_index].end.0;
         let first_pos = block_first_pos[block_index];
-        for &unit in &state.unit_exit {
-            let slot = ensure_unit(
+        for &unit in &state.unit_entry {
+            let index = usize::from(unit.0);
+            if index < RegisterMask::CAPACITY && fast_unit_indices[index] != u32::MAX {
+                continue;
+            }
+            ensure_unit(
                 unit,
                 &mut fast_unit_indices,
-                &mut high_unit_indices,
+                high_unit_indices,
                 &mut rows,
-                &mut open_unit_end,
+                open_unit_end,
             );
+        }
+        for &unit in &state.unit_exit {
+            let slot = slot_of(
+                unit,
+                &mut fast_unit_indices,
+                high_unit_indices,
+                &mut rows,
+                open_unit_end,
+            );
+            let was_closed = open_unit_end[slot] == u32::MAX;
             open_unit_end[slot] = block_end;
+            let index = usize::from(unit.0);
+            if index < RegisterMask::CAPACITY {
+                live_low_words[index >> 6] |= 1u64 << (index & 63);
+            } else if was_closed {
+                live_high_count += 1;
+            }
         }
         unit_effect_indices.clear();
         let term = terminator_instruction(&block.terminator);
@@ -1072,28 +1149,36 @@ fn architectural_units_from_flow(
             }
             unit_effect_indices.push(inst_idx);
             let after = (first_pos + inst_idx as u32) * 2 + 1;
-            let (unit_uses_mask, unit_uses_has_high) = if unit_uses.is_empty() {
-                (RegisterMask::EMPTY, false)
-            } else {
-                super::architectural_units::unit_set_low_mask(unit_uses)
-            };
-            for &killed in unit_defs.iter().chain(unit_clobbers) {
-                if unit_uses.is_empty()
-                    || !super::architectural_units::unit_in_set(
-                        killed,
-                        unit_uses,
-                        unit_uses_mask,
-                        unit_uses_has_high,
-                    )
-                {
-                    let slot = ensure_unit(
-                        killed,
-                        &mut fast_unit_indices,
-                        &mut high_unit_indices,
-                        &mut rows,
-                        &mut open_unit_end,
-                    );
-                    if open_unit_end[slot] != u32::MAX {
+            let any_live_low =
+                (live_low_words[0] | live_low_words[1] | live_low_words[2] | live_low_words[3])
+                    != 0;
+            if any_live_low || live_high_count != 0 {
+                let mut use_low_words = [0u64; 4];
+                let mut use_has_high = false;
+                if !unit_uses.is_empty() {
+                    for &used in unit_uses {
+                        let index = usize::from(used.0);
+                        if index < RegisterMask::CAPACITY {
+                            use_low_words[index >> 6] |= 1u64 << (index & 63);
+                        } else {
+                            use_has_high = true;
+                        }
+                    }
+                }
+                let has_uses = !unit_uses.is_empty();
+                for &killed in unit_defs.iter().chain(unit_clobbers) {
+                    let index = usize::from(killed.0);
+                    if index < RegisterMask::CAPACITY {
+                        let word = index >> 6;
+                        let bit = 1u64 << (index & 63);
+                        if (live_low_words[word] & bit) == 0 {
+                            continue;
+                        }
+                        if has_uses && (use_low_words[word] & bit) != 0 {
+                            continue;
+                        }
+                        live_low_words[word] &= !bit;
+                        let slot = fast_unit_indices[index] as usize;
                         let frags = &mut rows[slot].fragments;
                         if frags.last().map(|f| f.block) != Some(block.id) {
                             touched_units.push((slot, frags.len()));
@@ -1104,19 +1189,54 @@ fn architectural_units_from_flow(
                             end: LiveRangePoint(open_unit_end[slot]),
                         });
                         open_unit_end[slot] = u32::MAX;
+                    } else if live_high_count != 0
+                        && (!use_has_high || !unit_uses.contains(&killed))
+                    {
+                        let slot = ensure_unit(
+                            killed,
+                            &mut fast_unit_indices,
+                            high_unit_indices,
+                            &mut rows,
+                            open_unit_end,
+                        );
+                        if open_unit_end[slot] != u32::MAX {
+                            let frags = &mut rows[slot].fragments;
+                            if frags.last().map(|f| f.block) != Some(block.id) {
+                                touched_units.push((slot, frags.len()));
+                            }
+                            frags.push(LiveRangeFragment {
+                                block: block.id,
+                                start: LiveRangePoint(after),
+                                end: LiveRangePoint(open_unit_end[slot]),
+                            });
+                            open_unit_end[slot] = u32::MAX;
+                            live_high_count -= 1;
+                        }
                     }
                 }
             }
             for &used in unit_uses {
-                let slot = ensure_unit(
-                    used,
-                    &mut fast_unit_indices,
-                    &mut high_unit_indices,
-                    &mut rows,
-                    &mut open_unit_end,
-                );
-                if open_unit_end[slot] == u32::MAX {
-                    open_unit_end[slot] = after;
+                let index = usize::from(used.0);
+                if index < RegisterMask::CAPACITY {
+                    let word = index >> 6;
+                    let bit = 1u64 << (index & 63);
+                    if (live_low_words[word] & bit) == 0 {
+                        live_low_words[word] |= bit;
+                        let slot = fast_unit_indices[index] as usize;
+                        open_unit_end[slot] = after;
+                    }
+                } else {
+                    let slot = ensure_unit(
+                        used,
+                        &mut fast_unit_indices,
+                        high_unit_indices,
+                        &mut rows,
+                        open_unit_end,
+                    );
+                    if open_unit_end[slot] == u32::MAX {
+                        open_unit_end[slot] = after;
+                        live_high_count += 1;
+                    }
                 }
             }
         };
@@ -1125,14 +1245,15 @@ fn architectural_units_from_flow(
             visit_rev(inst_idx, sel_inst);
         }
         for &unit in &state.unit_entry {
-            let slot = ensure_unit(
-                unit,
-                &mut fast_unit_indices,
-                &mut high_unit_indices,
-                &mut rows,
-                &mut open_unit_end,
-            );
-            if open_unit_end[slot] != u32::MAX {
+            let index = usize::from(unit.0);
+            if index < RegisterMask::CAPACITY {
+                let word = index >> 6;
+                let bit = 1u64 << (index & 63);
+                if (live_low_words[word] & bit) == 0 {
+                    continue;
+                }
+                live_low_words[word] &= !bit;
+                let slot = fast_unit_indices[index] as usize;
                 let frags = &mut rows[slot].fragments;
                 if frags.last().map(|f| f.block) != Some(block.id) {
                     touched_units.push((slot, frags.len()));
@@ -1143,6 +1264,27 @@ fn architectural_units_from_flow(
                     end: LiveRangePoint(open_unit_end[slot]),
                 });
                 open_unit_end[slot] = u32::MAX;
+            } else {
+                let slot = ensure_unit(
+                    unit,
+                    &mut fast_unit_indices,
+                    high_unit_indices,
+                    &mut rows,
+                    open_unit_end,
+                );
+                if open_unit_end[slot] != u32::MAX {
+                    let frags = &mut rows[slot].fragments;
+                    if frags.last().map(|f| f.block) != Some(block.id) {
+                        touched_units.push((slot, frags.len()));
+                    }
+                    frags.push(LiveRangeFragment {
+                        block: block.id,
+                        start: LiveRangePoint(block_start),
+                        end: LiveRangePoint(open_unit_end[slot]),
+                    });
+                    open_unit_end[slot] = u32::MAX;
+                    live_high_count -= 1;
+                }
             }
         }
         for (slot, first_frag) in touched_units.drain(..) {
@@ -1174,22 +1316,32 @@ fn architectural_units_from_flow(
                     after,
                 ),
             ] {
-                let mut seen_low_mask = RegisterMask::EMPTY;
+                if values.is_empty() {
+                    continue;
+                }
+                let mut seen_low_words = [0u64; 4];
                 for (idx, &unit) in values.iter().enumerate() {
-                    if !super::architectural_units::record_unit_seen(
-                        unit,
-                        &values[..idx],
-                        &mut seen_low_mask,
-                    ) {
-                        continue;
-                    }
-                    let slot = ensure_unit(
-                        unit,
-                        &mut fast_unit_indices,
-                        &mut high_unit_indices,
-                        &mut rows,
-                        &mut open_unit_end,
-                    );
+                    let unit_idx = usize::from(unit.0);
+                    let slot = if unit_idx < RegisterMask::CAPACITY {
+                        let word = unit_idx >> 6;
+                        let bit = 1u64 << (unit_idx & 63);
+                        if (seen_low_words[word] & bit) != 0 {
+                            continue;
+                        }
+                        seen_low_words[word] |= bit;
+                        fast_unit_indices[unit_idx] as usize
+                    } else {
+                        if values[..idx].contains(&unit) {
+                            continue;
+                        }
+                        ensure_unit(
+                            unit,
+                            &mut fast_unit_indices,
+                            high_unit_indices,
+                            &mut rows,
+                            open_unit_end,
+                        )
+                    };
                     rows[slot].actions.push(ArchitecturalUnitAction {
                         block: block.id,
                         position: pos,
@@ -1214,12 +1366,12 @@ fn architectural_units_from_flow(
                 target: successor.block,
             };
             for &unit in unit_live {
-                let slot = ensure_unit(
+                let slot = slot_of(
                     unit,
                     &mut fast_unit_indices,
-                    &mut high_unit_indices,
+                    high_unit_indices,
                     &mut rows,
-                    &mut open_unit_end,
+                    open_unit_end,
                 );
                 rows[slot].edge_connectors.push(conn);
             }

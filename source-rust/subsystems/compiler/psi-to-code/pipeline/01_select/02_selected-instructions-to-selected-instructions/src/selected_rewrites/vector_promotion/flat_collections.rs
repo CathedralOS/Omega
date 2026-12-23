@@ -381,6 +381,10 @@ impl<K: Ord> FlatSet<K> {
         self.entries.is_empty()
     }
 
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
     pub(super) fn contains(&self, key: &K) -> bool {
         self.entries.binary_search(key).is_ok()
     }

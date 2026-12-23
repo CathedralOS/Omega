@@ -12,19 +12,22 @@ use crate::AllocationLegalityError;
 use register_homes::VirtualLegalitySpan;
 use selected_instructions::{LiveRangePoint, VirtualFixedConstraintSite, VirtualLiveRange};
 
-pub fn compute(
+#[allow(clippy::too_many_arguments)]
+pub fn compute_with_scratch(
     function_index: usize,
     register: &VirtualLiveRange,
     available: &[RegisterViewId],
     entry_point: Option<(SelectedBlockId, LiveRangePoint)>,
     views: &mut CandidateViews<'_>,
     after_direct_call: &impl Fn(SelectedBlockId, LiveRangePoint) -> bool,
+    write_points: &mut Vec<LiveRangePoint>,
+    boundaries: &mut Vec<LiveRangePoint>,
 ) -> Result<Vec<VirtualLegalitySpan>, AllocationLegalityError> {
     let physical = views.physical();
     let pinned_owner = fixed_views::pinned_execution_owner(register, available, views.physical());
     let has_extra_write_units = views.has_extra_write_units();
-    let mut write_points: Vec<LiveRangePoint> = Vec::new();
-    let mut boundaries = Vec::new();
+    write_points.clear();
+    boundaries.clear();
     if pinned_owner.is_none() && !register.fixed_constraints.is_empty() {
         for constraint in &register.fixed_constraints {
             let point = match constraint.site {
