@@ -6,12 +6,13 @@ use std::sync::Arc;
 use super::{fixed_views, view_candidates::CandidateViews};
 use crate::AllocationLegalityError;
 use register_homes::VirtualEarlyClobberPointLegality;
-use selected_instructions::{EarlyClobberConstraint, VirtualLiveRange};
+use selected_instructions::{EarlyClobberConstraint, VirtualFixedConstraint, VirtualLiveRange};
 
 pub fn compute(
     function_index: usize,
     early_clobbers: &[&EarlyClobberConstraint],
     register: &VirtualLiveRange,
+    fixed_constraints: &[VirtualFixedConstraint],
     views: &mut CandidateViews<'_>,
 ) -> Result<Vec<VirtualEarlyClobberPointLegality>, AllocationLegalityError> {
     if early_clobbers.is_empty() {
@@ -26,7 +27,8 @@ pub fn compute(
                 class: early.def_class.0,
             });
         }
-        let fixed = fixed_views::for_early_clobber(function_index, register, early)?;
+        let fixed =
+            fixed_views::for_early_clobber(function_index, register, fixed_constraints, early)?;
         // Pass `is_write = true` because an early-clobber def writes its
         // destination before inputs finish reading, so write-only units on the
         // view must also be conflict-free at `early.early_point`.

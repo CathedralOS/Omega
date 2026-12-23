@@ -2051,6 +2051,13 @@ mod tests {
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
             block_domains: Vec::new(),
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             virtual_registers: Vec::new(),
             architectural_units: Vec::new(),
             interference: Vec::new().into(),
@@ -2108,6 +2115,13 @@ mod tests {
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
             block_domains: Vec::new(),
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             virtual_registers: Vec::new(),
             architectural_units: Vec::new(),
             interference: Vec::new().into(),
@@ -2208,6 +2222,13 @@ mod tests {
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
             block_domains: Vec::new(),
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             virtual_registers: Vec::new(),
             architectural_units: Vec::new(),
             interference: Vec::new().into(),
@@ -2314,6 +2335,13 @@ mod tests {
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
             block_domains: Vec::new(),
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             virtual_registers: Vec::new(),
             architectural_units: Vec::new(),
             interference: vec![VirtualInterference {
@@ -2411,6 +2439,13 @@ mod tests {
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
             block_domains: Vec::new(),
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             virtual_registers: Vec::new(),
             architectural_units: Vec::new(),
             interference: Vec::new().into(),
@@ -2630,6 +2665,13 @@ mod tests {
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
             block_domains: Vec::new(),
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             virtual_registers: Vec::new(),
             architectural_units: Vec::new(),
             interference: vec![
@@ -2813,6 +2855,13 @@ mod tests {
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
             block_domains: Vec::new(),
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             virtual_registers: Vec::new(),
             architectural_units: Vec::new(),
             interference: Vec::new().into(),
@@ -2940,6 +2989,13 @@ mod tests {
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
             block_domains: Vec::new(),
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             virtual_registers: Vec::new(),
             architectural_units: Vec::new(),
             interference: vec![VirtualInterference {
@@ -3103,6 +3159,13 @@ mod tests {
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
             block_domains: Vec::new(),
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             virtual_registers: Vec::new(),
             tied_pairs: Vec::new(),
             edge_transfers: Vec::new(),
@@ -3237,6 +3300,13 @@ mod tests {
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
             block_domains: Vec::new(),
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             virtual_registers: Vec::new(),
             tied_pairs: Vec::new(),
             edge_transfers: Vec::new(),
@@ -3403,6 +3473,13 @@ mod tests {
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
             block_domains: Vec::new(),
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             virtual_registers: Vec::new(),
             architectural_units: Vec::new(),
             interference: Vec::new().into(),
@@ -3470,6 +3547,13 @@ mod tests {
         let empty_ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
             block_domains: Vec::new(),
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             virtual_registers: Vec::new(),
             architectural_units: Vec::new(),
             interference: Vec::new().into(),
@@ -3546,6 +3630,13 @@ mod tests {
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
             block_domains: Vec::new(),
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             virtual_registers: Vec::new(),
             architectural_units: Vec::new(),
             interference: Vec::new().into(),
@@ -3638,6 +3729,7 @@ mod tests {
         let machine = MachineId::new(machine_id).unwrap();
         let mut legality_regs = Vec::with_capacity(reg_count as usize);
         let mut range_regs = Vec::with_capacity(reg_count as usize);
+        let mut frag_slab = Vec::with_capacity(reg_count as usize);
         let mut interference = Vec::new();
         let mut copy_affinities = Vec::new();
         for id in 0..reg_count {
@@ -3655,17 +3747,19 @@ mod tests {
                 early_clobber_points: Vec::new(),
                 entry_transitions: Vec::new(),
             });
+            let frag_start = frag_slab.len();
+            frag_slab.push(LiveRangeFragment {
+                block: SelectedBlockId(0),
+                start,
+                end,
+            });
             range_regs.push(VirtualLiveRange {
                 virtual_register: VirtualRegisterId(id),
                 class: gpr_class,
-                occurrences: Vec::new(),
-                fixed_constraints: Vec::new(),
-                fragments: vec![LiveRangeFragment {
-                    block: SelectedBlockId(0),
-                    start,
-                    end,
-                }],
-                edge_connectors: Vec::new(),
+                occurrences: selected_instructions::LiveRangeSlice::EMPTY,
+                fixed_constraints: selected_instructions::LiveRangeSlice::EMPTY,
+                fragments: selected_instructions::LiveRangeSlice::from_parts(frag_start, 1),
+                edge_connectors: selected_instructions::LiveRangeSlice::EMPTY,
             });
             let upper = (id + clique_width).min(reg_count);
             for other in (id + 1)..upper {
@@ -3691,6 +3785,13 @@ mod tests {
             FunctionLiveRanges {
                 machine,
                 block_domains: Vec::new(),
+                virtual_occurrences: Box::new([]),
+                virtual_fixed_constraints: Box::new([]),
+                virtual_fragments: frag_slab.into_boxed_slice(),
+                virtual_edge_connectors: Box::new([]),
+                arch_actions: Box::new([]),
+                arch_fragments: Box::new([]),
+                arch_edge_connectors: Box::new([]),
                 virtual_registers: range_regs,
                 architectural_units: Vec::new(),
                 interference: interference.into(),
@@ -4249,6 +4350,13 @@ mod tests {
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
             block_domains: Vec::new(),
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             virtual_registers: Vec::new(),
             architectural_units: Vec::new(),
             interference: Vec::new().into(),

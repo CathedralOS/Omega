@@ -67,6 +67,7 @@ pub(super) fn derive(
         }
         registers.push(partition::register(
             function,
+            ranges,
             range,
             legal,
             &fixed.intervals[start..fixed_offset],

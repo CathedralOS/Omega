@@ -2,7 +2,8 @@
 
 use super::{
     BlockPointDomain, LiveRangeFragment, LiveRangePoint, RegisterOperandAccess, SelectedBlockId,
-    VirtualFixedConstraintSite, VirtualInterference, VirtualInterferences, VirtualLiveRange,
+    VirtualFixedConstraint, VirtualFixedConstraintSite, VirtualInterference, VirtualInterferences,
+    VirtualLiveRange, VirtualOccurrence,
 };
 use selected_instructions::{
     EdgeRegisterTransfer, SelectedCasePayloadTransport, SelectedFunction, SelectedInstructionKind,
@@ -127,8 +128,11 @@ fn append_overlaps_to_bits(
 }
 
 #[cfg(test)]
-pub(super) fn interference(rows: &[VirtualLiveRange]) -> VirtualInterferences {
-    interference_with_domains(rows, &[])
+pub(super) fn interference(
+    rows: &[VirtualLiveRange],
+    virtual_fragments: &[LiveRangeFragment],
+) -> VirtualInterferences {
+    interference_with_domains(rows, virtual_fragments, &[])
 }
 
 /// Caller-owned reusable buffers for `interference_with_domains_scratch` and
@@ -164,14 +168,16 @@ pub(super) struct InterferenceScratch {
 
 pub(super) fn interference_with_domains(
     rows: &[VirtualLiveRange],
+    virtual_fragments: &[LiveRangeFragment],
     block_domains: &[BlockPointDomain],
 ) -> VirtualInterferences {
     let mut scratch = InterferenceScratch::default();
-    interference_with_domains_scratch(rows, block_domains, &mut scratch)
+    interference_with_domains_scratch(rows, virtual_fragments, block_domains, &mut scratch)
 }
 
 pub(super) fn interference_with_domains_scratch(
     rows: &[VirtualLiveRange],
+    virtual_fragments: &[LiveRangeFragment],
     block_domains: &[BlockPointDomain],
     scratch: &mut InterferenceScratch,
 ) -> VirtualInterferences {
@@ -181,7 +187,7 @@ pub(super) fn interference_with_domains_scratch(
     let mut max_block_id = 0usize;
     let mut total_intervals = 0usize;
     for range in rows {
-        for fragment in &range.fragments {
+        for fragment in &virtual_fragments[range.fragments.as_range()] {
             if fragment.start < fragment.end {
                 total_intervals += 1;
                 let bid = fragment.block.0 as usize;
@@ -227,7 +233,7 @@ pub(super) fn interference_with_domains_scratch(
         let mut total_partials = 0usize;
         for (row, range) in rows.iter().enumerate() {
             let w = (row >> 6) as u32;
-            for fragment in &range.fragments {
+            for fragment in &virtual_fragments[range.fragments.as_range()] {
                 if fragment.start < fragment.end {
                     let bid = fragment.block.0 as usize;
                     let (b_start, b_end) = block_bounds[bid];
@@ -291,7 +297,7 @@ pub(super) fn interference_with_domains_scratch(
                 let row_u32 = row as u32;
                 let w = (row >> 6) as u32;
                 let bit = 1u64 << (row & 63);
-                for fragment in &range.fragments {
+                for fragment in &virtual_fragments[range.fragments.as_range()] {
                     if fragment.start < fragment.end {
                         let bid = fragment.block.0 as usize;
                         let (b_start, b_end) = block_bounds[bid];
@@ -343,7 +349,7 @@ pub(super) fn interference_with_domains_scratch(
                 }
                 let start_word = row >> 6;
                 let mut dirty_hi = start_word;
-                for fragment in &range.fragments {
+                for fragment in &virtual_fragments[range.fragments.as_range()] {
                     if fragment.start >= fragment.end {
                         continue;
                     }
@@ -459,7 +465,7 @@ pub(super) fn interference_with_domains_scratch(
         scratch.counts.resize(num_slots, 0u32);
         let counts = &mut scratch.counts;
         for range in rows {
-            for fragment in &range.fragments {
+            for fragment in &virtual_fragments[range.fragments.as_range()] {
                 if fragment.start < fragment.end {
                     counts[fragment.block.0 as usize] += 1;
                 }
@@ -487,7 +493,7 @@ pub(super) fn interference_with_domains_scratch(
         let intervals = &mut scratch.intervals;
         for (row, range) in rows.iter().enumerate() {
             let row_u32 = row as u32;
-            for fragment in &range.fragments {
+            for fragment in &virtual_fragments[range.fragments.as_range()] {
                 if fragment.start < fragment.end {
                     let bid = fragment.block.0 as usize;
                     let pos = cursors[bid] as usize;
@@ -515,7 +521,7 @@ pub(super) fn interference_with_domains_scratch(
         for (row, range) in rows.iter().enumerate() {
             let first_pair = pairs.len();
             let lower_reg = range.virtual_register;
-            for fragment in &range.fragments {
+            for fragment in &virtual_fragments[range.fragments.as_range()] {
                 if fragment.start < fragment.end {
                     let bid = fragment.block.0 as usize;
                     let lo = offsets[bid] as usize;
@@ -538,7 +544,7 @@ pub(super) fn interference_with_domains_scratch(
     } else {
         let mut tagged = Vec::new();
         for (row, range) in rows.iter().enumerate() {
-            for fragment in &range.fragments {
+            for fragment in &virtual_fragments[range.fragments.as_range()] {
                 if fragment.start < fragment.end {
                     tagged.push((
                         fragment.block,
@@ -574,7 +580,7 @@ pub(super) fn interference_with_domains_scratch(
         for (row, range) in rows.iter().enumerate() {
             let first_pair = pairs.len();
             let lower_reg = range.virtual_register;
-            for fragment in &range.fragments {
+            for fragment in &virtual_fragments[range.fragments.as_range()] {
                 if fragment.start < fragment.end {
                     let pos = block_ranges
                         .binary_search_by_key(&fragment.block, |&(b, _, _)| b)
@@ -633,10 +639,14 @@ fn register_live_at(fragments: &[LiveRangeFragment], point: LiveRangePoint) -> b
 /// by a pure same-class register copy from `src` and `src` is never written
 /// while `dst` is live, both registers hold the exact same value throughout
 /// their overlap and may safely share one physical register.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn filter_copy_equivalent_interference(
     interference: VirtualInterferences,
     selected: &SelectedFunction,
     virtual_rows: &[VirtualLiveRange],
+    virtual_occurrences: &[VirtualOccurrence],
+    virtual_fixed_constraints: &[VirtualFixedConstraint],
+    virtual_fragments: &[LiveRangeFragment],
     block_domains: &[BlockPointDomain],
     edge_transfers: &[EdgeRegisterTransfer],
 ) -> VirtualInterferences {
@@ -645,16 +655,23 @@ pub(super) fn filter_copy_equivalent_interference(
         interference,
         selected,
         virtual_rows,
+        virtual_occurrences,
+        virtual_fixed_constraints,
+        virtual_fragments,
         block_domains,
         edge_transfers,
         &mut scratch,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn filter_copy_equivalent_interference_scratch(
     interference: VirtualInterferences,
     selected: &SelectedFunction,
     virtual_rows: &[VirtualLiveRange],
+    virtual_occurrences: &[VirtualOccurrence],
+    virtual_fixed_constraints: &[VirtualFixedConstraint],
+    virtual_fragments: &[LiveRangeFragment],
     block_domains: &[BlockPointDomain],
     edge_transfers: &[EdgeRegisterTransfer],
     scratch: &mut InterferenceScratch,
@@ -780,19 +797,19 @@ pub(super) fn filter_copy_equivalent_interference_scratch(
         let range = &virtual_rows[row_index];
         let mut def_count = 0u32;
         let mut has_use_def = false;
-        for occurrence in &range.occurrences {
+        for occurrence in &virtual_occurrences[range.occurrences.as_range()] {
             match occurrence.access {
                 RegisterOperandAccess::Use => {}
                 RegisterOperandAccess::Def => def_count += 1,
                 RegisterOperandAccess::UseDef => has_use_def = true,
             }
         }
-        let has_entry_constraint = range
-            .fixed_constraints
+        let has_entry_constraint = virtual_fixed_constraints[range.fixed_constraints.as_range()]
             .iter()
             .any(|constraint| matches!(constraint.site, VirtualFixedConstraintSite::Entry));
-        let live_at_entry = entry_block_start
-            .is_some_and(|entry_start| register_live_at(&range.fragments, entry_start));
+        let live_at_entry = entry_block_start.is_some_and(|entry_start| {
+            register_live_at(&virtual_fragments[range.fragments.as_range()], entry_start)
+        });
         if def_count != 1 || has_use_def || has_entry_constraint || live_at_entry {
             *parent_slot = NO_ROW;
             candidate_copy_count -= 1;
@@ -881,11 +898,11 @@ pub(super) fn filter_copy_equivalent_interference_scratch(
     }
 
     let source_written_while_dest_live = |source_row: usize, dest_row: usize| -> bool {
-        let dest_fragments = &virtual_rows[dest_row].fragments;
+        let dest_fragments = &virtual_fragments[virtual_rows[dest_row].fragments.as_range()];
         if dest_fragments.is_empty() {
             return false;
         }
-        for occurrence in &virtual_rows[source_row].occurrences {
+        for occurrence in &virtual_occurrences[virtual_rows[source_row].occurrences.as_range()] {
             if occurrence.access != RegisterOperandAccess::Use
                 && register_live_at(dest_fragments, occurrence.point)
             {

@@ -94,11 +94,11 @@ fn derive_function(
                 register: range.virtual_register.0,
             });
         }
-        for constraint in &range.fixed_constraints {
+        for constraint in ranges.fixed_constraints(range) {
             reject_early_clobber_fixed(function, ranges, range, constraint.site)?;
             work.candidates(1)?;
             work.validation_steps(1)?;
-            let (block, start) = resolve_point(function, range, constraint.site)?;
+            let (block, start) = resolve_point(function, ranges, range, constraint.site)?;
             require_view(
                 function,
                 range.virtual_register.0,
@@ -169,12 +169,14 @@ fn reject_early_clobber_fixed(
 
 fn resolve_point(
     function: usize,
+    ranges: &FunctionLiveRanges,
     range: &selected_instructions::VirtualLiveRange,
     site: VirtualFixedConstraintSite,
 ) -> Result<(selected_instructions::SelectedBlockId, LiveRangePoint), FixedPrecoloredIntervalError>
 {
+    let fragments = ranges.fragments(range);
     let point = match site {
-        VirtualFixedConstraintSite::Entry => range.fragments.first().map(|row| row.start),
+        VirtualFixedConstraintSite::Entry => fragments.first().map(|row| row.start),
         VirtualFixedConstraintSite::Operand { point, .. } => Some(point),
     }
     .ok_or(FixedPrecoloredIntervalError::ConstraintPointMissing {
@@ -185,7 +187,7 @@ fn resolve_point(
     // Scan every fragment rather than returning on the first hit so overlapping
     // fragments covering the same constraint point fail closed.
     let mut found = None;
-    for row in &range.fragments {
+    for row in fragments {
         if row.start <= point && point < row.end {
             if found.is_some() {
                 return Err(FixedPrecoloredIntervalError::ConstraintPointMissing {

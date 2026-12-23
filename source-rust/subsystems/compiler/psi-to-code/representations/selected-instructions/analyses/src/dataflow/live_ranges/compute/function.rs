@@ -162,18 +162,22 @@ pub(crate) fn compute_function(
             function: function_index,
         })?;
     let mut virtual_rows = Vec::with_capacity(register_count);
+    let mut virtual_occurrences = Vec::new();
+    let mut virtual_fixed_constraints = Vec::new();
+    let mut virtual_fragments = Vec::new();
+    let mut virtual_edge_connectors = Vec::new();
     for (pos, register) in selected.virtual_registers.iter().enumerate() {
         let canonical_idx = register_index[register.id.0 as usize] as usize;
         let row_start = operand_offsets[canonical_idx] as usize;
         let row_end = operand_offsets[canonical_idx + 1] as usize;
         let row_indices = &operand_indices[row_start..row_end];
-        let mut occurrences = Vec::with_capacity(row_indices.len());
-        let mut fixed_constraints = Vec::new();
+        let occ_start = virtual_occurrences.len();
+        let fix_start = virtual_fixed_constraints.len();
         // An incoming ABI view constrains allocation only while the value is live.
         if let Some(view) = register.entry_fixed_view
             && entry.virtual_live_in.binary_search(&register.id).is_ok()
         {
-            fixed_constraints.push(VirtualFixedConstraint {
+            virtual_fixed_constraints.push(VirtualFixedConstraint {
                 site: VirtualFixedConstraintSite::Entry,
                 view,
             });
@@ -201,7 +205,7 @@ pub(crate) fn compute_function(
         for &row_idx in row_indices {
             let row = &operand_slice[row_idx as usize];
             let point = operand_point(function_index, row.position, row.access)?;
-            occurrences.push(VirtualOccurrence {
+            virtual_occurrences.push(VirtualOccurrence {
                 position: row.position,
                 point,
                 instruction: row.instruction,
@@ -226,7 +230,7 @@ pub(crate) fn compute_function(
                 });
             }
             if let Some(view) = authored.or(row.fixed_view) {
-                fixed_constraints.push(VirtualFixedConstraint {
+                virtual_fixed_constraints.push(VirtualFixedConstraint {
                     site: VirtualFixedConstraintSite::Operand {
                         position: row.position,
                         point,
@@ -238,38 +242,54 @@ pub(crate) fn compute_function(
                 });
             }
         }
-        let fragments = if pos == canonical_idx {
-            fragment_rows.slice(canonical_idx).to_vec()
-        } else {
-            Vec::new()
-        };
-        let edge_connectors = if edge_connector_indices.is_empty() {
-            Vec::new()
-        } else {
+        let occ_slice = selected_instructions::LiveRangeSlice::from_parts(
+            occ_start,
+            virtual_occurrences.len() - occ_start,
+        );
+        let fix_slice = selected_instructions::LiveRangeSlice::from_parts(
+            fix_start,
+            virtual_fixed_constraints.len() - fix_start,
+        );
+        let frag_start = virtual_fragments.len();
+        if pos == canonical_idx {
+            virtual_fragments.extend_from_slice(fragment_rows.slice(canonical_idx));
+        }
+        let frag_slice = selected_instructions::LiveRangeSlice::from_parts(
+            frag_start,
+            virtual_fragments.len() - frag_start,
+        );
+        let edge_start = virtual_edge_connectors.len();
+        if !edge_connector_indices.is_empty() {
             let e_start = edge_offsets[canonical_idx] as usize;
             let e_end = edge_offsets[canonical_idx + 1] as usize;
-            let mut connectors = Vec::with_capacity(e_end - e_start);
             for &edge_idx in &edge_connector_indices[e_start..e_end] {
-                connectors.push(edge_connectors_catalog[edge_idx as usize]);
+                virtual_edge_connectors.push(edge_connectors_catalog[edge_idx as usize]);
             }
-            connectors
-        };
+        }
+        let edge_slice = selected_instructions::LiveRangeSlice::from_parts(
+            edge_start,
+            virtual_edge_connectors.len() - edge_start,
+        );
         virtual_rows.push(VirtualLiveRange {
             virtual_register: register.id,
             class: register.class,
-            occurrences,
-            fixed_constraints,
-            fragments,
-            edge_connectors,
+            occurrences: occ_slice,
+            fixed_constraints: fix_slice,
+            fragments: frag_slice,
+            edge_connectors: edge_slice,
         });
     }
 
-    let architectural_units = architectural_units(function_index, selected, liveness)?;
+    let (architectural_units, arch_actions, arch_fragments, arch_edge_connectors) =
+        architectural_units(function_index, selected, liveness)?;
 
     let interference = super::filter_copy_equivalent_interference(
-        super::interference_with_domains(&virtual_rows, &block_domains),
+        super::interference_with_domains(&virtual_rows, &virtual_fragments, &block_domains),
         selected,
         &virtual_rows,
+        &virtual_occurrences,
+        &virtual_fixed_constraints,
+        &virtual_fragments,
         &block_domains,
         &edge_transfers,
     );
@@ -277,12 +297,19 @@ pub(crate) fn compute_function(
         machine: selected.machine,
         block_domains,
         virtual_registers: virtual_rows,
+        virtual_occurrences: virtual_occurrences.into_boxed_slice(),
+        virtual_fixed_constraints: virtual_fixed_constraints.into_boxed_slice(),
+        virtual_fragments: virtual_fragments.into_boxed_slice(),
+        virtual_edge_connectors: virtual_edge_connectors.into_boxed_slice(),
         tied_pairs,
         edge_transfers,
         copy_affinities,
         consecutive_tuples,
         early_clobbers,
         architectural_units,
+        arch_actions,
+        arch_fragments,
+        arch_edge_connectors,
         interference,
     })
 }

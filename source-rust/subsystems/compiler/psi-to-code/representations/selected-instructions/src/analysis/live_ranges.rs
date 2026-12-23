@@ -55,18 +55,139 @@ impl PartialEq for LiveRangePlan {
 
 impl Eq for LiveRangePlan {}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Compact half-open slice range `[start, start + len)` into a flat CSR slab on `FunctionLiveRanges`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LiveRangeSlice {
+    pub start: u32,
+    pub len: u32,
+}
+
+impl LiveRangeSlice {
+    pub const EMPTY: Self = Self { start: 0, len: 0 };
+
+    #[inline]
+    pub fn from_parts(start: usize, len: usize) -> Self {
+        Self {
+            start: u32::try_from(start).expect("live-range slab offset fits in u32"),
+            len: u32::try_from(len).expect("live-range slab slice length fits in u32"),
+        }
+    }
+
+    #[inline]
+    pub fn as_range(self) -> std::ops::Range<usize> {
+        let start = self.start as usize;
+        start..start + self.len as usize
+    }
+
+    #[inline]
+    pub fn is_empty(self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    pub fn len(self) -> usize {
+        self.len as usize
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct FunctionLiveRanges {
     pub machine: MachineId,
     pub block_domains: Vec<BlockPointDomain>,
     pub virtual_registers: Vec<VirtualLiveRange>,
+    pub virtual_occurrences: Box<[VirtualOccurrence]>,
+    pub virtual_fixed_constraints: Box<[VirtualFixedConstraint]>,
+    pub virtual_fragments: Box<[LiveRangeFragment]>,
+    pub virtual_edge_connectors: Box<[LiveRangeEdgeConnector]>,
     pub tied_pairs: Vec<DistinctUseDefTie>,
     pub edge_transfers: Vec<EdgeRegisterTransfer>,
     pub copy_affinities: Vec<CopyAffinity>,
     pub consecutive_tuples: Vec<ConsecutiveRegisterTuple>,
     pub early_clobbers: Vec<EarlyClobberConstraint>,
     pub architectural_units: Vec<ArchitecturalUnitLiveRange>,
+    pub arch_actions: Box<[ArchitecturalUnitAction]>,
+    pub arch_fragments: Box<[LiveRangeFragment]>,
+    pub arch_edge_connectors: Box<[LiveRangeEdgeConnector]>,
     pub interference: VirtualInterferences,
+}
+
+impl PartialEq for FunctionLiveRanges {
+    fn eq(&self, other: &Self) -> bool {
+        self.machine == other.machine
+            && self.block_domains == other.block_domains
+            && self.virtual_registers.len() == other.virtual_registers.len()
+            && self.tied_pairs == other.tied_pairs
+            && self.edge_transfers == other.edge_transfers
+            && self.copy_affinities == other.copy_affinities
+            && self.consecutive_tuples == other.consecutive_tuples
+            && self.early_clobbers == other.early_clobbers
+            && self.architectural_units.len() == other.architectural_units.len()
+            && self.interference == other.interference
+            && self
+                .virtual_registers
+                .iter()
+                .zip(&other.virtual_registers)
+                .all(|(left, right)| {
+                    left.virtual_register == right.virtual_register
+                        && left.class == right.class
+                        && self.occurrences(left) == other.occurrences(right)
+                        && self.fixed_constraints(left) == other.fixed_constraints(right)
+                        && self.fragments(left) == other.fragments(right)
+                        && self.edge_connectors(left) == other.edge_connectors(right)
+                })
+            && self
+                .architectural_units
+                .iter()
+                .zip(&other.architectural_units)
+                .all(|(left, right)| {
+                    left.unit == right.unit
+                        && self.arch_actions(left) == other.arch_actions(right)
+                        && self.arch_fragments(left) == other.arch_fragments(right)
+                        && self.arch_edge_connectors(left) == other.arch_edge_connectors(right)
+                })
+    }
+}
+
+impl Eq for FunctionLiveRanges {}
+
+impl FunctionLiveRanges {
+    #[inline]
+    pub fn occurrences(&self, range: &VirtualLiveRange) -> &[VirtualOccurrence] {
+        &self.virtual_occurrences[range.occurrences.as_range()]
+    }
+
+    #[inline]
+    pub fn fixed_constraints(&self, range: &VirtualLiveRange) -> &[VirtualFixedConstraint] {
+        &self.virtual_fixed_constraints[range.fixed_constraints.as_range()]
+    }
+
+    #[inline]
+    pub fn fragments(&self, range: &VirtualLiveRange) -> &[LiveRangeFragment] {
+        &self.virtual_fragments[range.fragments.as_range()]
+    }
+
+    #[inline]
+    pub fn edge_connectors(&self, range: &VirtualLiveRange) -> &[LiveRangeEdgeConnector] {
+        &self.virtual_edge_connectors[range.edge_connectors.as_range()]
+    }
+
+    #[inline]
+    pub fn arch_actions(&self, unit: &ArchitecturalUnitLiveRange) -> &[ArchitecturalUnitAction] {
+        &self.arch_actions[unit.actions.as_range()]
+    }
+
+    #[inline]
+    pub fn arch_fragments(&self, unit: &ArchitecturalUnitLiveRange) -> &[LiveRangeFragment] {
+        &self.arch_fragments[unit.fragments.as_range()]
+    }
+
+    #[inline]
+    pub fn arch_edge_connectors(
+        &self,
+        unit: &ArchitecturalUnitLiveRange,
+    ) -> &[LiveRangeEdgeConnector] {
+        &self.arch_edge_connectors[unit.edge_connectors.as_range()]
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -135,14 +256,14 @@ pub struct BlockPointDomain {
     pub end: LiveRangePoint,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VirtualLiveRange {
     pub virtual_register: VirtualRegisterId,
     pub class: RegisterClassId,
-    pub occurrences: Vec<VirtualOccurrence>,
-    pub fixed_constraints: Vec<VirtualFixedConstraint>,
-    pub fragments: Vec<LiveRangeFragment>,
-    pub edge_connectors: Vec<LiveRangeEdgeConnector>,
+    pub occurrences: LiveRangeSlice,
+    pub fixed_constraints: LiveRangeSlice,
+    pub fragments: LiveRangeSlice,
+    pub edge_connectors: LiveRangeSlice,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,12 +309,12 @@ pub struct LiveRangeEdgeConnector {
     pub target: SelectedBlockId,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArchitecturalUnitLiveRange {
     pub unit: RegisterUnitId,
-    pub actions: Vec<ArchitecturalUnitAction>,
-    pub fragments: Vec<LiveRangeFragment>,
-    pub edge_connectors: Vec<LiveRangeEdgeConnector>,
+    pub actions: LiveRangeSlice,
+    pub fragments: LiveRangeSlice,
+    pub edge_connectors: LiveRangeSlice,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

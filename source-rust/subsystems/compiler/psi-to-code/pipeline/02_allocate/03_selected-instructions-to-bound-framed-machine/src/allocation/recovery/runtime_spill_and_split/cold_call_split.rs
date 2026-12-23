@@ -264,17 +264,19 @@ impl<'a> Iterator for CrossedCallsIter<'a> {
 fn crossed_calls<'a>(
     func: &'a SelectedFunction,
     sites: &'a [IndexedCallSite],
-    range: &'a selected_instructions::VirtualLiveRange,
+    ranges: &'a selected_instructions::FunctionLiveRanges,
+    range: &selected_instructions::VirtualLiveRange,
     register: VirtualRegisterId,
 ) -> CrossedCallsIter<'a> {
+    let range_fragments = ranges.fragments(range);
     let fragments = if sites.is_empty()
-        || range.fragments.is_empty()
-        || range.fragments.last().unwrap().end <= sites[0].after_point
-        || range.fragments[0].start > sites.last().unwrap().after_point
+        || range_fragments.is_empty()
+        || range_fragments.last().unwrap().end <= sites[0].after_point
+        || range_fragments[0].start > sites.last().unwrap().after_point
     {
         &[][..]
     } else {
-        range.fragments.as_slice()
+        range_fragments
     };
     CrossedCallsIter {
         func,
@@ -701,7 +703,7 @@ fn peak_pressure(
         .iter()
         .filter(|range| range.class == class)
     {
-        for fragment in &range.fragments {
+        for fragment in ranges.fragments(range) {
             let Some(index) = fast_block_index(fragment.block) else {
                 continue;
             };
@@ -785,7 +787,7 @@ fn peak_pressure_into(
         .iter()
         .filter(|range| range.class == class)
     {
-        for fragment in &range.fragments {
+        for fragment in ranges.fragments(range) {
             let Some(index) = fast_block_index(fragment.block) else {
                 continue;
             };
@@ -1045,9 +1047,11 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
                         return false;
                     }
                     let r = &ranges.virtual_registers[r_idx as usize];
-                    crossed_calls(func, &state.call_sites, r, member).any(|(site, clobbers)| {
-                        !site.is_cold && clobbers_intersect_class(clobbers, units)
-                    })
+                    crossed_calls(func, &state.call_sites, ranges, r, member).any(
+                        |(site, clobbers)| {
+                            !site.is_cold && clobbers_intersect_class(clobbers, units)
+                        },
+                    )
                 });
                 if let Some(slot) = state.component_non_cold.get_mut(leader_slot) {
                     *slot = if result { 2 } else { 1 };
@@ -1076,7 +1080,9 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
         let mut current_block_idx: Option<usize> = None;
         state.block_call_indices.clear();
         let mut valid = true;
-        for (site, clobbers) in crossed_calls(func, &state.call_sites, cand_range, candidate) {
+        for (site, clobbers) in
+            crossed_calls(func, &state.call_sites, ranges, cand_range, candidate)
+        {
             if site.is_cold && clobbers_intersect_class(clobbers, units) {
                 if let Some(prev_block) = current_block_idx
                     && prev_block != site.block_idx
@@ -1111,7 +1117,7 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
         // A full-body split also covers any calls in that body. Never hide
         // an operand or overwrite a definition with the saved entry value.
         if valid && vreg.class == word_class {
-            for fragment in &cand_range.fragments {
+            for fragment in ranges.fragments(cand_range) {
                 let block_index = {
                     let direct = fragment.block.0 as usize;
                     if func

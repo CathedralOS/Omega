@@ -285,7 +285,8 @@ pub(crate) fn split(
             last[entry] = gap;
         }
         touched.fill(false);
-        for fragment in &range.fragments {
+        let fragments = ranges.fragments(range);
+        for fragment in fragments {
             let block = body.block_index(fragment.block)?;
             if let Some(region) = owner[block]
                 && body.blocks.block_references_register(block, register)
@@ -381,7 +382,7 @@ pub(crate) fn split(
                         && save_at > 0
                         && let VirtualRegisterOrigin::InstructionResult { source_value, .. } =
                             value.origin
-                        && range.fragments.iter().all(|fragment| {
+                        && fragments.iter().all(|fragment| {
                             let block = fragment.block.0 as usize;
                             block == entry
                                 || !body.blocks.block_references_register(block, register)
@@ -401,7 +402,7 @@ pub(crate) fn split(
                             ..value.clone()
                         });
                         renamed[index] = Some((entry, destination));
-                        for fragment in &range.fragments {
+                        for fragment in fragments {
                             let block = fragment.block.0 as usize;
                             if block != entry
                                 && body.blocks.block_references_register(block, register)
@@ -425,7 +426,7 @@ pub(crate) fn split(
         for &(entry, _) in &gaps[index] {
             last[entry] = 0;
         }
-        for fragment in &range.fragments {
+        for fragment in fragments {
             let block = body.block_index(fragment.block)?;
             live_in[block] = false;
             live_out[block] = false;

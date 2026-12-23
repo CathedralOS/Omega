@@ -2,7 +2,7 @@
 
 use super::{
     ArchitecturalUnitAction, ArchitecturalUnitActionKind, ArchitecturalUnitLiveRange,
-    LiveRangeFragment, LiveRangePoint, RegisterUnitId,
+    LiveRangeEdgeConnector, LiveRangeFragment, LiveRangePoint, LiveRangeSlice, RegisterUnitId,
 };
 use super::{LiveRangeError, after_point, before_point, connector};
 use register_model::RegisterMask;
@@ -52,12 +52,19 @@ pub(super) fn record_unit_seen(
     }
 }
 
+pub(super) struct ArchitecturalUnitBuilder {
+    pub unit: RegisterUnitId,
+    pub actions: Vec<ArchitecturalUnitAction>,
+    pub fragments: Vec<LiveRangeFragment>,
+    pub edge_connectors: Vec<LiveRangeEdgeConnector>,
+}
+
 #[inline]
 pub(super) fn ensure_unit(
     unit: RegisterUnitId,
     fast_unit_indices: &mut [u32; RegisterMask::CAPACITY],
     high_unit_indices: &mut Vec<u32>,
-    rows: &mut Vec<ArchitecturalUnitLiveRange>,
+    rows: &mut Vec<ArchitecturalUnitBuilder>,
     open_unit_end: &mut Vec<u32>,
 ) -> usize {
     let idx = usize::from(unit.0);
@@ -73,7 +80,7 @@ pub(super) fn ensure_unit(
     if *slot == u32::MAX {
         let new_slot = rows.len();
         *slot = new_slot as u32;
-        rows.push(ArchitecturalUnitLiveRange {
+        rows.push(ArchitecturalUnitBuilder {
             unit,
             actions: Vec::new(),
             fragments: Vec::new(),
@@ -86,14 +93,23 @@ pub(super) fn ensure_unit(
     }
 }
 
+#[allow(clippy::type_complexity)]
 pub(super) fn architectural_units(
     function_index: usize,
     selected: &selected_instructions::SelectedFunction,
     liveness: &selected_instructions::FunctionLiveness,
-) -> Result<Vec<ArchitecturalUnitLiveRange>, LiveRangeError> {
+) -> Result<
+    (
+        Vec<ArchitecturalUnitLiveRange>,
+        Box<[ArchitecturalUnitAction]>,
+        Box<[LiveRangeFragment]>,
+        Box<[LiveRangeEdgeConnector]>,
+    ),
+    LiveRangeError,
+> {
     let mut fast_unit_indices = [u32::MAX; RegisterMask::CAPACITY];
     let mut high_unit_indices = Vec::<u32>::new();
-    let mut rows = Vec::<ArchitecturalUnitLiveRange>::new();
+    let mut rows = Vec::<ArchitecturalUnitBuilder>::new();
     let mut open_unit_end = Vec::<u32>::new();
     let mut touched_units = Vec::<(usize, usize)>::new();
     let mut unit_effect_indices = Vec::<usize>::new();
@@ -431,7 +447,36 @@ pub(super) fn architectural_units(
     if rows.len() > 1 {
         rows.sort_unstable_by_key(|row| row.unit);
     }
-    Ok(rows)
+    let total_actions: usize = rows.iter().map(|r| r.actions.len()).sum();
+    let total_fragments: usize = rows.iter().map(|r| r.fragments.len()).sum();
+    let total_edges: usize = rows.iter().map(|r| r.edge_connectors.len()).sum();
+    let mut arch_actions = Vec::with_capacity(total_actions);
+    let mut arch_fragments = Vec::with_capacity(total_fragments);
+    let mut arch_edge_connectors = Vec::with_capacity(total_edges);
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let act_start = arch_actions.len();
+        arch_actions.extend(row.actions);
+        let frag_start = arch_fragments.len();
+        arch_fragments.extend(row.fragments);
+        let edge_start = arch_edge_connectors.len();
+        arch_edge_connectors.extend(row.edge_connectors);
+        out.push(ArchitecturalUnitLiveRange {
+            unit: row.unit,
+            actions: LiveRangeSlice::from_parts(act_start, arch_actions.len() - act_start),
+            fragments: LiveRangeSlice::from_parts(frag_start, arch_fragments.len() - frag_start),
+            edge_connectors: LiveRangeSlice::from_parts(
+                edge_start,
+                arch_edge_connectors.len() - edge_start,
+            ),
+        });
+    }
+    Ok((
+        out,
+        arch_actions.into_boxed_slice(),
+        arch_fragments.into_boxed_slice(),
+        arch_edge_connectors.into_boxed_slice(),
+    ))
 }
 
 #[cfg(test)]

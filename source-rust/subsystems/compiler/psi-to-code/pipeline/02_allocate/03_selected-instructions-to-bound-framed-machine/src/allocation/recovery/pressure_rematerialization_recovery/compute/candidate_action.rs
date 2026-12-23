@@ -112,7 +112,7 @@ pub(crate) fn derive(
         .ok_or(PressureRematerializationError::MaterializeMismatch {
             function: function_index,
         })?;
-    if !range.occurrences.iter().any(|occurrence| {
+    if !ranges.occurrences(range).iter().any(|occurrence| {
         occurrence.instruction == *defining_instruction
             && occurrence.access == register_model::RegisterOperandAccess::Def
             && occurrence.point < candidate.point

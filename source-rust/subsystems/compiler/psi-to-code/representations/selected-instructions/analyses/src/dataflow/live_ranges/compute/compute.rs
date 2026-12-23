@@ -32,8 +32,8 @@ use selected_instructions::{
     ArchitecturalUnitAction, ArchitecturalUnitActionKind, ArchitecturalUnitLiveRange,
     BlockLiveness, BlockPointDomain, DistinctUseDefTie, EarlyClobberConstraint, EarlyClobberUse,
     FunctionLiveRanges, LiveRangeEdgeConnector, LiveRangeFragment, LiveRangePlan, LiveRangePoint,
-    LivenessPosition, VirtualFixedConstraint, VirtualFixedConstraintSite, VirtualInterference,
-    VirtualInterferences, VirtualLiveRange, VirtualOccurrence,
+    LiveRangeSlice, LivenessPosition, VirtualFixedConstraint, VirtualFixedConstraintSite,
+    VirtualInterference, VirtualInterferences, VirtualLiveRange, VirtualOccurrence,
 };
 
 use architectural_units::architectural_units;

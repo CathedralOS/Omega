@@ -536,7 +536,23 @@ fn architectural_unit_permutations_preserve_loop_flow_and_ranges() {
             let compact =
                 crate::live_ranges::compute::compute_function_from_flow(0, &selected, &flow, None)
                     .unwrap();
-            assert_eq!(full.architectural_units, compact.architectural_units);
+            assert_eq!(
+                full.architectural_units.len(),
+                compact.architectural_units.len()
+            );
+            for (left, right) in full
+                .architectural_units
+                .iter()
+                .zip(&compact.architectural_units)
+            {
+                assert_eq!(left.unit, right.unit);
+                assert_eq!(full.arch_actions(left), compact.arch_actions(right));
+                assert_eq!(full.arch_fragments(left), compact.arch_fragments(right));
+                assert_eq!(
+                    full.arch_edge_connectors(left),
+                    compact.arch_edge_connectors(right)
+                );
+            }
             assert_eq!(
                 full.architectural_units
                     .iter()

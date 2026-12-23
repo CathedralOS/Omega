@@ -132,6 +132,44 @@ fn transfer(argument: u32, parameter: u32) -> EdgeRegisterTransfer {
     }
 }
 
+fn append_slice<T: Clone>(
+    slot: &mut Box<[T]>,
+    items: Vec<T>,
+) -> selected_instructions::LiveRangeSlice {
+    if items.is_empty() {
+        return selected_instructions::LiveRangeSlice::EMPTY;
+    }
+    let start = slot.len();
+    let len = items.len();
+    let mut combined = slot.to_vec();
+    combined.extend(items);
+    *slot = combined.into_boxed_slice();
+    selected_instructions::LiveRangeSlice::from_parts(start, len)
+}
+
+fn push_virtual_range(
+    ranges: &mut FunctionLiveRanges,
+    virtual_register: VirtualRegisterId,
+    class: RegisterClassId,
+    occurrences: Vec<selected_instructions::VirtualOccurrence>,
+    fragments: Vec<selected_instructions::LiveRangeFragment>,
+    edge_connectors: Vec<selected_instructions::LiveRangeEdgeConnector>,
+) {
+    let occurrences = append_slice(&mut ranges.virtual_occurrences, occurrences);
+    let fragments = append_slice(&mut ranges.virtual_fragments, fragments);
+    let edge_connectors = append_slice(&mut ranges.virtual_edge_connectors, edge_connectors);
+    ranges
+        .virtual_registers
+        .push(selected_instructions::VirtualLiveRange {
+            virtual_register,
+            class,
+            occurrences,
+            fixed_constraints: selected_instructions::LiveRangeSlice::EMPTY,
+            fragments,
+            edge_connectors,
+        });
+}
+
 fn split_ranges(
     ties: &[(u32, u32)],
     transfers: &[(u32, u32)],
@@ -140,6 +178,13 @@ fn split_ranges(
     FunctionLiveRanges {
         machine: MachineId::new(1).unwrap(),
         block_domains: Vec::new(),
+        virtual_occurrences: Box::new([]),
+        virtual_fixed_constraints: Box::new([]),
+        virtual_fragments: Box::new([]),
+        virtual_edge_connectors: Box::new([]),
+        arch_actions: Box::new([]),
+        arch_fragments: Box::new([]),
+        arch_edge_connectors: Box::new([]),
         virtual_registers: Vec::new(),
         tied_pairs: ties
             .iter()
@@ -180,21 +225,21 @@ fn pressure_coalesces_across_tied_split_points() {
 
 #[test]
 fn direct_pressure_precedes_longer_peers_without_excluding_them() {
-    use selected_instructions::{LiveRangeFragment, VirtualLiveRange};
+    use selected_instructions::LiveRangeFragment;
     let mut ranges = split_ranges(&[], &[(8, 9)], &[(0, 7), (0, 8)]);
     for (register, length) in [(7, 2), (9, 200), (10, 2)] {
-        ranges.virtual_registers.push(VirtualLiveRange {
-            virtual_register: VirtualRegisterId(register),
-            class: RegisterClassId(0),
-            occurrences: Vec::new(),
-            fixed_constraints: Vec::new(),
-            fragments: vec![LiveRangeFragment {
+        push_virtual_range(
+            &mut ranges,
+            VirtualRegisterId(register),
+            RegisterClassId(0),
+            Vec::new(),
+            vec![LiveRangeFragment {
                 block: SelectedBlockId(0),
                 start: LiveRangePoint(0),
                 end: LiveRangePoint(length),
             }],
-            edge_connectors: Vec::new(),
-        });
+            Vec::new(),
+        );
     }
     ranges.interference.push(VirtualInterference {
         lower: VirtualRegisterId(0),
@@ -359,7 +404,7 @@ fn unplaced_component_precedes_neighbors_and_falls_back_after_retirement() {
 fn a_repeated_input_survives_an_equally_cold_single_use_peer() {
     use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
     use register_model::RegisterOperandAccess;
-    use selected_instructions::{LiveRangeFragment, VirtualLiveRange, VirtualOccurrence};
+    use selected_instructions::{LiveRangeFragment, VirtualOccurrence};
 
     // An entry value is reused at several straight-line calls. The peer
     // survives across the same calls but is read only by the final reduction.
@@ -377,18 +422,18 @@ fn a_repeated_input_survives_an_equally_cold_single_use_peer() {
             uses.iter()
                 .map(|&point| occurrence(point, RegisterOperandAccess::Use)),
         );
-        ranges.virtual_registers.push(VirtualLiveRange {
-            virtual_register: VirtualRegisterId(register),
-            class: RegisterClassId(0),
+        push_virtual_range(
+            &mut ranges,
+            VirtualRegisterId(register),
+            RegisterClassId(0),
             occurrences,
-            fixed_constraints: Vec::new(),
-            fragments: vec![LiveRangeFragment {
+            vec![LiveRangeFragment {
                 block: SelectedBlockId(0),
                 start: LiveRangePoint(register),
                 end: LiveRangePoint(uses.last().unwrap() + 1),
             }],
-            edge_connectors: Vec::new(),
-        });
+            Vec::new(),
+        );
     }
     let index = BatchFunctionIndex::new(&ranges);
     let input = VirtualRegisterId(1);
@@ -414,7 +459,7 @@ fn a_repeated_input_survives_an_equally_cold_single_use_peer() {
 fn x86_spill_ranking_counts_pressure_relief_between_uses() {
     use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
     use register_model::RegisterOperandAccess;
-    use selected_instructions::{LiveRangeFragment, VirtualLiveRange, VirtualOccurrence};
+    use selected_instructions::{LiveRangeFragment, VirtualOccurrence};
 
     let mut ranges = split_ranges(&[], &[], &[(1, 2)]);
     let temporary = VirtualRegisterId(1);
@@ -432,18 +477,18 @@ fn x86_spill_ranking_counts_pressure_relief_between_uses() {
             uses.iter()
                 .map(|&point| occurrence(point, RegisterOperandAccess::Use)),
         );
-        ranges.virtual_registers.push(VirtualLiveRange {
-            virtual_register: register,
-            class: RegisterClassId(0),
+        push_virtual_range(
+            &mut ranges,
+            register,
+            RegisterClassId(0),
             occurrences,
-            fixed_constraints: Vec::new(),
-            fragments: vec![LiveRangeFragment {
+            vec![LiveRangeFragment {
                 block: SelectedBlockId(0),
                 start: LiveRangePoint(start),
                 end: LiveRangePoint(uses.last().unwrap() + 1),
             }],
-            edge_connectors: Vec::new(),
-        });
+            Vec::new(),
+        );
     }
     let index = BatchFunctionIndex::new(&ranges);
     let domain = FailedDomain::in_function_indexed(0, &ranges, &index, temporary);
@@ -459,8 +504,7 @@ fn loop_victim(architecture: target::Architecture, pointer_uses: &[u32]) -> Virt
     use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
     use register_model::RegisterOperandAccess;
     use selected_instructions::{
-        BlockPointDomain, LiveRangeEdgeConnector, LiveRangeFragment, VirtualLiveRange,
-        VirtualOccurrence,
+        BlockPointDomain, LiveRangeEdgeConnector, LiveRangeFragment, VirtualOccurrence,
     };
     use semantic_vocabulary::BlockId;
 
@@ -483,42 +527,42 @@ fn loop_victim(architecture: target::Architecture, pointer_uses: &[u32]) -> Virt
     };
     let temporary = VirtualRegisterId(1);
     let pointer = VirtualRegisterId(2);
-    ranges.virtual_registers.push(VirtualLiveRange {
-        virtual_register: temporary,
-        class: RegisterClassId(0),
-        occurrences: vec![
+    push_virtual_range(
+        &mut ranges,
+        temporary,
+        RegisterClassId(0),
+        vec![
             occurrence(3, RegisterOperandAccess::Def),
             occurrence(44, RegisterOperandAccess::Use),
         ],
-        fixed_constraints: Vec::new(),
-        fragments: vec![LiveRangeFragment {
+        vec![LiveRangeFragment {
             block: header,
             start: LiveRangePoint(3),
             end: LiveRangePoint(45),
         }],
-        edge_connectors: Vec::new(),
-    });
-    ranges.virtual_registers.push(VirtualLiveRange {
-        virtual_register: pointer,
-        class: RegisterClassId(0),
-        occurrences: pointer_uses
+        Vec::new(),
+    );
+    push_virtual_range(
+        &mut ranges,
+        pointer,
+        RegisterClassId(0),
+        pointer_uses
             .iter()
             .map(|&point| occurrence(point, RegisterOperandAccess::Use))
             .collect(),
-        fixed_constraints: Vec::new(),
-        fragments: vec![LiveRangeFragment {
+        vec![LiveRangeFragment {
             block: header,
             start: LiveRangePoint(0),
             end: LiveRangePoint(64),
         }],
-        edge_connectors: vec![LiveRangeEdgeConnector {
+        vec![LiveRangeEdgeConnector {
             source: header,
             terminator: SelectedInstructionId(63),
             polarity_ordinal: 0,
             psi_edge: None,
             target: header,
         }],
-    });
+    );
     let index = BatchFunctionIndex::new(&ranges);
     let domain = FailedDomain::in_function_indexed(0, &ranges, &index, temporary);
     let roster =
@@ -554,8 +598,7 @@ fn loop_aware_ranking_spills_cold_outer_value_before_hot_loop_accumulator() {
     use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
     use register_model::RegisterOperandAccess;
     use selected_instructions::{
-        BlockPointDomain, LiveRangeEdgeConnector, LiveRangeFragment, VirtualLiveRange,
-        VirtualOccurrence,
+        BlockPointDomain, LiveRangeEdgeConnector, LiveRangeFragment, VirtualOccurrence,
     };
     use semantic_vocabulary::BlockId;
 
@@ -603,16 +646,16 @@ fn loop_aware_ranking_spills_cold_outer_value_before_hot_loop_accumulator() {
         access,
     };
     // Reg 1: failed hot loop accumulator (used/defined inside loop, long live range).
-    ranges.virtual_registers.push(VirtualLiveRange {
-        virtual_register: VirtualRegisterId(1),
-        class: RegisterClassId(0),
-        occurrences: vec![
+    push_virtual_range(
+        &mut ranges,
+        VirtualRegisterId(1),
+        RegisterClassId(0),
+        vec![
             occ(12, RegisterOperandAccess::Use),
             occ(20, RegisterOperandAccess::UseDef),
             occ(70, RegisterOperandAccess::Use),
         ],
-        fixed_constraints: Vec::new(),
-        fragments: vec![
+        vec![
             LiveRangeFragment {
                 block: SelectedBlockId(1),
                 start: LiveRangePoint(10),
@@ -624,18 +667,18 @@ fn loop_aware_ranking_spills_cold_outer_value_before_hot_loop_accumulator() {
                 end: LiveRangePoint(100),
             },
         ],
-        edge_connectors: vec![back_edge],
-    });
+        vec![back_edge],
+    );
     // Reg 2: loop-invariant value used once inside the loop.
-    ranges.virtual_registers.push(VirtualLiveRange {
-        virtual_register: VirtualRegisterId(2),
-        class: RegisterClassId(0),
-        occurrences: vec![
+    push_virtual_range(
+        &mut ranges,
+        VirtualRegisterId(2),
+        RegisterClassId(0),
+        vec![
             occ(2, RegisterOperandAccess::Def),
             occ(15, RegisterOperandAccess::Use),
         ],
-        fixed_constraints: Vec::new(),
-        fragments: vec![
+        vec![
             LiveRangeFragment {
                 block: SelectedBlockId(0),
                 start: LiveRangePoint(0),
@@ -647,19 +690,19 @@ fn loop_aware_ranking_spills_cold_outer_value_before_hot_loop_accumulator() {
                 end: LiveRangePoint(60),
             },
         ],
-        edge_connectors: Vec::new(),
-    });
+        Vec::new(),
+    );
     // Reg 3: cold outer value live-through the loop with ZERO uses inside the loop,
     // and fewer total live points than Reg 1.
-    ranges.virtual_registers.push(VirtualLiveRange {
-        virtual_register: VirtualRegisterId(3),
-        class: RegisterClassId(0),
-        occurrences: vec![
+    push_virtual_range(
+        &mut ranges,
+        VirtualRegisterId(3),
+        RegisterClassId(0),
+        vec![
             occ(4, RegisterOperandAccess::Def),
             occ(105, RegisterOperandAccess::Use),
         ],
-        fixed_constraints: Vec::new(),
-        fragments: vec![
+        vec![
             LiveRangeFragment {
                 block: SelectedBlockId(0),
                 start: LiveRangePoint(4),
@@ -671,8 +714,8 @@ fn loop_aware_ranking_spills_cold_outer_value_before_hot_loop_accumulator() {
                 end: LiveRangePoint(106),
             },
         ],
-        edge_connectors: Vec::new(),
-    });
+        Vec::new(),
+    );
 
     let index = BatchFunctionIndex::new(&ranges);
     let domains = [
@@ -713,8 +756,7 @@ fn nested_loop_depth_and_deterministic_vreg_tie_breaking() {
     use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
     use register_model::RegisterOperandAccess;
     use selected_instructions::{
-        BlockPointDomain, LiveRangeEdgeConnector, LiveRangeFragment, VirtualLiveRange,
-        VirtualOccurrence,
+        BlockPointDomain, LiveRangeEdgeConnector, LiveRangeFragment, VirtualOccurrence,
     };
     use semantic_vocabulary::BlockId;
 
@@ -744,45 +786,45 @@ fn nested_loop_depth_and_deterministic_vreg_tie_breaking() {
         access: RegisterOperandAccess::Use,
     };
     // Reg 1: inner-loop value (1 use in block 3 at depth 2 => weight 8).
-    ranges.virtual_registers.push(VirtualLiveRange {
-        virtual_register: VirtualRegisterId(1),
-        class: RegisterClassId(0),
-        occurrences: vec![occ(35)],
-        fixed_constraints: Vec::new(),
-        fragments: vec![LiveRangeFragment {
+    push_virtual_range(
+        &mut ranges,
+        VirtualRegisterId(1),
+        RegisterClassId(0),
+        vec![occ(35)],
+        vec![LiveRangeFragment {
             block: SelectedBlockId(3),
             start: LiveRangePoint(30),
             end: LiveRangePoint(40),
         }],
-        edge_connectors: vec![edge(2, 1), edge(4, 1), edge(3, 2)],
-    });
+        vec![edge(2, 1), edge(4, 1), edge(3, 2)],
+    );
     // Reg 2: outer-loop value (3 uses in block 4 at depth 1 => weight 3 < 8).
-    ranges.virtual_registers.push(VirtualLiveRange {
-        virtual_register: VirtualRegisterId(2),
-        class: RegisterClassId(0),
-        occurrences: vec![occ(41), occ(42), occ(43)],
-        fixed_constraints: Vec::new(),
-        fragments: vec![LiveRangeFragment {
+    push_virtual_range(
+        &mut ranges,
+        VirtualRegisterId(2),
+        RegisterClassId(0),
+        vec![occ(41), occ(42), occ(43)],
+        vec![LiveRangeFragment {
             block: SelectedBlockId(4),
             start: LiveRangePoint(40),
             end: LiveRangePoint(50),
         }],
-        edge_connectors: Vec::new(),
-    });
+        Vec::new(),
+    );
     // Reg 3 & Reg 4: tied outer-loop values (both 1 use in block 4, same live points).
     for reg in [4u32, 3u32] {
-        ranges.virtual_registers.push(VirtualLiveRange {
-            virtual_register: VirtualRegisterId(reg),
-            class: RegisterClassId(0),
-            occurrences: vec![occ(45)],
-            fixed_constraints: Vec::new(),
-            fragments: vec![LiveRangeFragment {
+        push_virtual_range(
+            &mut ranges,
+            VirtualRegisterId(reg),
+            RegisterClassId(0),
+            vec![occ(45)],
+            vec![LiveRangeFragment {
                 block: SelectedBlockId(4),
                 start: LiveRangePoint(40),
                 end: LiveRangePoint(50),
             }],
-            edge_connectors: Vec::new(),
-        });
+            Vec::new(),
+        );
     }
 
     let index = BatchFunctionIndex::new(&ranges);
@@ -825,8 +867,7 @@ fn zero_relief_single_step_temp_loses_to_multi_step_loop_value() {
     use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
     use register_model::RegisterOperandAccess;
     use selected_instructions::{
-        BlockPointDomain, LiveRangeEdgeConnector, LiveRangeFragment, VirtualLiveRange,
-        VirtualOccurrence,
+        BlockPointDomain, LiveRangeEdgeConnector, LiveRangeFragment, VirtualOccurrence,
     };
     use semantic_vocabulary::BlockId;
 
@@ -845,61 +886,61 @@ fn zero_relief_single_step_temp_loses_to_multi_step_loop_value() {
         access,
     };
     // Reg 1: failed domain with self back-edge so block 0 is depth 1.
-    ranges.virtual_registers.push(VirtualLiveRange {
-        virtual_register: VirtualRegisterId(1),
-        class: RegisterClassId(0),
-        occurrences: vec![
+    push_virtual_range(
+        &mut ranges,
+        VirtualRegisterId(1),
+        RegisterClassId(0),
+        vec![
             occ(2, RegisterOperandAccess::Def),
             occ(90, RegisterOperandAccess::Use),
         ],
-        fixed_constraints: Vec::new(),
-        fragments: vec![LiveRangeFragment {
+        vec![LiveRangeFragment {
             block: SelectedBlockId(0),
             start: LiveRangePoint(2),
             end: LiveRangePoint(90),
         }],
-        edge_connectors: vec![LiveRangeEdgeConnector {
+        vec![LiveRangeEdgeConnector {
             source: SelectedBlockId(0),
             terminator: SelectedInstructionId(99),
             polarity_ordinal: 0,
             psi_edge: None,
             target: SelectedBlockId(0),
         }],
-    });
+    );
     // Reg 2: zero-relief single-step temporary (adjacent def -> use, points == 2).
-    ranges.virtual_registers.push(VirtualLiveRange {
-        virtual_register: VirtualRegisterId(2),
-        class: RegisterClassId(0),
-        occurrences: vec![
+    push_virtual_range(
+        &mut ranges,
+        VirtualRegisterId(2),
+        RegisterClassId(0),
+        vec![
             occ(10, RegisterOperandAccess::Def),
             occ(11, RegisterOperandAccess::Use),
         ],
-        fixed_constraints: Vec::new(),
-        fragments: vec![LiveRangeFragment {
+        vec![LiveRangeFragment {
             block: SelectedBlockId(0),
             start: LiveRangePoint(10),
             end: LiveRangePoint(12),
         }],
-        edge_connectors: Vec::new(),
-    });
+        Vec::new(),
+    );
     // Reg 3: multi-step value with more loop uses than Reg 2.
-    ranges.virtual_registers.push(VirtualLiveRange {
-        virtual_register: VirtualRegisterId(3),
-        class: RegisterClassId(0),
-        occurrences: vec![
+    push_virtual_range(
+        &mut ranges,
+        VirtualRegisterId(3),
+        RegisterClassId(0),
+        vec![
             occ(5, RegisterOperandAccess::Def),
             occ(30, RegisterOperandAccess::Use),
             occ(60, RegisterOperandAccess::Use),
             occ(80, RegisterOperandAccess::Use),
         ],
-        fixed_constraints: Vec::new(),
-        fragments: vec![LiveRangeFragment {
+        vec![LiveRangeFragment {
             block: SelectedBlockId(0),
             start: LiveRangePoint(5),
             end: LiveRangePoint(81),
         }],
-        edge_connectors: Vec::new(),
-    });
+        Vec::new(),
+    );
 
     let index = BatchFunctionIndex::new(&ranges);
     let domain = FailedDomain::in_function_indexed(0, &ranges, &index, VirtualRegisterId(1));
@@ -919,8 +960,7 @@ fn capped_span_protects_function_wide_hot_pointer_over_low_use_regional_value() 
     use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
     use register_model::RegisterOperandAccess;
     use selected_instructions::{
-        BlockPointDomain, LiveRangeEdgeConnector, LiveRangeFragment, VirtualLiveRange,
-        VirtualOccurrence,
+        BlockPointDomain, LiveRangeEdgeConnector, LiveRangeFragment, VirtualOccurrence,
     };
     use semantic_vocabulary::BlockId;
 
@@ -938,50 +978,50 @@ fn capped_span_protects_function_wide_hot_pointer_over_low_use_regional_value() 
         operand: 0,
         access: RegisterOperandAccess::Use,
     };
-    ranges.virtual_registers.push(VirtualLiveRange {
-        virtual_register: VirtualRegisterId(1),
-        class: RegisterClassId(0),
-        occurrences: vec![occ(10), occ(20), occ(30), occ(40), occ(50), occ(60)],
-        fixed_constraints: Vec::new(),
-        fragments: vec![LiveRangeFragment {
+    push_virtual_range(
+        &mut ranges,
+        VirtualRegisterId(1),
+        RegisterClassId(0),
+        vec![occ(10), occ(20), occ(30), occ(40), occ(50), occ(60)],
+        vec![LiveRangeFragment {
             block: SelectedBlockId(0),
             start: LiveRangePoint(0),
             end: LiveRangePoint(100),
         }],
-        edge_connectors: vec![LiveRangeEdgeConnector {
+        vec![LiveRangeEdgeConnector {
             source: SelectedBlockId(0),
             terminator: SelectedInstructionId(5999),
             polarity_ordinal: 0,
             psi_edge: None,
             target: SelectedBlockId(0),
         }],
-    });
+    );
     // Reg 2: hot function-wide pointer (15 uses across 5000 live points).
-    ranges.virtual_registers.push(VirtualLiveRange {
-        virtual_register: VirtualRegisterId(2),
-        class: RegisterClassId(0),
-        occurrences: (0..15).map(|i| occ(100 + i * 300)).collect(),
-        fixed_constraints: Vec::new(),
-        fragments: vec![LiveRangeFragment {
+    push_virtual_range(
+        &mut ranges,
+        VirtualRegisterId(2),
+        RegisterClassId(0),
+        (0..15).map(|i| occ(100 + i * 300)).collect(),
+        vec![LiveRangeFragment {
             block: SelectedBlockId(0),
             start: LiveRangePoint(0),
             end: LiveRangePoint(5000),
         }],
-        edge_connectors: Vec::new(),
-    });
+        Vec::new(),
+    );
     // Reg 3: regional low-use value (3 uses across 200 live points).
-    ranges.virtual_registers.push(VirtualLiveRange {
-        virtual_register: VirtualRegisterId(3),
-        class: RegisterClassId(0),
-        occurrences: vec![occ(10), occ(100), occ(190)],
-        fixed_constraints: Vec::new(),
-        fragments: vec![LiveRangeFragment {
+    push_virtual_range(
+        &mut ranges,
+        VirtualRegisterId(3),
+        RegisterClassId(0),
+        vec![occ(10), occ(100), occ(190)],
+        vec![LiveRangeFragment {
             block: SelectedBlockId(0),
             start: LiveRangePoint(0),
             end: LiveRangePoint(200),
         }],
-        edge_connectors: Vec::new(),
-    });
+        Vec::new(),
+    );
 
     let index = BatchFunctionIndex::new(&ranges);
     let domain = FailedDomain::in_function_indexed(0, &ranges, &index, VirtualRegisterId(1));
@@ -1191,94 +1231,58 @@ fn natural_and_scc_loop_depth_avoids_state_machine_inflation() {
 fn cold_headroom_ranks_highest_degree_and_skips_loop_and_zero_relief_registers() {
     use super::selection::select_cold_headroom_candidates;
     use super::{BatchFunctionIndex, FunctionRoster};
-    use selected_instructions::{
-        BlockPointDomain, LiveRangeFragment, VirtualLiveRange, VirtualOccurrence,
-    };
+    use selected_instructions::{BlockPointDomain, LiveRangeFragment, VirtualOccurrence};
 
-    let make_range = |id: u32, block: u32, start: u32, end: u32| VirtualLiveRange {
-        virtual_register: VirtualRegisterId(id),
-        class: RegisterClassId(0),
-        occurrences: vec![VirtualOccurrence {
-            position: LivenessPosition(start),
-            point: LiveRangePoint(start),
-            instruction: SelectedInstructionId(id),
-            operand: 0,
-            access: register_model::RegisterOperandAccess::Def,
-        }],
-        fixed_constraints: Vec::new(),
-        fragments: vec![LiveRangeFragment {
-            block: SelectedBlockId(block),
-            start: LiveRangePoint(start),
-            end: LiveRangePoint(end),
-        }],
-        edge_connectors: Vec::new(),
-    };
     // Unsorted interference pairs exercise BatchFunctionIndex's per-row sort path.
     // v0 is the failed domain; v1 has degree 4 (cold), v2 has degree 2 (cold),
     // v3 is a zero-relief 1-step temp, v4 has loop uses in block 1 (depth 1).
-    let ranges = FunctionLiveRanges {
-        machine: MachineId::new(1).unwrap(),
-        block_domains: vec![
-            BlockPointDomain {
-                block: SelectedBlockId(0),
-                source_block: semantic_vocabulary::BlockId::new(1).unwrap(),
-                start: LiveRangePoint(0),
-                end: LiveRangePoint(20),
-            },
-            BlockPointDomain {
-                block: SelectedBlockId(1),
-                source_block: semantic_vocabulary::BlockId::new(2).unwrap(),
-                start: LiveRangePoint(20),
-                end: LiveRangePoint(40),
-            },
-        ],
-        virtual_registers: vec![
-            make_range(0, 0, 0, 15),
-            make_range(1, 0, 0, 10),
-            make_range(2, 0, 0, 18),
-            make_range(3, 0, 4, 5),
-            make_range(4, 1, 20, 35),
-            make_range(5, 0, 0, 12),
-            make_range(6, 0, 0, 12),
-        ],
-        architectural_units: Vec::new(),
-        interference: vec![
-            VirtualInterference {
-                lower: VirtualRegisterId(0),
-                higher: VirtualRegisterId(4),
-            },
-            VirtualInterference {
-                lower: VirtualRegisterId(0),
-                higher: VirtualRegisterId(1),
-            },
-            VirtualInterference {
-                lower: VirtualRegisterId(0),
-                higher: VirtualRegisterId(3),
-            },
-            VirtualInterference {
-                lower: VirtualRegisterId(0),
-                higher: VirtualRegisterId(2),
-            },
-            VirtualInterference {
-                lower: VirtualRegisterId(1),
-                higher: VirtualRegisterId(6),
-            },
-            VirtualInterference {
-                lower: VirtualRegisterId(1),
-                higher: VirtualRegisterId(5),
-            },
-            VirtualInterference {
-                lower: VirtualRegisterId(1),
-                higher: VirtualRegisterId(2),
-            },
-        ]
-        .into(),
-        tied_pairs: Vec::new(),
-        edge_transfers: Vec::new(),
-        copy_affinities: Vec::new(),
-        consecutive_tuples: Vec::new(),
-        early_clobbers: Vec::new(),
-    };
+    let mut ranges = split_ranges(
+        &[],
+        &[],
+        &[(0, 4), (0, 1), (0, 3), (0, 2), (1, 6), (1, 5), (1, 2)],
+    );
+    ranges.block_domains = vec![
+        BlockPointDomain {
+            block: SelectedBlockId(0),
+            source_block: semantic_vocabulary::BlockId::new(1).unwrap(),
+            start: LiveRangePoint(0),
+            end: LiveRangePoint(20),
+        },
+        BlockPointDomain {
+            block: SelectedBlockId(1),
+            source_block: semantic_vocabulary::BlockId::new(2).unwrap(),
+            start: LiveRangePoint(20),
+            end: LiveRangePoint(40),
+        },
+    ];
+    for (id, block, start, end) in [
+        (0, 0, 0, 15),
+        (1, 0, 0, 10),
+        (2, 0, 0, 18),
+        (3, 0, 4, 5),
+        (4, 1, 20, 35),
+        (5, 0, 0, 12),
+        (6, 0, 0, 12),
+    ] {
+        push_virtual_range(
+            &mut ranges,
+            VirtualRegisterId(id),
+            RegisterClassId(0),
+            vec![VirtualOccurrence {
+                position: LivenessPosition(start),
+                point: LiveRangePoint(start),
+                instruction: SelectedInstructionId(id),
+                operand: 0,
+                access: register_model::RegisterOperandAccess::Def,
+            }],
+            vec![LiveRangeFragment {
+                block: SelectedBlockId(block),
+                start: LiveRangePoint(start),
+                end: LiveRangePoint(end),
+            }],
+            Vec::new(),
+        );
+    }
     let mut topology = super::candidates::LoopTopology::default();
     topology.depths = vec![0, 1];
     let depths = std::sync::Arc::new(topology);
@@ -1296,60 +1300,23 @@ fn cold_headroom_ranks_highest_degree_and_skips_loop_and_zero_relief_registers()
 #[test]
 fn focused_batch_function_index_matches_full_index_for_indexed_and_fallback_registers() {
     use super::BatchFunctionIndex;
-    use selected_instructions::{
-        LiveRangeFragment, LiveRangePoint, SelectedBlockId, VirtualInterference, VirtualLiveRange,
-    };
+    use selected_instructions::{LiveRangeFragment, LiveRangePoint, SelectedBlockId};
 
-    let make_range = |id: u32| VirtualLiveRange {
-        virtual_register: VirtualRegisterId(id),
-        class: register_model::RegisterClassId(0),
-        fragments: vec![LiveRangeFragment {
-            block: SelectedBlockId(0),
-            start: LiveRangePoint(0),
-            end: LiveRangePoint(10),
-        }],
-        occurrences: Vec::new(),
-        fixed_constraints: Vec::new(),
-        edge_connectors: Vec::new(),
-    };
-    let ranges = FunctionLiveRanges {
-        machine: MachineId::new(1).unwrap(),
-        block_domains: Vec::new(),
-        virtual_registers: (0..=5).map(make_range).collect(),
-        architectural_units: Vec::new(),
-        interference: vec![
-            VirtualInterference {
-                lower: VirtualRegisterId(0),
-                higher: VirtualRegisterId(1),
-            },
-            VirtualInterference {
-                lower: VirtualRegisterId(0),
-                higher: VirtualRegisterId(2),
-            },
-            VirtualInterference {
-                lower: VirtualRegisterId(0),
-                higher: VirtualRegisterId(4),
-            },
-            VirtualInterference {
-                lower: VirtualRegisterId(1),
-                higher: VirtualRegisterId(3),
-            },
-            VirtualInterference {
-                lower: VirtualRegisterId(2),
-                higher: VirtualRegisterId(5),
-            },
-            VirtualInterference {
-                lower: VirtualRegisterId(3),
-                higher: VirtualRegisterId(5),
-            },
-        ]
-        .into(),
-        tied_pairs: Vec::new(),
-        edge_transfers: Vec::new(),
-        copy_affinities: Vec::new(),
-        consecutive_tuples: Vec::new(),
-        early_clobbers: Vec::new(),
-    };
+    let mut ranges = split_ranges(&[], &[], &[(0, 1), (0, 2), (0, 4), (1, 3), (2, 5), (3, 5)]);
+    for id in 0..=5 {
+        push_virtual_range(
+            &mut ranges,
+            VirtualRegisterId(id),
+            register_model::RegisterClassId(0),
+            Vec::new(),
+            vec![LiveRangeFragment {
+                block: SelectedBlockId(0),
+                start: LiveRangePoint(0),
+                end: LiveRangePoint(10),
+            }],
+            Vec::new(),
+        );
+    }
     let full = BatchFunctionIndex::with_function_and_depths(&ranges, None, None);
     let focused = BatchFunctionIndex::with_function_depths_and_focus(
         &ranges,
@@ -1373,7 +1340,7 @@ fn x86_evex_vector_pressure_excludes_gprs_and_keeps_overlapping_vector_views() {
     use register_homes::{
         FunctionAllocationLegality, VirtualLegalitySpan, VirtualRegisterAllocationLegality,
     };
-    use selected_instructions::{LiveRangeFragment, VirtualLiveRange};
+    use selected_instructions::LiveRangeFragment;
 
     let environment = register_environment::baseline_target_register_environment(
         target::NativeTarget::linux_x64(),
@@ -1386,39 +1353,21 @@ fn x86_evex_vector_pressure_excludes_gprs_and_keeps_overlapping_vector_views() {
     assert!(model.units.len() >= 162 && views[0].id.0 >= 128);
     assert!(views[0].units.iter().any(|unit| unit.0 >= 128));
     let machine = MachineId::new(1).unwrap();
-    let ranges = FunctionLiveRanges {
-        machine,
-        block_domains: Vec::new(),
-        virtual_registers: views
-            .iter()
-            .enumerate()
-            .map(|(index, view)| VirtualLiveRange {
-                virtual_register: VirtualRegisterId(index as u32),
-                class: view.class,
-                fragments: vec![LiveRangeFragment {
-                    block: SelectedBlockId(0),
-                    start: LiveRangePoint(0),
-                    end: LiveRangePoint(20),
-                }],
-                occurrences: Vec::new(),
-                fixed_constraints: Vec::new(),
-                edge_connectors: Vec::new(),
-            })
-            .collect(),
-        architectural_units: Vec::new(),
-        interference: (1..4)
-            .map(|other| VirtualInterference {
-                lower: VirtualRegisterId(0),
-                higher: VirtualRegisterId(other),
-            })
-            .collect::<Vec<_>>()
-            .into(),
-        tied_pairs: Vec::new(),
-        edge_transfers: Vec::new(),
-        copy_affinities: Vec::new(),
-        consecutive_tuples: Vec::new(),
-        early_clobbers: Vec::new(),
-    };
+    let mut ranges = split_ranges(&[], &[], &[(0, 1), (0, 2), (0, 3)]);
+    for (index, view) in views.iter().enumerate() {
+        push_virtual_range(
+            &mut ranges,
+            VirtualRegisterId(index as u32),
+            view.class,
+            Vec::new(),
+            vec![LiveRangeFragment {
+                block: SelectedBlockId(0),
+                start: LiveRangePoint(0),
+                end: LiveRangePoint(20),
+            }],
+            Vec::new(),
+        );
+    }
     let legality = FunctionAllocationLegality {
         machine,
         virtual_registers: views
@@ -1473,9 +1422,7 @@ fn failed_domain_isolates_disjoint_physical_unit_classes_and_retains_cross_class
         FunctionAllocationLegality, VirtualLegalitySpan, VirtualRegisterAllocationLegality,
     };
     use register_model::RegisterViewId;
-    use selected_instructions::{
-        LiveRangeFragment, LiveRangePoint, SelectedBlockId, VirtualInterference, VirtualLiveRange,
-    };
+    use selected_instructions::{LiveRangeFragment, LiveRangePoint, SelectedBlockId};
     use target::NativeTarget;
 
     let env = baseline_target_register_environment(NativeTarget::macos_arm64()).unwrap();
@@ -1502,74 +1449,38 @@ fn failed_domain_isolates_disjoint_physical_unit_classes_and_retains_cross_class
     let vec_class = model.views[usize::from(q0.0)].class;
     let f64_class = model.views[usize::from(d0.0)].class;
 
-    let make_range = |id: u32, class: RegisterClassId, end: u32| VirtualLiveRange {
-        virtual_register: VirtualRegisterId(id),
-        class,
-        fragments: vec![LiveRangeFragment {
-            block: SelectedBlockId(0),
-            start: LiveRangePoint(0),
-            end: LiveRangePoint(end),
-        }],
-        occurrences: Vec::new(),
-        fixed_constraints: Vec::new(),
-        edge_connectors: Vec::new(),
-    };
-
     // v0: failed callee-saved GPR (`x19`, `x20`)
     // v1: short-lived VECTOR128 (`q0`, `q1`) interfering with v0 (disjoint units)
     // v2: call-argument GPR pinned to `x0` interfering with v0 (disjoint units)
     // v3: interfering callee-saved GPR (`x19`, `x20`)
     // v4: interfering 32-bit GPR (`w19`, shares physical unit with `x19`)
     // v5: interfering FLOAT64 (`d0`, shares physical unit with `q0`, disjoint from GPR)
-    let ranges = FunctionLiveRanges {
-        machine: MachineId::new(1).unwrap(),
-        block_domains: Vec::new(),
-        virtual_registers: vec![
-            make_range(0, gpr_class, 20),
-            make_range(1, vec_class, 6),
-            make_range(2, gpr_class, 6),
-            make_range(3, gpr_class, 20),
-            make_range(4, gpr_class, 16),
-            make_range(5, f64_class, 12),
-        ],
-        architectural_units: Vec::new(),
-        interference: vec![
-            VirtualInterference {
-                lower: VirtualRegisterId(0),
-                higher: VirtualRegisterId(1),
-            },
-            VirtualInterference {
-                lower: VirtualRegisterId(0),
-                higher: VirtualRegisterId(2),
-            },
-            VirtualInterference {
-                lower: VirtualRegisterId(0),
-                higher: VirtualRegisterId(3),
-            },
-            VirtualInterference {
-                lower: VirtualRegisterId(0),
-                higher: VirtualRegisterId(4),
-            },
-            VirtualInterference {
-                lower: VirtualRegisterId(0),
-                higher: VirtualRegisterId(5),
-            },
-            VirtualInterference {
-                lower: VirtualRegisterId(1),
-                higher: VirtualRegisterId(3),
-            },
-            VirtualInterference {
-                lower: VirtualRegisterId(1),
-                higher: VirtualRegisterId(5),
-            },
-        ]
-        .into(),
-        tied_pairs: Vec::new(),
-        edge_transfers: Vec::new(),
-        copy_affinities: Vec::new(),
-        consecutive_tuples: Vec::new(),
-        early_clobbers: Vec::new(),
-    };
+    let mut ranges = split_ranges(
+        &[],
+        &[],
+        &[(0, 1), (0, 2), (0, 3), (0, 4), (0, 5), (1, 3), (1, 5)],
+    );
+    for (id, class, end) in [
+        (0, gpr_class, 20),
+        (1, vec_class, 6),
+        (2, gpr_class, 6),
+        (3, gpr_class, 20),
+        (4, gpr_class, 16),
+        (5, f64_class, 12),
+    ] {
+        push_virtual_range(
+            &mut ranges,
+            VirtualRegisterId(id),
+            class,
+            Vec::new(),
+            vec![LiveRangeFragment {
+                block: SelectedBlockId(0),
+                start: LiveRangePoint(0),
+                end: LiveRangePoint(end),
+            }],
+            Vec::new(),
+        );
+    }
 
     let make_legality = |id: u32, class: RegisterClassId, mut views: Vec<RegisterViewId>| {
         views.sort_unstable();
@@ -1667,7 +1578,7 @@ fn callee_saved_shortage_prefers_constrained_competitor_over_caller_saved_temp()
     use register_model::{RegisterOperandAccess, RegisterViewId};
     use selected_instructions::{
         LiveRangeFragment, LiveRangePoint, LivenessPosition, SelectedBlockId,
-        SelectedInstructionId, VirtualInterference, VirtualLiveRange, VirtualOccurrence,
+        SelectedInstructionId, VirtualOccurrence,
     };
 
     let environment = register_environment::baseline_target_register_environment(
@@ -1696,7 +1607,13 @@ fn callee_saved_shortage_prefers_constrained_competitor_over_caller_saved_temp()
         operand: 0,
         access,
     };
-    let make_range = |id: u32, start: u32, end: u32, extra_occ: bool| {
+    // v0 (failed) and v1 (constrained competitor) cross a call and are restricted
+    // to callee-saved views {x19, x20}. v1 has an extra occurrence (3 total).
+    // v2 is a short caller-saved temp with {x0, x19, x20} and only 2 occurrences
+    // (extra_occurrences = 0). Spilling v2 cannot free x19/x20 for v0, so v1
+    // must be chosen ahead of v2.
+    let mut ranges = split_ranges(&[], &[], &[(0, 1), (0, 2), (1, 2)]);
+    for (id, start, end, extra_occ) in [(0, 0, 10, false), (1, 0, 10, true), (2, 2, 6, false)] {
         let mut occurrences = vec![
             make_occurrence(start, RegisterOperandAccess::Def),
             make_occurrence(end, RegisterOperandAccess::Use),
@@ -1704,55 +1621,19 @@ fn callee_saved_shortage_prefers_constrained_competitor_over_caller_saved_temp()
         if extra_occ {
             occurrences.push(make_occurrence(start + 1, RegisterOperandAccess::Use));
         }
-        VirtualLiveRange {
-            virtual_register: VirtualRegisterId(id),
-            class: gpr64,
-            fragments: vec![LiveRangeFragment {
+        push_virtual_range(
+            &mut ranges,
+            VirtualRegisterId(id),
+            gpr64,
+            occurrences,
+            vec![LiveRangeFragment {
                 block: SelectedBlockId(0),
                 start: LiveRangePoint(start),
                 end: LiveRangePoint(end),
             }],
-            occurrences,
-            fixed_constraints: Vec::new(),
-            edge_connectors: Vec::new(),
-        }
-    };
-
-    // v0 (failed) and v1 (constrained competitor) cross a call and are restricted
-    // to callee-saved views {x19, x20}. v1 has an extra occurrence (3 total).
-    // v2 is a short caller-saved temp with {x0, x19, x20} and only 2 occurrences
-    // (extra_occurrences = 0). Spilling v2 cannot free x19/x20 for v0, so v1
-    // must be chosen ahead of v2.
-    let ranges = FunctionLiveRanges {
-        machine: MachineId::new(1).unwrap(),
-        block_domains: Vec::new(),
-        virtual_registers: vec![
-            make_range(0, 0, 10, false),
-            make_range(1, 0, 10, true),
-            make_range(2, 2, 6, false),
-        ],
-        architectural_units: Vec::new(),
-        interference: vec![
-            VirtualInterference {
-                lower: VirtualRegisterId(0),
-                higher: VirtualRegisterId(1),
-            },
-            VirtualInterference {
-                lower: VirtualRegisterId(0),
-                higher: VirtualRegisterId(2),
-            },
-            VirtualInterference {
-                lower: VirtualRegisterId(1),
-                higher: VirtualRegisterId(2),
-            },
-        ]
-        .into(),
-        tied_pairs: Vec::new(),
-        edge_transfers: Vec::new(),
-        copy_affinities: Vec::new(),
-        consecutive_tuples: Vec::new(),
-        early_clobbers: Vec::new(),
-    };
+            Vec::new(),
+        );
+    }
 
     let make_legality = |id: u32, mut candidates: Vec<RegisterViewId>| {
         candidates.sort_unstable();

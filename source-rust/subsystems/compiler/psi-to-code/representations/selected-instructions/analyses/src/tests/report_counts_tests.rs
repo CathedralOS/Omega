@@ -17,26 +17,33 @@ fn range_receipt_counts_match_fresh_projection_after_partial_carry() {
     let register = VirtualLiveRange {
         virtual_register: VirtualRegisterId(0),
         class: RegisterClassId(0),
-        occurrences: Vec::new(),
-        fixed_constraints: Vec::new(),
-        fragments: vec![LiveRangeFragment {
-            block: SelectedBlockId(0),
-            start: LiveRangePoint(1),
-            end: LiveRangePoint(4),
-        }],
-        edge_connectors: Vec::new(),
+        occurrences: selected_instructions::LiveRangeSlice::EMPTY,
+        fixed_constraints: selected_instructions::LiveRangeSlice::EMPTY,
+        fragments: selected_instructions::LiveRangeSlice::from_parts(0, 1),
+        edge_connectors: selected_instructions::LiveRangeSlice::EMPTY,
     };
     let function = |machine| {
         Arc::new(FunctionLiveRanges {
             machine: MachineId::new(machine).unwrap(),
             block_domains: Vec::new(),
-            virtual_registers: vec![register.clone()],
+            virtual_registers: vec![register],
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([LiveRangeFragment {
+                block: SelectedBlockId(0),
+                start: LiveRangePoint(1),
+                end: LiveRangePoint(4),
+            }]),
+            virtual_edge_connectors: Box::new([]),
             tied_pairs: Vec::new(),
             edge_transfers: Vec::new(),
             copy_affinities: Vec::new(),
             consecutive_tuples: Vec::new(),
             early_clobbers: Vec::new(),
             architectural_units: Vec::new(),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             interference: Default::default(),
         })
     };

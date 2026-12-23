@@ -947,7 +947,7 @@ pub(crate) fn refine_caller_legality<'a>(
         .map(|(_, effective)| effective.clone())
         .collect();
     for arch_unit in &ranges.architectural_units {
-        for fragment in &arch_unit.fragments {
+        for fragment in ranges.arch_fragments(arch_unit) {
             let start_site = narrowed_sites
                 .partition_point(|&(site, _)| site < (fragment.block, fragment.start));
             for (site_index, &((site_block, site_point), _)) in
@@ -959,7 +959,7 @@ pub(crate) fn refine_caller_legality<'a>(
                 blocked_units_by_site[start_site + site_index].insert(arch_unit.unit);
             }
         }
-        for action in &arch_unit.actions {
+        for action in ranges.arch_actions(arch_unit) {
             if let Ok(site_index) = narrowed_sites
                 .binary_search_by_key(&(action.block, action.point), |&(site, _)| site)
                 && (action.kind != ArchitecturalUnitActionKind::Clobber
@@ -1012,12 +1012,17 @@ pub(crate) fn refine_caller_legality<'a>(
                 let blocked = &blocked_units_by_site[site_idx];
                 // Preserve fixed-constraint spans untouched so exact fixed-view
                 // rules (including non-allocatable fixed views) stay intact.
-                let has_fixed_at_point = v_range.fixed_constraints.iter().any(|fc| match fc.site {
-                    selected_instructions::VirtualFixedConstraintSite::Entry => true,
-                    selected_instructions::VirtualFixedConstraintSite::Operand {
-                        point, ..
-                    } => point == span.start,
-                });
+                let has_fixed_at_point =
+                    ranges
+                        .fixed_constraints(v_range)
+                        .iter()
+                        .any(|fc| match fc.site {
+                            selected_instructions::VirtualFixedConstraintSite::Entry => true,
+                            selected_instructions::VirtualFixedConstraintSite::Operand {
+                                point,
+                                ..
+                            } => point == span.start,
+                        });
                 if has_fixed_at_point {
                     new_spans.push(span.clone());
                     continue;
@@ -1027,8 +1032,8 @@ pub(crate) fn refine_caller_legality<'a>(
                     new_spans.push(span.clone());
                     continue;
                 }
-                let is_write = v_range
-                    .occurrences
+                let is_write = ranges
+                    .occurrences(v_range)
                     .iter()
                     .any(|occ| occ.point == span.start && occ.access != RegisterOperandAccess::Use);
                 let table_slot = (class_idx * site_count + site_idx) * 2 + usize::from(is_write);

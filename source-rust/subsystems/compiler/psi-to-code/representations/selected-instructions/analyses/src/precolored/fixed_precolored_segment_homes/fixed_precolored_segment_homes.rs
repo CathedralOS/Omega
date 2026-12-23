@@ -134,8 +134,8 @@ fn affinity_edges(
             continue;
         };
         let (Some(source_point), Some(destination_point)) = (
-            occurrence_point(source, affinity, RegisterOperandAccess::Use),
-            occurrence_point(destination, affinity, RegisterOperandAccess::Def),
+            occurrence_point(ranges, source, affinity, RegisterOperandAccess::Use),
+            occurrence_point(ranges, destination, affinity, RegisterOperandAccess::Def),
         ) else {
             continue;
         };
@@ -198,12 +198,13 @@ fn affinity_edges(
 }
 
 fn occurrence_point(
+    ranges: &FunctionLiveRanges,
     range: &VirtualLiveRange,
     affinity: &CopyAffinity,
     access: RegisterOperandAccess,
 ) -> Option<LiveRangePoint> {
-    range
-        .occurrences
+    ranges
+        .occurrences(range)
         .iter()
         .find(|occurrence| {
             occurrence.instruction == affinity.instruction && occurrence.access == access
