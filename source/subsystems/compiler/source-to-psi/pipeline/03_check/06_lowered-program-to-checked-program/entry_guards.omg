@@ -1,3 +1,4 @@
+use layout_queries.omg;
 use check_workspace.omg as flow;
 use proofs/bounds/collection_bounds.omg;
 use proofs/bounds/result_field_limit.omg;
@@ -1887,48 +1888,58 @@ machine difference_bound_proved(
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
 ) -> bool8 {
-    let v_subj: |ir|::GuardSubject = match v_is_length {
+    let allow_scalar_window: bool8 = carrier == |types|::TYPE_U64;
+    let resolved_v: |layout_queries|::SymbolicLength = |layout_queries|::resolve_window_length(program, verdict, v_arg, v_is_length, allow_scalar_window);
+    let resolved_l: |layout_queries|::SymbolicLength = |layout_queries|::resolve_window_length(program, verdict, l_arg, l_is_length, allow_scalar_window);
+    let resolved_u: |layout_queries|::SymbolicLength = |layout_queries|::resolve_window_length(program, verdict, u_arg, u_is_length, allow_scalar_window);
+    let eff_v: u32 = resolved_v.value;
+    let eff_v_len: bool8 = resolved_v.is_length;
+    let eff_l: u32 = resolved_l.value;
+    let eff_l_len: bool8 = resolved_l.is_length;
+    let eff_u: u32 = resolved_u.value;
+    let eff_u_len: bool8 = resolved_u.is_length;
+    let v_subj: |ir|::GuardSubject = match eff_v_len {
         true -> |ir|::GuardSubject {
-                local: |bounds|::stable_collection_local(program, facts, v_arg),
+                local: |bounds|::stable_collection_local(program, facts, eff_v),
                 field: 0u32,
                 is_length: true
             },
-        false -> operand_subject(program, facts, v_arg)
+        false -> operand_subject(program, facts, eff_v)
     };
-    let l_subj: |ir|::GuardSubject = match l_is_length {
+    let l_subj: |ir|::GuardSubject = match eff_l_len {
         true -> |ir|::GuardSubject {
-                local: |bounds|::stable_collection_local(program, facts, l_arg),
+                local: |bounds|::stable_collection_local(program, facts, eff_l),
                 field: 0u32,
                 is_length: true
             },
-        false -> operand_subject(program, facts, l_arg)
+        false -> operand_subject(program, facts, eff_l)
     };
-    let u_subj: |ir|::GuardSubject = match u_is_length {
+    let u_subj: |ir|::GuardSubject = match eff_u_len {
         true -> |ir|::GuardSubject {
-                local: |bounds|::stable_collection_local(program, facts, u_arg),
+                local: |bounds|::stable_collection_local(program, facts, eff_u),
                 field: 0u32,
                 is_length: true
             },
-        false -> operand_subject(program, facts, u_arg)
+        false -> operand_subject(program, facts, eff_u)
     };
     let limit: u64 = match positive.limit > negative.limit {
         true -> positive.limit,
         false -> negative.limit
     };
-    (!v_is_length && is_sub_of(program, facts, verdict, collection_lengths, v_arg, carrier, u_arg, u_is_length, l_arg, l_is_length)) || zero_lower_difference_proved(
+    (!eff_v_len && is_sub_of(program, facts, verdict, collection_lengths, eff_v, carrier, eff_u, eff_u_len, eff_l, eff_l_len)) || zero_lower_difference_proved(
         program,
         facts,
         verdict,
         collection_lengths,
         caller_machine_idx,
         carrier,
-        v_arg,
-        v_is_length,
+        eff_v,
+        eff_v_len,
         v_subj,
-        l_arg,
-        l_is_length,
-        u_arg,
-        u_is_length,
+        eff_l,
+        eff_l_len,
+        eff_u,
+        eff_u_len,
         u_subj,
         branches,
         positive,
@@ -1939,29 +1950,18 @@ machine difference_bound_proved(
         verdict,
         collection_lengths,
         carrier,
-        v_arg,
-        v_is_length,
-        l_arg,
-        l_is_length,
-        u_arg,
-        u_is_length,
+        eff_v,
+        eff_v_len,
+        eff_l,
+        eff_l_len,
+        eff_u,
+        eff_u_len,
         branches,
         positive,
         negative,
         limit
     ) || inherited_difference_bound(program, caller_machine_idx, carrier, v_subj, l_subj, u_subj, program.guard_count) || (carrier == |types|::TYPE_U64
-        && !v_is_length && !l_is_length && shifted_difference_bound(
-        program,
-        facts,
-        verdict,
-        caller_machine_idx,
-        v_arg,
-        l_arg,
-        u_subj,
-        branches,
-        positive,
-        negative
-    ))
+        && !eff_v_len && !eff_l_len && shifted_difference_bound(program, facts, verdict, caller_machine_idx, eff_v, eff_l, u_subj, branches, positive, negative))
 }
 
 public machine sum_bounded_by(
