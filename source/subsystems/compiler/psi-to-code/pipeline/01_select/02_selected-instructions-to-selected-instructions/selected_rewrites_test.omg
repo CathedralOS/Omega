@@ -393,7 +393,7 @@ machine test_rewrite_predicates()
     require_ok(check_po_discovery(1024u64));
     require_ok(check_po_feedback_single_block_rejected());
     require_ok(!|latency|::row_is_pure(|latency|::empty_latency_row()));
-    require_ok(|slots|::bit_u64(3u64) == 8u64);
+    require_ok(|slots|::is_candidate_local_slot(|slots|::SlotKind::EdgeSnapshot, 512, true));
     require_ok(!|word_folds|::empty_word_fold().matched);
     require_ok(|strength|::decompose_mul_constant(3u64, 3u8, 3u8).kind != 0u8);
     require_ok(check_sp_empty_reach());
