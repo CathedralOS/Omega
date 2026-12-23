@@ -997,7 +997,6 @@
 60 source/subsystems/compiler/source-to-psi/compile_time_invocations/domain_access_plans/domain_classification.omg
 64 source/subsystems/compiler/source-to-psi/compile_time_invocations/domain_access_plans/policy_reachability.omg
 88 source/subsystems/compiler/source-to-psi/compile_time_invocations/domain_access_plans/reflection.omg
-184 source/subsystems/compiler/source-to-psi/compile_time_invocations/domain_access_plans/returned_plan.omg
 56 source/subsystems/compiler/source-to-psi/compile_time_invocations/domain_access_plans/type_domains.omg
 84 source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/recasts/recasts.omg
 112 source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/reflection/reflection.omg
