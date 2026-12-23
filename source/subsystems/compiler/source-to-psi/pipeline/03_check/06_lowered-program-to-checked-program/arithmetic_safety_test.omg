@@ -218,6 +218,7 @@ public machine test_subtraction_guard_must_order_the_same_fields()
         machine_id: 1,
         carrier: |types|::TYPE_U32,
         predicate: |ir|::ScalarGuard::Ordered {
+            upper_prefix: 0,
             lower: |ir|::GuardSubject { local: input, field: 2, is_length: false },
             upper: |ir|::GuardSubject { local: input, field: 1, is_length: false }
         },

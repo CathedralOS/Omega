@@ -416,6 +416,8 @@ machine cursor_argument(
     call: |ir|::LoweredInst,
     lower: |ir|::GuardSubject,
     upper: |ir|::GuardSubject,
+    path: |ir|::FieldPath,
+    carrier: u32,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
@@ -425,8 +427,8 @@ machine cursor_argument(
     let id: u64 = cursor as u64;
     let row: |ir|::LoweredInst = instruction(program, cursor);
     transition {
-        lower.field != 0 || lower.is_length || upper.is_length || owner == 0 || cursor == 0 || row.type_id != |types|::TYPE_U64 -> false,
-        literal(program, verdict, cursor, |types|::TYPE_U64, 0) -> |record_limits|::u64_field(program, facts, owner, upper.field),
+        lower.field != 0 || lower.is_length || upper.is_length || owner == 0 || cursor == 0 || row.type_id != carrier -> false,
+        literal(program, verdict, cursor, carrier, 0) -> |record_limits|::valid_field(program, facts, owner, path, carrier),
         // Forwarding the same cursor needs no strict step. The separate
         // termination check still has to prove progress on a recursive cycle.
         row.op != |ir|::OP_ADD ->
@@ -434,7 +436,7 @@ machine cursor_argument(
                 program,
                 caller,
                 |bounds|::stable_local(program, cursor),
-                |record_limits|::CursorLimit::Field { record: owner, field: upper.field, strict: false },
+                |record_limits|::CursorLimit::Field { record: owner, path: path, strict: false },
                 branches,
                 positive,
                 negative
@@ -442,15 +444,15 @@ machine cursor_argument(
         (row.imm_u64 != 0 && row.imm_u64 != 3) || id > verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[id - 1] -> false,
         _ -> {
             let base: u32 = match {
-                literal(program, verdict, row.arg_b, |types|::TYPE_U64, 1) -> row.arg_a,
-                literal(program, verdict, row.arg_a, |types|::TYPE_U64, 1) -> row.arg_b,
+                literal(program, verdict, row.arg_b, carrier, 1) -> row.arg_a,
+                literal(program, verdict, row.arg_a, carrier, 1) -> row.arg_b,
                 _ -> 0
             };
             |record_limits|::bounded_cursor(
                 program,
                 caller,
                 |bounds|::stable_local(program, base),
-                |record_limits|::CursorLimit::Field { record: owner, field: upper.field, strict: true },
+                |record_limits|::CursorLimit::Field { record: owner, path: path, strict: true },
                 branches,
                 positive,
                 negative
@@ -586,10 +588,23 @@ public machine admits(
         guard.machine_id != call.arg_a || match guard.predicate {
             |ir|::ScalarGuard::EmbeddedSum { factor, scale, addend, endpoint } ->
                 embedded_sum_holds(program, verdict, caller_machine_idx, call, factor, addend, scale, endpoint),
-            |ir|::ScalarGuard::Ordered { lower, upper } ->
-                ordered_arguments(program, history, verdict, block, call, guard.carrier, lower, upper) || (guard.carrier == |types|::TYPE_U64
-                    && (cursor_argument(program, facts, verdict, caller_machine_idx, call, lower, upper, branches, positive, negative) || (lower.field != 0
-                    && upper.field == 0 && !lower.is_length && !upper.is_length && |result_field_limit|::argument_bound(
+            |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                (upper_prefix == 0 && ordered_arguments(program, history, verdict, block, call, guard.carrier, lower, upper)) || (|record_limits|::unsigned_cursor(guard.carrier)
+                    && cursor_argument(
+                    program,
+                    facts,
+                    verdict,
+                    caller_machine_idx,
+                    call,
+                    lower,
+                    upper,
+                    |ir|::FieldPath { field: upper.field, prefix: upper_prefix },
+                    guard.carrier,
+                    branches,
+                    positive,
+                    negative
+                )) || (upper_prefix == 0 && guard.carrier == |types|::TYPE_U64 && lower.field != 0 && upper.field == 0 && !lower.is_length && !upper.is_length
+                    && |result_field_limit|::argument_bound(
                     program,
                     facts,
                     workspace,
@@ -601,7 +616,7 @@ public machine admits(
                     lower.field,
                     actual(program, call, upper),
                     false
-                )))),
+                )),
             |ir|::ScalarGuard::LengthBound { value, collection } if collection.field == 0 ->
                 guard.carrier == |types|::TYPE_U64 && !value.is_length && !collection.is_length && |result_field_limit|::argument_bound(
                     program,
@@ -957,8 +972,20 @@ public machine proves_arithmetic_relation(
                 },
             operation.op == |ir|::OP_SUB -> {
                 let ordered: bool8 = match guard.predicate {
-                    |ir|::ScalarGuard::Ordered { lower, upper } ->
-                        entry_operand(program, history, block, operation.arg_b, lower) && entry_operand(program, history, block, operation.arg_a, upper),
+                    |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                        entry_operand(program, history, block, operation.arg_b, lower) && match upper_prefix == 0 {
+                            true -> entry_operand(program, history, block, operation.arg_a, upper),
+                            false -> {
+                                let path: |ir|::FieldPath = |ir|::FieldPath { field: upper.field, prefix: upper_prefix };
+                                |record_limits|::valid_field(program, @program.types, upper.local, path, guard.carrier) && |record_limits|::reads_path(
+                                    program,
+                                    operation.arg_a,
+                                    upper.local,
+                                    path,
+                                    program.field_prefix_count as u64
+                                )
+                            }
+                        },
                     _ -> false
                 };
                 ordered || matches_length(program, history, |ir|::LoweredInst { .. }, guard, operation.arg_b, operation.arg_a)

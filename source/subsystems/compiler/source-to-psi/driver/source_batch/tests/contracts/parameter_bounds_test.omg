@@ -3357,3 +3357,89 @@ public machine test_repeated_projected_indices()
         @mutable workspace
     );
 }
+
+public machine test_nested_cursor_field_paths()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine take(r: Row, i: u32) requires i <= r.left.count {} machine run(r: Row, s: Row, i: u32) requires i <= r.left.count { transition i < r.left.count && i < 4294967295 { true -> { take(r, i + 1); }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine take(r: Row, i: u32) requires i <= r.left.count {} machine run(r: Row, s: Row, i: u32) requires i <= r.left.count { transition i != r.left.count && i < 4294967295 { true -> { take(r, i + 1); }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine take(r: Row, i: u32) requires i <= r.left.count {} machine run(r: Row, s: Row, i: u32) requires i <= r.left.count { transition i < r.right.count && i < 4294967295 { true -> { take(r, i + 1); }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine take(r: Row, i: u32) requires i <= r.left.count {} machine run(r: Row, s: Row, i: u32) requires i <= r.left.count { transition i < r.left.size && i < 4294967295 { true -> { take(r, i + 1); }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine take(r: Row, i: u32) requires i <= r.left.count {} machine run(r: Row, s: Row, i: u32) requires i <= r.left.count { transition i < s.left.count && i < 4294967295 { true -> { take(r, i + 1); }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine take(r: Row, i: u32) requires i <= r.left.count {} machine run(r: Row, s: Row, i: u32) requires i <= r.left.count { transition i < r.left.count && i < 4294967295 { true -> { take(s, i + 1); }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine run(r: Row, i: u32) requires i <= r.left.count terminates by r.left.count - i { transition i < r.left.count { true -> run(r, i + 1), false -> {} } } machine boot(r: Row) { run(r, 0); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine run(r: Row, i: u32) requires i <= r.left.count terminates by r.left.count - i { transition i != r.left.count { true -> run(r, i + 1), false -> {} } } machine boot(r: Row) { run(r, 0); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine run(r: Row, i: u32) -> u32 requires i <= r.left.count { r.left.count - i }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine run(r: Row, i: u32) -> u32 requires i <= r.left.count { r.right.count - i }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } data Catalog [copy] { before: Row; after: Row; } machine run(r: Catalog, i: u32) requires r.after.left.count >= i terminates by r.after.left.count - i { transition i < r.after.left.count { true -> run(r, i + 1), false -> {} } } machine boot(r: Catalog) { run(r, 0); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } data Catalog [copy] { before: Row; after: Row; } machine run(r: Catalog, i: u32) requires i <= r.after.left.count terminates by r.before.left.count - i { transition i < r.after.left.count { true -> run(r, i + 1), false -> {} } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } data Catalog [copy] { before: Row; after: Row; } machine run(r: Catalog, i: u32) -> u32 requires i <= r.after.left.count { r.before.left.count - i }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } data Catalog [copy] { before: Row; after: Row; } machine run(r: Catalog, i: u32) -> u32 requires i <= r.after.left.count { r.after.left.count - i }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u64; size: u64; } data Row [copy] { left: List; right: List; } machine run(r: Row, i: u64) requires i <= r.left.count terminates by r.left.count - i { transition i < r.left.count { true -> run(r, i + 1), false -> {} } } machine boot(r: Row) { run(r, 0); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data List [copy] { count: u32; size: u32; } data Row [copy] { left: List; right: List; } machine run(r: Row, i: u32) requires i <= r.left.count terminates by r.left.count - i { transition i <= r.left.count && i < 4294967295 { true -> run(r, i + 1), false -> {} } } machine boot(r: Row) { run(r, 0); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+}

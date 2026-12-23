@@ -205,12 +205,17 @@ public data MachineProgress [copy] {
     rank_count: u32;
 }
 
+// Field ordinals are one-based. A direct field has no prefix. Deeper
+// projections refer only to earlier rows, from the leaf toward the root.
+public data FieldPath [copy] {
+    field: u32;
+    prefix: u32;
+}
+
 public data RankingComponent [copy] {
     rank_local: u32;
     rank_upper_local: u32;
-    // A projected endpoint retains its declaration symbol. The guard's
-    // one-based ordinal is resolved against that record at check time.
-    rank_upper_field_symbol: u32;
+    rank_upper_path: FieldPath;
     rank_upper_is_length: bool8;
     bounded_distance: bool8;
     fixed_limit: u64;
@@ -257,7 +262,7 @@ public data GuardSubject [copy] {
 }
 
 public data ScalarGuard [copy] {
-    case Ordered(lower: GuardSubject, upper: GuardSubject);
+    case Ordered(lower: GuardSubject, upper: GuardSubject, upper_prefix: u32);
     case Alternative(first: GuardSubject, first_max: u64, second: GuardSubject, second_max: u64);
     case Affine(factor: GuardSubject, scale: u64, addend: GuardSubject, policy: u64, comparison: u8, endpoint: u64);
     // Mathematical factor * scale + addend <= endpoint on unsigned parameters.
@@ -911,6 +916,8 @@ public data LoweredProgram {
     progress: [MachineProgress; MAX_LOWERED_MACHINES];
     rank_components: [RankingComponent; MAX_LOWERED_LOCALS];
     rank_component_count: u32;
+    field_prefixes: [FieldPath; MAX_LOWERED_LOCALS];
+    field_prefix_count: u32;
     // The declaration page owns the default domain. Its field syntax
     // is no longer available when lowering a body from another file.
     record_candidates: [RecordCandidate; MAX_RECORD_CANDIDATES];
@@ -1933,6 +1940,7 @@ machine init_lowered_program_with_extents(
     program.crash_route_all_unconditional = true;
     program.local_count = 0u32;
     program.rank_component_count = 0u32;
+    program.field_prefix_count = 0;
     program.block_count = 0u32;
     program.inst_count = 0u32;
     program.arg_count = 0u32;
