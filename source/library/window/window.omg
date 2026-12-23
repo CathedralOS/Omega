@@ -33,6 +33,9 @@ public data WaylandSelection {
 
 public data Window {
     selection: WaylandSelection;
+    // Optional Linux startup hints in client coordinates. Zero leaves an axis unrestricted.
+    minimum_width: u32;
+    minimum_height: u32;
     input: |input|::State;
     // Last positive client size, independent of the pixel buffer below.
     client_width: u32;
@@ -117,6 +120,15 @@ public data WindowBounds [copy] {
     height: u32;
 }
 
+public machine valid_dimensions(
+    window: @Window,
+    width: u32,
+    height: u32
+) -> bool8
+    ensures !result || (width <= 8192 && height <= 8192) {
+    window.backend == 0 && width > 0 && width <= 8192 && height > 0 && height <= 8192 && window.minimum_width <= width && window.minimum_height <= height
+}
+
 // A Wayland string includes the NUL byte and its 12-byte request header
 // must fit in the same 4096-byte message. Never truncate a UTF-8 sequence.
 public machine valid_start(
@@ -125,8 +137,7 @@ public machine valid_start(
     bounds: WindowBounds
 ) -> bool8
     ensures !result || (bounds.width <= 8192 && bounds.height <= 8192 && title.length <= 4083) {
-    window.backend == 0 && bounds.width > 0 && bounds.width <= 8192 && bounds.height > 0 && bounds.height <= 8192 && title.length <= 4083 && |bytes|::no_nul(title)
-        && |bytes|::valid_utf8(title)
+    valid_dimensions(window, bounds.width, bounds.height) && title.length <= 4083 && |bytes|::no_nul(title) && |bytes|::valid_utf8(title)
 }
 
 public boundary trait WindowHost {

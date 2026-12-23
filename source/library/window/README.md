@@ -27,6 +27,16 @@ AppKit centers the window. On Wayland the compositor chooses placement.
 The title must be UTF-8 without embedded NUL bytes, at most 4083 bytes
 so it fits in one Wayland request. The host copies it during the call.
 
+On Linux, set `window.minimum_width` and `window.minimum_height` before
+`open` or `open_hidden` to request a minimum client size. Each defaults
+to zero (unrestricted) and cannot exceed the corresponding initial size.
+Wayland sends the request before the initial surface commit. X11 sets
+`WM_NORMAL_HINTS` before mapping. The desktop can override these hints.
+Use the reported client size for layout even when it is smaller. The
+hints persist on reuse and do not constrain the submitted pixel buffer.
+Win32 and AppKit do not send these hints.
+
+
 Call `WindowHost::show(@mutable window)` once the initial layout is ready.
 It is safe to call again. Submit the first frame after showing the window.
 On Wayland the first buffer maps the surface. A premature submission

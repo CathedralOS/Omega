@@ -245,6 +245,18 @@ machine setup(
                     symbols
                 ) != 0 && (!hidden || set_title(display, window.handle, title, symbols)) {
                 true -> {
+                    match (window.minimum_width != 0 || window.minimum_height != 0) && window.minimum_width <= 2147483647 && window.minimum_height <= 2147483647 {
+                        true -> {
+                            let hints: |x11|::SizeHints = |x11|::SizeHints {
+                                flags: |x11|::P_MIN_SIZE,
+                                minimum_width: window.minimum_width as i32,
+                                minimum_height: window.minimum_height as i32,
+                                ..
+                            };
+                            |imports|::Calls::set_normal_hints(display, window.handle, @hints, symbols);
+                        },
+                        false -> {}
+                    };
                     _ = |imports|::Calls::select_input(display, window.handle, 2261071, symbols);
                     window.hidden = hidden;
                     match hidden {
