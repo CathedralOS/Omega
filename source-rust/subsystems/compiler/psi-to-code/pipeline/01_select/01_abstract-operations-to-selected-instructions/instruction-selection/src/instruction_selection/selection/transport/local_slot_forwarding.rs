@@ -2,9 +2,8 @@
 // eliminate dead stores to non-escaping or pre-escape entry local slots.
 
 use super::{
-    CfgDominators, InstructionAccessIndex, RegisterUsage, apply_substitutions,
-    can_move_provenance_between, collect_edge_transported_registers,
-    collect_exact_arithmetic_operand_registers, entry_block_without_predecessors,
+    CfgDominators, InstructionAccessIndex, RegisterUsage, SharedCleanupIndexes,
+    apply_substitutions, can_move_provenance_between, entry_block_without_predecessors,
     flush_merged_terminator_provenance, is_entry_fixed, is_non_writing_instruction,
     is_obligation_memory_role, is_plain_store_with_explicit_writes,
     preserves_exact_arithmetic_provenance, remove_deleted_instructions, resolve_substitution,
@@ -311,9 +310,21 @@ fn resolve_if_active(
 /// `(slot, offset, width)` within the same block or across single-predecessor
 /// pure control-flow edges when no intervening call, opaque write, or
 /// overlapping store can alter that slot.
+#[cfg(test)]
 pub(super) fn forward_local_slot_loads(
     function: &mut SelectedFunction,
     shared_cfg: &mut Option<CfgDominators>,
+) -> bool {
+    let foreign_ops = super::collect_sorted_foreign_call_operations(function);
+    let mut shared_indexes = None;
+    forward_local_slot_loads_with_indexes(function, shared_cfg, &mut shared_indexes, &foreign_ops)
+}
+
+pub(super) fn forward_local_slot_loads_with_indexes(
+    function: &mut SelectedFunction,
+    shared_cfg: &mut Option<CfgDominators>,
+    shared_indexes: &mut Option<SharedCleanupIndexes>,
+    sorted_foreign_ops: &[semantic_vocabulary::OperationId],
 ) -> bool {
     let vreg_count = function.virtual_registers.len();
     if vreg_count == 0 {
@@ -367,12 +378,17 @@ pub(super) fn forward_local_slot_loads(
         return false;
     }
 
-    let inst_accesses = InstructionAccessIndex::new(function);
-    let usage = RegisterUsage::new(function);
-    let edge_transported = collect_edge_transported_registers(function);
-    let exact_arithmetic_operands = collect_exact_arithmetic_operand_registers(function);
+    let mut indexes = shared_indexes
+        .take()
+        .unwrap_or_else(|| SharedCleanupIndexes::new(function));
+    let _ = indexes.edge_transported(function);
+    let _ = indexes.exact_arithmetic_operands(function);
+    let inst_accesses = &indexes.inst_accesses;
+    let usage = &indexes.usage;
+    let edge_transported = indexes.edge_transported.as_deref().unwrap_or(&[]);
+    let exact_arithmetic_operands = indexes.exact_arithmetic_operands.as_deref().unwrap_or(&[]);
     let known_zero_ext_bytes = if has_narrow_load {
-        compute_known_zero_extended_bytes(function, &usage)
+        compute_known_zero_extended_bytes(function, usage)
     } else {
         Vec::new()
     };
@@ -380,21 +396,6 @@ pub(super) fn forward_local_slot_loads(
     let mut fixed_use_assigned: Vec<bool> = (0..vreg_count)
         .map(|i| usage.has_fixed_operand(VirtualRegisterId(i as u32)))
         .collect();
-    let sorted_foreign_ops = if function.normalized_foreign_calls.is_empty() {
-        Vec::new()
-    } else {
-        let mut ops =
-            crate::instruction_selection::selection::view_descriptor_loads::collect_foreign_call_operations(
-                function,
-            );
-        if ops.len() > 1 {
-            if !ops.is_sorted() {
-                ops.sort_unstable();
-            }
-            ops.dedup();
-        }
-        ops
-    };
 
     // Map every SSA `FrameAddress { slot: Local(slot), byte_offset }` (and SSA
     // `CopyI64` / `AddressOffset` derivations of it) to `(slot, byte_offset)`,
@@ -537,6 +538,7 @@ pub(super) fn forward_local_slot_loads(
         }
     }
     if !has_local_addr_root {
+        *shared_indexes = Some(indexes);
         return false;
     }
     if !addr_edges.is_empty()
@@ -1050,10 +1052,10 @@ pub(super) fn forward_local_slot_loads(
 
     let mut ctx = ForwardCtx {
         function,
-        inst_accesses: &inst_accesses,
-        usage: &usage,
-        edge_transported: &edge_transported,
-        exact_arithmetic_operands: &exact_arithmetic_operands,
+        inst_accesses,
+        usage,
+        edge_transported,
+        exact_arithmetic_operands,
         origin_index: &origin_index,
         known_zero_ext_bytes: &known_zero_ext_bytes,
         non_return_fixed: &non_return_fixed,
@@ -1061,7 +1063,7 @@ pub(super) fn forward_local_slot_loads(
         fixed_use_assigned: &mut fixed_use_assigned,
         local_addr: &local_addr,
         param_ptr: &param_ptr,
-        sorted_foreign_ops: &sorted_foreign_ops,
+        sorted_foreign_ops,
         cfg,
         edge_pred_counts,
         substitutions: &mut substitutions,
@@ -1082,6 +1084,7 @@ pub(super) fn forward_local_slot_loads(
     }
 
     if !any_forwarded {
+        *shared_indexes = Some(indexes);
         return false;
     }
 
@@ -1365,9 +1368,25 @@ fn is_provenance_host_instruction(kind: SelectedInstructionKind) -> bool {
 /// Also cleans up pure SSA `MaterializeI64` / `PackedMaterializeZero` / `CopyI64` /
 /// `AddressOffset` instructions that lose their last use as a result (leaving
 /// `FrameAddress` and `AddressLocal` evidence rows intact for Stage 07/09).
+#[cfg(test)]
 pub(super) fn eliminate_dead_local_slot_stores(
     function: &mut SelectedFunction,
     shared_cfg: Option<&CfgDominators>,
+    sorted_foreign_ops: &[semantic_vocabulary::OperationId],
+) -> bool {
+    let mut shared_indexes = None;
+    eliminate_dead_local_slot_stores_with_indexes(
+        function,
+        shared_cfg,
+        &mut shared_indexes,
+        sorted_foreign_ops,
+    )
+}
+
+pub(super) fn eliminate_dead_local_slot_stores_with_indexes(
+    function: &mut SelectedFunction,
+    shared_cfg: Option<&CfgDominators>,
+    shared_indexes: &mut Option<SharedCleanupIndexes>,
     sorted_foreign_ops: &[semantic_vocabulary::OperationId],
 ) -> bool {
     let vreg_count = function.virtual_registers.len();
@@ -1433,11 +1452,15 @@ pub(super) fn eliminate_dead_local_slot_stores(
             table.get(reg.0 as usize).copied().and_then(SlotOffset::get)
         };
 
-    let inst_accesses = InstructionAccessIndex::new(function);
-    let usage = RegisterUsage::new(function);
-    let edge_transported = collect_edge_transported_registers(function);
+    let mut indexes = shared_indexes
+        .take()
+        .unwrap_or_else(|| SharedCleanupIndexes::new(function));
+    let _ = indexes.edge_transported(function);
+    let inst_accesses = &indexes.inst_accesses;
+    let usage = &indexes.usage;
+    let edge_transported = indexes.edge_transported.as_deref().unwrap_or(&[]);
     let const_u64 = if has_bulk_byte_op {
-        compute_ssa_const_u64(function, &usage)
+        compute_ssa_const_u64(function, usage)
     } else {
         Vec::new()
     };
@@ -1582,6 +1605,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
         let Some((offsets, edge_indices)) =
             build_vreg_edge_csr(vreg_count, &addr_edges, |(src, _, _)| src.0 as usize)
         else {
+            *shared_indexes = Some(indexes);
             return false;
         };
         let mut worklist: std::collections::VecDeque<u32> = std::collections::VecDeque::new();
@@ -2330,6 +2354,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
     }
 
     if !any_deleted {
+        *shared_indexes = Some(indexes);
         return false;
     }
 
@@ -2337,7 +2362,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
     // `CopyI64`, `AddressOffset`) whose last uses were only the deleted dead
     // stores. Leave `FrameAddress` and its `AddressLocal` rows untouched for
     // Stage 07/09.
-    let mut live_usage = usage;
+    let live_usage = &mut indexes.usage;
     for block in &function.blocks {
         for inst in &block.instructions {
             if deleted[inst.id.0 as usize] {
