@@ -577,8 +577,14 @@ impl SourceHost<'_, '_> {
         {
             self.pre_execute_local_dependency_builds(&acquired, &declaration, root.returned());
         }
+        static EMPTY_BACKING: std::sync::OnceLock<
+            project_build::build_execution::DependencyBacking,
+        > = std::sync::OnceLock::new();
+        let empty_backing = EMPTY_BACKING.get_or_init(Default::default);
         let root_identity = declaration.identity();
         let mut settled_source_indexes = Vec::<usize>::new();
+        let mut last_requester: Option<(semantic_vocabulary::PackageKeyIdentity, Option<usize>)> =
+            None;
         let mut next = declaration.clone().resolve()?;
         loop {
             let pending = match next {
@@ -608,22 +614,144 @@ impl SourceHost<'_, '_> {
                 }
                 ExecutedSourceResolution::Request(pending) => pending,
             };
-            let (requester, requester_settled_index) =
-                if declaration.identity() == pending.requester() {
-                    (&declaration, None)
-                } else if let Ok(slot) = search_sorted_by(&self.settled_by_identity, |(id, _)| {
-                    id.cmp(&pending.requester())
-                }) {
-                    let index = self.settled_by_identity[slot].1;
-                    (&self.settled[index].declaration, Some(index))
-                } else {
-                    return Err("source resolution lost the requesting Build declaration"
-                        .to_owned()
-                        .into());
-                };
+            let pending_requester = pending.requester();
+            let requester_settled_index = if declaration.identity() == pending_requester {
+                None
+            } else if let Some((prior_requester, prior_index)) = last_requester
+                && prior_requester == pending_requester
+            {
+                prior_index
+            } else if let Ok(slot) = search_sorted_by(&self.settled_by_identity, |(id, _)| {
+                id.cmp(&pending_requester)
+            }) {
+                let index = self.settled_by_identity[slot].1;
+                last_requester = Some((pending_requester, Some(index)));
+                Some(index)
+            } else {
+                return Err("source resolution lost the requesting Build declaration"
+                    .to_owned()
+                    .into());
+            };
+            // Fast path: when an unlocked requester is already settled with its
+            // verified source graph, drain all consecutive matching edges in one
+            // tight loop without re-searching `settled_by_identity`, cloning
+            // `DependencyBacking`, allocating `alias`, or re-scanning edges.
+            let mut pending_slot = Some(pending);
+            if !self.acquisitions.is_locked()
+                && !self.active_bundled_children.has_active_frame()
+                && let Some(requester_index) = requester_settled_index
+                && let Some(settled_graph) = &self.settled[requester_index].graph
+                && let Some(requester_node) = settled_graph
+                    .closure
+                    .graph()
+                    .package(self.settled[requester_index].declaration.key())
+            {
+                let requester_declaration = &self.settled[requester_index].declaration;
+                let edges = requester_node.dependencies();
+                let mut edge_cursor = 0usize;
+                let mut advanced_next = None;
+                while let Some(current_pending) = pending_slot.take() {
+                    let edge_purpose = current_pending.purpose();
+                    let edge_index = current_pending.dependency_index();
+                    let edge_backing = current_pending
+                        .backing(requester_declaration)
+                        .unwrap_or(empty_backing);
+                    let matched_edge = if edge_backing.frozen.is_none() {
+                        edges
+                            .get(edge_cursor)
+                            .filter(|edge| {
+                                edge.purpose() == edge_purpose
+                                    && edge.dependency_index() == edge_index
+                            })
+                            .inspect(|_| {
+                                edge_cursor += 1;
+                            })
+                            .or_else(|| {
+                                edges
+                                    .iter()
+                                    .position(|edge| {
+                                        edge.purpose() == edge_purpose
+                                            && edge.dependency_index() == edge_index
+                                    })
+                                    .map(|position| {
+                                        edge_cursor = position + 1;
+                                        &edges[position]
+                                    })
+                            })
+                    } else {
+                        None
+                    };
+                    let Some(edge) = matched_edge else {
+                        pending_slot = Some(current_pending);
+                        break;
+                    };
+                    let Some(target_custody) = settled_graph.closure.custody(edge.target()) else {
+                        pending_slot = Some(current_pending);
+                        break;
+                    };
+                    let Ok(target_slot) = search_sorted_by(&self.settled_by_identity, |(id, _)| {
+                        id.cmp(&target_custody.key().identity())
+                    }) else {
+                        pending_slot = Some(current_pending);
+                        break;
+                    };
+                    let target_index = self.settled_by_identity[target_slot].1;
+                    let target_settled = &self.settled[target_index];
+                    if target_settled.declaration.key() != target_custody.key() {
+                        pending_slot = Some(current_pending);
+                        break;
+                    }
+                    let Some(registration) = target_settled
+                        .registrations
+                        .iter()
+                        .find(|registration| registration.matches(edge_backing))
+                    else {
+                        pending_slot = Some(current_pending);
+                        break;
+                    };
+                    if require_programs(&registration.required_programs, &edge_backing.programs)
+                        .is_err()
+                    {
+                        pending_slot = Some(current_pending);
+                        break;
+                    }
+                    self.acquisitions
+                        .admit_build_descent(&self.active, &target_settled.source)?;
+                    let (reused, completed_next) =
+                        current_pending.complete_settled(target_custody.clone())?;
+                    if !reused {
+                        settled_source_indexes.push(target_index);
+                    }
+                    match completed_next {
+                        ExecutedSourceResolution::Request(next_pending) => {
+                            if next_pending.requester() == pending_requester {
+                                pending_slot = Some(next_pending);
+                            } else {
+                                advanced_next =
+                                    Some(ExecutedSourceResolution::Request(next_pending));
+                                break;
+                            }
+                        }
+                        ExecutedSourceResolution::Complete(graph) => {
+                            advanced_next = Some(ExecutedSourceResolution::Complete(graph));
+                            break;
+                        }
+                    }
+                }
+                if let Some(other) = advanced_next {
+                    next = other;
+                    continue;
+                }
+            }
+            let pending =
+                pending_slot.expect("pending source resolution retained on fast-path miss");
+            let requester = match requester_settled_index {
+                None => &declaration,
+                Some(index) => &self.settled[index].declaration,
+            };
             let purpose = pending.purpose();
             let alias = pending.explicit_alias().map(str::to_owned);
-            let backing = pending.backing(requester).cloned().unwrap_or_default();
+            let backing = pending.backing(requester).unwrap_or(empty_backing).clone();
             let frozen = backing
                 .frozen
                 .as_ref()
@@ -632,45 +760,6 @@ impl SourceHost<'_, '_> {
                         .map(|index| self.settled[index].source.clone())
                 })
                 .transpose()?;
-            // Fast path: when an unlocked requester is already settled with its
-            // verified source graph and the target edge is already settled with
-            // matching registration grants, skip repeating path normalization,
-            // canonical lookup, source cloning, and `find_settled_by_source`.
-            if frozen.is_none()
-                && !self.acquisitions.is_locked()
-                && !self.active_bundled_children.has_active_frame()
-                && let Some(requester_index) = requester_settled_index
-                && let Some(settled_graph) = &self.settled[requester_index].graph
-                && let Some(requester_node) = settled_graph.closure.graph().package(requester.key())
-                && let Some(edge) = requester_node.dependencies().iter().find(|edge| {
-                    edge.purpose() == purpose
-                        && edge.dependency_index() == pending.dependency_index()
-                })
-                && let Some(target_custody) = settled_graph.closure.custody(edge.target())
-                && let Ok(target_slot) = search_sorted_by(&self.settled_by_identity, |(id, _)| {
-                    id.cmp(&target_custody.key().identity())
-                })
-            {
-                let target_index = self.settled_by_identity[target_slot].1;
-                let target_settled = &self.settled[target_index];
-                if target_settled.declaration.key() == target_custody.key()
-                    && let Some(registration) = target_settled
-                        .registrations
-                        .iter()
-                        .find(|registration| registration.matches(&backing))
-                    && require_programs(&registration.required_programs, &backing.programs).is_ok()
-                {
-                    self.acquisitions
-                        .admit_build_descent(&self.active, &target_settled.source)?;
-                    let (reused, completed_next) =
-                        pending.complete_settled(target_custody.clone())?;
-                    if !reused {
-                        settled_source_indexes.push(target_index);
-                    }
-                    next = completed_next;
-                    continue;
-                }
-            }
             let mut acquisition = self.acquisitions.acquire_or_reuse(pending, frozen)?;
             next = loop {
                 match acquisition {
