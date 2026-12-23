@@ -702,6 +702,7 @@ dependencies = [
  "target-aarch64",
  "target-x86_64",
  "wire",
+ "worker-budget",
 ]
 
 [[package]]

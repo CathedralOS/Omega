@@ -187,36 +187,81 @@ pub fn place_data_extent(
     )
 }
 
-fn place_data_extent_iter<R: Region>(
+fn place_data_extent_iter<R: Region + Send>(
     extent_bytes: &[u8],
-    regions: impl IntoIterator<Item = R, IntoIter: ExactSizeIterator>,
+    regions: impl IntoIterator<Item = R, IntoIter: ExactSizeIterator> + Send,
     base_address: u64,
     extent_name: &'static str,
-    build: impl Fn(R, u64, PlacedDataRegionBytesDigest, u64) -> PlacedDataRegion,
+    build: impl Fn(R, u64, PlacedDataRegionBytesDigest, u64) -> PlacedDataRegion + Send + Sync,
 ) -> Result<PlacedDataRegionInventory, Diagnostic> {
-    let (regions, unclassified_gaps) =
-        DATA.place(extent_name, extent_bytes, base_address, regions, build)?;
-    let data_digest = DATA.extent_digest(extent_bytes);
-    let data_report_fingerprint = byte_report_fingerprint(extent_bytes);
+    let (placed, (data_digest, data_report_fingerprint)) =
+        if worker_budget::current_workers() > 1 && extent_bytes.len() >= 64 * 1024 {
+            worker_budget::join(
+                || DATA.place_parallel(extent_name, extent_bytes, base_address, regions, build),
+                || {
+                    worker_budget::join(
+                        || DATA.extent_digest(extent_bytes),
+                        || byte_report_fingerprint(extent_bytes),
+                    )
+                },
+            )
+        } else {
+            (
+                DATA.place_parallel(extent_name, extent_bytes, base_address, regions, build),
+                (
+                    DATA.extent_digest(extent_bytes),
+                    byte_report_fingerprint(extent_bytes),
+                ),
+            )
+        };
+    let (regions, unclassified_gaps) = placed?;
+    let (inventory_digest, inventory_report_fingerprint) =
+        if worker_budget::current_workers() > 1 && regions.len() >= 256 {
+            worker_budget::join(
+                || {
+                    DATA.inventory_digest(
+                        base_address,
+                        extent_bytes.len(),
+                        data_digest,
+                        &regions,
+                        &unclassified_gaps,
+                    )
+                },
+                || {
+                    crate::region_extent::inventory_report_fingerprint(
+                        base_address,
+                        extent_bytes.len(),
+                        data_report_fingerprint,
+                        &regions,
+                        &unclassified_gaps,
+                    )
+                },
+            )
+        } else {
+            (
+                DATA.inventory_digest(
+                    base_address,
+                    extent_bytes.len(),
+                    data_digest,
+                    &regions,
+                    &unclassified_gaps,
+                ),
+                crate::region_extent::inventory_report_fingerprint(
+                    base_address,
+                    extent_bytes.len(),
+                    data_report_fingerprint,
+                    &regions,
+                    &unclassified_gaps,
+                ),
+            )
+        };
     Ok(PlacedDataRegionInventory {
         data_address: base_address,
         data_byte_count: extent_bytes.len(),
         data_digest,
         data_report_fingerprint,
-        inventory_digest: DATA.inventory_digest(
-            base_address,
-            extent_bytes.len(),
-            data_digest,
-            &regions,
-            &unclassified_gaps,
-        ),
-        inventory_report_fingerprint: crate::region_extent::inventory_report_fingerprint(
-            base_address,
-            extent_bytes.len(),
-            data_report_fingerprint,
-            &regions,
-            &unclassified_gaps,
-        ),
+        inventory_digest,
+        inventory_report_fingerprint,
         regions,
         unclassified_gaps,
     })

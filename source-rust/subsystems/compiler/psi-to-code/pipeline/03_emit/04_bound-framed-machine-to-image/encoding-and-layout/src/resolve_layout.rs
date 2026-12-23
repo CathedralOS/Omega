@@ -395,8 +395,13 @@ fn parallel_drop_layout_and_exits(
                             alternatives,
                         } = requirements;
                         worker_budget::join(
-                            || functions.into_par_iter().with_max_len(16).for_each(drop),
-                            || alternatives.into_par_iter().with_max_len(16).for_each(drop),
+                            || functions.into_par_iter().with_min_len(128).for_each(drop),
+                            || {
+                                alternatives
+                                    .into_par_iter()
+                                    .with_min_len(128)
+                                    .for_each(drop)
+                            },
                         );
                     }
                 },
@@ -410,7 +415,7 @@ fn parallel_drop_layout_and_exits(
                             counts: _,
                         } = selected_encoding;
                         worker_budget::join(
-                            || rows.into_par_iter().with_max_len(16).for_each(drop),
+                            || rows.into_par_iter().with_min_len(16_384).for_each(drop),
                             || drop(encoded),
                         );
                     }
@@ -424,7 +429,7 @@ fn parallel_drop_layout_and_exits(
                         || {
                             (*exit_functions)
                                 .into_par_iter()
-                                .with_max_len(16)
+                                .with_min_len(128)
                                 .for_each(drop)
                         },
                         || {
@@ -435,7 +440,7 @@ fn parallel_drop_layout_and_exits(
                                     functions,
                                 } = requirements;
                                 worker_budget::join(
-                                    || functions.into_par_iter().with_max_len(16).for_each(drop),
+                                    || functions.into_par_iter().with_min_len(128).for_each(drop),
                                     || drop(exit_encoding),
                                 );
                             }
@@ -452,7 +457,7 @@ fn parallel_drop_layout_and_exits(
                                         resolved
                                             .functions
                                             .into_par_iter()
-                                            .with_max_len(16)
+                                            .with_min_len(128)
                                             .for_each(drop);
                                     }
                                 },
@@ -461,7 +466,7 @@ fn parallel_drop_layout_and_exits(
                                         origins
                                             .functions
                                             .into_par_iter()
-                                            .with_max_len(16)
+                                            .with_min_len(128)
                                             .for_each(drop);
                                     }
                                 },
@@ -472,7 +477,7 @@ fn parallel_drop_layout_and_exits(
                                 || {
                                     control_alternatives
                                         .into_par_iter()
-                                        .with_max_len(16)
+                                        .with_min_len(128)
                                         .for_each(drop);
                                 },
                                 || {
