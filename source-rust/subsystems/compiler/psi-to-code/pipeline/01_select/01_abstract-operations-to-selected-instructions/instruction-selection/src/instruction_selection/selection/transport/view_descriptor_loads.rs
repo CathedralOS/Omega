@@ -8,7 +8,9 @@ mod float_constant_hoist;
 mod local_slot_forwarding;
 
 use float_constant_hoist::{delete_dead_pure_materializations, hoist_loop_float_constants};
-use local_slot_forwarding::{eliminate_dead_local_slot_stores, forward_local_slot_loads};
+use local_slot_forwarding::{
+    eliminate_dead_local_slot_stores_with_indexes, forward_local_slot_loads_with_indexes,
+};
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
     FrameStorageSlotId, LocalStorageSlotId, SelectedAddressBase, SelectedBlockId,
@@ -145,6 +147,47 @@ pub(crate) fn cleanup_for_target_with_register_flags(
 //    store elimination, 5) call-free pure SSA CSE (plus bounded cross-call FP
 //    constant reuse where the ABI has callee-saved FP regs), and 6) loop float
 //    constant hoisting.
+struct SharedCleanupIndexes {
+    inst_accesses: InstructionAccessIndex,
+    usage: RegisterUsage,
+    edge_transported: Option<Vec<bool>>,
+    exact_arithmetic_operands: Option<Vec<bool>>,
+    origin_index: Option<selected_instructions::compaction::OriginInstructionIndex>,
+}
+
+impl SharedCleanupIndexes {
+    fn new(function: &SelectedFunction) -> Self {
+        Self {
+            inst_accesses: InstructionAccessIndex::new(function),
+            usage: RegisterUsage::new(function),
+            edge_transported: None,
+            exact_arithmetic_operands: None,
+            origin_index: None,
+        }
+    }
+
+    fn edge_transported(&mut self, function: &SelectedFunction) -> &[bool] {
+        self.edge_transported
+            .get_or_insert_with(|| collect_edge_transported_registers(function))
+            .as_slice()
+    }
+
+    fn exact_arithmetic_operands(&mut self, function: &SelectedFunction) -> &[bool] {
+        self.exact_arithmetic_operands
+            .get_or_insert_with(|| collect_exact_arithmetic_operand_registers(function))
+            .as_slice()
+    }
+
+    fn origin_index(
+        &mut self,
+        function: &SelectedFunction,
+    ) -> &selected_instructions::compaction::OriginInstructionIndex {
+        self.origin_index.get_or_insert_with(|| {
+            selected_instructions::compaction::OriginInstructionIndex::from_function(function)
+        })
+    }
+}
+
 fn cleanup_inner(
     function: &mut SelectedFunction,
     callee_saved_fp_regs: usize,
@@ -167,23 +210,27 @@ fn cleanup_inner(
         });
     let foreign_call_ops = collect_sorted_foreign_call_operations(function);
     let mut shared_cfg: Option<CfgDominators> = None;
+    let mut shared_indexes: Option<SharedCleanupIndexes> = None;
     let mut any_changed = false;
 
     if has_descriptor_load_or_copy {
-        let mut inst_accesses = InstructionAccessIndex::new(function);
-        let mut usage = RegisterUsage::new(function);
-        let mut base_view = compute_base_views(function, &inst_accesses, &usage, &view_places);
+        let mut indexes = SharedCleanupIndexes::new(function);
+        let mut base_view = compute_base_views(
+            function,
+            &indexes.inst_accesses,
+            &indexes.usage,
+            &view_places,
+        );
         let cfg = shared_cfg.get_or_insert_with(|| CfgDominators::compute(function));
-        let view_aliases = collect_view_aliases(function, &inst_accesses, &base_view, &view_places);
-        let mutability = DescriptorMutability::analyze(function, &inst_accesses, view_aliases);
+        let view_aliases =
+            collect_view_aliases(function, &indexes.inst_accesses, &base_view, &view_places);
+        let mutability =
+            DescriptorMutability::analyze(function, &indexes.inst_accesses, view_aliases);
 
-        // 1. Hoist loop-used or repeated immutable entry-parameter view-descriptor
-        //    loads to the top of the entry block when the entry block has no
-        //    predecessors.
         let hoisted_vregs = hoist_entry_parameter_descriptor_loads(
             function,
-            &inst_accesses,
-            &usage,
+            &indexes.inst_accesses,
+            &indexes.usage,
             &base_view,
             &view_places,
             cfg,
@@ -192,9 +239,13 @@ fn cleanup_inner(
         let any_hoisted = !hoisted_vregs.is_empty();
         if any_hoisted {
             any_changed = true;
-            inst_accesses = InstructionAccessIndex::new(function);
-            usage = RegisterUsage::new(function);
-            base_view = compute_base_views(function, &inst_accesses, &usage, &view_places);
+            indexes = SharedCleanupIndexes::new(function);
+            base_view = compute_base_views(
+                function,
+                &indexes.inst_accesses,
+                &indexes.usage,
+                &view_places,
+            );
         }
 
         // 2. Reuse loaded descriptor words across the dominator tree (for
@@ -212,7 +263,8 @@ fn cleanup_inner(
             flags
         };
 
-        let exact_arithmetic_operands = collect_exact_arithmetic_operand_registers(function);
+        let _ = indexes.exact_arithmetic_operands(function);
+        let exact_arithmetic_operands = indexes.exact_arithmetic_operands.as_deref().unwrap_or(&[]);
         let mut substitutions: Vec<Option<VirtualRegisterId>> = Vec::new();
         let mut any_substituted = false;
         let mut visited = vec![false; function.blocks.len()];
@@ -221,15 +273,15 @@ fn cleanup_inner(
             reuse_in_dom_tree(
                 entry_idx,
                 function,
-                &inst_accesses,
-                &usage,
+                &indexes.inst_accesses,
+                &indexes.usage,
                 &base_view,
                 &view_places,
                 cfg,
                 &mutability,
                 &foreign_call_ops,
                 &is_hoisted_vreg,
-                &exact_arithmetic_operands,
+                exact_arithmetic_operands,
                 &mut available_words,
                 &mut visited,
                 &mut substitutions,
@@ -244,14 +296,14 @@ fn cleanup_inner(
             reuse_in_block(
                 block_idx,
                 function,
-                &inst_accesses,
-                &usage,
+                &indexes.inst_accesses,
+                &indexes.usage,
                 &base_view,
                 &view_places,
                 &mutability,
                 &foreign_call_ops,
                 &is_hoisted_vreg,
-                &exact_arithmetic_operands,
+                exact_arithmetic_operands,
                 &mut available_words,
                 &mut substitutions,
                 &mut any_substituted,
@@ -260,23 +312,51 @@ fn cleanup_inner(
 
         if any_substituted {
             apply_substitutions(function, &substitutions);
-            usage = RegisterUsage::new(function);
+            indexes.usage = RegisterUsage::new(function);
+            indexes.edge_transported = None;
+            indexes.exact_arithmetic_operands = None;
         }
 
         // 3. Delete dead pure view-descriptor `Load64`s (offset 0 or 8) and any
         //    dead pure `CopyI64` (such as unused subslice length copies or copies
         //    freed when a view-descriptor load is deleted).
-        let origin_index =
-            selected_instructions::compaction::OriginInstructionIndex::from_function(function);
         let has_settlements = !function.boundary_settlements.is_empty();
+        let mut block_settlement_indices: Vec<usize> = Vec::new();
         let mut deleted: Vec<bool> = Vec::new();
         let mut merged_term_prov: Vec<Option<SelectedInstructionProvenance>> = Vec::new();
         let mut any_deleted = false;
 
         for (block_idx, block) in function.blocks.iter().enumerate() {
             let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
+            let mut saw_barrier_after = false;
+            let mut saw_settlement_after = false;
+            if has_settlements {
+                block_settlement_indices.clear();
+                for settlement in &function.boundary_settlements {
+                    if settlement.block == block.id {
+                        block_settlement_indices.push(settlement.instruction_index as usize);
+                    }
+                }
+                if block_settlement_indices.len() > 1 && !block_settlement_indices.is_sorted() {
+                    block_settlement_indices.sort_unstable();
+                }
+                saw_settlement_after = block_settlement_indices
+                    .binary_search(&block.instructions.len())
+                    .is_ok();
+            }
             for (pos, inst) in block.instructions.iter().enumerate().rev() {
-                if !inst.clobbers.is_empty()
+                let blocked_by_barrier = saw_barrier_after;
+                if inst.kind.is_call_or_barrier() || inst.kind.effect().may_trap {
+                    saw_barrier_after = true;
+                }
+                let is_settlement =
+                    has_settlements && block_settlement_indices.binary_search(&pos).is_ok();
+                let blocked_by_settlement = saw_settlement_after;
+                if is_settlement {
+                    saw_settlement_after = true;
+                }
+                if is_settlement
+                    || !inst.clobbers.is_empty()
                     || !inst.implicit_defs.is_empty()
                     || !inst.implicit_uses.is_empty()
                     || inst.provenance.has_any_obligations()
@@ -289,33 +369,16 @@ fn cleanup_inner(
                 if needs_prov_merge && !term_accepts_prov {
                     continue;
                 }
-                if has_settlements
-                    && function
-                        .boundary_settlements
-                        .iter()
-                        .any(|s| s.block == block.id && s.instruction_index as usize == pos)
-                {
-                    continue;
-                }
-                if inst_has_work
-                    && !can_move_provenance_between(
-                        block,
-                        &function.boundary_settlements,
-                        pos,
-                        block.instructions.len(),
-                        inst_has_work,
-                        false,
-                    )
-                {
+                if inst_has_work && (blocked_by_barrier || blocked_by_settlement) {
                     continue;
                 }
                 let Some(def_reg) = single_unpinned_def(inst) else {
                     continue;
                 };
-                if is_entry_fixed(function, def_reg)
-                    || usage.uses_of(def_reg) != 0
-                    || origin_index.has_other(inst.id, def_reg)
-                {
+                if is_entry_fixed(function, def_reg) || indexes.usage.uses_of(def_reg) != 0 {
+                    continue;
+                }
+                if indexes.origin_index(function).has_other(inst.id, def_reg) {
                     continue;
                 }
                 #[allow(
@@ -328,13 +391,13 @@ fn cleanup_inner(
                     } => {
                         is_any_view_descriptor_read(
                             &function.memory_accesses,
-                            inst_accesses.of(inst.id),
+                            indexes.inst_accesses.of(inst.id),
                             &view_places,
                             offset,
                         ) && !inst_in_sorted_foreign_call_ops(&foreign_call_ops, inst)
                     }
                     SelectedInstructionKind::CopyI64 => {
-                        inst_accesses.of(inst.id).is_empty()
+                        indexes.inst_accesses.of(inst.id).is_empty()
                             && !inst_in_sorted_foreign_call_ops(&foreign_call_ops, inst)
                     }
                     _ => false,
@@ -364,7 +427,7 @@ fn cleanup_inner(
                     any_deleted = true;
                     for op in &inst.operands {
                         if op.access == RegisterOperandAccess::Use {
-                            usage.decrement_use(op.virtual_register);
+                            indexes.usage.decrement_use(op.virtual_register);
                         }
                     }
                 }
@@ -375,34 +438,40 @@ fn cleanup_inner(
             flush_merged_terminator_provenance(function, merged_term_prov);
             remove_deleted_instructions(function, &deleted);
             any_changed = true;
+        } else {
+            shared_indexes = Some(indexes);
         }
     }
 
-    // 4. Local-slot store-to-load / load-to-load forwarding followed by
-    //    dead-store elimination for strictly non-escaping local structural slots.
-    //    None of steps 1..6 mutate CFG block topology, so `shared_cfg` remains
-    //    valid across the entire cleanup pass.
-    if forward_local_slot_loads(function, &mut shared_cfg) {
+    if forward_local_slot_loads_with_indexes(
+        function,
+        &mut shared_cfg,
+        &mut shared_indexes,
+        &foreign_call_ops,
+    ) {
         any_changed = true;
+        shared_indexes = None;
     }
-    if eliminate_dead_local_slot_stores(function, shared_cfg.as_ref(), &foreign_call_ops) {
+    if eliminate_dead_local_slot_stores_with_indexes(
+        function,
+        shared_cfg.as_ref(),
+        &mut shared_indexes,
+        &foreign_call_ops,
+    ) {
         any_changed = true;
+        shared_indexes = None;
     }
 
-    // 5. Dominator-tree & within-block pure SSA expression reuse (within
-    //    call-free regions, plus bounded cross-call scalar-float constant reuse
-    //    on targets with callee-saved FP registers).
     if reuse_pure_expressions(
         function,
         callee_saved_fp_regs,
         &mut shared_cfg,
+        &mut shared_indexes,
         &foreign_call_ops,
     ) {
         any_changed = true;
     }
 
-    // 6. Hoist loop-invariant scalar-float constants out of natural loops into
-    //    unique `Jump` preheaders when FP register headroom permits.
     if enable_loop_float_hoist
         && hoist_loop_float_constants(
             function,
@@ -3481,6 +3550,7 @@ fn reuse_pure_expressions(
     function: &mut SelectedFunction,
     callee_saved_fp_regs: usize,
     shared_cfg: &mut Option<CfgDominators>,
+    shared_indexes: &mut Option<SharedCleanupIndexes>,
     foreign_call_ops: &[semantic_vocabulary::OperationId],
 ) -> bool {
     let vreg_count = function.virtual_registers.len();
@@ -3503,9 +3573,12 @@ fn reuse_pure_expressions(
         return false;
     }
 
-    let inst_accesses = InstructionAccessIndex::new(function);
-    let usage = RegisterUsage::new(function);
-    let edge_transported = collect_edge_transported_registers(function);
+    let mut indexes = shared_indexes
+        .take()
+        .unwrap_or_else(|| SharedCleanupIndexes::new(function));
+    let _ = indexes.edge_transported(function);
+    let _ = indexes.exact_arithmetic_operands(function);
+    let _ = indexes.origin_index(function);
     let cfg = shared_cfg.get_or_insert_with(|| CfgDominators::compute(function));
 
     let block_count = function.blocks.len();
@@ -3516,7 +3589,6 @@ fn reuse_pure_expressions(
         .collect();
     let any_block_has_call = block_has_call.iter().any(|&has_call| has_call);
 
-    let exact_arithmetic_operands = collect_exact_arithmetic_operand_registers(function);
     let mut substitutions: Vec<Option<VirtualRegisterId>> = Vec::new();
     let mut deleted: Vec<bool> = Vec::new();
     let mut merged_term_prov: Vec<Option<SelectedInstructionProvenance>> = Vec::new();
@@ -3831,16 +3903,17 @@ fn reuse_pure_expressions(
         dom_exprs.restore_scope(saved);
     }
 
-    let origin_index =
-        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let mut ctx = CseContext {
         function,
         foreign_call_ops,
-        inst_accesses: &inst_accesses,
-        usage: &usage,
-        edge_transported: &edge_transported,
-        exact_arithmetic_operands: &exact_arithmetic_operands,
-        origin_index: &origin_index,
+        inst_accesses: &indexes.inst_accesses,
+        usage: &indexes.usage,
+        edge_transported: indexes.edge_transported.as_deref().unwrap_or(&[]),
+        exact_arithmetic_operands: indexes.exact_arithmetic_operands.as_deref().unwrap_or(&[]),
+        origin_index: indexes
+            .origin_index
+            .as_ref()
+            .expect("origin index initialized above"),
         cfg,
         block_has_call: &block_has_call,
         any_block_has_call,
