@@ -827,7 +827,7 @@ public machine test_catalog_and_machine_effects(
     assert_true(|ce|::check_aarch64_effect_catalog_inputs(lin, |tp|::ARCH_X86_64) == |ce|::EFF_ERR_ARCH_MISMATCH);
 
     // Canonical required AArch64 constraint key inventory total (429 + 28 + 72*2 + 992*2 + 2 + 14 = 2601).
-    assert_true(|ce|::canonical_required_constraint_total() == 2601u64);
+    assert_true(|ce|::canonical_required_constraint_total() == 2603u64);
 
     // PackedConvertF16x8ToF32x8Reg (key 1269): exact 36 bytes, reads [0], writes [1, 2], clobbers x9.
     let f16x8_decl: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(
@@ -842,8 +842,15 @@ public machine test_catalog_and_machine_effects(
     assert_true(f16x8_decl.effects.read_count == 1u8 && f16x8_decl.effects.reads[0u64] == 0u16);
     assert_true(f16x8_decl.effects.write_count == 2u8 && f16x8_decl.effects.writes[0u64] == 1u16 && f16x8_decl.effects.writes[1u64] == 2u16);
     assert_true(f16x8_decl.effects.clobbers.len == 1u8 && f16x8_decl.effects.clobbers.units[0u64] == 9u16);
+    // CountOnesU64 (key 1999) and CountOnesU32 (key 2000): exact 16 bytes, reads [0], writes [1], clobbers q31.
+    let pop64_decl: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(|ce|::MSEM_COUNT_ONES_U64, mac, |ck|::INSN_COUNT_ONES_U64, false, 0u16);
+    let pop32_decl: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(|ce|::MSEM_COUNT_ONES_U32, mac, |ck|::INSN_COUNT_ONES_U32, false, 0u16);
+    assert_true(pop64_decl.err == |ce|::EFF_ERR_NONE && pop64_decl.constraint_variant == 1999u32 && pop64_decl.size.kind == |fe|::SIZE_EXACT && pop64_decl.size.minimum_bytes == 16u16);
+    assert_true(pop64_decl.effects.read_count == 1u8 && pop64_decl.effects.write_count == 1u8 && pop64_decl.effects.clobbers.len == 2u8 && pop64_decl.effects.clobbers.units[0u64] == 95u16
+        && pop64_decl.effects.clobbers.units[1u64] == 96u16);
+    assert_true(pop32_decl.err == |ce|::EFF_ERR_NONE && pop32_decl.constraint_variant == 2000u32 && pop32_decl.size.minimum_bytes == 16u16 && pop32_decl.effects.clobbers.len == 2u8);
     // Reject the first semantic outside the target catalog.
-    let bad_sem: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(|ce|::MSEM_LOAD_INDEXED64 + 1u16, mac, 0u32, false, 0u16);
+    let bad_sem: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(|ce|::MSEM_COUNT_ONES_U32 + 1u16, mac, 0u32, false, 0u16);
     assert_true(bad_sem.err == |ce|::EFF_ERR_TARGET_SEMANTIC_MISMATCH);
 
     // Core constraint rows built into flat pools in strictly sorted key order.
@@ -1078,22 +1085,8 @@ public machine test_memory_inspection_transfers(
 
     // 3. same_payload_different_store_widths
     let sixteen_w32: [u32; 16] = [
-        0xb9000020u32,
-        0xb9000020u32,
-        0xb9000020u32,
-        0xb9000020u32,
-        0xb9000020u32,
-        0xb9000020u32,
-        0xb9000020u32,
-        0xb9000020u32,
-        0xb9000020u32,
-        0xb9000020u32,
-        0xb9000020u32,
-        0xb9000020u32,
-        0xb9000020u32,
-        0xb9000020u32,
-        0xb9000020u32,
-        0xb9000020u32
+        0xb9000020u32, 0xb9000020u32, 0xb9000020u32, 0xb9000020u32, 0xb9000020u32, 0xb9000020u32, 0xb9000020u32, 0xb9000020u32, 0xb9000020u32, 0xb9000020u32,
+        0xb9000020u32, 0xb9000020u32, 0xb9000020u32, 0xb9000020u32, 0xb9000020u32, 0xb9000020u32
     ];
     let res_w32: |mem_insp|::MemoryTransfers = inspect_words(@sixteen_w32[..], @mutable byte_scratch[..], @mutable range_scratch[..]);
     assert_true(res_w32.stores[0u64] == 0u64 && res_w32.stores[1u64] == 0u64 && res_w32.stores[2u64] == 16u64 && res_w32.stores[3u64] == 0u64
@@ -1106,15 +1099,7 @@ public machine test_memory_inspection_transfers(
 
     // 4. preserves_unknowns_and_distinguishes_zero_register_from_vector_31
     let mixed_words: [u32; 9] = [
-        0xa9007fffu32,
-        0xad007fffu32,
-        0x3d800020u32,
-        0xf8408420u32,
-        0x39c00020u32,
-        0x39400020u32,
-        0xd65f03c0u32,
-        0xc85f7c20u32,
-        0xf9800020u32
+        0xa9007fffu32, 0xad007fffu32, 0x3d800020u32, 0xf8408420u32, 0x39c00020u32, 0x39400020u32, 0xd65f03c0u32, 0xc85f7c20u32, 0xf9800020u32
     ];
     let mixed_row: |mem_insp|::MemoryTransfers = inspect_words(@mixed_words[..], @mutable byte_scratch[..], @mutable range_scratch[..]);
     assert_true(mixed_row.valid);

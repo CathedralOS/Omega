@@ -204,58 +204,8 @@ public machine test_abi_hosted_kernel_thunks_frames_and_msr(
     assert_true(!|wl|::layout(2147483645u64).ok);
     // Canonical 53-byte Linux write_line sequence for empty literal "" (payload "\n" at byte 52):
     let wl_bytes: [u8; 53] = [
-        191u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        72u8,
-        141u8,
-        53u8,
-        40u8,
-        0u8,
-        0u8,
-        0u8,
-        186u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        184u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        15u8,
-        5u8,
-        72u8,
-        133u8,
-        192u8,
-        15u8,
-        142u8,
-        17u8,
-        0u8,
-        0u8,
-        0u8,
-        72u8,
-        1u8,
-        198u8,
-        72u8,
-        41u8,
-        194u8,
-        15u8,
-        133u8,
-        228u8,
-        255u8,
-        255u8,
-        255u8,
-        233u8,
-        3u8,
-        0u8,
-        0u8,
-        0u8,
-        15u8,
-        11u8,
+        191u8, 1u8, 0u8, 0u8, 0u8, 72u8, 141u8, 53u8, 40u8, 0u8, 0u8, 0u8, 186u8, 1u8, 0u8, 0u8, 0u8, 184u8, 1u8, 0u8, 0u8, 0u8, 15u8, 5u8, 72u8, 133u8, 192u8,
+        15u8, 142u8, 17u8, 0u8, 0u8, 0u8, 72u8, 1u8, 198u8, 72u8, 41u8, 194u8, 15u8, 133u8, 228u8, 255u8, 255u8, 255u8, 233u8, 3u8, 0u8, 0u8, 0u8, 15u8, 11u8,
         10u8
     ];
     let wdec: |wl|::WriteLineDecode = |wl|::decode(@wl_bytes[..]);
@@ -311,26 +261,7 @@ public machine test_instruction_decoder_and_generated_entry(
     //   pop rbp (5d)                      @18, len 1
     //   ret (c3)                          @19, len 1
     let entry_bytes: [u8; 20] = [
-        85u8,
-        72u8,
-        131u8,
-        236u8,
-        32u8,
-        15u8,
-        17u8,
-        4u8,
-        36u8,
-        232u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        72u8,
-        131u8,
-        196u8,
-        32u8,
-        93u8,
-        195u8
+        85u8, 72u8, 131u8, 236u8, 32u8, 15u8, 17u8, 4u8, 36u8, 232u8, 0u8, 0u8, 0u8, 0u8, 72u8, 131u8, 196u8, 32u8, 93u8, 195u8
     ];
     let dec: |ge|::X86GeneratedEntryDecode = |ge|::decode_x86_64_generated_entry(
         @entry_bytes[..],
@@ -394,71 +325,20 @@ public machine test_inspection_decoders(
 
     // Immediate port write (port 0x03f8, value 0x41) and port read u8.
     let pwrite: [u8; 27] = [
-        73u8,
-        186u8,
-        248u8,
-        3u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        68u8,
-        137u8,
-        210u8,
-        73u8,
-        187u8,
-        65u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        68u8,
-        137u8,
-        216u8,
+        73u8, 186u8, 248u8, 3u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 68u8, 137u8, 210u8, 73u8, 187u8, 65u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 68u8, 137u8, 216u8,
         238u8
     ];
     let pw: |insp|::PortWriteDecode = |insp|::decode_immediate_port_write(@pwrite[..]);
     assert_true(pw.some && pw.port == 1016u16 && pw.value == 65u8);
     let pread: [u8; 16] = [
-        73u8,
-        186u8,
-        248u8,
-        3u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        68u8,
-        137u8,
-        210u8,
-        49u8,
-        192u8,
-        236u8
+        73u8, 186u8, 248u8, 3u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 68u8, 137u8, 210u8, 49u8, 192u8, 236u8
     ];
     let pr: |insp|::OptU16 = |insp|::decode_immediate_port_read_u8(@pread[..]);
     assert_true(pr.some && pr.value == 1016u16);
 
     // Hosted exit_process Linux (reg = r8: rex=0x44, modrm=0xc7 -> reg=(0<<3|0)|(4<<1)=8; syscall=231).
     let exit_lin: [u8; 12] = [
-        68u8,
-        137u8,
-        199u8,
-        184u8,
-        231u8,
-        0u8,
-        0u8,
-        0u8,
-        15u8,
-        5u8,
-        15u8,
-        11u8
+        68u8, 137u8, 199u8, 184u8, 231u8, 0u8, 0u8, 0u8, 15u8, 5u8, 15u8, 11u8
     ];
     let ex: |insp|::OptMachineRegister = |insp|::decode_x86_64_selected_hosted_exit_process_i32(|tp|::target_linux_x64(), @exit_lin[..]);
     assert_true(ex.some && ex.register.wire_class == |na|::REG_CLASS_X86_GPR && ex.register.index == 8u8);
@@ -466,46 +346,8 @@ public machine test_inspection_decoders(
 
     // Hosted write_byte Linux (reg = rax = 0, disp = 16).
     let wb_lin: [u8; 40] = [
-        64u8,
-        136u8,
-        132u8,
-        36u8,
-        16u8,
-        0u8,
-        0u8,
-        0u8,
-        191u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        72u8,
-        141u8,
-        180u8,
-        36u8,
-        16u8,
-        0u8,
-        0u8,
-        0u8,
-        186u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        184u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        15u8,
-        5u8,
-        72u8,
-        133u8,
-        192u8,
-        127u8,
-        2u8,
-        15u8,
-        11u8
+        64u8, 136u8, 132u8, 36u8, 16u8, 0u8, 0u8, 0u8, 191u8, 1u8, 0u8, 0u8, 0u8, 72u8, 141u8, 180u8, 36u8, 16u8, 0u8, 0u8, 0u8, 186u8, 1u8, 0u8, 0u8, 0u8,
+        184u8, 1u8, 0u8, 0u8, 0u8, 15u8, 5u8, 72u8, 133u8, 192u8, 127u8, 2u8, 15u8, 11u8
     ];
     let wb: |insp|::WriteByteMachineDecode = |insp|::decode_x86_64_selected_hosted_write_byte_i32(|tp|::target_linux_x64(), @wb_lin[..]);
     assert_true(wb.some && wb.register.index == 0u8 && wb.displacement == 16u32);
@@ -777,7 +619,7 @@ public machine test_calling_and_keys(
     assert_true(|ck|::x86_64_selected_abi(mac) == |ck|::ABI_SYSTEM_V);
     assert_true(|ck|::x86_64_selected_abi(win) == |ck|::ABI_MICROSOFT);
     assert_true(|ck|::x86_64_selected_abi(a64) == |ck|::ABI_NONE);
-    assert_true(|ck|::x86_64_required_constraint_total() == 1066u64);
+    assert_true(|ck|::x86_64_required_constraint_total() == 1069u64);
     assert_true(|ck|::INSN_ATOMIC_FENCE == 801u32 && |ck|::INSN_MEMORY_FENCE == 809u32);
 
     // Per-target selected key counts.
@@ -1264,6 +1106,24 @@ public machine test_catalog_and_machine_effects(
     assert_true(pl128f.ok && pl128f.min_bytes == 4u16 && pl128f.max_bytes == 30u16 && pl128f.write_mask == 3u16 && ps128f.ok && ps128f.max_bytes == 30u16);
     assert_true(lenc.ok && lenc.min_bytes == 16u16 && !lenc.has_max && senc.ok && senc.min_bytes == 16u16 && !senc.has_max);
     assert_true(!|ce|::x86_64_machine_effect_decl(|ce|::MSEM_LOAD64_FRAME, 1u32).ok);
+
+    // #26366 CountOnes, Sse42CountOnes, PackedMovemaskU8x32Reg, and PackedSrlI16x16Reg effects & keys.
+    assert_true(|ck|::INSN_PACKED_MOVEMASK_U8X32_REG == 2619u32 && |ck|::INSN_COUNT_ONES_U64 == 2620u32 && |ck|::INSN_COUNT_ONES_U32 == 2621u32);
+    let pop64: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_COUNT_ONES_U64, 0u32);
+    let pop32: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_COUNT_ONES_U32, 0u32);
+    let spop64: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_SSE42_COUNT_ONES_U64, 0u32);
+    let spop32: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_SSE42_COUNT_ONES_U32, 0u32);
+    let mm32: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_PACKED_MOVEMASK_U8X32_REG, 0u32);
+    let srl16: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_PACKED_SRL_I16X16_REG, 0u32);
+    assert_true(pop64.ok && pop64.min_bytes == 80u16 && pop64.max_bytes == 104u16 && pop64.clobber_count == 4u8 && pop64.clobbers_cond_flags);
+    assert_true(pop32.ok && pop32.min_bytes == 40u16 && pop32.max_bytes == 60u16 && pop32.clobber_count == 4u8 && pop32.clobbers_cond_flags);
+    assert_true(spop64.ok && spop64.size_kind == |fe|::SIZE_EXACT && spop64.min_bytes == 5u16 && spop64.max_bytes == 5u16 && spop64.clobber_count == 1u8
+        && spop64.clobbers_cond_flags);
+    assert_true(spop32.ok && spop32.min_bytes == 4u16 && spop32.max_bytes == 5u16 && spop32.clobber_count == 1u8 && spop32.clobbers_cond_flags);
+    assert_true(mm32.ok && mm32.min_bytes == 4u16 && mm32.max_bytes == 5u16 && mm32.clobber_count == 0u8 && !mm32.clobbers_cond_flags);
+    assert_true(srl16.ok && srl16.min_bytes == 5u16 && srl16.max_bytes == 6u16 && srl16.clobber_count == 0u8 && !srl16.clobbers_cond_flags);
+    assert_true(!|ce|::x86_64_machine_effect_decl(|ce|::MSEM_COUNT_ONES_U64, 1u32).ok);
+    assert_true(!|ce|::x86_64_machine_effect_decl(|ce|::MSEM_PACKED_MOVEMASK_U8X32_REG, 1u32).ok);
 
     let acc_r4: |ce|::X86MachineEffectDecl = |ce|::x86_64_accessor_scalar_effect(false, 4u8);
     let acc_w2: |ce|::X86MachineEffectDecl = |ce|::x86_64_accessor_scalar_effect(true, 2u8);
