@@ -23,6 +23,7 @@ use typed_trees::side_table::TypedSideTable;
 
 use super::context::{MachineSource, SideTableContext, TraitDefault, trait_defaults};
 use super::declarations::{
+    collect_prelude_array_extent_machine_symbols, collect_prelude_non_scalar_math_defs,
     data_references_any_symbol, index_item_tree, is_directly_recursive_proof_data,
     positivity_check_prelude, preregister_builtin_atomic_in_type_ref,
 };
@@ -64,6 +65,9 @@ pub struct BuildPreludeDeclarations {
     pub(super) resident_generic_candidates: Vec<(ScalarType, TypeReferenceHandle)>,
     pub(super) resident_data_field_candidates: Vec<(ScalarType, TypeReferenceHandle)>,
     pub(super) resident_mutable_candidates: Vec<(ScalarType, TypeReferenceHandle)>,
+    pub(super) prefix_math_def_count: usize,
+    pub(super) prefix_non_scalar_math_defs: Vec<u32>,
+    pub(super) prefix_array_extent_symbols: Vec<SymbolId>,
 }
 
 impl BuildPreludeDeclarations {
@@ -286,6 +290,9 @@ impl BuildPreludeDeclarations {
         let builtin_signed_width_symbols = context.export_builtin_signed_width_symbols();
         let indexed_records = context.indexed.records.clone();
         let indexed_names = context.indexed.names.clone();
+        let prefix_math_def_count = resolved.mathematical_definitions.len();
+        let prefix_non_scalar_math_defs = collect_prelude_non_scalar_math_defs(&context);
+        let prefix_array_extent_symbols = collect_prelude_array_extent_machine_symbols(&context);
 
         drop(context);
 
@@ -324,6 +331,9 @@ impl BuildPreludeDeclarations {
             resident_generic_candidates,
             resident_data_field_candidates,
             resident_mutable_candidates,
+            prefix_math_def_count,
+            prefix_non_scalar_math_defs,
+            prefix_array_extent_symbols,
         })
     }
 
