@@ -92,37 +92,64 @@ pub(super) fn close_and_check_target_dependency_reach(
         }
     }
     let mut selected: Vec<semantic_vocabulary::BoundaryMachineId> = Vec::new();
+    let has_applied_selection = side_table_explicit_providers.iter().any(|choice| {
+        choice.subject.application.is_some()
+            && choice
+                .target
+                .is_none_or(|choice_target| choice_target.canonical_name() == target)
+    });
+    let matching_boundaries: Vec<semantic_vocabulary::BoundaryMachineId> = if has_applied_selection
+    {
+        let mut target_applications: Vec<_> = module
+            .interfaces
+            .provider_selections
+            .iter()
+            .filter(|choice| choice.target == target)
+            .map(|choice| choice.schema_application)
+            .collect();
+        target_applications.sort_unstable();
+        target_applications.dedup();
+        let mut boundaries: Vec<semantic_vocabulary::BoundaryMachineId> = module
+            .interfaces
+            .provider_candidates
+            .iter()
+            .filter(|candidate| {
+                target_applications
+                    .binary_search(&candidate.receiving_application)
+                    .is_ok()
+                    || target_applications
+                        .binary_search(&candidate.declaration_application)
+                        .is_ok()
+            })
+            .map(|candidate| candidate.boundary)
+            .collect();
+        boundaries.sort_unstable();
+        boundaries.dedup();
+        boundaries
+    } else {
+        Vec::new()
+    };
+    let mut req_by_owner: Vec<_> = lowered_requirements
+        .iter()
+        .map(|row| (row.requirement.owner, row.boundary))
+        .collect();
+    req_by_owner.sort_unstable_by_key(|&(owner, _)| owner);
     for selection in side_table_explicit_providers.iter().filter(|choice| {
         choice
             .target
             .is_none_or(|choice_target| choice_target.canonical_name() == target)
     }) {
         let is_applied = selection.subject.application.is_some();
-        selected.extend(
-            lowered_requirements
-                .iter()
-                .filter(|row| {
-                    row.requirement.owner == selection.subject.symbol
-                        && (!is_applied
-                            || module
-                                .interfaces
-                                .provider_candidates
-                                .iter()
-                                .any(|candidate| {
-                                    candidate.boundary == row.boundary
-                                        && module.interfaces.provider_selections.iter().any(
-                                            |choice| {
-                                                choice.target == target
-                                                    && (choice.schema_application
-                                                        == candidate.receiving_application
-                                                        || choice.schema_application
-                                                            == candidate.declaration_application)
-                                            },
-                                        )
-                                }))
-                })
-                .map(|row| row.boundary),
-        );
+        let owner = selection.subject.symbol;
+        let start = req_by_owner.partition_point(|&(candidate, _)| candidate < owner);
+        for &(candidate, boundary) in &req_by_owner[start..] {
+            if candidate != owner {
+                break;
+            }
+            if !is_applied || matching_boundaries.binary_search(&boundary).is_ok() {
+                selected.push(boundary);
+            }
+        }
     }
     selected.sort_unstable();
     selected.dedup();
