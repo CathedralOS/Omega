@@ -98,7 +98,25 @@ fn carries_token(module: &TerminalModule, identity: StructuralTypeId) -> bool {
 
 // Only the exact bundled implementation can hide its internal park/retry
 // loop behind a primitive wait. Wrappers always contribute their own effects.
-fn core_operation(module: &TerminalModule, machine: &TerminalMachine) -> Option<&'static str> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CoreOperation {
+    Acquire,
+    AcquirePermit,
+    Wait,
+    Receive,
+    TryReceive,
+    Release,
+    ReleasePermit,
+    Fulfill,
+    Close,
+    CloseReceiver,
+    Oneshot,
+    Channel,
+    Send,
+    TrySend,
+}
+
+fn core_operation(module: &TerminalModule, machine: &TerminalMachine) -> Option<CoreOperation> {
     use application_identity::type_identity::{
         encoding::{atom, byte_atom, compound},
         vocabulary::{Label, NameForm, OwnerForm},
@@ -106,45 +124,46 @@ fn core_operation(module: &TerminalModule, machine: &TerminalMachine) -> Option<
     let identity = module
         .identities
         .text(machine.declaration.as_ref()?.machine.identity())?;
-    static OPERATIONS: std::sync::LazyLock<Vec<(&str, String)>> = std::sync::LazyLock::new(|| {
-        [
-            "acquire",
-            "acquire_permit",
-            "wait",
-            "receive",
-            "try_receive",
-            "release",
-            "release_permit",
-            "fulfill",
-            "close",
-            "close_receiver",
-            "oneshot",
-            "channel",
-            "send",
-            "try_send",
-        ]
-        .into_iter()
-        .map(|name| {
-            let path = format!("concurrency/synchronization.omg::{name}");
-            (
-                name,
-                compound(
-                    NameForm::Nominal,
-                    [
-                        byte_atom(
-                            OwnerForm::ToolchainSource,
-                            &language_core::bundled_files::core_revision::SYNCHRONIZATION,
-                        ),
-                        atom(Label::Path, &path),
-                    ],
-                ),
-            )
-        })
-        .collect()
-    });
+    static OPERATIONS: std::sync::LazyLock<Vec<(CoreOperation, String)>> =
+        std::sync::LazyLock::new(|| {
+            [
+                (CoreOperation::Acquire, "acquire"),
+                (CoreOperation::AcquirePermit, "acquire_permit"),
+                (CoreOperation::Wait, "wait"),
+                (CoreOperation::Receive, "receive"),
+                (CoreOperation::TryReceive, "try_receive"),
+                (CoreOperation::Release, "release"),
+                (CoreOperation::ReleasePermit, "release_permit"),
+                (CoreOperation::Fulfill, "fulfill"),
+                (CoreOperation::Close, "close"),
+                (CoreOperation::CloseReceiver, "close_receiver"),
+                (CoreOperation::Oneshot, "oneshot"),
+                (CoreOperation::Channel, "channel"),
+                (CoreOperation::Send, "send"),
+                (CoreOperation::TrySend, "try_send"),
+            ]
+            .into_iter()
+            .map(|(operation, name)| {
+                let path = format!("concurrency/synchronization.omg::{name}");
+                (
+                    operation,
+                    compound(
+                        NameForm::Nominal,
+                        [
+                            byte_atom(
+                                OwnerForm::ToolchainSource,
+                                &language_core::bundled_files::core_revision::SYNCHRONIZATION,
+                            ),
+                            atom(Label::Path, &path),
+                        ],
+                    ),
+                )
+            })
+            .collect()
+        });
     OPERATIONS
         .iter()
-        .find_map(|(name, owner)| (owner == identity).then_some(*name))
+        .find_map(|(operation, owner)| (owner == identity).then_some(*operation))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -284,24 +303,24 @@ fn kind_rank(kind: Kind) -> u8 {
 /// Compact `Copy` handle for `PlacePath` inside a single machine's flow pass.
 /// Unextended paths (`root(index)` and `unknown()`) never allocate or clone a `Vec`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum PathKey {
+enum OriginHandle {
     Unknown,
     Root(usize),
     Extended(u32),
 }
 
 #[derive(Default)]
-struct PathPool {
+struct OriginArena {
     extended: Vec<PlacePath>,
     next_field_seq: u32,
 }
 
-impl PathPool {
-    fn intern(&mut self, path: PlacePath) -> PathKey {
+impl OriginArena {
+    fn intern(&mut self, path: PlacePath) -> OriginHandle {
         if path.path.is_empty() {
             return match path.root {
-                Some(index) => PathKey::Root(index),
-                None => PathKey::Unknown,
+                Some(index) => OriginHandle::Root(index),
+                None => OriginHandle::Unknown,
             };
         }
         if let Some(slot) = self
@@ -309,45 +328,45 @@ impl PathPool {
             .iter()
             .position(|existing| existing.root == path.root && existing.path == path.path)
         {
-            return PathKey::Extended(slot as u32);
+            return OriginHandle::Extended(slot as u32);
         }
         let slot = u32::try_from(self.extended.len()).expect("extended path pool fits u32");
         self.extended.push(path);
-        PathKey::Extended(slot)
+        OriginHandle::Extended(slot)
     }
 
-    fn root_of(&self, key: PathKey) -> Option<usize> {
+    fn root_of(&self, key: OriginHandle) -> Option<usize> {
         match key {
-            PathKey::Unknown => None,
-            PathKey::Root(index) => Some(index),
-            PathKey::Extended(slot) => self.extended[slot as usize].root,
+            OriginHandle::Unknown => None,
+            OriginHandle::Root(index) => Some(index),
+            OriginHandle::Extended(slot) => self.extended[slot as usize].root,
         }
     }
 
-    fn has_root(&self, key: PathKey) -> bool {
+    fn has_root(&self, key: OriginHandle) -> bool {
         self.root_of(key).is_some()
     }
 
-    fn materialize(&self, key: PathKey) -> PlacePath {
+    fn materialize(&self, key: OriginHandle) -> PlacePath {
         match key {
-            PathKey::Unknown => unknown(),
-            PathKey::Root(index) => root(index),
-            PathKey::Extended(slot) => self.extended[slot as usize].clone(),
+            OriginHandle::Unknown => unknown(),
+            OriginHandle::Root(index) => root(index),
+            OriginHandle::Extended(slot) => self.extended[slot as usize].clone(),
         }
     }
 
-    fn segments(&self, key: PathKey) -> &[terminal_psi::ResolvedStructuralPathSegment] {
+    fn segments(&self, key: OriginHandle) -> &[terminal_psi::ResolvedStructuralPathSegment] {
         match key {
-            PathKey::Unknown | PathKey::Root(_) => &[],
-            PathKey::Extended(slot) => &self.extended[slot as usize].path,
+            OriginHandle::Unknown | OriginHandle::Root(_) => &[],
+            OriginHandle::Extended(slot) => &self.extended[slot as usize].path,
         }
     }
 
-    fn must_equal(&self, key: PathKey) -> bool {
+    fn must_equal(&self, key: OriginHandle) -> bool {
         match key {
-            PathKey::Unknown => false,
-            PathKey::Root(_) => true,
-            PathKey::Extended(slot) => {
+            OriginHandle::Unknown => false,
+            OriginHandle::Root(_) => true,
+            OriginHandle::Extended(slot) => {
                 let path = &self.extended[slot as usize];
                 dag::must_equal(path, path)
             }
@@ -356,9 +375,9 @@ impl PathPool {
 
     fn push_segment(
         &mut self,
-        key: PathKey,
+        key: OriginHandle,
         segment: terminal_psi::ResolvedStructuralPathSegment,
-    ) -> PathKey {
+    ) -> OriginHandle {
         let mut path = self.materialize(key);
         path.path.push(segment);
         self.intern(path)
@@ -375,11 +394,11 @@ impl PathPool {
 struct HeldKey {
     kind_order: u8,
     kind: Kind,
-    resource: PathKey,
+    resource: OriginHandle,
 }
 
 impl HeldKey {
-    fn new(kind: Kind, resource: PathKey) -> Self {
+    fn new(kind: Kind, resource: OriginHandle) -> Self {
         Self {
             kind_order: kind_rank(kind),
             kind,
@@ -405,8 +424,8 @@ impl PartialOrd for HeldKey {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FieldEntry {
     root: Option<usize>,
-    key: PathKey,
-    target: PathKey,
+    key: OriginHandle,
+    target: OriginHandle,
     seq: u32,
 }
 
@@ -420,10 +439,10 @@ enum Occupancy {
 /// Reusable scratch buffers for O(N + M) sorted state merges without `Vec::insert`.
 #[derive(Default)]
 struct JoinScratch {
-    origins: Vec<(PlaceId, PathKey)>,
+    origins: Vec<(PlaceId, OriginHandle)>,
     fields: Vec<FieldEntry>,
-    task_pools: Vec<(PathKey, PathKey)>,
-    occupancy: Vec<(PathKey, Occupancy)>,
+    task_pools: Vec<(OriginHandle, OriginHandle)>,
+    occupancy: Vec<(OriginHandle, Occupancy)>,
     live: Vec<(PlaceId, HeldKey)>,
 }
 
@@ -438,14 +457,14 @@ fn insert_sorted<T>(entries: &mut Vec<T>, position: usize, item: T) {
 #[derive(Clone, Default, PartialEq, Eq)]
 struct State {
     live: Vec<(PlaceId, HeldKey)>,
-    origins: Vec<(PlaceId, PathKey)>,
+    origins: Vec<(PlaceId, OriginHandle)>,
     fields: Vec<FieldEntry>,
-    task_pools: Vec<(PathKey, PathKey)>,
-    occupancy: Vec<(PathKey, Occupancy)>,
+    task_pools: Vec<(OriginHandle, OriginHandle)>,
+    occupancy: Vec<(OriginHandle, Occupancy)>,
 }
 
 impl State {
-    fn push_tokens(&mut self, place: PlaceId, kinds: &[Kind], resource: PathKey) {
+    fn push_tokens(&mut self, place: PlaceId, kinds: &[Kind], resource: OriginHandle) {
         for &kind in kinds {
             let entry = (place, HeldKey::new(kind, resource));
             match self.live.binary_search(&entry) {
@@ -461,7 +480,7 @@ impl State {
         }
     }
 
-    fn set_occupancy(&mut self, pool: &PathPool, path: PathKey, next: Occupancy) {
+    fn set_occupancy(&mut self, pool: &OriginArena, path: OriginHandle, next: Occupancy) {
         if !pool.must_equal(path) {
             return;
         }
@@ -477,7 +496,7 @@ impl State {
         }
     }
 
-    fn get_occupancy(&self, pool: &PathPool, path: PathKey) -> Occupancy {
+    fn get_occupancy(&self, pool: &OriginArena, path: OriginHandle) -> Occupancy {
         if !pool.must_equal(path) {
             return Occupancy::Unknown;
         }
@@ -486,7 +505,7 @@ impl State {
             .map_or(Occupancy::Unknown, |index| self.occupancy[index].1)
     }
 
-    fn degrade_occupancy_for(&mut self, pool: &PathPool, path: PathKey) {
+    fn degrade_occupancy_for(&mut self, pool: &OriginArena, path: OriginHandle) {
         if self.occupancy.is_empty() {
             return;
         }
@@ -498,7 +517,7 @@ impl State {
         }
     }
 
-    fn bind_field(&mut self, pool: &mut PathPool, key: PathKey, origin: PathKey) {
+    fn bind_field(&mut self, pool: &mut OriginArena, key: OriginHandle, origin: OriginHandle) {
         let root = pool.root_of(key);
         let seq = pool.next_seq();
         match self
@@ -525,7 +544,7 @@ impl State {
         }
     }
 
-    fn bind_task_pool(&mut self, task: PathKey, task_pool: PathKey) {
+    fn bind_task_pool(&mut self, task: OriginHandle, task_pool: OriginHandle) {
         match self.task_pools.binary_search_by_key(&task, |(key, _)| *key) {
             Ok(index) => self.task_pools[index].1 = task_pool,
             Err(position) => {
@@ -538,14 +557,14 @@ impl State {
         }
     }
 
-    fn lookup_task_pool(&self, task: PathKey) -> Option<PathKey> {
+    fn lookup_task_pool(&self, task: OriginHandle) -> Option<OriginHandle> {
         self.task_pools
             .binary_search_by_key(&task, |(key, _)| *key)
             .ok()
             .map(|index| self.task_pools[index].1)
     }
 
-    fn resolve_field(&self, pool: &mut PathPool, mut path: PathKey) -> PathKey {
+    fn resolve_field(&self, pool: &mut OriginArena, mut path: OriginHandle) -> OriginHandle {
         if self.fields.is_empty() {
             return path;
         }
@@ -561,10 +580,15 @@ impl State {
                 if entry.root != path_root {
                     break;
                 }
-                if entry.seq < last_seq
-                    && best.is_none_or(|current| entry.seq > current.seq)
-                    && path_segments.starts_with(pool.segments(entry.key))
+                if entry.seq >= last_seq {
+                    continue;
+                }
+                if let Some(current) = best
+                    && entry.seq <= current.seq
                 {
+                    continue;
+                }
+                if path_segments.starts_with(pool.segments(entry.key)) {
                     best = Some(entry);
                 }
             }
@@ -586,15 +610,17 @@ impl State {
         path
     }
 
-    fn origin(&self, place: PlaceId) -> Option<PathKey> {
+    fn origin(&self, place: PlaceId) -> Option<OriginHandle> {
         self.origins
             .binary_search_by_key(&place, |(id, _)| *id)
             .ok()
             .map(|index| self.origins[index].1)
     }
 
-    fn bind(&mut self, place: PlaceId, origin: PathKey) {
-        if self.origins.last().is_none_or(|(id, _)| *id < place) {
+    fn bind(&mut self, place: PlaceId, origin: OriginHandle) {
+        if self.origins.is_empty()
+            || matches!(self.origins.last(), Some(&(last_place, _)) if last_place < place)
+        {
             self.origins.push((place, origin));
             return;
         }
@@ -604,7 +630,7 @@ impl State {
         }
     }
 
-    fn join(&mut self, pool: &PathPool, scratch: &mut JoinScratch, other: &Self) -> bool {
+    fn join(&mut self, pool: &OriginArena, scratch: &mut JoinScratch, other: &Self) -> bool {
         let mut changed = false;
 
         // Origins: keep entries unique to either side; widen mismatches to Unknown.
@@ -629,7 +655,7 @@ impl State {
                 std::cmp::Ordering::Equal => {
                     let merged = if pool.has_root(left_origin) && left_origin != right_origin {
                         changed = true;
-                        PathKey::Unknown
+                        OriginHandle::Unknown
                     } else {
                         left_origin
                     };
@@ -664,7 +690,7 @@ impl State {
                     std::cmp::Ordering::Less => {
                         let target = if pool.has_root(left.target) {
                             changed = true;
-                            PathKey::Unknown
+                            OriginHandle::Unknown
                         } else {
                             left.target
                         };
@@ -673,7 +699,7 @@ impl State {
                     }
                     std::cmp::Ordering::Greater => {
                         scratch.fields.push(FieldEntry {
-                            target: PathKey::Unknown,
+                            target: OriginHandle::Unknown,
                             ..right
                         });
                         changed = true;
@@ -682,7 +708,7 @@ impl State {
                     std::cmp::Ordering::Equal => {
                         let target = if pool.has_root(left.target) && left.target != right.target {
                             changed = true;
-                            PathKey::Unknown
+                            OriginHandle::Unknown
                         } else {
                             left.target
                         };
@@ -695,7 +721,7 @@ impl State {
             for &left in &self.fields[left_index..] {
                 let target = if pool.has_root(left.target) {
                     changed = true;
-                    PathKey::Unknown
+                    OriginHandle::Unknown
                 } else {
                     left.target
                 };
@@ -704,7 +730,7 @@ impl State {
             if right_index < other.fields.len() {
                 for &right in &other.fields[right_index..] {
                     scratch.fields.push(FieldEntry {
-                        target: PathKey::Unknown,
+                        target: OriginHandle::Unknown,
                         ..right
                     });
                 }
@@ -727,7 +753,7 @@ impl State {
                     std::cmp::Ordering::Less => {
                         let merged = if pool.has_root(left_pool) {
                             changed = true;
-                            PathKey::Unknown
+                            OriginHandle::Unknown
                         } else {
                             left_pool
                         };
@@ -735,14 +761,14 @@ impl State {
                         left_index += 1;
                     }
                     std::cmp::Ordering::Greater => {
-                        scratch.task_pools.push((right_key, PathKey::Unknown));
+                        scratch.task_pools.push((right_key, OriginHandle::Unknown));
                         changed = true;
                         right_index += 1;
                     }
                     std::cmp::Ordering::Equal => {
                         let merged = if pool.has_root(left_pool) && left_pool != right_pool {
                             changed = true;
-                            PathKey::Unknown
+                            OriginHandle::Unknown
                         } else {
                             left_pool
                         };
@@ -755,7 +781,7 @@ impl State {
             for &(left_key, left_pool) in &self.task_pools[left_index..] {
                 let merged = if pool.has_root(left_pool) {
                     changed = true;
-                    PathKey::Unknown
+                    OriginHandle::Unknown
                 } else {
                     left_pool
                 };
@@ -763,7 +789,7 @@ impl State {
             }
             if right_index < other.task_pools.len() {
                 for &(right_key, _) in &other.task_pools[right_index..] {
-                    scratch.task_pools.push((right_key, PathKey::Unknown));
+                    scratch.task_pools.push((right_key, OriginHandle::Unknown));
                 }
                 changed = true;
             }
@@ -895,7 +921,7 @@ impl State {
 
     fn snapshot(
         &self,
-        pool: &PathPool,
+        pool: &OriginArena,
         machine: MachineId,
         operation: OperationId,
         action: Action,
@@ -934,7 +960,7 @@ struct Analysis<'a> {
     token_kinds_by_slot: Vec<&'static [Kind]>,
     carries_token_by_slot: Vec<bool>,
     is_task_by_slot: Vec<bool>,
-    core_op_by_machine: Vec<Option<&'static str>>,
+    core_op_by_machine: Vec<Option<CoreOperation>>,
     token_free_module: bool, // True when zero token types, task types, core sync ops, or owned-activation boundaries exist.
 }
 
@@ -952,8 +978,12 @@ impl Analysis<'_> {
 
     #[inline]
     fn carries_token(&self, identity: StructuralTypeId) -> bool {
-        self.type_slot(identity)
-            .is_none_or(|slot| self.carries_token_by_slot[slot])
+        // Unknown structural types conservatively report carrying a token (fail closed).
+        if let Some(slot) = self.type_slot(identity) {
+            self.carries_token_by_slot[slot]
+        } else {
+            true
+        }
     }
 
     #[inline]
@@ -963,7 +993,7 @@ impl Analysis<'_> {
     }
 
     #[inline]
-    fn core_operation(&self, machine_id: MachineId) -> Option<&'static str> {
+    fn core_operation(&self, machine_id: MachineId) -> Option<CoreOperation> {
         self.slots
             .slot(machine_id)
             .and_then(|slot| self.core_op_by_machine[slot])
@@ -980,7 +1010,7 @@ impl Analysis<'_> {
     }
 
     fn substitute_path(
-        pool: &mut PathPool,
+        pool: &mut OriginArena,
         state: &State,
         summary_inputs: usize,
         actuals: &[PlacePath],
@@ -1020,7 +1050,7 @@ impl Analysis<'_> {
 
     fn resolve_capacity_target(
         &self,
-        pool: &mut PathPool,
+        pool: &mut OriginArena,
         state: &State,
         caller_inputs: usize,
         mapped: PlacePath,
@@ -1039,19 +1069,20 @@ impl Analysis<'_> {
 
     fn project(
         &self,
-        pool: &mut PathPool,
+        pool: &mut OriginArena,
         machine_slot: usize,
         machine: &TerminalMachine,
         state: &State,
         place: PlaceId,
         path: &[StructuralPathSegment],
-    ) -> PathKey {
+    ) -> OriginHandle {
         let bound_origin = state.origin(place);
-        let mut origin = bound_origin
-            .unwrap_or_else(|| PathKey::Root(self.offsets[machine_slot] + place.get() as usize));
+        let mut origin = bound_origin.unwrap_or_else(|| {
+            OriginHandle::Root(self.offsets[machine_slot] + place.get() as usize)
+        });
         if !path.is_empty() {
             let Some(identity) = machine.structural_place_type(place) else {
-                return PathKey::Unknown;
+                return OriginHandle::Unknown;
             };
             // Both halves of a one-shot or channel borrow the same Slot.
             // Their field positions describe ownership, not separate resources.
@@ -1066,12 +1097,12 @@ impl Analysis<'_> {
                 identity,
                 path,
             ) else {
-                return PathKey::Unknown;
+                return OriginHandle::Unknown;
             };
             if segments.contains(&terminal_psi::ResolvedStructuralPathSegment::Referent)
                 && bound_origin.is_none()
             {
-                return PathKey::Unknown;
+                return OriginHandle::Unknown;
             }
             let mut materialized = None;
             for segment in segments {
@@ -1091,12 +1122,12 @@ impl Analysis<'_> {
 
     fn arguments_keys(
         &self,
-        pool: &mut PathPool,
+        pool: &mut OriginArena,
         machine_slot: usize,
         machine: &TerminalMachine,
         state: &State,
         arguments: &[StructuralArgument],
-    ) -> Vec<PathKey> {
+    ) -> Vec<OriginHandle> {
         arguments
             .iter()
             .map(|argument| {
@@ -1112,7 +1143,7 @@ impl Analysis<'_> {
             .collect()
     }
 
-    fn materialize_keys(&self, pool: &PathPool, keys: &[PathKey]) -> Vec<PlacePath> {
+    fn materialize_keys(&self, pool: &OriginArena, keys: &[OriginHandle]) -> Vec<PlacePath> {
         keys.iter().map(|&key| pool.materialize(key)).collect()
     }
 
@@ -1596,13 +1627,35 @@ impl Analysis<'_> {
                 .skip(1)
                 .any(|parameter| self.carries_token(parameter.structural_type));
             let action = match primitive {
-                "acquire" => Action::Wait(WaitTarget::new(ResourceRole::Lock, root(0))),
-                "acquire_permit" => Action::Wait(WaitTarget::new(ResourceRole::Permit, root(0))),
-                "wait" => Action::Wait(WaitTarget::new(ResourceRole::Obligation, root(0))),
-                "receive" => Action::Wait(WaitTarget::new(ResourceRole::ChannelSender, root(0))),
-                "send" | "fulfill" | "try_send" if payload_carries_token => Action::Store,
-                "send" => Action::Wait(WaitTarget::new(ResourceRole::ChannelReceiver, root(0))),
-                _ => Action::Local,
+                CoreOperation::Acquire => {
+                    Action::Wait(WaitTarget::new(ResourceRole::Lock, root(0)))
+                }
+                CoreOperation::AcquirePermit => {
+                    Action::Wait(WaitTarget::new(ResourceRole::Permit, root(0)))
+                }
+                CoreOperation::Wait => {
+                    Action::Wait(WaitTarget::new(ResourceRole::Obligation, root(0)))
+                }
+                CoreOperation::Receive => {
+                    Action::Wait(WaitTarget::new(ResourceRole::ChannelSender, root(0)))
+                }
+                CoreOperation::Send | CoreOperation::Fulfill | CoreOperation::TrySend
+                    if payload_carries_token =>
+                {
+                    Action::Store
+                }
+                CoreOperation::Send => {
+                    Action::Wait(WaitTarget::new(ResourceRole::ChannelReceiver, root(0)))
+                }
+                CoreOperation::TryReceive
+                | CoreOperation::Release
+                | CoreOperation::ReleasePermit
+                | CoreOperation::Fulfill
+                | CoreOperation::Close
+                | CoreOperation::CloseReceiver
+                | CoreOperation::Oneshot
+                | CoreOperation::Channel
+                | CoreOperation::TrySend => Action::Local,
             };
             summary.sites.push(Snapshot {
                 machine: machine.id,
@@ -1613,11 +1666,11 @@ impl Analysis<'_> {
             });
             return summary;
         }
-        let mut pool = PathPool::default();
+        let mut pool = OriginArena::default();
         let mut join_scratch = JoinScratch::default();
         let mut initial = State::default();
         for (index, input) in machine.structural_parameters.iter().enumerate() {
-            let input_root = PathKey::Root(index);
+            let input_root = OriginHandle::Root(index);
             initial.bind(input.place, input_root);
             let kinds = self.token_kinds(input.structural_type);
             if !kinds.is_empty() {
@@ -1723,13 +1776,13 @@ impl Analysis<'_> {
                                 .structural_place_type(argument.place)
                                 .is_some_and(|ty| self.carries_token(ty))
                         });
-                    let first_actual = actuals.first().copied().unwrap_or(PathKey::Unknown);
+                    let first_actual = actuals.first().copied().unwrap_or(OriginHandle::Unknown);
                     if let Some(primitive) = callee_core {
                         match primitive {
-                            "channel" => {
+                            CoreOperation::Channel => {
                                 state.set_occupancy(&pool, first_actual, Occupancy::KnownEmpty);
                             }
-                            "send" => {
+                            CoreOperation::Send => {
                                 if payload_carries_token {
                                     summary.sites.push(state.snapshot(
                                         &pool,
@@ -1770,32 +1823,38 @@ impl Analysis<'_> {
                                     }
                                 }
                             }
-                            "receive" => match state.get_occupancy(&pool, first_actual) {
-                                Occupancy::KnownFull => {
-                                    summary.sites.push(state.snapshot(
-                                        &pool,
-                                        machine.id,
-                                        at,
-                                        Action::Block,
-                                    ));
-                                    state.set_occupancy(&pool, first_actual, Occupancy::KnownEmpty);
+                            CoreOperation::Receive => {
+                                match state.get_occupancy(&pool, first_actual) {
+                                    Occupancy::KnownFull => {
+                                        summary.sites.push(state.snapshot(
+                                            &pool,
+                                            machine.id,
+                                            at,
+                                            Action::Block,
+                                        ));
+                                        state.set_occupancy(
+                                            &pool,
+                                            first_actual,
+                                            Occupancy::KnownEmpty,
+                                        );
+                                    }
+                                    Occupancy::KnownEmpty | Occupancy::Unknown => {
+                                        let mut wait_site = state.snapshot(
+                                            &pool,
+                                            machine.id,
+                                            at,
+                                            Action::Wait(WaitTarget::new(
+                                                ResourceRole::ChannelSender,
+                                                pool.materialize(first_actual),
+                                            )),
+                                        );
+                                        wait_site.record_paired_channel_slots();
+                                        summary.sites.push(wait_site);
+                                        state.degrade_occupancy_for(&pool, first_actual);
+                                    }
                                 }
-                                Occupancy::KnownEmpty | Occupancy::Unknown => {
-                                    let mut wait_site = state.snapshot(
-                                        &pool,
-                                        machine.id,
-                                        at,
-                                        Action::Wait(WaitTarget::new(
-                                            ResourceRole::ChannelSender,
-                                            pool.materialize(first_actual),
-                                        )),
-                                    );
-                                    wait_site.record_paired_channel_slots();
-                                    summary.sites.push(wait_site);
-                                    state.degrade_occupancy_for(&pool, first_actual);
-                                }
-                            },
-                            "try_send" => {
+                            }
+                            CoreOperation::TrySend => {
                                 if payload_carries_token {
                                     summary.sites.push(state.snapshot(
                                         &pool,
@@ -1806,10 +1865,12 @@ impl Analysis<'_> {
                                 }
                                 state.degrade_occupancy_for(&pool, first_actual);
                             }
-                            "try_receive" | "close" | "close_receiver" => {
+                            CoreOperation::TryReceive
+                            | CoreOperation::Close
+                            | CoreOperation::CloseReceiver => {
                                 state.degrade_occupancy_for(&pool, first_actual);
                             }
-                            "acquire" => {
+                            CoreOperation::Acquire => {
                                 summary.sites.push(state.snapshot(
                                     &pool,
                                     machine.id,
@@ -1820,7 +1881,7 @@ impl Analysis<'_> {
                                     )),
                                 ));
                             }
-                            "acquire_permit" => {
+                            CoreOperation::AcquirePermit => {
                                 summary.sites.push(state.snapshot(
                                     &pool,
                                     machine.id,
@@ -1831,7 +1892,7 @@ impl Analysis<'_> {
                                     )),
                                 ));
                             }
-                            "wait" => {
+                            CoreOperation::Wait => {
                                 summary.sites.push(state.snapshot(
                                     &pool,
                                     machine.id,
@@ -1842,15 +1903,22 @@ impl Analysis<'_> {
                                     )),
                                 ));
                             }
-                            "fulfill" if payload_carries_token => {
-                                summary.sites.push(state.snapshot(
-                                    &pool,
-                                    machine.id,
-                                    at,
-                                    Action::Store,
-                                ));
+                            CoreOperation::Fulfill => {
+                                if payload_carries_token {
+                                    summary.sites.push(state.snapshot(
+                                        &pool,
+                                        machine.id,
+                                        at,
+                                        Action::Store,
+                                    ));
+                                }
                             }
-                            _ => {}
+                            CoreOperation::Release
+                            | CoreOperation::ReleasePermit
+                            | CoreOperation::Oneshot => {
+                                // Non-blocking lifecycle operations; token custody is tracked via
+                                // structural argument/result movement below.
+                            }
                         }
                     } else if let Target::Boundary(slot) = call.callee
                         && let Some(boundary) = self.module.boundary_machine(slot)
@@ -1862,7 +1930,7 @@ impl Analysis<'_> {
                                     && let Some(completion_root) = self.task_completion_root(worker)
                                 {
                                     let pool_root_key =
-                                        actuals.first().copied().unwrap_or(PathKey::Unknown);
+                                        actuals.first().copied().unwrap_or(OriginHandle::Unknown);
                                     let pool_root = pool.materialize(pool_root_key);
                                     let worker_actuals = self
                                         .materialize_keys(&pool, actuals.get(1..).unwrap_or(&[]));
@@ -2089,7 +2157,7 @@ impl Analysis<'_> {
                         origin = Some(if acquiring || matches!(input, Some("toolchain::Slot")) {
                             first_actual
                         } else {
-                            PathKey::Unknown
+                            OriginHandle::Unknown
                         });
                     }
                 } else if let Some(call) = operation.kind.callable_invocation() {
@@ -2275,7 +2343,7 @@ impl Analysis<'_> {
                     if !matches!(operation.kind, OperationKind::EstablishStructuralLocal {}) {
                         let kinds = self.token_kinds(result.structural_type);
                         if !kinds.is_empty() {
-                            let resource = origin.unwrap_or(PathKey::Unknown);
+                            let resource = origin.unwrap_or(OriginHandle::Unknown);
                             state.push_tokens(result.place, kinds, resource);
                             summary.sites.push(state.snapshot(
                                 &pool,
@@ -2321,7 +2389,7 @@ impl Analysis<'_> {
                 ));
             }
             let cleanup =
-                |pool: &mut PathPool,
+                |pool: &mut OriginArena,
                  summary: &mut TokenSummary,
                  actions: &[terminal_psi::TerminalAffineCleanupAction]| {
                     for action in actions {
@@ -2448,7 +2516,7 @@ impl Analysis<'_> {
 
     fn spawn_task(
         &self,
-        pool: &mut PathPool,
+        pool: &mut OriginArena,
         state: &State,
         caller_inputs: usize,
         output: &mut TokenSummary,
@@ -2526,7 +2594,7 @@ impl Analysis<'_> {
 
     fn call(
         &self,
-        pool: &mut PathPool,
+        pool: &mut OriginArena,
         state: &State,
         output: &mut TokenSummary,
         caller: Snapshot,
@@ -2538,7 +2606,7 @@ impl Analysis<'_> {
 
     fn call_inner(
         &self,
-        pool: &mut PathPool,
+        pool: &mut OriginArena,
         state: &State,
         output: &mut TokenSummary,
         mut caller: Snapshot,
@@ -2889,7 +2957,7 @@ pub(super) fn collect(
             }
         }
     }
-    let core_op_by_machine: Vec<Option<&'static str>> = module
+    let core_op_by_machine: Vec<Option<CoreOperation>> = module
         .machines
         .iter()
         .map(|machine| core_operation(module, machine))
