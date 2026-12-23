@@ -148,7 +148,7 @@ machine visit_call_record(
 ) -> bool8
     requires remaining > 0u64 && slot < count && count <= pending.length
     terminates by (remaining, 1u64, 0u64) {
-    let cid: u64 = call_inst.arg_a as u64;
+    let cid: u64 = |ir|::find_machine_by_spec(program, call_inst.arg_a) as u64;
     let limit: u64 = match program.ensures_field_bound_count <= |ir|::MAX_ENSURES_FIELD_BOUNDS {
         true -> program.ensures_field_bound_count,
         false -> |ir|::MAX_ENSURES_FIELD_BOUNDS

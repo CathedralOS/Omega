@@ -303,7 +303,7 @@ public machine test_slice_length_result_upper_bound_checking_twins()
     |ir|::set_block_terminator(@mutable program, callee_entry, |ir|::TERM_RETURN, zero_val, 0u32, 0u32, 0u32);
     program.machines[0] = |ir|::LoweredMachine {
         sym_id: 10u32,
-        spec_id: 1u32,
+        spec_id: 77u32,
         param_start: 0u32,
         param_count: 1u32,
         local_start: 0u32,
@@ -324,7 +324,7 @@ public machine test_slice_length_result_upper_bound_checking_twins()
     let p_other_inst: u32 = |ir|::append_inst(@mutable program, caller_entry, |ir|::OP_PARAM, mut_slice_u8, caller_other, 0u32, 0u64);
     program.args[0] = p_buf_inst;
     program.arg_count = 1u32;
-    let call_res: u32 = |ir|::append_inst(@mutable program, caller_entry, |ir|::OP_CALL, |types|::TYPE_U64, 1u32, 0u32, 1u64);
+    let call_res: u32 = |ir|::append_inst(@mutable program, caller_entry, |ir|::OP_CALL, |types|::TYPE_U64, 77u32, 0u32, 1u64);
     |ir|::set_block_terminator(@mutable program, caller_entry, |ir|::TERM_RETURN, call_res, 0u32, 0u32, 0u32);
     program.machines[1] = |ir|::LoweredMachine {
         sym_id: 11u32,
