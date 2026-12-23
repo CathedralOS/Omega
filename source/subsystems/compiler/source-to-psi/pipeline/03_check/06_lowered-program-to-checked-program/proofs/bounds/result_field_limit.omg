@@ -222,7 +222,11 @@ machine visit(
                             }
                         },
                         inst.op == |ir|::OP_LOAD_LOCAL || inst.op == |ir|::OP_PARAM -> {
-                            transition goal.value_param != 0 && |records|::input_bound(program, facts, id as u32, goal) {
+                            let param_ok: bool8 = match goal.value_param != 0 {
+                                true -> |records|::input_bound(program, facts, id as u32, goal),
+                                false -> |records|::constant_input_bound(program, facts, id as u32, goal)
+                            };
+                            transition param_ok {
                                 true -> visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
                                 false -> false
                             }
