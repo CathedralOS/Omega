@@ -35,11 +35,76 @@ machine require_true(
     }
 }
 
+data TestPolicy [copy] {
+    status: u64;
+    version: u64;
+    commitment_hash: u64;
+    row_count: u64;
+    rows: [|tap|::PolicyRow; 16];
+}
+
+machine test_current_policy(
+) -> TestPolicy
+    reaches none {
+    let hdr: |tap|::TerminalAuthorityPolicyHeader = |tap|::current_terminal_authority_policy_header();
+    mutable policy: TestPolicy;
+    policy.status = hdr.status;
+    policy.version = hdr.version;
+    policy.commitment_hash = hdr.commitment_hash;
+    policy.row_count = hdr.row_count;
+    policy
+}
+
+machine test_policy_with_rows(
+    input_rows: @[|tap|::PolicyRow],
+    count: u64
+) -> TestPolicy
+    reaches none {
+    mutable policy: TestPolicy;
+    let hdr: |tap|::TerminalAuthorityPolicyHeader = |tap|::terminal_authority_policy_with_rows_into(input_rows, count, @mutable policy.rows[..]);
+    policy.status = hdr.status;
+    policy.version = hdr.version;
+    policy.commitment_hash = hdr.commitment_hash;
+    policy.row_count = hdr.row_count;
+    policy
+}
+
+machine test_classify_mechanism(
+    policy: @TestPolicy,
+    m: |tap|::MechanismIdentity
+) -> |tap|::ClassificationResult
+    reaches none {
+    |tap|::classify_mechanism_slice(policy.status, @policy.rows[..], policy.row_count, m)
+}
+
+machine test_with_reviewed_operations(
+    policy: @TestPolicy,
+    reviewed: @[|tap|::PolicyRow],
+    reviewed_count: u64
+) -> TestPolicy
+    reaches none {
+    mutable out: TestPolicy;
+    let hdr: |tap|::TerminalAuthorityPolicyHeader = |tap|::with_reviewed_operations_into(
+        policy.status,
+        @policy.rows[..],
+        policy.row_count,
+        policy.commitment_hash,
+        reviewed,
+        reviewed_count,
+        @mutable out.rows[..]
+    );
+    out.status = hdr.status;
+    out.version = hdr.version;
+    out.commitment_hash = hdr.commitment_hash;
+    out.row_count = hdr.row_count;
+    out
+}
+
 public machine test_intrinsic_classification_and_host_cohorts()
     satisfies TerminalAuthorityPolicyTests::run
     crashes? Trap
     reaches none {
-    let base: |tap|::TerminalAuthorityPolicy = |tap|::current_terminal_authority_policy();
+    let base: TestPolicy = test_current_policy();
     require_true(base.status == |tap|::POLICY_OK);
     require_true(base.version == 19u64 && |tap|::TERMINAL_AUTHORITY_POLICY_VERSION == 19u64);
     require_true(|tap|::CLOSED_POLICY_ROW_COUNT == 102u64);
@@ -49,7 +114,7 @@ public machine test_intrinsic_classification_and_host_cohorts()
     mutable worker_mech: |tap|::MechanismIdentity;
     worker_mech.kind = |tap|::MECH_COMPILER_INTRINSIC;
     worker_mech.intrinsic_family = |tap|::INTRINSIC_PURE_STORAGE_OR_ACTIVATION;
-    let r_worker: |tap|::ClassificationResult = |tap|::classify_mechanism(@base, worker_mech);
+    let r_worker: |tap|::ClassificationResult = test_classify_mechanism(@base, worker_mech);
     require_true(r_worker.status == |tap|::POLICY_OK);
     require_true(r_worker.disposition_mask == |tap|::AUTH_NONE);
 
@@ -57,7 +122,7 @@ public machine test_intrinsic_classification_and_host_cohorts()
     mutable exit_mech: |tap|::MechanismIdentity;
     exit_mech.kind = |tap|::MECH_COMPILER_INTRINSIC;
     exit_mech.intrinsic_family = |tap|::INTRINSIC_HOSTED_EXIT;
-    let r_exit: |tap|::ClassificationResult = |tap|::classify_mechanism(@base, exit_mech);
+    let r_exit: |tap|::ClassificationResult = test_classify_mechanism(@base, exit_mech);
     require_true(r_exit.status == |tap|::POLICY_OK);
     require_true(r_exit.disposition_mask == |tap|::AUTH_PROCESS_TERMINATION);
 
@@ -65,7 +130,7 @@ public machine test_intrinsic_classification_and_host_cohorts()
     mutable swi_mech: |tap|::MechanismIdentity;
     swi_mech.kind = |tap|::MECH_COMPILER_INTRINSIC;
     swi_mech.intrinsic_family = |tap|::INTRINSIC_BUILTIN_MACHINE_AND_INTERRUPT;
-    let r_swi: |tap|::ClassificationResult = |tap|::classify_mechanism(@base, swi_mech);
+    let r_swi: |tap|::ClassificationResult = test_classify_mechanism(@base, swi_mech);
     require_true(r_swi.status == |tap|::POLICY_OK);
     require_true(r_swi.disposition_mask == (|tap|::AUTH_MACHINE_CONTROL | |tap|::AUTH_INTERRUPT_CONTROL));
 
@@ -73,7 +138,7 @@ public machine test_intrinsic_classification_and_host_cohorts()
     mutable special_mech: |tap|::MechanismIdentity;
     special_mech.kind = |tap|::MECH_COMPILER_INTRINSIC;
     special_mech.intrinsic_family = |tap|::INTRINSIC_BUILTIN_SOURCE_SPECIAL_FORM;
-    let r_special: |tap|::ClassificationResult = |tap|::classify_mechanism(@base, special_mech);
+    let r_special: |tap|::ClassificationResult = test_classify_mechanism(@base, special_mech);
     require_true(r_special.status == |tap|::ERR_UNCLASSIFIED);
 
     // Parameterized caller-RAM scalar access requires nonzero contract & placement.
@@ -82,12 +147,12 @@ public machine test_intrinsic_classification_and_host_cohorts()
     ram_ok.intrinsic_family = |tap|::INTRINSIC_PARAM_ACCESSOR_SCALAR;
     ram_ok.impl_contract_nonzero = 1;
     ram_ok.authority_commitment_nonzero = 1;
-    let r_ram_ok: |tap|::ClassificationResult = |tap|::classify_mechanism(@base, ram_ok);
+    let r_ram_ok: |tap|::ClassificationResult = test_classify_mechanism(@base, ram_ok);
     require_true(r_ram_ok.status == |tap|::POLICY_OK);
     require_true(r_ram_ok.disposition_mask == |tap|::AUTH_NONE);
 
     ram_ok.authority_commitment_nonzero = 0;
-    let r_ram_bad: |tap|::ClassificationResult = |tap|::classify_mechanism(@base, ram_ok);
+    let r_ram_bad: |tap|::ClassificationResult = test_classify_mechanism(@base, ram_ok);
     require_true(r_ram_bad.status == |tap|::ERR_UNCLASSIFIED);
 
     // Filesystem & time host cohorts + Darwin clock review.
@@ -131,21 +196,21 @@ public machine test_explicit_rows_validation_sorting_and_merge()
     rows[1].mechanism.physical_op = |tap|::PHYSICAL_PORT_WRITE;
     rows[1].disposition_mask = |tap|::AUTH_PORT_IO;
 
-    let pol: |tap|::TerminalAuthorityPolicy = |tap|::terminal_authority_policy_with_rows(@rows[..], 2);
+    let pol: TestPolicy = test_policy_with_rows(@rows[..], 2);
     require_true(pol.status == |tap|::POLICY_OK);
     require_true(pol.row_count == 2);
     require_true(pol.rows[0].mechanism.canonical_key == 200);
     require_true(pol.rows[1].mechanism.canonical_key == 500);
 
-    let c0: |tap|::ClassificationResult = |tap|::classify_mechanism(@pol, rows[0].mechanism);
+    let c0: |tap|::ClassificationResult = test_classify_mechanism(@pol, rows[0].mechanism);
     require_true(c0.status == |tap|::POLICY_OK);
     require_true(c0.disposition_mask == |tap|::AUTH_PROCESS_OUTPUT);
 
-    let c1: |tap|::ClassificationResult = |tap|::classify_mechanism(@pol, rows[1].mechanism);
+    let c1: |tap|::ClassificationResult = test_classify_mechanism(@pol, rows[1].mechanism);
     require_true(c1.status == |tap|::POLICY_OK);
     require_true(c1.disposition_mask == |tap|::AUTH_PORT_IO);
 
-    // Receiver precedence on with_reviewed_operations: duplicate key 500 ignored, new key 350 added.
+    // Receiver precedence on with_reviewed_operations_into: duplicate key 500 ignored, new key 350 added.
     mutable reviewed: [|tap|::PolicyRow; 16];
     reviewed[0] = rows[0];
     reviewed[0].disposition_mask = |tap|::AUTH_NONE;
@@ -155,95 +220,95 @@ public machine test_explicit_rows_validation_sorting_and_merge()
     reviewed[1].mechanism.arg_contract_kind = |tap|::FOREIGN_ARG_ADMITTED_PLAN;
     reviewed[1].disposition_mask = |tap|::AUTH_PROCESS_INPUT;
 
-    let merged: |tap|::TerminalAuthorityPolicy = |tap|::with_reviewed_operations(@pol, @reviewed[..], 2);
+    let merged: TestPolicy = test_with_reviewed_operations(@pol, @reviewed[..], 2);
     require_true(merged.status == |tap|::POLICY_OK);
     require_true(merged.row_count == 3);
-    require_true(|tap|::classify_mechanism(@merged, rows[0].mechanism).disposition_mask == |tap|::AUTH_PROCESS_OUTPUT);
-    require_true(|tap|::classify_mechanism(@merged, reviewed[1].mechanism).disposition_mask == |tap|::AUTH_PROCESS_INPUT);
+    require_true(test_classify_mechanism(@merged, rows[0].mechanism).disposition_mask == |tap|::AUTH_PROCESS_OUTPUT);
+    require_true(test_classify_mechanism(@merged, reviewed[1].mechanism).disposition_mask == |tap|::AUTH_PROCESS_INPUT);
 
     // Refusals: reserved compiler intrinsic, port write missing PortIo, non-Linux syscall, duplicate.
     mutable bad_rows: [|tap|::PolicyRow; 16];
     bad_rows[0].mechanism.kind = |tap|::MECH_COMPILER_INTRINSIC;
-    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows[..], 1).status == |tap|::ERR_COMPILER_INTRINSIC_RESERVED);
+    require_true(test_policy_with_rows(@bad_rows[..], 1).status == |tap|::ERR_COMPILER_INTRINSIC_RESERVED);
 
     bad_rows[0].mechanism.kind = |tap|::MECH_CHECKED_PHYSICAL;
     bad_rows[0].mechanism.physical_op = |tap|::PHYSICAL_PORT_WRITE;
     bad_rows[0].disposition_mask = |tap|::AUTH_NONE;
-    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows[..], 1).status == |tap|::ERR_PORT_WRITE_REQUIRES_PORT_IO);
+    require_true(test_policy_with_rows(@bad_rows[..], 1).status == |tap|::ERR_PORT_WRITE_REQUIRES_PORT_IO);
 
     bad_rows[0].mechanism.kind = |tap|::MECH_SYSCALL;
     bad_rows[0].mechanism.target = |tap|::TARGET_MACOS_ARM64;
     bad_rows[0].mechanism.arg_contract_nonzero = 1;
-    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows[..], 1).status == |tap|::ERR_UNSUPPORTED_SYSCALL_TARGET);
+    require_true(test_policy_with_rows(@bad_rows[..], 1).status == |tap|::ERR_UNSUPPORTED_SYSCALL_TARGET);
 
     bad_rows[0] = rows[0];
     bad_rows[1] = rows[0];
-    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows[..], 2).status == |tap|::ERR_DUPLICATE_MECHANISM);
+    require_true(test_policy_with_rows(@bad_rows[..], 2).status == |tap|::ERR_DUPLICATE_MECHANISM);
 
     // Unknown foreign argument contract kind and unknown physical op refused.
     bad_rows[0] = reviewed[1];
     bad_rows[0].mechanism.arg_contract_kind = 99;
-    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows[..], 1).status == |tap|::ERR_EMPTY_CHECKED_FOREIGN_ARG);
+    require_true(test_policy_with_rows(@bad_rows[..], 1).status == |tap|::ERR_EMPTY_CHECKED_FOREIGN_ARG);
 
     bad_rows[0] = rows[1];
     bad_rows[0].mechanism.physical_op = 99;
-    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows[..], 1).status == |tap|::ERR_EMPTY_IMPL_CONTRACT);
+    require_true(test_policy_with_rows(@bad_rows[..], 1).status == |tap|::ERR_EMPTY_IMPL_CONTRACT);
 
     // Oversized row counts refused with ERR_ROW_CAPACITY_EXCEEDED instead of clamped.
-    require_true(|tap|::terminal_authority_policy_with_rows(@rows[..], 17).status == |tap|::ERR_ROW_CAPACITY_EXCEEDED);
-    require_true(|tap|::with_reviewed_operations(@pol, @reviewed[..], 17).status == |tap|::ERR_ROW_CAPACITY_EXCEEDED);
+    require_true(test_policy_with_rows(@rows[..], 17).status == |tap|::ERR_ROW_CAPACITY_EXCEEDED);
+    require_true(test_with_reviewed_operations(@pol, @reviewed[..], 17).status == |tap|::ERR_ROW_CAPACITY_EXCEEDED);
 
     // Unassigned intrinsic family hole 5 is excluded and unclassified.
     mutable hole_mech: |tap|::MechanismIdentity;
     hole_mech.kind = |tap|::MECH_COMPILER_INTRINSIC;
     hole_mech.intrinsic_family = 5;
-    require_true(|tap|::classify_mechanism(@pol, hole_mech).status == |tap|::ERR_UNCLASSIFIED);
+    require_true(test_classify_mechanism(@pol, hole_mech).status == |tap|::ERR_UNCLASSIFIED);
     // A valid parameterized signature cannot admit a stray operation code.
     hole_mech.intrinsic_family = |tap|::INTRINSIC_PARAM_INT_CMP;
     hole_mech.signature_valid = 1u64;
-    require_true(|tap|::classify_mechanism(@pol, hole_mech).status == |tap|::POLICY_OK);
+    require_true(test_classify_mechanism(@pol, hole_mech).status == |tap|::POLICY_OK);
     hole_mech.intrinsic_opcode = 1u64;
-    require_true(|tap|::classify_mechanism(@pol, hole_mech).status == |tap|::ERR_UNCLASSIFIED);
+    require_true(test_classify_mechanism(@pol, hole_mech).status == |tap|::ERR_UNCLASSIFIED);
 
     // Non-0/1 flag values refused in explicit rows.
     bad_rows[0] = reviewed[1];
     bad_rows[0].mechanism.impl_contract_nonzero = 2;
-    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows[..], 1).status == |tap|::ERR_EMPTY_IMPL_CONTRACT);
+    require_true(test_policy_with_rows(@bad_rows[..], 1).status == |tap|::ERR_EMPTY_IMPL_CONTRACT);
 
     bad_rows[0] = rows[0];
     bad_rows[0].mechanism.arg_contract_nonzero = 2;
-    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows[..], 1).status == |tap|::ERR_EMPTY_CHECKED_SYSCALL_ARG);
+    require_true(test_policy_with_rows(@bad_rows[..], 1).status == |tap|::ERR_EMPTY_CHECKED_SYSCALL_ARG);
 
     // Mechanism kind mismatch or unknown kind on matching canonical_key refused.
     mutable wrong_kind: |tap|::MechanismIdentity = rows[0].mechanism;
     wrong_kind.kind = |tap|::MECH_TABLE;
-    require_true(|tap|::classify_mechanism(@pol, wrong_kind).status == |tap|::ERR_UNCLASSIFIED);
+    require_true(test_classify_mechanism(@pol, wrong_kind).status == |tap|::ERR_UNCLASSIFIED);
     wrong_kind.kind = 99;
-    require_true(|tap|::classify_mechanism(@pol, wrong_kind).status == |tap|::ERR_UNCLASSIFIED);
+    require_true(test_classify_mechanism(@pol, wrong_kind).status == |tap|::ERR_UNCLASSIFIED);
 
-    // Failed or unsorted policy tables fail closed in classify_mechanism and with_reviewed_operations.
-    mutable failed_pol: |tap|::TerminalAuthorityPolicy = pol;
+    // Failed or unsorted policy tables fail closed in classify_mechanism_slice and with_reviewed_operations_into.
+    mutable failed_pol: TestPolicy = pol;
     failed_pol.status = |tap|::ERR_DUPLICATE_MECHANISM;
-    require_true(|tap|::classify_mechanism(@failed_pol, rows[0].mechanism).status == |tap|::ERR_DUPLICATE_MECHANISM);
-    require_true(|tap|::with_reviewed_operations(@failed_pol, @reviewed[..], 1).status == |tap|::ERR_DUPLICATE_MECHANISM);
+    require_true(test_classify_mechanism(@failed_pol, rows[0].mechanism).status == |tap|::ERR_DUPLICATE_MECHANISM);
+    require_true(test_with_reviewed_operations(@failed_pol, @reviewed[..], 1).status == |tap|::ERR_DUPLICATE_MECHANISM);
 
-    mutable unsorted_pol: |tap|::TerminalAuthorityPolicy = pol;
+    mutable unsorted_pol: TestPolicy = pol;
     unsorted_pol.rows[0] = pol.rows[1];
     unsorted_pol.rows[1] = pol.rows[0];
-    require_true(|tap|::classify_mechanism(@unsorted_pol, rows[0].mechanism).status == |tap|::ERR_INVALID_POLICY);
-    require_true(|tap|::with_reviewed_operations(@unsorted_pol, @reviewed[..], 1).status == |tap|::ERR_INVALID_POLICY);
+    require_true(test_classify_mechanism(@unsorted_pol, rows[0].mechanism).status == |tap|::ERR_INVALID_POLICY);
+    require_true(test_with_reviewed_operations(@unsorted_pol, @reviewed[..], 1).status == |tap|::ERR_INVALID_POLICY);
 
     // Invalid reviewed row sharing an existing canonical_key is still validated and refused.
     mutable bad_shadow: [|tap|::PolicyRow; 16];
     bad_shadow[0] = rows[0];
     bad_shadow[0].mechanism.kind = |tap|::MECH_COMPILER_INTRINSIC;
-    require_true(|tap|::with_reviewed_operations(@pol, @bad_shadow[..], 1).status == |tap|::ERR_COMPILER_INTRINSIC_RESERVED);
+    require_true(test_with_reviewed_operations(@pol, @bad_shadow[..], 1).status == |tap|::ERR_COMPILER_INTRINSIC_RESERVED);
 
     // Duplicate new reviewed keys are rejected instead of silently dropped.
     mutable dup_reviewed: [|tap|::PolicyRow; 16];
     dup_reviewed[0] = reviewed[1];
     dup_reviewed[1] = reviewed[1];
-    require_true(|tap|::with_reviewed_operations(@pol, @dup_reviewed[..], 2).status == |tap|::ERR_DUPLICATE_MECHANISM);
+    require_true(test_with_reviewed_operations(@pol, @dup_reviewed[..], 2).status == |tap|::ERR_DUPLICATE_MECHANISM);
 }
 
 machine fill_unbounded_policy_rows(
@@ -567,7 +632,7 @@ public machine test_dedup_merge_and_verified_classify_48()
 }
 
 machine verify_opcode_range_auth_none(
-    policy: @|tap|::TerminalAuthorityPolicy,
+    policy: @TestPolicy,
     family: u64,
     opcode: u64,
     limit: u64
@@ -582,7 +647,7 @@ machine verify_opcode_range_auth_none(
             mechanism.kind = |tap|::MECH_COMPILER_INTRINSIC;
             mechanism.intrinsic_family = family;
             mechanism.intrinsic_opcode = opcode;
-            let classified: |tap|::ClassificationResult = |tap|::classify_mechanism(policy, mechanism);
+            let classified: |tap|::ClassificationResult = test_classify_mechanism(policy, mechanism);
             require_true(classified.status == |tap|::POLICY_OK && classified.disposition_mask == |tap|::AUTH_NONE);
             verify_opcode_range_auth_none(policy, family, opcode + 1u64, limit)
         },
@@ -594,7 +659,7 @@ public machine test_core_memory_each_and_alpha_console_intrinsic_policy()
     satisfies TerminalAuthorityPolicyTests::run
     crashes? Trap
     reaches none {
-    let base: |tap|::TerminalAuthorityPolicy = |tap|::current_terminal_authority_policy();
+    let base: TestPolicy = test_current_policy();
     require_true(base.status == |tap|::POLICY_OK && base.version == 19u64);
     require_true(|tap|::CLOSED_POLICY_ROW_COUNT == 102u64);
 
@@ -603,20 +668,20 @@ public machine test_core_memory_each_and_alpha_console_intrinsic_policy()
     alpha_read.kind = |tap|::MECH_COMPILER_INTRINSIC;
     alpha_read.intrinsic_family = |tap|::INTRINSIC_ALPHA_CONSOLE_READ_BYTE;
     alpha_read.intrinsic_opcode = 0u64;
-    let alpha_read_ok: |tap|::ClassificationResult = |tap|::classify_mechanism(@base, alpha_read);
+    let alpha_read_ok: |tap|::ClassificationResult = test_classify_mechanism(@base, alpha_read);
     require_true(alpha_read_ok.status == |tap|::POLICY_OK && alpha_read_ok.disposition_mask == |tap|::AUTH_PROCESS_INPUT);
     alpha_read.intrinsic_opcode = 1u64;
-    require_true(|tap|::classify_mechanism(@base, alpha_read).status == |tap|::ERR_UNCLASSIFIED);
+    require_true(test_classify_mechanism(@base, alpha_read).status == |tap|::ERR_UNCLASSIFIED);
 
     // AlphaConsoleWriteByte -> AUTH_PROCESS_OUTPUT; non-zero opcode fails closed.
     mutable alpha_write: |tap|::MechanismIdentity;
     alpha_write.kind = |tap|::MECH_COMPILER_INTRINSIC;
     alpha_write.intrinsic_family = |tap|::INTRINSIC_ALPHA_CONSOLE_WRITE_BYTE;
     alpha_write.intrinsic_opcode = 0u64;
-    let alpha_write_ok: |tap|::ClassificationResult = |tap|::classify_mechanism(@base, alpha_write);
+    let alpha_write_ok: |tap|::ClassificationResult = test_classify_mechanism(@base, alpha_write);
     require_true(alpha_write_ok.status == |tap|::POLICY_OK && alpha_write_ok.disposition_mask == |tap|::AUTH_PROCESS_OUTPUT);
     alpha_write.intrinsic_opcode = 1u64;
-    require_true(|tap|::classify_mechanism(@base, alpha_write).status == |tap|::ERR_UNCLASSIFIED);
+    require_true(test_classify_mechanism(@base, alpha_write).status == |tap|::ERR_UNCLASSIFIED);
 
     // All 16 CoreResident opcodes (0..=15) -> AUTH_NONE; 16 and 99 fail closed.
     verify_opcode_range_auth_none(@base, |tap|::INTRINSIC_CORE_RESIDENT, 0u64, |tap|::CORE_RESIDENT_OP_COUNT);
@@ -624,19 +689,19 @@ public machine test_core_memory_each_and_alpha_console_intrinsic_policy()
     bad_resident.kind = |tap|::MECH_COMPILER_INTRINSIC;
     bad_resident.intrinsic_family = |tap|::INTRINSIC_CORE_RESIDENT;
     bad_resident.intrinsic_opcode = |tap|::CORE_RESIDENT_OP_COUNT;
-    require_true(|tap|::classify_mechanism(@base, bad_resident).status == |tap|::ERR_UNCLASSIFIED);
+    require_true(test_classify_mechanism(@base, bad_resident).status == |tap|::ERR_UNCLASSIFIED);
     bad_resident.intrinsic_opcode = 99u64;
-    require_true(|tap|::classify_mechanism(@base, bad_resident).status == |tap|::ERR_UNCLASSIFIED);
+    require_true(test_classify_mechanism(@base, bad_resident).status == |tap|::ERR_UNCLASSIFIED);
 
     // CoreResidentPinnedFieldMut -> AUTH_NONE; non-zero opcode fails closed.
     mutable pinned_field: |tap|::MechanismIdentity;
     pinned_field.kind = |tap|::MECH_COMPILER_INTRINSIC;
     pinned_field.intrinsic_family = |tap|::INTRINSIC_CORE_RESIDENT_PINNED_FIELD_MUT;
     pinned_field.intrinsic_opcode = 0u64;
-    let pinned_ok: |tap|::ClassificationResult = |tap|::classify_mechanism(@base, pinned_field);
+    let pinned_ok: |tap|::ClassificationResult = test_classify_mechanism(@base, pinned_field);
     require_true(pinned_ok.status == |tap|::POLICY_OK && pinned_ok.disposition_mask == |tap|::AUTH_NONE);
     pinned_field.intrinsic_opcode = 1u64;
-    require_true(|tap|::classify_mechanism(@base, pinned_field).status == |tap|::ERR_UNCLASSIFIED);
+    require_true(test_classify_mechanism(@base, pinned_field).status == |tap|::ERR_UNCLASSIFIED);
 
     // All 25 CoreEach opcodes (0..=24) -> AUTH_NONE; 25 and 99 fail closed.
     verify_opcode_range_auth_none(@base, |tap|::INTRINSIC_CORE_EACH, 0u64, |tap|::CORE_EACH_OP_COUNT);
@@ -644,15 +709,15 @@ public machine test_core_memory_each_and_alpha_console_intrinsic_policy()
     bad_each.kind = |tap|::MECH_COMPILER_INTRINSIC;
     bad_each.intrinsic_family = |tap|::INTRINSIC_CORE_EACH;
     bad_each.intrinsic_opcode = |tap|::CORE_EACH_OP_COUNT;
-    require_true(|tap|::classify_mechanism(@base, bad_each).status == |tap|::ERR_UNCLASSIFIED);
+    require_true(test_classify_mechanism(@base, bad_each).status == |tap|::ERR_UNCLASSIFIED);
     bad_each.intrinsic_opcode = 99u64;
-    require_true(|tap|::classify_mechanism(@base, bad_each).status == |tap|::ERR_UNCLASSIFIED);
+    require_true(test_classify_mechanism(@base, bad_each).status == |tap|::ERR_UNCLASSIFIED);
 
     // Unknown intrinsic family tags fail closed.
     mutable unknown_family: |tap|::MechanismIdentity;
     unknown_family.kind = |tap|::MECH_COMPILER_INTRINSIC;
     unknown_family.intrinsic_family = 23u64;
-    require_true(|tap|::classify_mechanism(@base, unknown_family).status == |tap|::ERR_UNCLASSIFIED);
+    require_true(test_classify_mechanism(@base, unknown_family).status == |tap|::ERR_UNCLASSIFIED);
     unknown_family.intrinsic_family = 0u64;
-    require_true(|tap|::classify_mechanism(@base, unknown_family).status == |tap|::ERR_UNCLASSIFIED);
+    require_true(test_classify_mechanism(@base, unknown_family).status == |tap|::ERR_UNCLASSIFIED);
 }

@@ -7,7 +7,6 @@
 All loops and binary searches are structurally total (`terminates by`, zero `terminates?`).
 */
 
-public const MAX_POLICY_ROWS: u64 = 16;
 public const TERMINAL_AUTHORITY_POLICY_VERSION: u64 = 19;
 public const CLOSED_POLICY_ROW_COUNT: u64 = 102;
 
@@ -152,14 +151,6 @@ public data TerminalAuthorityPolicyHeader [copy] {
     version: u64;
     commitment_hash: u64;
     row_count: u64;
-}
-
-public data TerminalAuthorityPolicy [copy] {
-    status: u64;
-    version: u64;
-    commitment_hash: u64;
-    row_count: u64;
-    rows: [PolicyRow; 16];
 }
 
 public data ClassificationResult [copy] {
@@ -446,14 +437,14 @@ machine compute_commitment_loop(
     }
 }
 
-public machine current_terminal_authority_policy(
-) -> TerminalAuthorityPolicy {
-    mutable policy: TerminalAuthorityPolicy;
-    policy.status = POLICY_OK;
-    policy.version = TERMINAL_AUTHORITY_POLICY_VERSION;
-    policy.commitment_hash = TERMINAL_AUTHORITY_POLICY_VERSION;
-    policy.row_count = 0;
-    policy
+public machine current_terminal_authority_policy_header(
+) -> TerminalAuthorityPolicyHeader {
+    TerminalAuthorityPolicyHeader {
+        status: POLICY_OK,
+        version: TERMINAL_AUTHORITY_POLICY_VERSION,
+        commitment_hash: TERMINAL_AUTHORITY_POLICY_VERSION,
+        row_count: 0
+    }
 }
 
 public machine terminal_authority_policy_with_rows_into(
@@ -514,19 +505,6 @@ public machine terminal_authority_policy_with_rows_into(
             }
         }
     }
-}
-
-public machine terminal_authority_policy_with_rows(
-    input_rows: @[PolicyRow],
-    count: u64
-) -> TerminalAuthorityPolicy {
-    mutable policy: TerminalAuthorityPolicy;
-    let hdr: TerminalAuthorityPolicyHeader = terminal_authority_policy_with_rows_into(input_rows, count, @mutable policy.rows[..]);
-    policy.status = hdr.status;
-    policy.version = hdr.version;
-    policy.commitment_hash = hdr.commitment_hash;
-    policy.row_count = hdr.row_count;
-    policy
 }
 
 machine binary_search_policy_row(
@@ -627,13 +605,6 @@ public machine classify_mechanism_slice(
                     }
             }
     }
-}
-
-public machine classify_mechanism(
-    policy: @TerminalAuthorityPolicy,
-    m: MechanismIdentity
-) -> ClassificationResult {
-    classify_mechanism_slice(policy.status, @policy.rows[..], policy.row_count, m)
 }
 
 data MergeReviewedResult [copy] {
@@ -1186,44 +1157,6 @@ public machine with_reviewed_operations_dedup_into(
                             }
                         }
                     }
-            }
-    }
-}
-
-// Receiver's own rows take precedence; newly discovered reviewed rows are appended and canonicalized.
-public machine with_reviewed_operations(
-    policy: @TerminalAuthorityPolicy,
-    reviewed: @[PolicyRow],
-    reviewed_count: u64
-) -> TerminalAuthorityPolicy {
-    mutable out: TerminalAuthorityPolicy;
-    transition policy.status != POLICY_OK {
-        true -> {
-            out.status = policy.status;
-            out
-        },
-        _ ->
-            match policy.row_count > MAX_POLICY_ROWS || reviewed_count > MAX_POLICY_ROWS || reviewed_count > reviewed.length {
-                true -> {
-                    out.status = ERR_ROW_CAPACITY_EXCEEDED;
-                    out
-                },
-                _ -> {
-                    let hdr: TerminalAuthorityPolicyHeader = with_reviewed_operations_into(
-                        policy.status,
-                        @policy.rows[..],
-                        policy.row_count,
-                        policy.commitment_hash,
-                        reviewed,
-                        reviewed_count,
-                        @mutable out.rows[..]
-                    );
-                    out.status = hdr.status;
-                    out.version = hdr.version;
-                    out.commitment_hash = hdr.commitment_hash;
-                    out.row_count = hdr.row_count;
-                    out
-                }
             }
     }
 }
