@@ -2514,6 +2514,89 @@ public machine validate_entry_scalar_fields(
     requires param_count <= params.length
     requires zero_init_count <= zero_initialized_args.length
     requires evidence_count <= evidence.length {
+    match decl_count <= 16u64 && param_count <= 16u64 {
+        true -> {
+            mutable known_words: [u64; 4];
+            mutable requiring_words: [u64; 4];
+            mutable visited_words: [u64; 4];
+            mutable pending: [u64; 16];
+            mutable stack: [ValVisitFrame; 16];
+            mutable active: [u64; 16];
+            mutable path_stack: [ScalarFieldPathSegment; 8];
+            let fast: ScalarFieldValidateResult = validate_entry_scalar_fields_with_scratch(
+                @mutable known_words[..],
+                @mutable requiring_words[..],
+                @mutable visited_words[..],
+                @mutable pending[..],
+                512u64,
+                @mutable stack[..],
+                @mutable active[..],
+                @mutable path_stack[..],
+                2048u64,
+                decls,
+                decl_count,
+                fields,
+                params,
+                param_count,
+                root_segs,
+                zero_initialized_args,
+                zero_init_count,
+                evidence,
+                evidence_count,
+                evidence_segs
+            );
+            match fast.status == SCALAR_FIELD_OK {
+                true -> fast,
+                false ->
+                    validate_entry_scalar_fields_wide(
+                        decls,
+                        decl_count,
+                        fields,
+                        params,
+                        param_count,
+                        root_segs,
+                        zero_initialized_args,
+                        zero_init_count,
+                        evidence,
+                        evidence_count,
+                        evidence_segs
+                    )
+            }
+        },
+        false ->
+            validate_entry_scalar_fields_wide(
+                decls,
+                decl_count,
+                fields,
+                params,
+                param_count,
+                root_segs,
+                zero_initialized_args,
+                zero_init_count,
+                evidence,
+                evidence_count,
+                evidence_segs
+            )
+    }
+}
+
+machine validate_entry_scalar_fields_wide(
+    decls: @[ScalarReqTypeDecl],
+    decl_count: u64,
+    fields: @[ScalarReqFieldDecl],
+    params: @[ScalarEntryParameterRoot],
+    param_count: u64,
+    root_segs: @[ScalarFieldPathSegment],
+    zero_initialized_args: @[u32],
+    zero_init_count: u64,
+    evidence: @[ScalarEvidenceEntry],
+    evidence_count: u64,
+    evidence_segs: @[ScalarFieldPathSegment]
+) -> ScalarFieldValidateResult
+    requires decl_count <= decls.length
+    requires param_count <= params.length
+    requires zero_init_count <= zero_initialized_args.length
+    requires evidence_count <= evidence.length {
     mutable known_words: [u64; 4] = zero_value::<[u64; 4]>();
     mutable requiring_words: [u64; 4] = zero_value::<[u64; 4]>();
     mutable visited_words: [u64; 4] = zero_value::<[u64; 4]>();

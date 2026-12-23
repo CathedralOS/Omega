@@ -2066,7 +2066,7 @@ public machine build_aggregate_plan_with_scratch(
     }
 }
 
-public machine build_aggregate_plan(
+machine build_aggregate_plan_wide(
     declarations: @[AggregateTypeDecl],
     decl_count: u64,
     fields: @[AggregateFieldDecl],
@@ -2097,6 +2097,48 @@ public machine build_aggregate_plan(
         @mutable active_ids[..],
         1024u64
     )
+}
+
+public machine build_aggregate_plan(
+    declarations: @[AggregateTypeDecl],
+    decl_count: u64,
+    fields: @[AggregateFieldDecl],
+    cases: @[AggregateCaseDecl],
+    root_decl_index: u64,
+    allow_cases: bool8,
+    out_nodes: @mutable [AggregatePlanNode],
+    out_identity_table: @mutable IdentityNodeTable
+) -> AggregatePlanResult
+    requires decl_count <= declarations.length
+    requires root_decl_index < decl_count
+    requires out_nodes.length >= IDENTITY_NODE_MAX_ENTRIES
+    ensures !result.is_valid || (result.node_count > 0u64 && result.node_count <= IDENTITY_NODE_MAX_ENTRIES && result.root_index == result.node_count - 1u64) {
+    match decl_count <= 16u64 {
+        true -> {
+            mutable pending_decl: [u64; 16];
+            mutable pending_finish: [bool8; 16];
+            mutable active_ids: [u64; 16];
+            let fast: AggregatePlanResult = build_aggregate_plan_with_scratch(
+                declarations,
+                decl_count,
+                fields,
+                cases,
+                root_decl_index,
+                allow_cases,
+                out_nodes,
+                out_identity_table,
+                @mutable pending_decl[..],
+                @mutable pending_finish[..],
+                @mutable active_ids[..],
+                1024u64
+            );
+            match fast.is_valid {
+                true -> fast,
+                false -> build_aggregate_plan_wide(declarations, decl_count, fields, cases, root_decl_index, allow_cases, out_nodes, out_identity_table)
+            }
+        },
+        false -> build_aggregate_plan_wide(declarations, decl_count, fields, cases, root_decl_index, allow_cases, out_nodes, out_identity_table)
+    }
 }
 
 public machine aggregate_supports_host_result(
@@ -2624,6 +2666,45 @@ public machine expand_aggregate_scalar_fields(
     requires node_count <= nodes.length
     requires root_index < node_count
     ensures !result.is_valid || (result.leaf_count <= out_leaves.length && result.segment_count <= out_segments.length) {
+    match node_count <= 16u64 {
+        true -> {
+            mutable visit_stack: [ScalarVisitFrame; 16];
+            mutable path_stack: [CanonicalPathSegment; 8];
+            let fast: ExpandScalarFieldsResult = expand_aggregate_scalar_fields_with_scratch(
+                declarations,
+                fields,
+                nodes,
+                node_count,
+                root_index,
+                identity_table,
+                out_leaves,
+                out_segments,
+                @mutable visit_stack[..],
+                @mutable path_stack[..],
+                4096u64
+            );
+            match fast.is_valid {
+                true -> fast,
+                false -> expand_aggregate_scalar_fields_wide(declarations, fields, nodes, node_count, root_index, identity_table, out_leaves, out_segments)
+            }
+        },
+        false -> expand_aggregate_scalar_fields_wide(declarations, fields, nodes, node_count, root_index, identity_table, out_leaves, out_segments)
+    }
+}
+
+machine expand_aggregate_scalar_fields_wide(
+    declarations: @[AggregateTypeDecl],
+    fields: @[AggregateFieldDecl],
+    nodes: @[AggregatePlanNode],
+    node_count: u64,
+    root_index: u64,
+    identity_table: @IdentityNodeTable,
+    out_leaves: @mutable [ExpectedScalarLeaf],
+    out_segments: @mutable [CanonicalPathSegment]
+) -> ExpandScalarFieldsResult
+    requires node_count <= nodes.length
+    requires root_index < node_count
+    ensures !result.is_valid || (result.leaf_count <= out_leaves.length && result.segment_count <= out_segments.length) {
     mutable visit_stack: [ScalarVisitFrame; 128] = zero_value::<[ScalarVisitFrame; 128]>();
     mutable path_stack: [CanonicalPathSegment; 32] = zero_value::<[CanonicalPathSegment; 32]>();
     expand_aggregate_scalar_fields_with_scratch(
@@ -3069,7 +3150,7 @@ machine check_or_bind_declared_scalar_fields_with_scratch(
     }
 }
 
-machine check_or_bind_declared_scalar_fields(
+machine check_or_bind_declared_scalar_fields_wide(
     declarations: @[AggregateTypeDecl],
     decl_count: u64,
     fields: @[AggregateFieldDecl],
@@ -3116,6 +3197,92 @@ machine check_or_bind_declared_scalar_fields(
         1024u64,
         4096u64
     )
+}
+
+machine check_or_bind_declared_scalar_fields(
+    declarations: @[AggregateTypeDecl],
+    decl_count: u64,
+    fields: @[AggregateFieldDecl],
+    cases: @[AggregateCaseDecl],
+    root_decl_index: u64,
+    value_structural_type_id: u64,
+    has_result_case: bool8,
+    selected_case_id: u64,
+    supplied_fields: @mutable [SuppliedScalarField],
+    supplied_count: u64,
+    supplied_segments: @[CanonicalPathSegment],
+    mutate_stored_scalar: bool8
+) -> bool8
+    requires decl_count <= declarations.length
+    requires root_decl_index < decl_count
+    requires supplied_count <= supplied_fields.length {
+    match decl_count <= 16u64 && supplied_count <= 16u64 && !mutate_stored_scalar {
+        true -> {
+            mutable pending_decl: [u64; 16];
+            mutable pending_finish: [bool8; 16];
+            mutable active_ids: [u64; 16];
+            mutable expected_leaves: [ExpectedScalarLeaf; 16];
+            mutable expected_segments: [CanonicalPathSegment; 64];
+            mutable visit_stack: [ScalarVisitFrame; 16];
+            mutable path_stack: [CanonicalPathSegment; 8];
+            let fast: bool8 = check_or_bind_declared_scalar_fields_with_scratch(
+                declarations,
+                decl_count,
+                fields,
+                cases,
+                root_decl_index,
+                value_structural_type_id,
+                has_result_case,
+                selected_case_id,
+                supplied_fields,
+                supplied_count,
+                supplied_segments,
+                false,
+                @mutable pending_decl[..],
+                @mutable pending_finish[..],
+                @mutable active_ids[..],
+                @mutable expected_leaves[..],
+                @mutable expected_segments[..],
+                @mutable visit_stack[..],
+                @mutable path_stack[..],
+                1024u64,
+                4096u64
+            );
+            match fast {
+                true -> true,
+                false ->
+                    check_or_bind_declared_scalar_fields_wide(
+                        declarations,
+                        decl_count,
+                        fields,
+                        cases,
+                        root_decl_index,
+                        value_structural_type_id,
+                        has_result_case,
+                        selected_case_id,
+                        supplied_fields,
+                        supplied_count,
+                        supplied_segments,
+                        false
+                    )
+            }
+        },
+        false ->
+            check_or_bind_declared_scalar_fields_wide(
+                declarations,
+                decl_count,
+                fields,
+                cases,
+                root_decl_index,
+                value_structural_type_id,
+                has_result_case,
+                selected_case_id,
+                supplied_fields,
+                supplied_count,
+                supplied_segments,
+                mutate_stored_scalar
+            )
+    }
 }
 
 public machine validate_aggregate_scalar_fields_with_scratch(
