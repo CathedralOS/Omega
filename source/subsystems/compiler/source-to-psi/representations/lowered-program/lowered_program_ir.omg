@@ -691,6 +691,9 @@ public data EnsuresFieldBound [copy] {
     owner: u64;
     // 0 means `result`; nonzero is a one-based @mutable parameter local ID.
     param_local: u32;
+    // One-based sibling for result.field <= result.sibling. Zero leaves
+    // the endpoint to value_param or the constant endpoint.
+    result_peer: u32;
     // Root-to-array (or root-to-leaf if !has_index) field offsets.
     prefix_offsets: [u32; 8];
     prefix_depth: u64;
@@ -699,7 +702,7 @@ public data EnsuresFieldBound [copy] {
     // Field offsets after the array index (e.g. `.code` in `result.items[0].code`).
     suffix_offsets: [u32; 8];
     suffix_depth: u64;
-    // Nonzero immutable parameter local ID for `== param` or `<= param[.length]`; 0 for constant bound.
+    // Nonzero immutable parameter local ID for `== param` or `<= param[.length]`; zero for a sibling or constant.
     value_param: u32;
     value_param_is_length: bool8;
     lower: bool8;

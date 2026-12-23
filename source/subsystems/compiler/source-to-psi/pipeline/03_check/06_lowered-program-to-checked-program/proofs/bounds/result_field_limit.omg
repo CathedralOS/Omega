@@ -23,17 +23,23 @@ machine proves(
     let param: u64 = goal.value_param as u64;
     transition {
         goal.param_local != 0 || goal.prefix_depth != 1 || goal.has_index || goal.suffix_depth != 0 || goal.strict || goal.lower || !goal.upper -> false,
-        goal.owner >= program.machines.length || goal.owner >= (program.machine_count as u64) || param == 0 || param > program.locals.length -> false,
+        goal.owner >= program.machines.length || goal.owner >= (program.machine_count as u64) -> false,
         _ -> {
             let owner: |ir|::LoweredMachine = program.machines[goal.owner];
-            let limit: |ir|::LoweredLocal = program.locals[param - 1];
-            let valid_limit: bool8 = match goal.value_param_is_length {
-                true -> {
-                    let ref_kind: u8 = |types|::type_kind(@facts.pool, limit.type_id);
-                    let elem_kind: u8 = |types|::type_kind(@facts.pool, |types|::reference_carrier(@facts.pool, limit.type_id));
-                    limit.is_param && ref_kind == |types|::TY_KIND_REFERENCE && (elem_kind == |types|::TY_KIND_SLICE || elem_kind == |types|::TY_KIND_ARRAY)
-                },
-                false -> limit.is_param && !limit.is_mutable && limit.type_id == |types|::TYPE_U64
+            let valid_limit: bool8 = match {
+                goal.result_peer != 0 -> param == 0 && !goal.value_param_is_length,
+                param <= (owner.param_start as u64) || param >(owner.param_start as u64) + (owner.param_count as u64) || param > program.locals.length -> false,
+                _ -> {
+                    let limit: |ir|::LoweredLocal = program.locals[param - 1];
+                    match goal.value_param_is_length {
+                        true -> {
+                            let ref_kind: u8 = |types|::type_kind(@facts.pool, limit.type_id);
+                            let elem_kind: u8 = |types|::type_kind(@facts.pool, |types|::reference_carrier(@facts.pool, limit.type_id));
+                            limit.is_param && ref_kind == |types|::TY_KIND_REFERENCE && (elem_kind == |types|::TY_KIND_SLICE || elem_kind == |types|::TY_KIND_ARRAY)
+                        },
+                        false -> limit.is_param && !limit.is_mutable && limit.type_id == |types|::TYPE_U64
+                    }
+                }
             };
             mutable pending: [Value; |flow|::MAX_MACHINE_EDGES];
             pending[0] = Value {
@@ -42,16 +48,7 @@ machine proves(
                 block_idx: return_block_idx,
                 block_local: return_block_local
             };
-            param >(owner.param_start as u64) && param <= (owner.param_start as u64) + (owner.param_count as u64) && valid_limit && visit(
-                program,
-                facts,
-                workspace,
-                verdict,
-                goal,
-                @mutable pending[..],
-                1,
-                |flow|::MAX_MACHINE_EDGES
-            )
+            valid_limit && visit(program, facts, workspace, verdict, goal, @mutable pending[..], 1, |flow|::MAX_MACHINE_EDGES)
         }
     }
 }
@@ -108,6 +105,12 @@ machine visit(
                                 false -> false
                             }
                         },
+                        goal.result_peer != 0 -> {
+                            transition ordered_fields(program, facts, workspace, verdict, goal, item, inst) {
+                                true -> visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
+                                false -> false
+                            }
+                        },
                         inst.op == |ir|::OP_CALL -> visit_call_record(program, facts, workspace, verdict, goal, item, inst, pending, slot, count, remaining),
                         inst.op == |ir|::OP_LOAD_LOCAL || inst.op == |ir|::OP_PARAM -> {
                             transition |records|::input_bound(program, facts, id as u32, goal) {
@@ -135,6 +138,48 @@ machine visit(
                     }
                 }
             }
+        }
+    }
+}
+
+// Check the two arguments of this constructor together. The incoming
+// block supplies its own facts, even when several records join at return.
+machine ordered_fields(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    workspace: @|flow|::MachineCheckWorkspace,
+    verdict: @|checks|::CheckedProgramVerdict,
+    goal: |ir|::EnsuresFieldBound,
+    item: Value,
+    inst: |ir|::LoweredInst
+) -> bool8 {
+    let low: u32 = goal.prefix_offsets[0];
+    let high: u32 = goal.result_peer -| 1;
+    let base: u64 = inst.arg_a as u64;
+    let lo: u64 = base + (low as u64);
+    let hi: u64 = base + (high as u64);
+    transition inst.op == |ir|::OP_STRUCT_INIT && low < inst.arg_b && high < inst.arg_b && goal.owner < 4294967295u64 && lo < program.arg_count
+            && hi < program.arg_count && lo < program.args.length && hi < program.args.length {
+        false -> false,
+        true -> {
+            let left: u32 = program.args[lo];
+            let right: u32 = program.args[hi];
+            |records|::instruction(program, left).type_id == |types|::TYPE_U64 && |records|::instruction(program, right).type_id == |types|::TYPE_U64
+                && |preconditions|::comparison_holds(
+                program,
+                facts,
+                workspace,
+                (goal.owner + 1) as u32,
+                item.block_idx,
+                item.block_local,
+                |types|::TYPE_U64,
+                |ir|::ParameterRelation::LessOrEqual,
+                left,
+                false,
+                right,
+                false,
+                verdict
+            )
         }
     }
 }

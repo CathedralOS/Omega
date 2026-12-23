@@ -6334,11 +6334,27 @@ machine retain_ensures_field_bound_param(
                                 typed.expr_types[variable]
                             ) == |tside|::TY_KIND_INT
                     };
-                    transition !valid_param {
+                    mutable peer: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { owner: machine_index, .. };
+                    let sibling: bool8 = !valid_param && upper && !lower && !is_name && !is_length && input < typed.expr_types.length && typed.expr_types[input] == |tside|::TYPE_U64
+                        && typed.expr_types[variable] == |tside|::TYPE_U64 && extract_ensures_field_prefix(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        input,
+                        row,
+                        program,
+                        @mutable peer
+                    ) && peer.param_local == 0 && peer.prefix_depth == 1 && peer.prefix_offsets[0] < 4294967295;
+                    transition !valid_param && !sibling {
                         true -> false,
                         false -> {
                             mutable bound: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound {
                                 owner: machine_index,
+                                result_peer: match sibling {
+                                    true -> peer.prefix_offsets[0] +| 1,
+                                    false -> 0
+                                },
                                 value_param: param_local,
                                 value_param_is_length: is_length,
                                 lower: lower,
