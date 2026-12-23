@@ -2555,19 +2555,24 @@ public machine test_side_table_preserves_core_resident_and_each_primitives_acros
     |rside|::clear_expressions(@mutable resolved);
 
     require_ok(resolved.primitives.sealed_primitives.count == 7u64);
-    let init_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives, init_sym);
-    let pinned_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives, pinned_field_sym);
-    let slice_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives, borrow_slice_sym);
-    let relocate_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives, relocate_in_sym);
-    let empty_qty_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives, empty_qty_sym);
-    let borrow_one_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives, borrow_one_mut_at_sym);
-    let sparse_borrow_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives, sparse_borrow_mut_at_sym);
-    let bad_region_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives, 9001u32);
+    let init_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives.sealed_primitives, init_sym);
+    let pinned_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives.sealed_primitives, pinned_field_sym);
+    let slice_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives.sealed_primitives, borrow_slice_sym);
+    let relocate_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives.sealed_primitives, relocate_in_sym);
+    let empty_qty_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives.sealed_primitives, empty_qty_sym);
+    let borrow_one_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(
+        @resolved.primitives.sealed_primitives,
+        borrow_one_mut_at_sym
+    );
+    let sparse_borrow_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(
+        @resolved.primitives.sealed_primitives,
+        sparse_borrow_mut_at_sym
+    );
+    let bad_region_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@resolved.primitives.sealed_primitives, 9001u32);
 
     require_ok(init_match.found && init_match.kind == |primitives|::PRIMITIVE_KIND_CORE_RESIDENT && init_match.op == |sealed|::CORE_RESIDENT_INITIALIZE);
     require_ok(pinned_match.found && pinned_match.kind == |primitives|::PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT && pinned_match.op == 0u8);
     require_ok(slice_match.found && slice_match.kind == |primitives|::PRIMITIVE_KIND_CORE_RESIDENT && slice_match.op == |sealed|::CORE_RESIDENT_BORROW_SLICE);
-    require_ok(|primitives|::run_kind(@resolved.primitives, borrow_slice_sym) == |primitives|::SEALED_RESIDENT_BORROW_SLICE);
     require_ok(relocate_match.found && relocate_match.kind == |primitives|::PRIMITIVE_KIND_CORE_RESIDENT && relocate_match.op == |sealed|::CORE_RESIDENT_RELOCATE);
     require_ok(empty_qty_match.found && empty_qty_match.kind == |primitives|::PRIMITIVE_KIND_CORE_EACH && empty_qty_match.op == |sealed|::CORE_EACH_EMPTY_QUANTITY);
     require_ok(borrow_one_match.found && borrow_one_match.kind == |primitives|::PRIMITIVE_KIND_CORE_EACH && borrow_one_match.op == |sealed|::CORE_EACH_BORROW_ONE_MUT);
@@ -2585,7 +2590,7 @@ public machine test_side_table_preserves_core_resident_and_each_primitives_acros
     // Re-initializing the side table resets sealed_primitives and intrinsic_decls cleanly.
     |resolver|::init_side_table(@mutable resolved);
     require_ok(resolved.primitives.sealed_primitives.count == 0u64);
-    require_ok(!|primitives|::lookup_sealed_primitive(@resolved.primitives, init_sym).found);
+    require_ok(!|primitives|::lookup_sealed_primitive(@resolved.primitives.sealed_primitives, init_sym).found);
     require_ok(|primitives|::lookup_intrinsic_decl(@resolved.primitives, resident_sym) == |primitives|::INTRINSIC_DECL_NONE);
 }
 

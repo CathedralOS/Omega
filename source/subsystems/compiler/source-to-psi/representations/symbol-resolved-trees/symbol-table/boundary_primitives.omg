@@ -9,12 +9,6 @@ public data Binding [copy] {
     primitive: u32;
 }
 
-public const SEALED_RUN_NONE: u8 = 0u8;
-public const SEALED_RESIDENT_BORROW_SLICE: u8 = 10u8;
-public const SEALED_RESIDENT_BORROW_SLICE_MUT: u8 = 11u8;
-public const SEALED_RESIDENT_ADOPT_ZEROED: u8 = 12u8;
-public const SEALED_RESIDENT_RETIRE_PLAIN: u8 = 13u8;
-
 public const PRIMITIVE_KIND_NONE: u8 = 0u8;
 public const PRIMITIVE_KIND_CORE_RESIDENT: u8 = 1u8;
 public const PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 2u8;
@@ -29,15 +23,6 @@ public const INTRINSIC_DECL_SPARSE_EACH: u8 = 5u8;
 public const INTRINSIC_DECL_SPARSE_EACH_AT: u8 = 6u8;
 
 const SEALED_PRIMITIVE_CAPACITY: u64 = 80u64;
-
-public data RunBindings [copy] {
-    resident_borrow_slice: u32;
-    resident_borrow_slice_in: u32;
-    resident_borrow_slice_mut: u32;
-    resident_borrow_slice_mut_in: u32;
-    resident_adopt_zeroed: u32;
-    resident_retire_plain: u32;
-}
 
 public data SealedPrimitiveEntry [copy] {
     symbol: u32;
@@ -69,7 +54,6 @@ public data Bindings [copy] {
     process_exit: Binding;
     read_byte: Binding;
     write_byte: Binding;
-    run: RunBindings;
     sealed_primitives: SealedPrimitiveTable;
     intrinsic_decls: CoreIntrinsicDecls;
 }
@@ -104,16 +88,10 @@ machine record_sealed_primitive(
     kind: u8,
     op: u8
 ) {
-    transition symbol == 0u32 {
-        true -> {},
-        false -> {
-            let raw_count: u64 = table.count;
-            let limit: u64 = match raw_count <= SEALED_PRIMITIVE_CAPACITY {
-                true -> raw_count,
-                false -> SEALED_PRIMITIVE_CAPACITY
-            };
-            upsert(table, symbol, kind, op, 0u64, limit);
-        }
+    let count: u64 = table.count;
+    match symbol != 0u32 && count <= SEALED_PRIMITIVE_CAPACITY {
+        true -> upsert(table, symbol, kind, op, 0u64, count),
+        false -> {}
     }
 
     machine upsert(
@@ -131,10 +109,11 @@ machine record_sealed_primitive(
                 match limit < SEALED_PRIMITIVE_CAPACITY {
                     true -> {
                         table.entries[limit] = SealedPrimitiveEntry { symbol: symbol, kind: kind, op: op };
-                        table.count = limit + 1u64;
                     },
                     false -> {}
                 };
+                // An incomplete index cannot authorize even its stored prefix.
+                table.count = limit + 1u64;
             },
             true -> {
                 transition table.entries[entry_index].symbol == symbol {
@@ -146,50 +125,6 @@ machine record_sealed_primitive(
             }
         }
     }
-}
-
-machine record_legacy_resident_run_binding(
-    bindings: @mutable Bindings,
-    name: @[u8],
-    op: u8,
-    symbol: u32
-) {
-    match op == |sealed|::CORE_RESIDENT_BORROW_SLICE {
-        true ->
-            match name.length == 12u64 {
-                true -> {
-                    bindings.run.resident_borrow_slice = symbol;
-                },
-                false -> {
-                    bindings.run.resident_borrow_slice_in = symbol;
-                }
-            },
-        false -> {}
-    };
-    match op == |sealed|::CORE_RESIDENT_BORROW_SLICE_MUT {
-        true ->
-            match name.length == 16u64 {
-                true -> {
-                    bindings.run.resident_borrow_slice_mut = symbol;
-                },
-                false -> {
-                    bindings.run.resident_borrow_slice_mut_in = symbol;
-                }
-            },
-        false -> {}
-    };
-    match op == |sealed|::CORE_RESIDENT_ADOPT_ZEROED {
-        true -> {
-            bindings.run.resident_adopt_zeroed = symbol;
-        },
-        false -> {}
-    };
-    match op == |sealed|::CORE_RESIDENT_RETIRE_PLAIN {
-        true -> {
-            bindings.run.resident_retire_plain = symbol;
-        },
-        false -> {}
-    };
 }
 
 // Declaration names and operations share the authenticated file. Only
@@ -209,13 +144,7 @@ machine index_operation(
         _ -> PRIMITIVE_KIND_NONE
     };
     match kind != PRIMITIVE_KIND_NONE {
-        true -> {
-            record_sealed_primitive(@mutable bindings.sealed_primitives, symbol, kind, op.intrinsic.aux);
-            match kind == PRIMITIVE_KIND_CORE_RESIDENT {
-                true -> record_legacy_resident_run_binding(bindings, name, op.intrinsic.aux, symbol),
-                false -> {}
-            }
-        },
+        true -> record_sealed_primitive(@mutable bindings.sealed_primitives, symbol, kind, op.intrinsic.aux),
         false -> {}
     }
 }
@@ -310,23 +239,16 @@ public machine index_each(
 }
 
 public machine lookup_sealed_primitive(
-    bindings: @Bindings,
+    table: @SealedPrimitiveTable,
     symbol: u32
 ) -> SealedPrimitiveMatch {
-    transition symbol == 0u32 {
-        true -> SealedPrimitiveMatch { found: false, kind: PRIMITIVE_KIND_NONE, op: 0u8 },
-        false -> {
-            let raw_count: u64 = bindings.sealed_primitives.count;
-            let limit: u64 = match raw_count <= SEALED_PRIMITIVE_CAPACITY {
-                true -> raw_count,
-                false -> SEALED_PRIMITIVE_CAPACITY
-            };
-            scan(bindings, symbol, 0u64, limit)
-        }
+    transition symbol != 0u32 && table.count <= SEALED_PRIMITIVE_CAPACITY {
+        true -> scan(table, symbol, 0u64, table.count),
+        false -> SealedPrimitiveMatch { found: false, kind: PRIMITIVE_KIND_NONE, op: 0u8 }
     }
 
     machine scan(
-        bindings: @Bindings,
+        table: @SealedPrimitiveTable,
         symbol: u32,
         entry_index: u64,
         limit: u64
@@ -336,14 +258,13 @@ public machine lookup_sealed_primitive(
         transition entry_index < limit {
             false -> SealedPrimitiveMatch { found: false, kind: PRIMITIVE_KIND_NONE, op: 0u8 },
             true -> {
-                transition bindings.sealed_primitives.entries[entry_index].symbol == symbol {
-                    true ->
-                        SealedPrimitiveMatch {
+                transition table.entries[entry_index].symbol == symbol {
+                    true -> SealedPrimitiveMatch {
                             found: true,
-                            kind: bindings.sealed_primitives.entries[entry_index].kind,
-                            op: bindings.sealed_primitives.entries[entry_index].op
+                            kind: table.entries[entry_index].kind,
+                            op: table.entries[entry_index].op
                         },
-                    false -> scan(bindings, symbol, entry_index + 1u64, limit)
+                    false -> scan(table, symbol, entry_index + 1u64, limit)
                 }
             }
         }
@@ -363,20 +284,6 @@ public machine lookup_intrinsic_decl(
         symbol == bindings.intrinsic_decls.sparse_each -> INTRINSIC_DECL_SPARSE_EACH,
         symbol == bindings.intrinsic_decls.sparse_each_at -> INTRINSIC_DECL_SPARSE_EACH_AT,
         _ -> INTRINSIC_DECL_NONE
-    }
-}
-
-public machine run_kind(
-    bindings: @Bindings,
-    symbol: u32
-) -> u8 {
-    transition {
-        symbol == 0u32 -> SEALED_RUN_NONE,
-        symbol == bindings.run.resident_borrow_slice || symbol == bindings.run.resident_borrow_slice_in -> SEALED_RESIDENT_BORROW_SLICE,
-        symbol == bindings.run.resident_borrow_slice_mut || symbol == bindings.run.resident_borrow_slice_mut_in -> SEALED_RESIDENT_BORROW_SLICE_MUT,
-        symbol == bindings.run.resident_adopt_zeroed -> SEALED_RESIDENT_ADOPT_ZEROED,
-        symbol == bindings.run.resident_retire_plain -> SEALED_RESIDENT_RETIRE_PLAIN,
-        _ -> SEALED_RUN_NONE
     }
 }
 

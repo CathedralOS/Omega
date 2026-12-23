@@ -721,12 +721,6 @@ public machine field_selected(
     slot < MAX_TYPED_SYMBOLS && word < selection.words.length && selection.epoch != 0 && selection.epochs[word] == selection.epoch && (selection.words[word] & (1u64 << ((slot % 64) as u8))) != 0
 }
 
-public const SEALED_RUN_NONE: u8 = 0u8;
-public const SEALED_RESIDENT_BORROW_SLICE: u8 = 10u8;
-public const SEALED_RESIDENT_BORROW_SLICE_MUT: u8 = 11u8;
-public const SEALED_RESIDENT_ADOPT_ZEROED: u8 = 12u8;
-public const SEALED_RESIDENT_RETIRE_PLAIN: u8 = 13u8;
-
 public const PRIMITIVE_KIND_NONE: u8 = |primitives|::PRIMITIVE_KIND_NONE;
 public const PRIMITIVE_KIND_CORE_RESIDENT: u8 = |primitives|::PRIMITIVE_KIND_CORE_RESIDENT;
 public const PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = |primitives|::PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT;
@@ -740,69 +734,10 @@ public const INTRINSIC_DECL_EACH_AT: u8 = |primitives|::INTRINSIC_DECL_EACH_AT;
 public const INTRINSIC_DECL_SPARSE_EACH: u8 = |primitives|::INTRINSIC_DECL_SPARSE_EACH;
 public const INTRINSIC_DECL_SPARSE_EACH_AT: u8 = |primitives|::INTRINSIC_DECL_SPARSE_EACH_AT;
 
-public data SealedRunBindings [copy] {
-    resident_borrow_slice: u32;
-    resident_borrow_slice_in: u32;
-    resident_borrow_slice_mut: u32;
-    resident_borrow_slice_mut_in: u32;
-    resident_adopt_zeroed: u32;
-    resident_retire_plain: u32;
-}
-
 public data DomainIndexParamSpan [copy] {
     domain_symbol: u32;
     start: u32;
     count: u32;
-}
-
-public machine sealed_run_kind(
-    typed: @TypedSyntaxSideTable,
-    symbol: u32
-) -> u8 {
-    transition {
-        symbol == 0u32 -> SEALED_RUN_NONE,
-        symbol == typed.sealed_run.resident_borrow_slice || symbol == typed.sealed_run.resident_borrow_slice_in -> SEALED_RESIDENT_BORROW_SLICE,
-        symbol == typed.sealed_run.resident_borrow_slice_mut || symbol == typed.sealed_run.resident_borrow_slice_mut_in -> SEALED_RESIDENT_BORROW_SLICE_MUT,
-        symbol == typed.sealed_run.resident_adopt_zeroed -> SEALED_RESIDENT_ADOPT_ZEROED,
-        symbol == typed.sealed_run.resident_retire_plain -> SEALED_RESIDENT_RETIRE_PLAIN,
-        _ -> SEALED_RUN_NONE
-    }
-}
-
-public machine lookup_sealed_primitive(
-    typed: @TypedSyntaxSideTable,
-    symbol: u32
-) -> |primitives|::SealedPrimitiveMatch {
-    transition symbol == 0u32 {
-        true -> |primitives|::SealedPrimitiveMatch { found: false, kind: PRIMITIVE_KIND_NONE, op: 0u8 },
-        false -> {
-            let limit: u64 = match typed.sealed_primitives.count <= typed.sealed_primitives.entries.length {
-                true -> typed.sealed_primitives.count,
-                false -> typed.sealed_primitives.entries.length
-            };
-            scan(@typed.sealed_primitives.entries[..], symbol, 0u64, limit)
-        }
-    }
-
-    machine scan(
-        entries: @[|primitives|::SealedPrimitiveEntry],
-        symbol: u32,
-        entry_index: u64,
-        limit: u64
-    ) -> |primitives|::SealedPrimitiveMatch
-        requires entry_index <= limit && limit <= entries.length
-        terminates by limit - entry_index {
-        transition entry_index < limit {
-            false -> |primitives|::SealedPrimitiveMatch { found: false, kind: PRIMITIVE_KIND_NONE, op: 0u8 },
-            true -> {
-                let entry: |primitives|::SealedPrimitiveEntry = entries[entry_index];
-                transition entry.symbol == symbol {
-                    true -> |primitives|::SealedPrimitiveMatch { found: true, kind: entry.kind, op: entry.op },
-                    false -> scan(entries, symbol, entry_index + 1u64, limit)
-                }
-            }
-        }
-    }
 }
 
 public machine lookup_intrinsic_decl(
@@ -825,7 +760,7 @@ public machine is_sealed_primitive(
     typed: @TypedSyntaxSideTable,
     symbol: u32
 ) -> bool8 {
-    sealed_run_kind(typed, symbol) != SEALED_RUN_NONE || lookup_sealed_primitive(typed, symbol).found
+    |primitives|::lookup_sealed_primitive(@typed.sealed_primitives, symbol).found
 }
 
 public data TypedSyntaxSideTable {
@@ -880,7 +815,6 @@ public data TypedSyntaxSideTable {
     boundary_types: BoundaryTypes;
     boundary_owner: [u32; MAX_TYPED_SYMBOLS];
     // Sealed compiler-builtin `Resident::*` / `Each::*` boundary machine symbols (no trait owner).
-    sealed_run: SealedRunBindings;
     sealed_primitives: |primitives|::SealedPrimitiveTable;
     intrinsic_decls: |primitives|::CoreIntrinsicDecls;
     // Bitmask of BOUNDARY_CRASH_* flags for boundary trait requirements checked by Stage 06.
@@ -3526,7 +3460,6 @@ public machine init_for_symbols(
         false -> MAX_TYPED_SYMBOLS
     };
     typed.projection = ProjectionSymbols { .. };
-    typed.sealed_run = SealedRunBindings { .. };
     typed.sealed_primitives = |primitives|::SealedPrimitiveTable { .. };
     typed.intrinsic_decls = |primitives|::CoreIntrinsicDecls { .. };
     reset_domain_index_param_symbols(typed);

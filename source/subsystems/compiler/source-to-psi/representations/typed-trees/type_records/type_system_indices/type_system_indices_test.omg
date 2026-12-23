@@ -850,14 +850,14 @@ public machine test_array_alias_closes_only_under_its_supplier_binder()
     }
 }
 
-public machine test_sealed_run_boundary_signature_and_applied_signature()
+public machine test_sealed_resident_boundary_signature_and_applied_signature()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap {
     mutable typed: |side|::TypedSyntaxSideTable;
     |side|::init_typed_side_table(@mutable typed);
 
-    let run_sym: u32 = 42u32;
-    let non_run_sym: u32 = 43u32;
+    let resident_sym: u32 = 42u32;
+    let non_resident_sym: u32 = 43u32;
     let declared_sig: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 1u32, |side|::TYPE_U64);
     let inst_sig_ok: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 1u32, |side|::TYPE_U32);
     let inst_sig_bad_arity: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 2u32, |side|::TYPE_U32);
@@ -865,20 +865,25 @@ public machine test_sealed_run_boundary_signature_and_applied_signature()
     typed.sym_types[42u64] = declared_sig;
 
     // Negative twin: non-sealed machine with boundary_owner == 0 is refused.
-    require_true(|side|::boundary_signature(@typed, non_run_sym) == |side|::TYPE_NONE);
-    require_true(|side|::retain_boundary_application(@mutable typed, non_run_sym, 0u32, 0u32, declared_sig, 0u64, 0u64) == 0u32);
+    require_true(|side|::boundary_signature(@typed, non_resident_sym) == |side|::TYPE_NONE);
+    require_true(|side|::retain_boundary_application(@mutable typed, non_resident_sym, 0u32, 0u32, declared_sig, 0u64, 0u64) == 0u32);
 
     // Positive twin: sealed resident borrow accepts boundary_owner == 0 and instantiated return type.
-    typed.sealed_run.resident_borrow_slice_mut = run_sym;
-    require_true(|side|::boundary_signature(@typed, run_sym) == declared_sig);
+    typed.sealed_primitives.entries[0] = |primitives|::SealedPrimitiveEntry {
+        symbol: resident_sym,
+        kind: |primitives|::PRIMITIVE_KIND_CORE_RESIDENT,
+        op: 11u8
+    };
+    typed.sealed_primitives.count = 1u64;
+    require_true(|side|::boundary_signature(@typed, resident_sym) == declared_sig);
     require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_U32));
-    let member_ok: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, run_sym, 0u32, 1u32);
-    let member_wrong_owner: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, non_run_sym, 0u32, 1u32);
-    let app_ok: u32 = |side|::retain_boundary_application(@mutable typed, run_sym, 0u32, member_ok, inst_sig_ok, 0u64, 0u64);
+    let member_ok: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, resident_sym, 0u32, 1u32);
+    let member_wrong_owner: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, non_resident_sym, 0u32, 1u32);
+    let app_ok: u32 = |side|::retain_boundary_application(@mutable typed, resident_sym, 0u32, member_ok, inst_sig_ok, 0u64, 0u64);
     require_true(app_ok != 0u32 && |side|::applied_boundary_signature(@typed, app_ok) == inst_sig_ok);
 
     // Negative twins: mismatched arity or member_arguments owner is refused.
-    let app_bad_arity: u32 = |side|::retain_boundary_application(@mutable typed, run_sym, 0u32, member_wrong_owner, inst_sig_bad_arity, 0u64, 0u64);
+    let app_bad_arity: u32 = |side|::retain_boundary_application(@mutable typed, resident_sym, 0u32, member_wrong_owner, inst_sig_bad_arity, 0u64, 0u64);
     require_true(app_bad_arity != 0u32 && |side|::applied_boundary_signature(@typed, app_bad_arity) == |side|::TYPE_NONE);
     typed.boundary_applications[1u64].member_arguments = member_ok;
     require_true(|side|::applied_boundary_signature(@typed, app_bad_arity) == |side|::TYPE_NONE);
@@ -932,11 +937,11 @@ public machine test_sealed_core_resident_and_each_primitives_and_intrinsic_decls
     };
 
     // Positive twins: all three sealed primitive kinds are recognized by lookup, is_sealed_primitive, and boundary_signature.
-    let res_match: |primitives|::SealedPrimitiveMatch = |side|::lookup_sealed_primitive(@typed, resident_op_sym);
+    let res_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@typed.sealed_primitives, resident_op_sym);
     require_true(res_match.found && res_match.kind == |side|::PRIMITIVE_KIND_CORE_RESIDENT && res_match.op == 15u8);
-    let pin_match: |primitives|::SealedPrimitiveMatch = |side|::lookup_sealed_primitive(@typed, pinned_mut_sym);
+    let pin_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@typed.sealed_primitives, pinned_mut_sym);
     require_true(pin_match.found && pin_match.kind == |side|::PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT && pin_match.op == 0u8);
-    let each_match: |primitives|::SealedPrimitiveMatch = |side|::lookup_sealed_primitive(@typed, each_op_sym);
+    let each_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@typed.sealed_primitives, each_op_sym);
     require_true(each_match.found && each_match.kind == |side|::PRIMITIVE_KIND_CORE_EACH && each_match.op == 24u8);
 
     require_true(|side|::is_sealed_primitive(@typed, resident_op_sym));
@@ -961,7 +966,7 @@ public machine test_sealed_core_resident_and_each_primitives_and_intrinsic_decls
     // Negative twins: ordinary symbol and zero fail closed.
     require_true(!|side|::is_sealed_primitive(@typed, ordinary_sym));
     require_true(!|side|::is_sealed_primitive(@typed, 0u32));
-    require_true(!|side|::lookup_sealed_primitive(@typed, ordinary_sym).found);
+    require_true(!|primitives|::lookup_sealed_primitive(@typed.sealed_primitives, ordinary_sym).found);
     require_true(|side|::boundary_signature(@typed, ordinary_sym) == |side|::TYPE_NONE);
     require_true(|side|::lookup_intrinsic_decl(@typed, ordinary_sym) == |side|::INTRINSIC_DECL_NONE);
     require_true(|side|::lookup_intrinsic_decl(@typed, 0u32) == |side|::INTRINSIC_DECL_NONE);

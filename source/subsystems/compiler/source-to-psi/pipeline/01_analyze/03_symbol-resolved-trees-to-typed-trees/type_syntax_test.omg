@@ -6584,6 +6584,18 @@ public machine test_sealed_core_resident_and_each_recognition_via_init_twins()
     require_ok(|tside|::boundary_signature(@typed, each_sym) == sig);
     require_ok(|tside|::lookup_intrinsic_decl(@typed, decl_sym) == |tside|::INTRINSIC_DECL_EACH);
 
+    // The same refresh handles a later declaration batch without resetting types.
+    resolved.primitives.sealed_primitives.count = 1u64;
+    resolved.primitives.intrinsic_decls.each = 0u32;
+    |type_declarations|::extend_typed_side_table(@resolved, @mutable typed, resolved.symbol_count as u64);
+    require_ok(!|tside|::is_sealed_primitive(@typed, each_sym));
+    require_ok(|tside|::lookup_intrinsic_decl(@typed, decl_sym) == |tside|::INTRINSIC_DECL_NONE);
+    resolved.primitives.sealed_primitives.count = 2u64;
+    resolved.primitives.intrinsic_decls.each = decl_sym;
+    |type_declarations|::extend_typed_side_table(@resolved, @mutable typed, resolved.symbol_count as u64);
+    require_ok(|tside|::boundary_signature(@typed, each_sym) == sig);
+    require_ok(|tside|::lookup_intrinsic_decl(@typed, decl_sym) == |tside|::INTRINSIC_DECL_EACH);
+
     // Negative twin: ordinary machine without boundary_owner is refused.
     require_ok(!|tside|::is_sealed_primitive(@typed, plain_sym));
     require_ok(|tside|::boundary_signature(@typed, plain_sym) == |tside|::TYPE_NONE);
