@@ -4410,18 +4410,20 @@ impl TerminalExecution<'_> {
                 if let Some(index) = remove_frontier_index {
                     self.live_affine_frontier.remove_range(index..index + 1);
                 }
-                self.structural_values.remove(source);
+                let mut removed = self.structural_values.remove(source).is_some();
                 match kind {
                     FastDescriptorKind::ByteSequence => {
-                        self.byte_sequence_values.remove(source);
+                        removed |= self.byte_sequence_values.remove(source).is_some();
                     }
                     FastDescriptorKind::ElementView => {
-                        self.element_view_values.remove(source);
+                        removed |= self.element_view_values.remove(source).is_some();
                     }
                 }
-                self.aggregate_argument_backings.remove(source);
-                self.primitive_loan_values.remove(source);
-                self.mark_retired_storage_dirty_if_needed();
+                removed |= self.aggregate_argument_backings.remove(source).is_some();
+                removed |= self.primitive_loan_values.remove(source).is_some();
+                if removed {
+                    self.mark_retired_storage_dirty_if_needed();
+                }
                 Ok(Some(OperationFlow::Advance))
             }
             CompiledOp::FastByteSequenceLength {

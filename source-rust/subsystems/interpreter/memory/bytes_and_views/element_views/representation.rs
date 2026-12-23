@@ -701,7 +701,11 @@ impl RepresentationByteReader for TerminalExecution<'_> {
             ElementViewBacking::SharedAggregate(_) => {}
             ElementViewBacking::Representation(representation)
                 if is_single_unsigned_byte_layout(&representation.layout) => {}
-            _ => return Err(malformed()),
+            ElementViewBacking::Structural { .. }
+            | ElementViewBacking::ImmutableSequence(_)
+            | ElementViewBacking::ProviderElements(_)
+            | ElementViewBacking::Typed(_)
+            | ElementViewBacking::Representation(_) => return Err(malformed()),
         }
         let byte = IntegerType::new(IntegerSign::Unsigned, 8).map_err(|_| malformed())?;
         let TerminalScalarValue::Integer {

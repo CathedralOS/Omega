@@ -115,19 +115,22 @@ impl BoundaryArguments {
     ) -> Result<StructuralCallArguments, TerminalInterpretError> {
         let types = &execution.structural_types();
         let account = execution.account.as_ref();
-        if parameters.len() != self.byte_sequences.len()
-            || parameters.len() != self.values.len()
-            || parameters.len() != self.aggregate_backings.len()
+        if parameters.len() != self.values.len()
+            || (!self.byte_sequences.is_empty() && parameters.len() != self.byte_sequences.len())
+            || (!self.aggregate_backings.is_empty()
+                && parameters.len() != self.aggregate_backings.len())
         {
             return Err(malformed());
         }
-        for ((parameter, value), binding) in parameters
-            .iter()
-            .zip(&mut self.values)
-            .zip(&self.byte_sequences)
-        {
-            if parameter.access == StructuralAccess::Owned && binding.is_some() {
-                value.absorb_qualifications(&parameter.qualifications);
+        if !self.byte_sequences.is_empty() {
+            for ((parameter, value), binding) in parameters
+                .iter()
+                .zip(&mut self.values)
+                .zip(&self.byte_sequences)
+            {
+                if parameter.access == StructuralAccess::Owned && binding.is_some() {
+                    value.absorb_qualifications(&parameter.qualifications);
+                }
             }
         }
         let values = match sources {
@@ -428,10 +431,18 @@ impl TerminalExecution<'_> {
                     &mut resolved.local_identity_cursor,
                 )?;
                 resolved.values.insert(argument_index, value);
-                resolved.aggregate_backings.insert(argument_index, None);
-                resolved.byte_sequences.insert(argument_index, None);
-                resolved.primitive_loans.insert(argument_index, None);
-                resolved.element_views.insert(argument_index, None);
+                if !resolved.aggregate_backings.is_empty() {
+                    resolved.aggregate_backings.insert(argument_index, None);
+                }
+                if !resolved.byte_sequences.is_empty() {
+                    resolved.byte_sequences.insert(argument_index, None);
+                }
+                if !resolved.primitive_loans.is_empty() {
+                    resolved.primitive_loans.insert(argument_index, None);
+                }
+                if !resolved.element_views.is_empty() {
+                    resolved.element_views.insert(argument_index, None);
+                }
             }
             resolved
         };
@@ -469,8 +480,10 @@ impl TerminalExecution<'_> {
                     self,
                     parameter,
                     &resolved.values[argument_index],
-                    resolved.byte_sequences[argument_index]
-                        .as_ref()
+                    resolved
+                        .byte_sequences
+                        .get(argument_index)
+                        .and_then(Option::as_ref)
                         .ok_or(malformed())?,
                     argument_index,
                 )?;
@@ -496,12 +509,21 @@ impl TerminalExecution<'_> {
                         boundary,
                         argument,
                         &resolved.values[argument_index],
-                        resolved.element_views[argument_index].as_ref(),
-                        resolved.aggregate_backings[argument_index].as_ref(),
+                        resolved
+                            .element_views
+                            .get(argument_index)
+                            .and_then(Option::as_ref),
+                        resolved
+                            .aggregate_backings
+                            .get(argument_index)
+                            .and_then(Option::as_ref),
                         argument_index,
                     )
                     .map_err(|error| error.in_argument_preparation("capture host storage cells"))?;
             }
+        }
+        if resolved.byte_sequences.is_empty() {
+            resolved.bytes.resize(parameters.len(), None);
         }
         for (argument_index, binding) in resolved.byte_sequences.iter().enumerate() {
             if resolved.storage_inputs.buffers.iter().any(|buffer| matches!(buffer,
@@ -569,22 +591,40 @@ impl TerminalExecution<'_> {
         if parameters.len() != arguments.len() {
             return Err(malformed());
         }
+        #[inline]
+        fn push_sparse<T>(
+            slots: &mut Vec<Option<T>>,
+            index: usize,
+            value: Option<T>,
+            capacity: usize,
+        ) {
+            if let Some(value) = value {
+                if slots.is_empty() {
+                    slots.reserve(capacity);
+                }
+                slots.resize_with(index, || None);
+                slots.push(Some(value));
+            } else if !slots.is_empty() {
+                slots.push(None);
+            }
+        }
+        let arg_count = arguments.len();
         let mut resolved = BoundaryArguments {
             local_identity_cursor: self.local_structural_identities.cursor(),
-            values: Vec::with_capacity(arguments.len()),
-            aggregate_backings: Vec::with_capacity(arguments.len()),
-            bytes: Vec::with_capacity(arguments.len()),
+            values: Vec::with_capacity(arg_count),
+            aggregate_backings: Vec::new(),
+            bytes: Vec::with_capacity(arg_count),
             buffers: Vec::new(),
             storage_inputs: BoundaryStorageInputs::default(),
             bindings: Vec::new(),
-            byte_sequences: Vec::with_capacity(arguments.len()),
-            primitive_loans: Vec::with_capacity(arguments.len()),
-            element_views: Vec::with_capacity(arguments.len()),
+            byte_sequences: Vec::new(),
+            primitive_loans: Vec::new(),
+            element_views: Vec::new(),
         };
         let mut local_array_roots: Option<
             crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
         > = None;
-        for (parameter, argument) in parameters.iter().zip(arguments) {
+        for (arg_index, (parameter, argument)) in parameters.iter().zip(arguments).enumerate() {
             self.require_owned_value_claims(argument)?;
             let declaration = self.structural_declaration(parameter.structural_type)?;
             match &declaration.shape {
@@ -597,10 +637,15 @@ impl TerminalExecution<'_> {
                         &mut resolved.local_identity_cursor,
                     )?;
                     resolved.values.push(loan.referent.clone());
-                    resolved.aggregate_backings.push(None);
-                    resolved.primitive_loans.push(Some(loan));
-                    resolved.byte_sequences.push(None);
-                    resolved.element_views.push(None);
+                    push_sparse(&mut resolved.aggregate_backings, arg_index, None, arg_count);
+                    push_sparse(
+                        &mut resolved.primitive_loans,
+                        arg_index,
+                        Some(loan),
+                        arg_count,
+                    );
+                    push_sparse(&mut resolved.byte_sequences, arg_index, None, arg_count);
+                    push_sparse(&mut resolved.element_views, arg_index, None, arg_count);
                 }
                 StructuralTypeShape::Opaque
                 | StructuralTypeShape::BorrowingOpaque { .. }
@@ -611,17 +656,22 @@ impl TerminalExecution<'_> {
                 | StructuralTypeShape::AtomicCell(_)
                 | StructuralTypeShape::TypeParameter
                 | StructuralTypeShape::PrimitiveScalar(_) => {
-                    resolved.primitive_loans.push(None);
+                    push_sparse(&mut resolved.primitive_loans, arg_index, None, arg_count);
                     let (value, backing) = self
                         .present_structural_argument(argument, parameter.structural_type)
                         .map_err(|error| error.in_argument_preparation("resolve source storage"))?;
-                    resolved.aggregate_backings.push(backing);
-                    resolved.byte_sequences.push(None);
-                    resolved.element_views.push(None);
+                    push_sparse(
+                        &mut resolved.aggregate_backings,
+                        arg_index,
+                        backing,
+                        arg_count,
+                    );
+                    push_sparse(&mut resolved.byte_sequences, arg_index, None, arg_count);
+                    push_sparse(&mut resolved.element_views, arg_index, None, arg_count);
                     resolved.values.push(value);
                 }
                 StructuralTypeShape::FixedArray { .. } => {
-                    resolved.primitive_loans.push(None);
+                    push_sparse(&mut resolved.primitive_loans, arg_index, None, arg_count);
                     let roots = local_array_roots.get_or_insert_with(|| {
                         crate::storage::runtime_rows::DensePlaceRows::new_local(
                             self.local_account.as_ref(),
@@ -639,21 +689,31 @@ impl TerminalExecution<'_> {
                         })?
                     {
                         resolved.values.push(referent);
-                        resolved.aggregate_backings.push(None);
-                        resolved.byte_sequences.push(None);
-                        resolved.element_views.push(Some(loan));
+                        push_sparse(&mut resolved.aggregate_backings, arg_index, None, arg_count);
+                        push_sparse(&mut resolved.byte_sequences, arg_index, None, arg_count);
+                        push_sparse(
+                            &mut resolved.element_views,
+                            arg_index,
+                            Some(loan),
+                            arg_count,
+                        );
                         continue;
                     }
                     let (value, backing) = self
                         .present_structural_argument(argument, parameter.structural_type)
                         .map_err(|error| error.in_argument_preparation("resolve source storage"))?;
-                    resolved.aggregate_backings.push(backing);
-                    resolved.byte_sequences.push(None);
-                    resolved.element_views.push(None);
+                    push_sparse(
+                        &mut resolved.aggregate_backings,
+                        arg_index,
+                        backing,
+                        arg_count,
+                    );
+                    push_sparse(&mut resolved.byte_sequences, arg_index, None, arg_count);
+                    push_sparse(&mut resolved.element_views, arg_index, None, arg_count);
                     resolved.values.push(value);
                 }
                 StructuralTypeShape::ElementView { .. } => {
-                    resolved.primitive_loans.push(None);
+                    push_sparse(&mut resolved.primitive_loans, arg_index, None, arg_count);
                     let roots = local_array_roots.get_or_insert_with(|| {
                         crate::storage::runtime_rows::DensePlaceRows::new_local(
                             self.local_account.as_ref(),
@@ -671,26 +731,41 @@ impl TerminalExecution<'_> {
                         })?
                     {
                         resolved.values.push(referent);
-                        resolved.aggregate_backings.push(None);
-                        resolved.byte_sequences.push(None);
-                        resolved.element_views.push(Some(loan));
+                        push_sparse(&mut resolved.aggregate_backings, arg_index, None, arg_count);
+                        push_sparse(&mut resolved.byte_sequences, arg_index, None, arg_count);
+                        push_sparse(
+                            &mut resolved.element_views,
+                            arg_index,
+                            Some(loan),
+                            arg_count,
+                        );
                         continue;
                     }
                     let (value, backing) = self
                         .present_structural_argument(argument, parameter.structural_type)
                         .map_err(|error| error.in_argument_preparation("resolve source storage"))?;
-                    resolved.aggregate_backings.push(backing);
-                    resolved.byte_sequences.push(None);
+                    push_sparse(
+                        &mut resolved.aggregate_backings,
+                        arg_index,
+                        backing,
+                        arg_count,
+                    );
+                    push_sparse(&mut resolved.byte_sequences, arg_index, None, arg_count);
                     let element_view = self
                         .bind_element_view_argument(parameter, argument, &value)
                         .map_err(|error| {
                             error.in_argument_preparation("bind element descriptor")
                         })?;
-                    resolved.element_views.push(element_view);
+                    push_sparse(
+                        &mut resolved.element_views,
+                        arg_index,
+                        element_view,
+                        arg_count,
+                    );
                     resolved.values.push(value);
                 }
                 StructuralTypeShape::ByteSequence(_) => {
-                    resolved.primitive_loans.push(None);
+                    push_sparse(&mut resolved.primitive_loans, arg_index, None, arg_count);
                     let roots = local_array_roots.get_or_insert_with(|| {
                         crate::storage::runtime_rows::DensePlaceRows::new_local(
                             self.local_account.as_ref(),
@@ -708,24 +783,34 @@ impl TerminalExecution<'_> {
                         })?
                     {
                         resolved.values.push(referent);
-                        resolved.aggregate_backings.push(None);
-                        resolved.byte_sequences.push(Some(binding));
-                        resolved.element_views.push(None);
+                        push_sparse(&mut resolved.aggregate_backings, arg_index, None, arg_count);
+                        push_sparse(
+                            &mut resolved.byte_sequences,
+                            arg_index,
+                            Some(binding),
+                            arg_count,
+                        );
+                        push_sparse(&mut resolved.element_views, arg_index, None, arg_count);
                         continue;
                     }
                     let (value, backing) = self
                         .present_structural_argument(argument, parameter.structural_type)
                         .map_err(|error| error.in_argument_preparation("resolve source storage"))?;
-                    resolved.aggregate_backings.push(backing);
+                    push_sparse(
+                        &mut resolved.aggregate_backings,
+                        arg_index,
+                        backing,
+                        arg_count,
+                    );
                     let binding = self
                         .bind_byte_sequence_argument(parameter, argument, &value, None)
                         .map_err(|error| error.in_argument_preparation("bind byte descriptor"))?;
-                    resolved.byte_sequences.push(binding);
-                    resolved.element_views.push(None);
+                    push_sparse(&mut resolved.byte_sequences, arg_index, binding, arg_count);
+                    push_sparse(&mut resolved.element_views, arg_index, None, arg_count);
                     resolved.values.push(value);
                 }
                 StructuralTypeShape::Reference { .. } => {
-                    resolved.primitive_loans.push(None);
+                    push_sparse(&mut resolved.primitive_loans, arg_index, None, arg_count);
                     let roots = local_array_roots.get_or_insert_with(|| {
                         crate::storage::runtime_rows::DensePlaceRows::new_local(
                             self.local_account.as_ref(),
@@ -743,17 +828,27 @@ impl TerminalExecution<'_> {
                         })?
                     {
                         resolved.values.push(referent);
-                        resolved.aggregate_backings.push(None);
-                        resolved.byte_sequences.push(Some(binding));
-                        resolved.element_views.push(None);
+                        push_sparse(&mut resolved.aggregate_backings, arg_index, None, arg_count);
+                        push_sparse(
+                            &mut resolved.byte_sequences,
+                            arg_index,
+                            Some(binding),
+                            arg_count,
+                        );
+                        push_sparse(&mut resolved.element_views, arg_index, None, arg_count);
                         continue;
                     }
                     let (value, backing) = self
                         .present_structural_argument(argument, parameter.structural_type)
                         .map_err(|error| error.in_argument_preparation("resolve source storage"))?;
-                    resolved.aggregate_backings.push(backing);
-                    resolved.byte_sequences.push(None);
-                    resolved.element_views.push(None);
+                    push_sparse(
+                        &mut resolved.aggregate_backings,
+                        arg_index,
+                        backing,
+                        arg_count,
+                    );
+                    push_sparse(&mut resolved.byte_sequences, arg_index, None, arg_count);
+                    push_sparse(&mut resolved.element_views, arg_index, None, arg_count);
                     resolved.values.push(value);
                 }
             }
