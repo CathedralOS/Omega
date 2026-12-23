@@ -213,8 +213,16 @@ pub(super) fn recover_over(
         let fixed_changed = !std::ptr::eq(
             resolved.base.selected_plan(),
             rewrite.selected().selected_plan(),
-        ) && resolved.base.selected_plan().functions
-            != rewrite.selected().selected_plan().functions;
+        ) && {
+            let base_fns = &resolved.base.selected_plan().functions;
+            let next_selected = rewrite.selected();
+            let next_fns = &next_selected.selected_plan().functions;
+            base_fns.len() != next_fns.len()
+                || (0..base_fns.len()).any(|idx| {
+                    !base_fns.shares_function_storage(next_fns, idx)
+                        && base_fns[idx] != next_fns[idx]
+                })
+        };
         #[cfg(feature = "allocation-research")]
         super::trace::event(format_args!("fixed changed={fixed_changed}"));
         let anchor_legality = resolved
@@ -401,8 +409,18 @@ fn recover_over_unsealed(
             if !pending.is_empty() {
                 use worker_budget::prelude::*;
                 let coalesce = home_reuse.scratch_mut().post_coloring_coalescing;
+                pending.sort_unstable_by(|&left, &right| {
+                    let left_regs = range_functions[left].virtual_registers.len();
+                    let right_regs = range_functions[right].virtual_registers.len();
+                    let left_work = (left_regs as u64)
+                        .saturating_mul(range_functions[left].block_domains.len().max(1) as u64);
+                    let right_work = (right_regs as u64)
+                        .saturating_mul(range_functions[right].block_domains.len().max(1) as u64);
+                    (right_work, right_regs, left).cmp(&(left_work, left_regs, right))
+                });
                 let placements: Vec<_> = pending
                     .into_par_iter()
+                    .with_max_len(1)
                     .map_init(
                         || {
                             let mut scratch = PlacementScratch::default();
@@ -483,7 +501,11 @@ fn recover_over_unsealed(
             failing.sort_unstable_by(|a, b| {
                 let a_len = range_functions[a.0].virtual_registers.len();
                 let b_len = range_functions[b.0].virtual_registers.len();
-                (b_len, a.0).cmp(&(a_len, b.0))
+                let a_work = (a_len as u64)
+                    .saturating_mul(range_functions[a.0].block_domains.len().max(1) as u64);
+                let b_work = (b_len as u64)
+                    .saturating_mul(range_functions[b.0].block_domains.len().max(1) as u64);
+                (b_work, b_len, a.0).cmp(&(a_work, a_len, b.0))
             });
             failing
                 .into_par_iter()

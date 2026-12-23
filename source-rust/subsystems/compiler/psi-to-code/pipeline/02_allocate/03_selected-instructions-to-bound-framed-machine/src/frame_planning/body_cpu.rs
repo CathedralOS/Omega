@@ -302,19 +302,7 @@ fn collect(
 
         let mut generated_effects = protocol.effects.clone();
         let mut masked_refusal = None;
-        for instruction in selected.instructions_and_terminators() {
-            if let selected_instructions::SelectedInstructionKind::RegisterAccess { operation } =
-                instruction.kind
-            {
-                match check_mask_operation(Preemption::Masked, operation) {
-                    Ok(()) => (),
-                    Err(Error::Unsupported(reason)) => {
-                        masked_refusal.get_or_insert(reason);
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
-        }
+        let mut checked_inline = true;
 
         let mut footprint = LocalCpuFootprint::default();
         let mut opaque_control = false;
@@ -330,8 +318,23 @@ fn collect(
                     ))?
             } else {
                 match selected_cursor.next() {
-                    Some(inst) if inst.id == row.instruction => inst,
+                    Some(inst) if inst.id == row.instruction => {
+                        if let selected_instructions::SelectedInstructionKind::RegisterAccess {
+                            operation,
+                        } = inst.kind
+                        {
+                            match check_mask_operation(Preemption::Masked, operation) {
+                                Ok(()) => (),
+                                Err(Error::Unsupported(reason)) => {
+                                    masked_refusal.get_or_insert(reason);
+                                }
+                                Err(error) => return Err(error),
+                            }
+                        }
+                        inst
+                    }
                     _ => {
+                        checked_inline = false;
                         let roster = lazy_roster.get_or_insert_with(|| {
                             SelectedInstructionRoster::new(selected.blocks.iter())
                         });
@@ -480,6 +483,23 @@ fn collect(
             }
         }
 
+        if !checked_inline || selected_cursor.next().is_some() {
+            masked_refusal = None;
+            for instruction in selected.instructions_and_terminators() {
+                if let selected_instructions::SelectedInstructionKind::RegisterAccess {
+                    operation,
+                } = instruction.kind
+                {
+                    match check_mask_operation(Preemption::Masked, operation) {
+                        Ok(()) => (),
+                        Err(Error::Unsupported(reason)) => {
+                            masked_refusal.get_or_insert(reason);
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+            }
+        }
         Ok(FunctionCpuSummary {
             footprint,
             generated_effects,
@@ -531,10 +551,19 @@ fn collect(
     let summaries: Vec<Result<FunctionCpuSummary, Error>> =
         if reachable.len() >= 2 && worker_budget::current_workers() > 1 {
             use worker_budget::prelude::*;
-            reachable
-                .par_iter()
-                .map(|&function_index| measure_function(function_index))
-                .collect()
+            let mut order: Vec<usize> = (0..reachable.len()).collect();
+            order.sort_unstable_by(|&left, &right| {
+                let left_blocks = source.functions[reachable[left]].blocks.len();
+                let right_blocks = source.functions[reachable[right]].blocks.len();
+                (right_blocks, left).cmp(&(left_blocks, right))
+            });
+            let mut indexed: Vec<(usize, Result<FunctionCpuSummary, Error>)> = order
+                .into_par_iter()
+                .with_max_len(1)
+                .map(|pos| (pos, measure_function(reachable[pos])))
+                .collect();
+            indexed.sort_unstable_by_key(|(pos, _)| *pos);
+            indexed.into_iter().map(|(_, res)| res).collect()
         } else {
             reachable
                 .iter()

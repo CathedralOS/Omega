@@ -495,7 +495,7 @@ fn shared_vector128_class_splits_128bit_abi_transport_with_packed_copy_not_float
             .into(),
         };
 
-        let updated = rewrite_function(&function, copy_rows, 7)
+        let updated = rewrite_function(&function, copy_rows, 7, true)
             .expect("fixed occurrences rewrite must not return UnsupportedCarrier")
             .expect("fixed occurrences should split multi-use fixed operands");
         let kinds: Vec<SelectedInstructionKind> = updated.blocks[0]
@@ -704,7 +704,7 @@ fn sparse_registers_and_block_settlements_remap_accurately() {
             ),
         },
     ]);
-    let updated = rewrite_function(&valid, copy_rows, 2)
+    let updated = rewrite_function(&valid, copy_rows, 2, true)
         .expect("sparse register rewrite must succeed")
         .expect("multi-use fixed sparse register must split");
     assert_eq!(updated.blocks[0].instructions.len(), 4);
@@ -721,7 +721,7 @@ fn sparse_registers_and_block_settlements_remap_accurately() {
 
     let out_of_range = build_function(vec![make_settlement(untouched_block, 1)]);
     assert_eq!(
-        rewrite_function(&out_of_range, copy_rows, 2),
+        rewrite_function(&out_of_range, copy_rows, 2, true),
         Err(FixedOccurrencesError::SourceMismatch)
     );
 }
@@ -916,7 +916,7 @@ fn hosted_body_and_terminator_settlements_survive_fixed_occurrence_before_copies
         .into(),
     };
 
-    let updated = rewrite_function(&function, copy_rows, 2)
+    let updated = rewrite_function(&function, copy_rows, 2, true)
         .expect("rewrite must succeed")
         .expect("both fixed uses must materialize before-copies");
     // Layout: [copy_for_write (0), HostedWriteByteI32 (1), copy_for_exit (2)] + terminator (3).

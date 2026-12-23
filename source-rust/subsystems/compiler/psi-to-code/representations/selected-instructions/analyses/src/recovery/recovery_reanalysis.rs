@@ -612,12 +612,18 @@ impl UnsealedRecoveryFacts {
             order.sort_unstable_by(|&left, &right| {
                 let left_fn = &next_plan.functions[left];
                 let right_fn = &next_plan.functions[right];
+                let left_work = (left_fn.virtual_registers.len() as u64)
+                    .saturating_mul(left_fn.blocks.len().max(1) as u64);
+                let right_work = (right_fn.virtual_registers.len() as u64)
+                    .saturating_mul(right_fn.blocks.len().max(1) as u64);
                 (
+                    right_work,
                     right_fn.virtual_registers.len(),
                     right_fn.blocks.len(),
                     left,
                 )
                     .cmp(&(
+                        left_work,
                         left_fn.virtual_registers.len(),
                         left_fn.blocks.len(),
                         right,

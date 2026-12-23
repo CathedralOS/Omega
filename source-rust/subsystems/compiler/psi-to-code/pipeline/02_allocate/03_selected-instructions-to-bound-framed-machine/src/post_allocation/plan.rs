@@ -343,12 +343,18 @@ fn build_functions(
         order.sort_unstable_by(|&left, &right| {
             let left_function = &selected.functions[left];
             let right_function = &selected.functions[right];
+            let left_work = (left_function.blocks.len() as u64)
+                .saturating_mul(left_function.virtual_registers.len().max(1) as u64);
+            let right_work = (right_function.blocks.len() as u64)
+                .saturating_mul(right_function.virtual_registers.len().max(1) as u64);
             (
+                right_work,
                 right_function.blocks.len(),
                 right_function.virtual_registers.len(),
                 left,
             )
                 .cmp(&(
+                    left_work,
                     left_function.blocks.len(),
                     left_function.virtual_registers.len(),
                     right,
@@ -483,20 +489,46 @@ fn build_instruction(
     }
     let alternative =
         choose_alternative(selected.id.0, &operands, &effects.alternatives, physical)?;
-    let unit_uses = RegisterUnitList::from_sorted_dedup(
-        effects
-            .unit_uses
-            .iter()
-            .copied()
-            .chain(operands.iter().flat_map(|op| op.read_units.iter().copied())),
-    );
-    let unit_defs = RegisterUnitList::from_sorted_dedup(
-        effects.unit_defs.iter().copied().chain(
-            operands
+    let mut read_op_count = 0usize;
+    let mut single_read_op = 0usize;
+    let mut write_op_count = 0usize;
+    let mut single_write_op = 0usize;
+    for (op_idx, op) in operands.iter().enumerate() {
+        if !op.read_units.as_slice().is_empty() {
+            read_op_count += 1;
+            single_read_op = op_idx;
+        }
+        if !op.write_units.as_slice().is_empty() {
+            write_op_count += 1;
+            single_write_op = op_idx;
+        }
+    }
+    let unit_uses = if read_op_count == 0 {
+        effects.unit_uses.clone()
+    } else if read_op_count == 1 && effects.unit_uses.as_slice().is_empty() {
+        operands[single_read_op].read_units.clone()
+    } else {
+        RegisterUnitList::from_sorted_dedup(
+            effects
+                .unit_uses
                 .iter()
-                .flat_map(|op| op.write_units.iter().copied()),
-        ),
-    );
+                .copied()
+                .chain(operands.iter().flat_map(|op| op.read_units.iter().copied())),
+        )
+    };
+    let unit_defs = if write_op_count == 0 {
+        effects.unit_defs.clone()
+    } else if write_op_count == 1 && effects.unit_defs.as_slice().is_empty() {
+        operands[single_write_op].write_units.clone()
+    } else {
+        RegisterUnitList::from_sorted_dedup(
+            effects.unit_defs.iter().copied().chain(
+                operands
+                    .iter()
+                    .flat_map(|op| op.write_units.iter().copied()),
+            ),
+        )
+    };
     Ok(PostAllocationMachineInstruction {
         instruction: selected.id,
         alternative,
