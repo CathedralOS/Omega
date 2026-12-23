@@ -740,7 +740,7 @@ machine resolve_call_upper_arg(
     carrier: u32,
     call_inst: |lpir|::LoweredInst
 ) -> CallUpperArg {
-    let cid: u64 = call_inst.arg_a as u64;
+    let cid: u64 = |lpir|::find_machine_by_spec(program, call_inst.arg_a) as u64;
     transition cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.residual_ensures.length || cid > program.result_upper_param.length
             || cid > program.result_upper_param_is_length.length || program.residual_ensures[cid - 1u64] || program.result_upper_param[cid - 1u64] == 0u32 {
         true -> CallUpperArg { .. },
