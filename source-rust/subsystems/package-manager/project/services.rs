@@ -398,7 +398,13 @@ impl SourceHost<'_, '_> {
             );
             return Ok(index);
         }
-        self.active_bundled_children.push_frame();
+        // Only eligible bundled children participate in `bundled_store` transitive
+        // child tracking. Pushing a frame for `ExternalLocal` packages is dead work
+        // and disables the settled-edge fast path in recursive `join_sources`.
+        let track_bundled_children = maybe_store_key.is_some();
+        if track_bundled_children {
+            self.active_bundled_children.push_frame();
+        }
         let live_result = (|| -> Result<_, PackageCommandError> {
             let executed = self.member_or_execute(child, purpose, backing, alias)?;
             let allow_pre_execute = !executed.pre_executed;
@@ -419,7 +425,11 @@ impl SourceHost<'_, '_> {
                 source_requests,
             ))
         })();
-        let transitive_children = self.active_bundled_children.pop_frame();
+        let transitive_children = if track_bundled_children {
+            self.active_bundled_children.pop_frame()
+        } else {
+            Vec::new()
+        };
         let (child, declared, graph, mut settled, required_programs, source_requests) =
             live_result?;
         self.session

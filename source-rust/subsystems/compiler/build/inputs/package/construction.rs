@@ -28,7 +28,6 @@ impl PackageCompilationInputs {
         }
         let mut canonical_packages: Vec<(PackageKeyIdentity, PackageCompilationSourceRecord)> =
             Vec::with_capacity(packages.len());
-        let mut roots: Vec<(PathBuf, PackageKeyIdentity)> = Vec::with_capacity(packages.len());
 
         for package in packages {
             if package.identity != root && package.canonical_source_metadata.is_some() {
@@ -100,9 +99,7 @@ impl PackageCompilationInputs {
                 dependencies: Vec::new(),
                 build_dependencies: Vec::new(),
             };
-            let normalized_root = normalize_root_for_comparison(&canonical_root);
             canonical_packages.push((package.identity, record));
-            roots.push((normalized_root, package.identity));
         }
 
         if canonical_packages.len() > 1 {
@@ -123,18 +120,26 @@ impl PackageCompilationInputs {
             canonical_packages = compacted;
         }
 
+        let mut roots: Vec<(std::borrow::Cow<'_, Path>, PackageKeyIdentity, usize)> =
+            Vec::with_capacity(canonical_packages.len());
+        for (package_index, (identity, record)) in canonical_packages.iter().enumerate() {
+            roots.push((
+                borrowed_root_for_comparison(&record.source_root),
+                *identity,
+                package_index,
+            ));
+        }
+
         if roots.len() > 1 {
             roots.sort_by(|left, right| left.0.cmp(&right.0));
             let mut write = 0usize;
             for read in 0..roots.len() {
                 if write > 0 && roots[read].0 == roots[write - 1].0 {
                     let duplicate = roots[read].1;
+                    let duplicate_index = roots[read].2;
                     let first = std::mem::replace(&mut roots[write - 1].1, duplicate);
-                    let path = super::lookup_sorted_by(&canonical_packages, |(existing, _)| {
-                        existing.cmp(&duplicate)
-                    })
-                    .map(|idx| canonical_packages[idx].1.source_root.clone())
-                    .unwrap_or_else(|| roots[write - 1].0.clone());
+                    roots[write - 1].2 = duplicate_index;
+                    let path = canonical_packages[duplicate_index].1.source_root.clone();
                     errors.push(PackageCompilationInputError::DuplicateSourceRoot {
                         first,
                         duplicate,
@@ -157,42 +162,39 @@ impl PackageCompilationInputs {
                 .iter()
                 .all(|(_, record)| record.preparing_source.is_none())
         {
-            append_overlapping_source_roots(&roots, &canonical_packages, &mut errors);
+            append_overlapping_source_root_refs(&roots, &canonical_packages, &mut errors);
         } else {
-            let mut acquired_roots: Vec<(PathBuf, PackageKeyIdentity)> =
+            let mut acquired_roots: Vec<(std::borrow::Cow<'_, Path>, PackageKeyIdentity, usize)> =
                 Vec::with_capacity(roots.len());
-            for (_, identity) in &roots {
-                let pkg_index = super::lookup_sorted_by(&canonical_packages, |(existing, _)| {
-                    existing.cmp(identity)
-                })
-                .expect("package root recorded from canonical_packages");
-                let acquired = canonical_packages[pkg_index].1.acquired_root();
-                let normalized_acquired = normalize_root_for_comparison(acquired);
+            for &(_, identity, package_index) in &roots {
+                let acquired = canonical_packages[package_index].1.acquired_root();
+                let normalized_acquired = borrowed_root_for_comparison(acquired);
                 if acquired_roots
                     .last()
-                    .is_some_and(|(last, _)| *last < normalized_acquired)
-                    || acquired_roots.is_empty()
+                    .is_none_or(|(last, _, _)| *last < normalized_acquired)
                 {
-                    acquired_roots.push((normalized_acquired, *identity));
+                    acquired_roots.push((normalized_acquired, identity, package_index));
                 } else {
-                    match super::search_sorted_by(&acquired_roots, |(existing, _)| {
+                    match super::search_sorted_by(&acquired_roots, |(existing, _, _)| {
                         existing.cmp(&normalized_acquired)
                     }) {
                         Ok(index) => {
-                            let first = std::mem::replace(&mut acquired_roots[index].1, *identity);
+                            let first = std::mem::replace(&mut acquired_roots[index].1, identity);
+                            acquired_roots[index].2 = package_index;
                             errors.push(PackageCompilationInputError::DuplicateSourceRoot {
                                 first,
-                                duplicate: *identity,
+                                duplicate: identity,
                                 path: acquired.to_owned(),
                             });
                         }
                         Err(index) => {
-                            acquired_roots.insert(index, (normalized_acquired, *identity))
+                            acquired_roots.push((normalized_acquired, identity, package_index));
+                            acquired_roots[index..].rotate_right(1);
                         }
                     }
                 }
             }
-            append_overlapping_source_roots(&acquired_roots, &canonical_packages, &mut errors);
+            append_overlapping_source_root_refs(&acquired_roots, &canonical_packages, &mut errors);
         }
 
         let root_index =
@@ -268,7 +270,10 @@ impl PackageCompilationInputs {
                         alias: dependency.alias,
                     });
                 }
-                Err(index) => aliases.insert(index, (dependency.alias, entry)),
+                Err(index) => {
+                    aliases.push((dependency.alias, entry));
+                    aliases[index..].rotate_right(1);
+                }
             }
         }
 
@@ -512,40 +517,40 @@ impl PackageCompilationInputs {
 
 /// Strip Windows verbatim path prefixes (`\\?\C:\...`, `\\?\UNC\...`) so
 /// canonicalized and logical package roots compare on one physical namespace.
-fn normalize_root_for_comparison(path: &Path) -> PathBuf {
+fn borrowed_root_for_comparison(path: &Path) -> std::borrow::Cow<'_, Path> {
     #[cfg(windows)]
     {
         if let Some(text) = path.to_str() {
             if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
-                return PathBuf::from(format!(r"\\{unc}"));
+                return std::borrow::Cow::Owned(PathBuf::from(format!(r"\\{unc}")));
             }
             if let Some(stripped) = text.strip_prefix(r"\\?\") {
-                return PathBuf::from(stripped);
+                return std::borrow::Cow::Borrowed(Path::new(stripped));
             }
         }
     }
-    path.to_path_buf()
+    std::borrow::Cow::Borrowed(path)
 }
 
-pub(super) fn append_overlapping_source_roots(
-    roots: &[(PathBuf, PackageKeyIdentity)],
+fn normalize_root_for_comparison(path: &Path) -> PathBuf {
+    borrowed_root_for_comparison(path).into_owned()
+}
+
+fn append_overlapping_source_root_refs(
+    roots: &[(std::borrow::Cow<'_, Path>, PackageKeyIdentity, usize)],
     packages: &[(PackageKeyIdentity, PackageCompilationSourceRecord)],
     errors: &mut Vec<PackageCompilationInputError>,
 ) {
     // Path ordering compares components. Every descendant immediately follows
     // its ancestor in one contiguous range, including grandchildren. Visit
     // each real overlap once, in diagnostic order, plus one stop per root.
-    for (index, (ancestor_root, ancestor_identity)) in roots.iter().enumerate() {
-        for (root, identity) in &roots[index + 1..] {
+    for (index, (ancestor_root, ancestor_identity, ancestor_slot)) in roots.iter().enumerate() {
+        for (root, identity, child_slot) in &roots[index + 1..] {
             let Ok(relative) = root.strip_prefix(ancestor_root) else {
                 break;
             };
-            let ancestor_pkg =
-                super::lookup_sorted_by(packages, |(existing, _)| existing.cmp(ancestor_identity))
-                    .map(|index| &packages[index].1);
-            let child_pkg =
-                super::lookup_sorted_by(packages, |(existing, _)| existing.cmp(identity))
-                    .map(|index| &packages[index].1);
+            let ancestor_pkg = packages.get(*ancestor_slot).map(|(_, record)| record);
+            let child_pkg = packages.get(*child_slot).map(|(_, record)| record);
             if let (Some(parent), Some(child)) = (
                 ancestor_pkg.and_then(acquired_tree),
                 child_pkg.and_then(acquired_tree),
@@ -555,12 +560,29 @@ pub(super) fn append_overlapping_source_roots(
             }
             errors.push(PackageCompilationInputError::OverlappingSourceRoots {
                 first: *ancestor_identity,
-                first_root: ancestor_root.clone(),
+                first_root: ancestor_root.as_ref().to_path_buf(),
                 second: *identity,
-                second_root: root.clone(),
+                second_root: root.as_ref().to_path_buf(),
             });
         }
     }
+}
+
+#[cfg(test)]
+pub(super) fn append_overlapping_source_roots(
+    roots: &[(PathBuf, PackageKeyIdentity)],
+    packages: &[(PackageKeyIdentity, PackageCompilationSourceRecord)],
+    errors: &mut Vec<PackageCompilationInputError>,
+) {
+    let refs: Vec<(std::borrow::Cow<'_, Path>, PackageKeyIdentity, usize)> = roots
+        .iter()
+        .map(|(root, identity)| {
+            let slot = super::lookup_sorted_by(packages, |(existing, _)| existing.cmp(identity))
+                .unwrap_or(usize::MAX);
+            (std::borrow::Cow::Borrowed(root.as_path()), *identity, slot)
+        })
+        .collect();
+    append_overlapping_source_root_refs(&refs, packages, errors);
 }
 
 fn acquired_tree(
