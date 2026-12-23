@@ -200,7 +200,8 @@ public machine admit_checked_physical_sites(
     register_has_service: bool8,
     register_requires_service: bool8,
     sites: @mutable [|auth_rev|::CheckedSiteRecord],
-    site_count: u64
+    site_count: u64,
+    sites_scratch: @mutable [|auth_rev|::CheckedSiteRecord]
 ) -> CheckedPhysicalAdmission {
     let port_ok: bool8 = !has_port_write || |auth_rev|::validate_port_write_target(arch);
     let reg_ok: bool8 = !has_register_op || |auth_rev|::validate_register_operation_target(
@@ -213,7 +214,7 @@ public machine admit_checked_physical_sites(
     match !port_ok || !reg_ok {
         true -> CheckedPhysicalAdmission { status: AUTHORITY_ERR_CHECKED_SITES, unique_site_count: 0u64 },
         false -> {
-            let dedup: |auth_rev|::CheckedSitesResult = |auth_rev|::dedup_and_verify_checked_sites(sites, site_count);
+            let dedup: |auth_rev|::CheckedSitesResult = |auth_rev|::dedup_and_verify_checked_sites_indexed_into(sites, site_count, sites_scratch);
             match dedup.ok {
                 false -> CheckedPhysicalAdmission { status: AUTHORITY_ERR_CHECKED_SITES, unique_site_count: 0u64 },
                 true -> CheckedPhysicalAdmission { status: AUTHORITY_OK, unique_site_count: dedup.count }
@@ -224,8 +225,8 @@ public machine admit_checked_physical_sites(
 
 // End-to-end terminal-authority closure review composing:
 // 1. `review_context::build_review_context` (boundary/mechanism/settlement/component indexing)
-// 2. `permission_policy_and_handle_release::validate_package_permission_custody`
-// 3. `authority_review::dedup_and_verify_checked_sites`
+// 2. `permission_policy_and_handle_release::validate_package_permission_custody_indexed_into`
+// 3. `authority_review::dedup_and_verify_checked_sites_indexed_into`
 // 4. `terminal_authority_policy` status & mechanism-inventory check
 // 5. `receipt::review_closure_leaves` (canonical BLAKE3 receipt authentication)
 // 6. Optional `isolated_execution::check_isolated_execution_grant` + interrupt-scope guard
@@ -233,8 +234,10 @@ public machine review_terminal_authority_closure(
     enc: @mutable |dde|::DomainDigestEncoder,
     context_input: |rev_ctx|::ReviewContextInput,
     permission_custody_rows: @[|pphr|::PermissionRow],
+    permission_custody_scratch: @mutable [|pphr|::PermissionRow],
     checked_sites: @mutable [|auth_rev|::CheckedSiteRecord],
     checked_site_count: u64,
+    checked_sites_scratch: @mutable [|auth_rev|::CheckedSiteRecord],
     physical_policy: |tap|::TerminalAuthorityPolicy,
     terminal_artifact_identity: [u8; 32],
     target: |tp|::NativeTarget,
@@ -256,11 +259,15 @@ public machine review_terminal_authority_closure(
     match ctx.status != |rev_ctx|::RC_OK {
         true -> fail_review(AUTHORITY_ERR_CONTEXT, ctx.status, |rcpt|::REVIEW_ERR_OK, 0u8, |iso_exec|::IE_OK),
         false -> {
-            let custody_rc: u8 = |pphr|::validate_package_permission_custody(permission_custody_rows);
+            let custody_rc: u8 = |pphr|::validate_package_permission_custody_indexed_into(permission_custody_rows, permission_custody_scratch);
             match custody_rc != |pphr|::PERM_OK {
                 true -> fail_review(AUTHORITY_ERR_PERMISSION_CUSTODY, ctx.status, |rcpt|::REVIEW_ERR_OK, 0u8, |iso_exec|::IE_OK),
                 false -> {
-                    let dedup: |auth_rev|::CheckedSitesResult = |auth_rev|::dedup_and_verify_checked_sites(checked_sites, checked_site_count);
+                    let dedup: |auth_rev|::CheckedSitesResult = |auth_rev|::dedup_and_verify_checked_sites_indexed_into(
+                        checked_sites,
+                        checked_site_count,
+                        checked_sites_scratch
+                    );
                     match !dedup.ok {
                         true -> fail_review(AUTHORITY_ERR_CHECKED_SITES, ctx.status, |rcpt|::REVIEW_ERR_OK, 0u8, |iso_exec|::IE_OK),
                         false ->
@@ -379,12 +386,6 @@ public machine authority_encode_mechanism_to_digest_slices(
     intrinsic_bytes: @[u8]
 ) -> bool8 {
     |mech|::encode_mechanism_to_digest_slices(enc, header, intrinsic_bytes)
-}
-
-public machine authority_validate_package_permission_custody(
-    rows: @[|pphr|::PermissionRow]
-) -> u8 {
-    |pphr|::validate_package_permission_custody(rows)
 }
 
 public machine authority_validate_package_permission_custody_indexed_into(

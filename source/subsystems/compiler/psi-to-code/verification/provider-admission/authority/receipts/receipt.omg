@@ -869,22 +869,7 @@ machine encode_authority_classes(
     disp: |auth|::TerminalAuthorityDisposition
 ) -> bool8 {
     mutable tags: [u8; 16] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     let n: u64 = |auth|::disposition_write_canonical_tags(disp, @mutable tags[..]);
     transition n <= 16u64 {
@@ -1111,30 +1096,6 @@ public machine compute_closure_review_identity_checked(
             }
         }
     }
-}
-
-public machine compute_closure_review_identity(
-    enc: @mutable |dde|::DomainDigestEncoder,
-    terminal_artifact_identity: [u8; 32],
-    target: |tp|::NativeTarget,
-    selected_provider_closure: [u8; 32],
-    physical_policy: TerminalAuthorityPolicyIdentity,
-    permission_policy: OptPermissionPolicy,
-    leaves: @[TerminalAuthorityClosureLeaf],
-    id_spans: @[IdentitySpan],
-    id_text_pool: @[u8]
-) -> [u8; 32] {
-    compute_closure_review_identity_checked(
-        enc,
-        terminal_artifact_identity,
-        target,
-        selected_provider_closure,
-        physical_policy,
-        permission_policy,
-        leaves,
-        id_spans,
-        id_text_pool
-    ).identity
 }
 
 // Mirrors `TerminalAuthorityClosureReviewReceipt::from_reviewed_leaves`.
