@@ -326,9 +326,6 @@ public machine decide_additive_dfa_into(
                             mutable cur_states: [u16; 1024];
                             mutable next_states: [u16; 1024];
                             mutable seen_bits: [u64; 16];
-                            zero_u16(@mutable cur_states[..], 0u64);
-                            zero_u16(@mutable next_states[..], 0u64);
-                            zero_u64(@mutable seen_bits[..], 0u64);
                             zero_bool(vals, terms.length, 0u64);
                             cur_states[0] = init_state;
                             run_positions(
@@ -397,36 +394,6 @@ public machine decide_additive_dfa_into(
                 }
             },
             _ -> true
-        }
-    }
-
-    machine zero_u16(
-        buf: @mutable [u16],
-        i: u64
-    )
-        requires i <= buf.length
-        terminates by buf.length - i {
-        transition i < buf.length {
-            true -> {
-                buf[i] = 0u16;
-                zero_u16(buf, i + 1u64)
-            },
-            _ -> {}
-        }
-    }
-
-    machine zero_u64(
-        buf: @mutable [u64],
-        i: u64
-    )
-        requires i <= buf.length
-        terminates by buf.length - i {
-        transition i < buf.length {
-            true -> {
-                buf[i] = 0u64;
-                zero_u64(buf, i + 1u64)
-            },
-            _ -> {}
         }
     }
 
