@@ -34,7 +34,6 @@ public machine compile(
         files,
         edges,
         entry,
-        "main",
         @mutable workspace.frontend,
         @mutable workspace.artifact[..]
     );

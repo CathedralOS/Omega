@@ -1109,6 +1109,29 @@ machine assert_alpha_tape_compiles(
     require_ok(contains_byte(@bufs.response[31u64..out.response_length], 20u8, 0u64));
 }
 
+public machine test_alpha_entry_requires_the_root_callable(
+    bufs: @mutable AlphaEntryTestBufs
+)
+    satisfies AlphaEntryAggregateTests::run
+    crashes? Trap {
+    let imported: u64 = build_two_snapshot_ocreq(
+        @mutable bufs.request_buffer[..],
+        |standalone|::BUILD_DEFAULT,
+        |standalone|::SNAPSHOT_REGULAR_FILE,
+        "lib.omg",
+        "public machine main() -> u8 { 42u8 }",
+        "main.omg",
+        "use lib.omg as lib; machine other() -> u8 { |lib|::main() }"
+    );
+    let missing: |entry|::StandaloneDispatchOutcome = response_for(@bufs.request_buffer[..imported], false, @mutable bufs.workspace, @mutable bufs.response[..]);
+    require_ok(missing.encoded && missing.exit_code == |entry|::ALPHA_EXIT_REJECT && bufs.response[9] == |standalone|::SPACE_CANONICAL_SOURCE
+        && bufs.response[12] == 90);
+    let unary: u64 = build_single_file_ocreq(@mutable bufs.request_buffer[..], true, "machine main(value: u8) -> u8 { value }", "alpha_bootstrap");
+    let invalid: |entry|::StandaloneDispatchOutcome = response_for(@bufs.request_buffer[..unary], false, @mutable bufs.workspace, @mutable bufs.response[..]);
+    require_ok(invalid.encoded && invalid.exit_code == |entry|::ALPHA_EXIT_REJECT && bufs.response[9] == |standalone|::SPACE_CANONICAL_SOURCE
+        && bufs.response[12] == 90);
+}
+
 public machine test_alpha_entry_publication_span(
     bufs: @mutable AlphaEntryTestBufs
 )

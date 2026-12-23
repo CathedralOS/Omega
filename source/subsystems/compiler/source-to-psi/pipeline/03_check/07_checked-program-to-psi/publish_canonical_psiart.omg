@@ -200,7 +200,8 @@ public machine validate_publication_custody(
 
 // The caller supplies a checked program. Check and publication must select
 // the same lowered machine, independently of any codec or output capacity.
-// Zero means refusal. Only an unbound codec request may use the last row.
+// Named entries must be unique and nullary. The receiving target checks
+// the result shape. Only an unbound codec request may use the last row.
 public machine select_entry(
     program: @|lowered_ir|::LoweredProgram,
     entry_name: @[u8]
@@ -228,7 +229,7 @@ public machine select_entry(
                 let row: |lowered_ir|::LoweredMachine = program.machines[slot];
                 transition {
                     !matches_entry(program, row.sym_id, name, unbound) -> select(program, name, unbound, slot + 1, count, selected),
-                    !unbound && (selected != 0 || row.param_count != 0 || row.return_type != |typed_table|::TYPE_UNIT) -> 0u64,
+                    !unbound && (selected != 0 || row.param_count != 0 || row.block_count == 0) -> 0u64,
                     _ -> select(program, name, unbound, slot + 1, count, slot + 1)
                 }
             }
@@ -244,7 +245,8 @@ public machine select_application_entry(
     entry_name: @[u8]
 ) -> u64 {
     let entry: u64 = select_entry(program, entry_name);
-    match entry != 0 && entry_name.length != 0 && direct_execution(program) {
+    transition entry != 0 && entry_name.length != 0 && entry <= program.machines.length && program.machines[entry - 1].return_type == |typed_table|::TYPE_UNIT
+            && direct_execution(program) {
         true -> entry,
         false -> 0
     }
