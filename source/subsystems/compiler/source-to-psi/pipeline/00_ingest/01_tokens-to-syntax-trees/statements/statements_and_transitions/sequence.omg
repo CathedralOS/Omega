@@ -1243,22 +1243,26 @@ machine local_or_expression_fast(
             let n_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, name.pos);
             let n_start: u64 = n_span.start as u64;
             let n_end: u64 = n_span.end as u64;
-            !(n_end == n_start + 7u64 && n_end <= source.length && source[n_start] == 109u8 && |keywords|::lexeme_equals(@source[n_start..n_end], "mutable"))
+            !(n_end == n_start + 7u64 && n_end <= source.length && source[n_start] == 109u8 && source[n_start + 1u64] == 117u8 && source[n_start + 2u64] == 116u8
+                && source[n_start + 3u64] == 97u8 && source[n_start + 4u64] == 98u8 && source[n_start + 5u64] == 108u8 && source[n_start + 6u64] == 101u8)
         }
     };
     transition is_plain_ident_colon {
         false -> local_or_expression_fallback(source, stream, cursor, generation, table, stack),
         true -> {
             let type_start: |input|::ParserCursor = |input|::cursor_advance(stream, after_name);
-            transition |refs|::try_parse_simple_type(
-                    source,
-                    stream,
-                    type_start,
-                    generation,
-                    |refs|::TypePosition::BindingAnnotation,
-                    @mutable table.type_references
-                ) {
-                |refs|::TypeResult::Parsed { handle, rest as after } -> {
+            let simple_type: |refs|::SimpleTypeResult = |refs|::try_parse_simple_type_compact(
+                source,
+                stream,
+                type_start,
+                generation,
+                |refs|::TypePosition::BindingAnnotation,
+                @mutable table.type_references
+            );
+            transition simple_type.ok {
+                true -> {
+                    let handle: |spans|::PageHandle = simple_type.handle;
+                    let after: |input|::ParserCursor = simple_type.rest;
                     let n_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, name.pos);
                     let member: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
                         source_id: name.source_id as u64,
@@ -1273,11 +1277,11 @@ machine local_or_expression_fast(
                         ..
                     };
                     transition |input|::cursor_code(stream, after) == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL {
-                        true -> fast_init_local(source, stream, after, generation, table, stack, binding),
+                        true -> fast_init_local(source, stream, after, generation, table, stack, name.pos, name.source_id, handle, writable),
                         false -> terminated(stream, after, @mutable table.statements, stack, |flow|::StatementNode::LocalData { value: binding })
                     }
                 },
-                _ -> local_or_expression_fallback(source, stream, cursor, generation, table, stack)
+                false -> local_or_expression_fallback(source, stream, cursor, generation, table, stack)
             }
         }
     }
@@ -1290,7 +1294,10 @@ machine fast_init_local(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable SequenceStack,
-    initial_binding: |flow|::TableLocalData
+    name_pos: u64,
+    name_source_id: u32,
+    type_handle: |spans|::PageHandle,
+    writable: bool8
 ) -> u8
     crashes? Trap {
     let init_start: |input|::ParserCursor = |input|::cursor_advance(stream, equal_site);
@@ -1304,9 +1311,21 @@ machine fast_init_local(
         @mutable stack.parser.expressions,
         stack.parser.expressions.base
     );
+    let n_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, name_pos);
+    let binding_member: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+        source_id: name_source_id as u64,
+        span: |spans|::SyntaxSpan { start: n_span.start as u64, end: n_span.end as u64 }
+    };
+    mutable binding: |flow|::TableLocalData = |flow|::TableLocalData {
+        role: |semantics|::ROLE_VALUE,
+        name: |ids|::ident_source_backed(generation, binding_member),
+        type_reference: type_handle,
+        is_mutable: writable,
+        relevance: |semantics|::RELEVANCE_RELEVANT,
+        ..
+    };
     transition init_status == |expressions|::FAST_PARSED && stack.parser.depth == 0u64 {
         true -> {
-            mutable binding: |flow|::TableLocalData = initial_binding;
             mutable init_rest: |input|::ParserCursor = init_start;
             init_rest.pos = stack.parser.expressions.fast_pos;
             binding.initial_value = stack.parser.expressions.fast_handle;
@@ -1345,7 +1364,7 @@ machine fast_init_local(
                 Operand {
                     site: equal_site,
                     target: |spans|::PageHandle { .. },
-                    form: Assignment::Initialize { binding: initial_binding }
+                    form: Assignment::Initialize { binding: binding }
                 },
                 stack.parser.expressions.goal,
                 init_status
