@@ -1764,6 +1764,7 @@ machine emit_byte_word(
 machine emit_cpu_supports(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
     arguments: |rel|::PageHandleSpan,
     val_map: @ExprValueMap,
     program: @mutable |lpir|::LoweredProgram,
@@ -1790,7 +1791,7 @@ machine emit_cpu_supports(
     };
     let name_slot: u64 = (name_id as u64) -| 1u64;
     transition {
-        arguments.count != 1u32 || result != |tside|::TYPE_BOOL || name_id == 0u32 || name_slot >= (resolved.names.count as u64) || name_slot >= |rside|::MAX_NAMES -> {
+        arguments.count != 1u32 || !|tside|::is_boolean_type(@typed.pool, result) || name_id == 0u32 || name_slot >= (resolved.names.count as u64) || name_slot >= |rside|::MAX_NAMES -> {
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, start, end, variant_sym);
             |lpir|::VALUE_NONE
         },
@@ -3304,6 +3305,7 @@ machine finish_lower_expr(
                                             emit_cpu_supports(
                                                 tables,
                                                 resolved,
+                                                typed,
                                                 value.arguments,
                                                 val_map,
                                                 program,

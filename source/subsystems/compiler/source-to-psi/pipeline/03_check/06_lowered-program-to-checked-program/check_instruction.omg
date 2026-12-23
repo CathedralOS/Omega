@@ -1739,8 +1739,8 @@ machine check_instruction(
             };
         },
         op == |lpir|::OP_CPU_SUPPORTS -> {
-            let valid_query: bool8 = inst.type_id == |lowered_types|::TYPE_BOOL && inst.imm_u64 == 0u64 && inst.arg_a <= 255u32 && inst.arg_b <= 255u32
-                && |cpu_features|::cpu_feature_from_tags(inst.arg_a as u8, inst.arg_b as u8).found;
+            let valid_query: bool8 = |lowered_types|::is_boolean_type(@facts.pool, inst.type_id) && inst.imm_u64 == 0u64 && inst.arg_a <= 255u32
+                && inst.arg_b <= 255u32 && |cpu_features|::cpu_feature_from_tags(inst.arg_a as u8, inst.arg_b as u8).found;
             match valid_query {
                 true -> {},
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_b)
