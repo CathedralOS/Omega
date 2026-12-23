@@ -203,7 +203,7 @@ fn qualify_shared_types() {
         let mut samples = Vec::new();
         for _ in 0..5 {
             let module = fixture(18_089, 128);
-            let elapsed = (|| {
+            let elapsed = {
                 VISITS.store(0, Ordering::Relaxed);
                 PREPARATIONS.store(0, Ordering::Relaxed);
                 let start = std::time::Instant::now();
@@ -217,7 +217,7 @@ fn qualify_shared_types() {
                     DECLARATION_NS.load(Ordering::Relaxed) as f64 / 1e6
                 );
                 elapsed.as_secs_f64() * 1000.0
-            })();
+            };
             samples.push(elapsed);
         }
         samples.sort_by(f64::total_cmp);
