@@ -673,6 +673,8 @@ impl<'a> Storage<'a> {
                         recast_bounds: None,
                     },
                     operation: operation.id,
+                    owner_place,
+                    owner_depth: owner.segments.len(),
                     call_values: values,
                     call_cases: cases,
                     direct_result_owner,
@@ -699,6 +701,8 @@ impl<'a> Storage<'a> {
                         recast_bounds: None,
                     },
                     operation: operation.id,
+                    owner_place,
+                    owner_depth: owner.segments.len(),
                     call_values: values,
                     call_cases: cases,
                     direct_result_owner,
@@ -1184,6 +1188,14 @@ impl<'a> Storage<'a> {
             {
                 continue;
             }
+            if direct_entry_eligible
+                && !leaf.segments.contains(&Segment::Referent)
+                && formal.qualifications.is_empty()
+                && formal.projected_qualifications.is_empty()
+                && !self.path_has_any_direct_clause(&leaf, Construct::Value(value))?
+            {
+                continue;
+            }
             for premise in self.premises(
                 references,
                 tables,
@@ -1202,6 +1214,28 @@ impl<'a> Storage<'a> {
             premises.dedup();
         }
         Ok(premises)
+    }
+
+    /// True when any `Shape::Typed(ty)` strictly above `leaf`'s scalar slot
+    /// carries direct `requires` clauses (fails closed to `true` on error).
+    fn path_has_any_direct_clause(&self, leaf: &Lineage, concerns: Construct) -> Checked<bool> {
+        let mut found = false;
+        let ancestors = &leaf.segments[..leaf.segments.len().saturating_sub(1)];
+        let result = self.shape_with(leaf.root, ancestors, concerns, |shape, _| {
+            if let Shape::Typed(structural_type) = *shape
+                && self.plan.type_clauses.has_direct(structural_type)
+            {
+                found = true;
+            }
+            Ok(true)
+        });
+        match result {
+            Ok(Some(Shape::Typed(structural_type))) => {
+                Ok(found || self.plan.type_clauses.has_direct(structural_type))
+            }
+            Ok(Some(_)) => Ok(found),
+            Ok(None) | Err(_) => Ok(true),
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1304,6 +1338,8 @@ impl<'a> Storage<'a> {
 struct ReturnedOwner<'s, 'a> {
     held: Held<'s, 'a>,
     operation: OperationId,
+    owner_place: ExactPlaceId,
+    owner_depth: usize,
     call_values: &'s [(ExactPlaceId, ValueId)],
     call_cases: &'s [CaseName],
     direct_result_owner: bool,
@@ -1325,6 +1361,51 @@ impl ReturnedOwner<'_, '_> {
         {
             return Ok(None);
         }
+        let exact = if leaf.segments.len() >= self.owner_depth
+            && leaf.segments.starts_with(&self.held.place.segments)
+        {
+            let mut at = self.owner_place;
+            let mut resolved = Some(at);
+            for segment in &leaf.segments[self.owner_depth..] {
+                let row = terminal_check_tables::row(
+                    &self.held.tables.places,
+                    at,
+                    storage.machine,
+                    concerns,
+                )
+                .map_err(crate::Unbound::Refused)?;
+                let Some(child) = row.child(&self.held.tables.places, *segment) else {
+                    resolved = None;
+                    break;
+                };
+                at = child;
+                resolved = Some(at);
+            }
+            resolved
+        } else {
+            storage
+                .interned(self.held.tables, leaf, concerns)
+                .map_err(crate::Unbound::Refused)?
+        };
+        if let Some(exact) = exact
+            && let Ok(position) = self
+                .call_values
+                .binary_search_by_key(&exact, |(place, _)| *place)
+        {
+            let value = self.call_values[position].1;
+            let held_type = self
+                .held
+                .tables
+                .values
+                .checked(value, storage.machine, concerns)
+                .map_err(crate::Unbound::Refused)?
+                .scalar_type;
+            if held_type == scalar_type {
+                // `initial_contents_are_declared` already validated every
+                // `call_values` leaf's exact scalar shape against its row type.
+                return Ok(Some(ScalarTerm::value(value, scalar_type)));
+            }
+        }
         if !matches!(
             storage.shape(leaf, concerns).map_err(crate::Unbound::Refused)?,
             Shape::Scalar(declared) if declared == scalar_type
@@ -1334,30 +1415,7 @@ impl ReturnedOwner<'_, '_> {
                 "a clause names storage with another scalar type",
             )));
         }
-        let Some(exact) = storage
-            .interned(self.held.tables, leaf, concerns)
-            .map_err(crate::Unbound::Refused)?
-        else {
-            return Ok(None);
-        };
-        let Ok(position) = self
-            .call_values
-            .binary_search_by_key(&exact, |(place, _)| *place)
-        else {
-            return Ok(None);
-        };
-        let value = self.call_values[position].1;
-        let held_type = self
-            .held
-            .tables
-            .values
-            .checked(value, storage.machine, concerns)
-            .map_err(crate::Unbound::Refused)?
-            .scalar_type;
-        if held_type != scalar_type {
-            return Ok(None);
-        }
-        Ok(Some(ScalarTerm::value(value, scalar_type)))
+        Ok(None)
     }
 
     fn observation(
