@@ -40,7 +40,7 @@ data Condition [copy] {
 
 // A row belongs to the current function only when its epoch matches.
 data Definition [copy] {
-    epoch: u64;
+    epoch: u32;
     literal: bool8;
     bits: u64;
 }
@@ -48,7 +48,7 @@ data Definition [copy] {
 // Recycled across functions. Start from zeroed storage and use analyze alone.
 public data Analysis {
     query: Query;
-    epoch: u64;
+    epoch: u32;
     parameters: u64;
     definitions: [Definition; REGISTERS];
     reached: [bool8; BLOCKS];
@@ -97,22 +97,27 @@ machine index_rows(
                 },
                 false -> {}
             };
-            match dst < REGISTERS && |uses|::writes_destination(inst.opcode) {
+            match !(state.query in Query::Redundant) {
+                false -> {},
                 true -> {
-                    let single: bool8 = !defined_before(state, dst) && inst.opcode == |ir|::SEL_OP_MOV_IMM64;
-                    state.definitions[dst].epoch = state.epoch;
-                    state.definitions[dst].literal = single;
-                    state.definitions[dst].bits = inst.immediate_value;
-                },
-                false -> {}
-            };
-            match upper > 0 && upper < REGISTERS {
-                true -> {
-                    state.definitions[upper].epoch = state.epoch;
-                    state.definitions[upper].literal = false;
-                    state.definitions[upper].bits = 0;
-                },
-                false -> {}
+                    match dst < REGISTERS && |uses|::writes_destination(inst.opcode) {
+                        true -> {
+                            let single: bool8 = inst.opcode == |ir|::SEL_OP_MOV_IMM64 && !defined_before(state, dst);
+                            state.definitions[dst].epoch = state.epoch;
+                            state.definitions[dst].literal = single;
+                            state.definitions[dst].bits = inst.immediate_value;
+                        },
+                        false -> {}
+                    };
+                    match upper > 0 && upper < REGISTERS {
+                        true -> {
+                            state.definitions[upper].epoch = state.epoch;
+                            state.definitions[upper].literal = false;
+                            state.definitions[upper].bits = 0;
+                        },
+                        false -> {}
+                    };
+                }
             };
             index_rows(state, rows, first, i + 1)
         }
@@ -293,7 +298,7 @@ machine transfer(
                     let candidate: Condition = comparison(state, inst, block, i);
                     match publish && agree(facts, @candidate, state.query) {
                         true -> {
-                            rows[i] = |ir|::SelectedInstructionEntry { opcode: |ir|::SEL_OP_NOP, .. };
+                            rows[i].opcode = |ir|::SEL_OP_NOP;
                         },
                         false -> {}
                     };
@@ -410,7 +415,7 @@ machine visit_blocks(
                     match publish {
                         false -> {
                             state.reached[local] = false;
-                            state.input[local] = Condition { .. };
+                            state.input[local].known = false;
                             index_rows(state, @program.instructions[first..first + len], first, 0);
                         },
                         true -> {
@@ -436,11 +441,16 @@ machine save_incoming(
         false -> true,
         true -> {
             let fact: @Condition = @state.input[i];
-            incoming[i] = match
-            state.reached[i] && fact.known && fact.left.literal && fact.right.literal {
-                true -> ConstantFlags { known: true, left: fact.left.value, right: fact.right.value }, false -> ConstantFlags { .. }
-            }
-            ;
+            match state.reached[i] && fact.known && fact.left.literal && fact.right.literal {
+                true -> {
+                    incoming[i].known = true;
+                    incoming[i].left = fact.left.value;
+                    incoming[i].right = fact.right.value;
+                },
+                false -> {
+                    incoming[i].known = false;
+                }
+            };
             save_incoming(state, incoming, i + 1)
         }
     }
@@ -451,10 +461,10 @@ machine begin(
     start: u64,
     count: u64,
     state: @mutable Analysis,
-    previous: u64
+    previous: u32
 ) -> bool8
-    requires start <= BLOCKS && count <= BLOCKS - start && previous < 18446744073709551615u64 {
-    state.epoch = previous + 1;
+    requires start <= BLOCKS && count <= BLOCKS - start && previous < 4294967295u32 {
+    state.epoch = previous + 1u32;
     visit_blocks(program, start, count, state, 0, false)
 }
 
@@ -474,9 +484,9 @@ public machine analyze(
     state.tail = 0;
     state.parameters = parameters;
     state.compare_count = 0;
-    let epoch: u64 = state.epoch;
+    let epoch: u32 = state.epoch;
     transition {
-        epoch == 18446744073709551615u64 -> false,
+        epoch == 4294967295u32 -> false,
         (query in Query::Reaching) && incoming.length != spans.length -> false,
         !begin(program, start, spans.length, state, epoch) -> false,
         !can_answer(state, @program.instructions[..]) ->

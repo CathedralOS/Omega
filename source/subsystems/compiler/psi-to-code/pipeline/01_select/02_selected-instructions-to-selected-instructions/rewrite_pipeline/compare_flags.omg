@@ -296,8 +296,8 @@ public machine remove_dead(
     flow.tail = 0;
     transition {
         !seed(program, start, spans.length, 0, flow) -> false,
-        !reverse_edges(flow, spans, targets, 0) -> false,
-        !solve(flow, 0) -> false,
+        flow.tail > 0 && !reverse_edges(flow, spans, targets, 0) -> false,
+        flow.tail > 0 && !solve(flow, 0) -> false,
         _ -> sweep_blocks(program, start, @flow.blocks[..spans.length], 0)
     }
 }

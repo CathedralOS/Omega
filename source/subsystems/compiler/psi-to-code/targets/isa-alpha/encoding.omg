@@ -1060,13 +1060,13 @@ machine emit_operation(
 ) -> bool8 {
     transition {
         op.opcode != |machine_forms|::OP_LITERAL_ADDRESS -> |operations|::emit(t, out, func, op),
-        !|literals|::valid(pool, op.literal) || op.literal.start > 18446744073709551615u64 - t.literal_base -> false,
+        !|literals|::valid(pool, op.literal) || (op.literal.start as u64) > 18446744073709551615u64 - t.literal_base -> false,
         _ -> {
             let address: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
                 opcode: |machine_forms|::OP_MOV_IMM64,
                 destination_preg: op.destination_preg,
                 destination_spill_slot: op.destination_spill_slot,
-                immediate_value: t.literal_base + op.literal.start,
+                immediate_value: t.literal_base + (op.literal.start as u64),
                 ..
             };
             |operations|::emit(t, out, func, @address)
