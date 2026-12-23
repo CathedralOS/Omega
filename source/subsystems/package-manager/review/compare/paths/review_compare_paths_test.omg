@@ -17,83 +17,43 @@ machine assert_true(
     }
 }
 
-machine empty_edge(
-) -> |bpr|::EdgeRow {
-    |bpr|::EdgeRow {
-        requester_key: 0u64,
-        purpose: 0u64,
-        dep_index: 0u64,
-        alias_id: 0u64,
-        selected_key: 0u64
-    }
-}
-
 public machine test_bfs_shortest_canonical_path_and_diamond_tiebreak()
     satisfies ReviewComparePathsTests::run
     crashes? Trap {
-    let e0: |bpr|::EdgeRow = empty_edge();
-    let pkgs: [u64; 16] = [
-        10u64,
-        20u64,
-        30u64,
-        40u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
+    let pkgs: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let empty_edges: [|bpr|::EdgeRow; 0] = [];
+    mutable parents: [|bpr|::ParentLink; 4];
+    mutable ids: [u64; 4];
+    mutable queue: [u64; 4];
+    mutable steps: [|bpr|::PathStep; 4];
 
     // 1. Empty-edges fast path skips BFS queue pops completely.
-    let empty_edges: [|bpr|::EdgeRow; 32] = [
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0
-    ];
-    let t_empty: |bpr|::BfsTable = |bpr|::build_bfs_parents(@pkgs, 1u64, @empty_edges, 0u64, 10u64);
+    let t_empty: |bpr|::BfsHeader = |bpr|::build_bfs_parents_with_scratch(
+        @pkgs[..],
+        1u64,
+        @empty_edges[..],
+        0u64,
+        10u64,
+        @mutable parents[..],
+        @mutable ids[..],
+        @mutable queue[..]
+    );
     assert_true(t_empty.status == |bpr|::PATH_OK && t_empty.bfs_pops == 0u64);
-    let p_root: |bpr|::ReconstructedPath = |bpr|::reconstruct_shortest_path(t_empty, @pkgs, @empty_edges, 0u64, 10u64, 16u64);
+    let p_root: |bpr|::ReconstructedPathHeader = |bpr|::reconstruct_shortest_path_into(
+        t_empty,
+        @parents[..],
+        @pkgs[..],
+        @empty_edges[..],
+        0u64,
+        10u64,
+        16u64,
+        @mutable steps[..]
+    );
     assert_true(p_root.status == |bpr|::PATH_OK && p_root.step_count == 0u64 && p_root.identity_hashes == 0u64);
 
     // 2. Diamond graph sorted by requester_key: 10->20 (alias 1), 10->30 (alias 2), 20->40 (alias 3), 30->40 (alias 4).
     // Canonical BFS selects 10 -> 20 -> 40 (aliases 1, 3) with only 2 identity hashes!
-    let diamond: [|bpr|::EdgeRow; 32] = [
+    let diamond: [|bpr|::EdgeRow; 4] = [
         |bpr|::EdgeRow {
             requester_key: 10u64,
             purpose: 0u64,
@@ -121,79 +81,62 @@ public machine test_bfs_shortest_canonical_path_and_diamond_tiebreak()
             dep_index: 0u64,
             alias_id: 4u64,
             selected_key: 40u64
-        },
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0
+        }
     ];
-    let td: |bpr|::BfsTable = |bpr|::build_bfs_parents(@pkgs, 4u64, @diamond, 4u64, 10u64);
+    let td: |bpr|::BfsHeader = |bpr|::build_bfs_parents_with_scratch(
+        @pkgs[..],
+        4u64,
+        @diamond[..],
+        4u64,
+        10u64,
+        @mutable parents[..],
+        @mutable ids[..],
+        @mutable queue[..]
+    );
     assert_true(td.status == |bpr|::PATH_OK && td.bfs_pops == 4u64);
 
-    let p40: |bpr|::ReconstructedPath = |bpr|::reconstruct_shortest_path(td, @pkgs, @diamond, 4u64, 40u64, 16u64);
+    let p40: |bpr|::ReconstructedPathHeader = |bpr|::reconstruct_shortest_path_into(
+        td,
+        @parents[..],
+        @pkgs[..],
+        @diamond[..],
+        4u64,
+        40u64,
+        16u64,
+        @mutable steps[..]
+    );
     assert_true(p40.status == |bpr|::PATH_OK);
     assert_true(p40.step_count == 2u64);
     assert_true(p40.identity_hashes == 2u64);
-    assert_true(p40.steps[0].alias_id == 1u64 && p40.steps[1].alias_id == 3u64);
-    assert_true(p40.steps[0].requester_identity == td.root_identity);
-    assert_true(p40.steps[0].target_identity == p40.steps[1].requester_identity);
+    assert_true(steps[0].alias_id == 1u64 && steps[1].alias_id == 3u64);
+    assert_true(steps[0].requester_identity == td.root_identity);
+    assert_true(steps[0].target_identity == steps[1].requester_identity);
 
     // Precomputed-identity reconstruction produces identical steps with 0 per-step hashes.
-    let p40_precomputed: |bpr|::ReconstructedPath = |bpr|::reconstruct_shortest_path_precomputed(td, @pkgs, @diamond, 4u64, 40u64, 16u64);
+    mutable steps_pre: [|bpr|::PathStep; 4];
+    let p40_precomputed: |bpr|::ReconstructedPathHeader = |bpr|::reconstruct_shortest_path_precomputed_into(
+        td,
+        @parents[..],
+        @ids[..],
+        @pkgs[..],
+        @diamond[..],
+        4u64,
+        40u64,
+        16u64,
+        @mutable steps_pre[..]
+    );
     assert_true(p40_precomputed.status == |bpr|::PATH_OK && p40_precomputed.step_count == 2u64 && p40_precomputed.identity_hashes == 0u64);
-    assert_true(p40_precomputed.steps[0].alias_id == p40.steps[0].alias_id && p40_precomputed.steps[1].alias_id == p40.steps[1].alias_id);
-    assert_true(p40_precomputed.steps[0].requester_identity == p40.steps[0].requester_identity && p40_precomputed.steps[0].target_identity == p40.steps[0].target_identity);
-    assert_true(p40_precomputed.steps[1].requester_identity == p40.steps[1].requester_identity && p40_precomputed.steps[1].target_identity == p40.steps[1].target_identity);
+    assert_true(steps_pre[0].alias_id == steps[0].alias_id && steps_pre[1].alias_id == steps[1].alias_id);
+    assert_true(steps_pre[0].requester_identity == steps[0].requester_identity && steps_pre[0].target_identity == steps[0].target_identity);
+    assert_true(steps_pre[1].requester_identity == steps[1].requester_identity && steps_pre[1].target_identity == steps[1].target_identity);
 }
 
 public machine test_path_limits_unreachable_and_step_reversal()
     satisfies ReviewComparePathsTests::run
     crashes? Trap {
-    let e0: |bpr|::EdgeRow = empty_edge();
-    let pkgs: [u64; 16] = [
-        10u64,
-        20u64,
-        30u64,
-        40u64,
-        50u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
+    let pkgs: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
     // 3-hop chain 10 -> 20 -> 30 -> 40; pkg 50 is unreachable.
-    let chain: [|bpr|::EdgeRow; 32] = [
+    let chain: [|bpr|::EdgeRow; 3] = [
         |bpr|::EdgeRow {
             requester_key: 10u64,
             purpose: 0u64,
@@ -214,145 +157,166 @@ public machine test_path_limits_unreachable_and_step_reversal()
             dep_index: 2u64,
             alias_id: 33u64,
             selected_key: 40u64
-        },
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0
+        }
     ];
-    let tc: |bpr|::BfsTable = |bpr|::build_bfs_parents(@pkgs, 5u64, @chain, 3u64, 10u64);
+    mutable parents: [|bpr|::ParentLink; 5];
+    mutable ids: [u64; 5];
+    mutable queue: [u64; 5];
+    mutable steps: [|bpr|::PathStep; 16];
+    let tc: |bpr|::BfsHeader = |bpr|::build_bfs_parents_with_scratch(
+        @pkgs[..],
+        5u64,
+        @chain[..],
+        3u64,
+        10u64,
+        @mutable parents[..],
+        @mutable ids[..],
+        @mutable queue[..]
+    );
     assert_true(tc.status == |bpr|::PATH_OK);
 
     // 3-hop chain succeeds with max_steps=3 and reverses into exact order [11, 22, 33].
-    let p40: |bpr|::ReconstructedPath = |bpr|::reconstruct_shortest_path(tc, @pkgs, @chain, 3u64, 40u64, 3u64);
+    let p40: |bpr|::ReconstructedPathHeader = |bpr|::reconstruct_shortest_path_into(
+        tc,
+        @parents[..],
+        @pkgs[..],
+        @chain[..],
+        3u64,
+        40u64,
+        3u64,
+        @mutable steps[..]
+    );
     assert_true(p40.status == |bpr|::PATH_OK && p40.step_count == 3u64 && p40.identity_hashes == 3u64);
-    assert_true(p40.steps[0].alias_id == 11u64 && p40.steps[1].alias_id == 22u64 && p40.steps[2].alias_id == 33u64);
+    assert_true(steps[0].alias_id == 11u64 && steps[1].alias_id == 22u64 && steps[2].alias_id == 33u64);
 
     // Tight max_steps=2 rejected with ERR_STEP_LIMIT_EXCEEDED.
-    assert_true(|bpr|::reconstruct_shortest_path(tc, @pkgs, @chain, 3u64, 40u64, 2u64).status == |bpr|::ERR_STEP_LIMIT_EXCEEDED);
+    assert_true(|bpr|::reconstruct_shortest_path_into(tc, @parents[..], @pkgs[..], @chain[..], 3u64, 40u64, 2u64, @mutable steps[..]).status == |bpr|::ERR_STEP_LIMIT_EXCEEDED);
     // Unreachable pkg 50 rejected with ERR_INVALID_SOURCE_PATH.
-    assert_true(|bpr|::reconstruct_shortest_path(tc, @pkgs, @chain, 3u64, 50u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+    assert_true(|bpr|::reconstruct_shortest_path_into(tc, @parents[..], @pkgs[..], @chain[..], 3u64, 50u64, 16u64, @mutable steps[..]).status == |bpr|::ERR_INVALID_SOURCE_PATH);
     // Unknown key 99 rejected with ERR_INVALID_SOURCE_PATH.
-    assert_true(|bpr|::reconstruct_shortest_path(tc, @pkgs, @chain, 3u64, 99u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+    assert_true(|bpr|::reconstruct_shortest_path_into(tc, @parents[..], @pkgs[..], @chain[..], 3u64, 99u64, 16u64, @mutable steps[..]).status == |bpr|::ERR_INVALID_SOURCE_PATH);
 
-    // Failed BFS table status or invalid root_idx fails closed on both reconstructors.
-    mutable bad_status_table: |bpr|::BfsTable = tc;
-    bad_status_table.status = |bpr|::ERR_INVALID_SOURCE_PATH;
-    assert_true(|bpr|::reconstruct_shortest_path(bad_status_table, @pkgs, @chain, 3u64, 10u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
-    assert_true(|bpr|::reconstruct_shortest_path_precomputed(bad_status_table, @pkgs, @chain, 3u64, 10u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+    // Failed BFS header status fails closed on both reconstructors.
+    mutable bad_status_hdr: |bpr|::BfsHeader = tc;
+    bad_status_hdr.status = |bpr|::ERR_INVALID_SOURCE_PATH;
+    assert_true(|bpr|::reconstruct_shortest_path_into(bad_status_hdr, @parents[..], @pkgs[..], @chain[..], 3u64, 10u64, 16u64, @mutable steps[..]).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+    assert_true(|bpr|::reconstruct_shortest_path_precomputed_into(
+        bad_status_hdr,
+        @parents[..],
+        @ids[..],
+        @pkgs[..],
+        @chain[..],
+        3u64,
+        10u64,
+        16u64,
+        @mutable steps[..]
+    ).status == |bpr|::ERR_INVALID_SOURCE_PATH);
 
     // Parent link pointing outside pkg_count (index 6 >= pkg_count 5) fails closed.
-    mutable bad_link_table: |bpr|::BfsTable = tc;
-    bad_link_table.parents[1u64] = |bpr|::ParentLink { requester_idx: 6u64, edge_idx: 0u64 };
-    assert_true(|bpr|::reconstruct_shortest_path(bad_link_table, @pkgs, @chain, 3u64, 20u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+    mutable bad_link_parents: [|bpr|::ParentLink; 5] = parents;
+    bad_link_parents[1u64] = |bpr|::ParentLink { requester_idx: 6u64, edge_idx: 0u64 };
+    assert_true(|bpr|::reconstruct_shortest_path_into(tc, @bad_link_parents[..], @pkgs[..], @chain[..], 3u64, 20u64, 16u64, @mutable steps[..]).status == |bpr|::ERR_INVALID_SOURCE_PATH);
 
     // 16-node parent cycle without reaching root fails closed instead of exiting depth == 16 as PATH_OK.
     let full_pkgs: [u64; 16] = [
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        10u64,
-        11u64,
-        12u64,
-        13u64,
-        14u64,
-        15u64,
-        16u64
+        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64
     ];
     let cyc_link: |bpr|::ParentLink = |bpr|::ParentLink { requester_idx: 1u64, edge_idx: 0u64 };
-    mutable cyc_table: |bpr|::BfsTable = |bpr|::BfsTable {
+    let cyc_parents: [|bpr|::ParentLink; 16] = [
+        cyc_link,
+        cyc_link,
+        cyc_link,
+        cyc_link,
+        cyc_link,
+        cyc_link,
+        cyc_link,
+        cyc_link,
+        cyc_link,
+        cyc_link,
+        cyc_link,
+        cyc_link,
+        cyc_link,
+        cyc_link,
+        cyc_link,
+        cyc_link
+    ];
+    let cyc_hdr: |bpr|::BfsHeader = |bpr|::BfsHeader {
         status: |bpr|::PATH_OK,
         root_idx: 0u64,
         root_identity: 1u64,
         pkg_count: 16u64,
-        bfs_pops: 0u64,
-        parents: [
-            cyc_link,
-            cyc_link,
-            cyc_link,
-            cyc_link,
-            cyc_link,
-            cyc_link,
-            cyc_link,
-            cyc_link,
-            cyc_link,
-            cyc_link,
-            cyc_link,
-            cyc_link,
-            cyc_link,
-            cyc_link,
-            cyc_link,
-            cyc_link
-        ],
-        package_identities: full_pkgs
+        bfs_pops: 0u64
     };
-    assert_true(|bpr|::reconstruct_shortest_path(cyc_table, @full_pkgs, @chain, 3u64, 2u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
-    assert_true(|bpr|::reconstruct_shortest_path_precomputed(cyc_table, @full_pkgs, @chain, 3u64, 2u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+    assert_true(|bpr|::reconstruct_shortest_path_into(cyc_hdr, @cyc_parents[..], @full_pkgs[..], @chain[..], 3u64, 2u64, 16u64, @mutable steps[..]).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+    assert_true(|bpr|::reconstruct_shortest_path_precomputed_into(
+        cyc_hdr,
+        @cyc_parents[..],
+        @full_pkgs[..],
+        @full_pkgs[..],
+        @chain[..],
+        3u64,
+        2u64,
+        16u64,
+        @mutable steps[..]
+    ).status == |bpr|::ERR_INVALID_SOURCE_PATH);
 
-    // Unsorted pkg_keys and unsorted edges fail closed in build_bfs_parents and reconstructors.
-    let unsorted_pkgs: [u64; 16] = [
-        20u64,
+    // Unsorted pkg_keys and unsorted edges fail closed in build_bfs_parents_with_scratch and reconstructors.
+    let unsorted_pkgs: [u64; 4] = [20u64, 10u64, 30u64, 40u64];
+    mutable scratch_parents: [|bpr|::ParentLink; 5];
+    mutable scratch_ids: [u64; 5];
+    mutable scratch_queue: [u64; 5];
+    assert_true(|bpr|::build_bfs_parents_with_scratch(
+        @unsorted_pkgs[..],
+        4u64,
+        @chain[..],
+        3u64,
         10u64,
-        30u64,
-        40u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    assert_true(|bpr|::build_bfs_parents(@unsorted_pkgs, 4u64, @chain, 3u64, 10u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
-    assert_true(|bpr|::reconstruct_shortest_path(tc, @unsorted_pkgs, @chain, 3u64, 20u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
-    assert_true(|bpr|::reconstruct_shortest_path_precomputed(tc, @unsorted_pkgs, @chain, 3u64, 20u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+        @mutable scratch_parents[..],
+        @mutable scratch_ids[..],
+        @mutable scratch_queue[..]
+    ).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+    assert_true(|bpr|::reconstruct_shortest_path_into(tc, @parents[..], @unsorted_pkgs[..], @chain[..], 3u64, 20u64, 16u64, @mutable steps[..]).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+    assert_true(|bpr|::reconstruct_shortest_path_precomputed_into(
+        tc,
+        @parents[..],
+        @ids[..],
+        @unsorted_pkgs[..],
+        @chain[..],
+        3u64,
+        20u64,
+        16u64,
+        @mutable steps[..]
+    ).status == |bpr|::ERR_INVALID_SOURCE_PATH);
 
-    mutable unsorted_edges: [|bpr|::EdgeRow; 32] = chain;
+    mutable unsorted_edges: [|bpr|::EdgeRow; 3] = chain;
     unsorted_edges[0u64] = chain[1u64];
     unsorted_edges[1u64] = chain[0u64];
-    assert_true(|bpr|::build_bfs_parents(@pkgs, 5u64, @unsorted_edges, 3u64, 10u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+    assert_true(|bpr|::build_bfs_parents_with_scratch(
+        @pkgs[..],
+        5u64,
+        @unsorted_edges[..],
+        3u64,
+        10u64,
+        @mutable scratch_parents[..],
+        @mutable scratch_ids[..],
+        @mutable scratch_queue[..]
+    ).status == |bpr|::ERR_INVALID_SOURCE_PATH);
 
     // Forged parent edge pointing to an unrelated edge row fails closed.
-    mutable forged_edge_table: |bpr|::BfsTable = tc;
-    forged_edge_table.parents[1u64] = |bpr|::ParentLink { requester_idx: 0u64, edge_idx: 2u64 };
-    assert_true(|bpr|::reconstruct_shortest_path(forged_edge_table, @pkgs, @chain, 3u64, 20u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
-    assert_true(|bpr|::reconstruct_shortest_path_precomputed(forged_edge_table, @pkgs, @chain, 3u64, 20u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+    mutable forged_parents: [|bpr|::ParentLink; 5] = parents;
+    forged_parents[1u64] = |bpr|::ParentLink { requester_idx: 0u64, edge_idx: 2u64 };
+    assert_true(|bpr|::reconstruct_shortest_path_into(tc, @forged_parents[..], @pkgs[..], @chain[..], 3u64, 20u64, 16u64, @mutable steps[..]).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+    assert_true(|bpr|::reconstruct_shortest_path_precomputed_into(
+        tc,
+        @forged_parents[..],
+        @ids[..],
+        @pkgs[..],
+        @chain[..],
+        3u64,
+        20u64,
+        16u64,
+        @mutable steps[..]
+    ).status == |bpr|::ERR_INVALID_SOURCE_PATH);
 }
 
 public machine test_root_role_contract_breaks_and_fingerprint_fast_path()
