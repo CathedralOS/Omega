@@ -1,6 +1,6 @@
 // We expand straight-line checked call wrappers in source order and verify that
 // nested acyclic inlining preserves every call site's incoming arguments, ABI
-// placement, effect chain, and local call origin across all six hosted targets
+// placement, effect chain, and local call origin across the hosted targets
 // (with register-unit replay in `placement.rs` and negative mutations in
 // `mutations.rs`).
 
@@ -18,8 +18,9 @@
 mod mutations;
 mod placement;
 
+use super::scalar::ScalarTarget;
 use super::*;
-use calling_conventions::{MachineRegister, ValueLocation, ValuePlacement, ValueShape};
+use calling_conventions::{ValueLocation, ValuePlacement, ValueShape};
 use machine_code::call_origins::PhysicalInternalCallOrigin;
 use optimization_core::{Optimization, OptimizationSelections, PostTerminalOptimizationSelections};
 use post_allocation_machine::{PostAllocationMachineInstruction, PostAllocationMachineProgram};
@@ -28,7 +29,6 @@ use selected_instructions::{
     SelectedInstructionId, SelectedInstructionKind as Kind,
 };
 use semantic_vocabulary::ObligationId;
-use target::TargetProfile;
 use target_vocabulary::{
     CallSiteOwner, LegalizedScalarArgument, NativeCallOrigin, NativeCallTarget,
 };
@@ -46,24 +46,6 @@ struct ExpectedCall {
     obligations: Vec<ObligationId>, // Requirement obligation IDs owned by the innermost call.
 }
 
-fn call_abi(profile: TargetProfile) -> [(&'static str, MachineRegister); 3] {
-    use MachineRegister::*;
-    use TargetProfile::*;
-    match profile {
-        LinuxArm64 | WindowsArm64 | MacosArm64 => [
-            ("x0", Aarch64X(0)),
-            ("x1", Aarch64X(1)),
-            ("x0", Aarch64X(0)),
-        ],
-        LinuxX64 | MacosX64 => [("rdi", X86Rdi), ("rsi", X86Rsi), ("rax", X86Rax)],
-        WindowsX64 => [("rcx", X86Rcx), ("rdx", X86Rdx), ("rax", X86Rax)],
-        UefiX64 | CrossPlatformCli | LocalUnchecked | AlphaBootstrap | Wasm32Wasi
-        | Wasm32Freestanding | Wasm32WasiP2 | Wasm64Wasi | Wasm64Freestanding | LinuxRiscv64 => {
-            panic!("unsupported target")
-        }
-    }
-}
-
 struct Expected {
     placements: [ValuePlacement; 3], // `[arg0, arg1, result]` ABI placements for the target profile.
     calls: Vec<ExpectedCall>,        // Flattened leaf calls in source execution order.
@@ -75,12 +57,12 @@ impl Expected {
     fn from_psi(
         artifact: &CanonicalTerminalArtifact,
         entry: MachineId,
-        profile: TargetProfile,
+        target: ScalarTarget,
     ) -> Self {
         let module = artifact.semantic_module();
         let program = terminal_callable_values(module).unwrap();
         let reached = reachable_callable_invocations(&program, [entry]).unwrap();
-        let placements = call_abi(profile).map(|(_, register)| ValuePlacement {
+        let placements = target.registers.map(|(_, register)| ValuePlacement {
             shape: ValueShape::integer(8, 8),
             locations: vec![ValueLocation::register(register, 0, 8)],
         });
@@ -333,15 +315,8 @@ fn check_calls(bytes: &[u8]) {
         .unwrap(),
     )
     .unwrap();
-    use TargetProfile::*;
-    for profile in [
-        LinuxX64,
-        LinuxArm64,
-        MacosX64,
-        MacosArm64,
-        WindowsX64,
-        WindowsArm64,
-    ] {
+    for target in super::scalar::TARGETS {
+        let profile = target.profile;
         let (entry, _, _, mut admitted) = admit_fixture(&artifact, false, profile);
         let evidence = artifact
             .published_evidence()
@@ -350,7 +325,7 @@ fn check_calls(bytes: &[u8]) {
             .input
             .attach_shared_evidence(evidence.clone())
             .unwrap();
-        let expected = Expected::from_psi(&artifact, entry, profile);
+        let expected = Expected::from_psi(&artifact, entry, target);
         assert_eq!(
             expected
                 .calls
@@ -378,10 +353,8 @@ fn check_calls(bytes: &[u8]) {
                 assert_eq!(placed.blocks.len(), 1);
                 assert_eq!(placed.blocks[0].block, selected.entry_block);
                 let bindings = &placed.blocks[0].instructions;
-                let sites = expected
-                    .trace(profile, program, selected, bindings)
-                    .unwrap();
-                expected.challenge_trace(profile, program, selected, bindings);
+                let sites = expected.trace(target, program, selected, bindings).unwrap();
+                expected.challenge_trace(target, program, selected, bindings);
                 observed = Some((selected.clone(), sites, program.identity));
             },
         );

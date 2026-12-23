@@ -5,7 +5,7 @@ use super::*;
 impl Expected {
     pub(super) fn challenge_trace(
         &self,
-        profile: TargetProfile,
+        target: ScalarTarget,
         program: &PostAllocationMachineProgram,
         selected: &SelectedFunction,
         bindings: &[PostAllocationMachineInstruction],
@@ -17,13 +17,13 @@ impl Expected {
             value: IntegerValue::Unsigned(20),
         };
         assert_eq!(
-            self.trace(profile, program, &wrong, bindings),
+            self.trace(target, program, &wrong, bindings),
             Err("constant")
         );
         for unsupported in [Kind::Bmi1AndnI64, Kind::Vpternlogd128 { imm8: 0 }] {
             wrong.blocks[0].instructions[0].kind = unsupported;
             assert_eq!(
-                self.trace(profile, program, &wrong, bindings),
+                self.trace(target, program, &wrong, bindings),
                 Err("instruction")
             );
         }
@@ -42,7 +42,7 @@ impl Expected {
         let rows = &mut wrong.blocks[0].instructions;
         rows[right].provenance.values = rows[left].provenance.values.clone();
         assert_eq!(
-            self.trace(profile, program, &wrong, bindings),
+            self.trace(target, program, &wrong, bindings),
             Err("argument copy")
         );
 
@@ -55,7 +55,7 @@ impl Expected {
         rerouted[copies[0]].operands[0] = other;
         rerouted[copies[0]].unit_uses = bindings[copies[1]].unit_uses.clone();
         assert_eq!(
-            self.trace(profile, program, selected, &rerouted),
+            self.trace(target, program, selected, &rerouted),
             Err("register contents")
         );
 
@@ -75,7 +75,7 @@ impl Expected {
         first.unit_clobbers = clobbered.clone();
         first.implicit_unit_clobbers = clobbered;
         assert_eq!(
-            self.trace(profile, &damaged, selected, bindings),
+            self.trace(target, &damaged, selected, bindings),
             Err("register contents")
         );
         let mut misplaced = bindings.to_vec();
@@ -85,7 +85,7 @@ impl Expected {
             .unwrap();
         call.operands[0].view = call.operands[1].view;
         assert_eq!(
-            self.trace(profile, program, selected, &misplaced),
+            self.trace(target, program, selected, &misplaced),
             Err("physical operand")
         );
 
@@ -98,7 +98,7 @@ impl Expected {
             selected.blocks[0].instructions[first].operands[0];
         replaced[second].operands[0] = bindings[first].operands[0].clone();
         assert_eq!(
-            self.trace(profile, program, &wrong, &replaced),
+            self.trace(target, program, &wrong, &replaced),
             Err("call inputs")
         );
     }
