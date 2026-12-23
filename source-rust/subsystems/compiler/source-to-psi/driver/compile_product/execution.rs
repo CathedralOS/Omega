@@ -1492,12 +1492,94 @@ pub(super) fn compile_product_for_extent_target(
                 demanded
             };
         let initial_specs = prepared_side_table.specialization_count();
-        let mut demands = if scopes.len() > 1 && worker_budget::current_workers() > 1 {
+        let mut demands = if let Some(shared) = initial_shared.as_ref()
+            && !scopes.is_empty()
+            && worker_budget::current_workers() > 1
+        {
             use worker_budget::prelude::*;
-            scopes
-                .par_iter()
-                .map(|scope| demand_for_scope(scope, &prepared_side_table, initial_shared.as_ref()))
-                .collect::<Vec<_>>()
+            let scope_inputs: Vec<_> = scopes
+                .iter()
+                .map(|scope| {
+                    let mut scope_roots: Vec<u32> = scope
+                        .entry_declarations
+                        .iter()
+                        .map(|sym| sym.raw())
+                        .collect();
+                    if scope_roots.is_empty() {
+                        for explicit in &prepared_product.providers {
+                            let matches_target = explicit
+                                .target
+                                .is_none_or(|target| target.canonical_name() == scope.target);
+                            if matches_target {
+                                let prov_sym = explicit.provider.symbol.raw();
+                                if !scope_roots.contains(&prov_sym) {
+                                    scope_roots.push(prov_sym);
+                                }
+                            }
+                        }
+                    }
+                    let scope_entry_spec =
+                        if !scope.entry_declarations.is_empty() && scope.checks_subject {
+                            entry_specialization
+                        } else {
+                            None
+                        };
+                    (scope_roots, scope_entry_spec)
+                })
+                .collect();
+            let mut tasks: Vec<(usize, bool)> = Vec::with_capacity(scopes.len() + 1);
+            for (scope_index, scope) in scopes.iter().enumerate() {
+                let (scope_roots, scope_entry_spec) = &scope_inputs[scope_index];
+                if scope_roots.is_empty() && scope_entry_spec.is_none() && !scope.checks_subject {
+                    continue;
+                }
+                tasks.push((scope_index, false));
+                if scope.checks_subject && !inspected.is_empty() {
+                    tasks.push((scope_index, true));
+                }
+            }
+            if tasks.len() > 1 {
+                let task_results: Vec<_> = tasks
+                    .par_iter()
+                    .map(|&(scope_index, is_inspection)| {
+                        let scope = &scopes[scope_index];
+                        let (scope_roots, scope_entry_spec) = &scope_inputs[scope_index];
+                        let roots = if is_inspection {
+                            if declaration_only {
+                                LayoutRoots::Recasts(inspected)
+                            } else {
+                                LayoutRoots::Inspection(inspected)
+                            }
+                        } else {
+                            LayoutRoots::Product {
+                                entry: *scope_entry_spec,
+                                symbols: scope_roots,
+                            }
+                        };
+                        collect_demanded_layout_storage_types_with_shared(
+                            &typed,
+                            &prepared_side_table,
+                            shared,
+                            roots,
+                            &scope.providers,
+                            &prepared_provider_selections,
+                            Some(scope.target.as_str()),
+                        )
+                    })
+                    .collect();
+                let mut per_scope: Vec<Vec<_>> = (0..scopes.len()).map(|_| Vec::new()).collect();
+                for ((scope_index, _), result) in tasks.into_iter().zip(task_results) {
+                    let target = &mut per_scope[scope_index];
+                    for demand in result {
+                        if !target.contains(&demand) {
+                            target.push(demand);
+                        }
+                    }
+                }
+                per_scope
+            } else {
+                Vec::new()
+            }
         } else {
             Vec::new()
         }
