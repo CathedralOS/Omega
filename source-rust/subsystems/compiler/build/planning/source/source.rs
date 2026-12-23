@@ -25,7 +25,6 @@ use super::super::{PlanningServices, refusal};
 use source_compiler::SourcePreparation;
 
 mod build_recheck;
-mod handoff_declarations;
 mod pending_check;
 mod product_queries;
 mod successor_providers;
@@ -402,38 +401,20 @@ impl PlannedProduct {
                 deferred_services: Vec::new(),
             }
         } else {
-            let capture_key = handoff_declarations::declaration_capture_key(
-                &self.source.parsed,
-                inputs.root(),
-                profile,
-                self.build_profile,
-                build,
+            let stage = timings.record_result(
+                artifacts::compile_timings::StageMeta::new(
+                    "dependency handoff / select Product",
+                    "PlannedProduct",
+                    "ProductStage",
+                ),
+                || self.product_stage(&[profile]),
+            )?;
+            source_compiler::PackageHandoffDeclarations::capture(
+                &stage.source(),
+                &build.native_formations,
                 authors,
-            );
-            if let Some(key) = capture_key.as_ref()
-                && let Some(reused) = handoff_declarations::lookup_retained_declarations(key)
-            {
-                reused
-            } else {
-                let stage = timings.record_result(
-                    artifacts::compile_timings::StageMeta::new(
-                        "dependency handoff / select Product",
-                        "PlannedProduct",
-                        "ProductStage",
-                    ),
-                    || self.product_stage(&[profile]),
-                )?;
-                let captured = source_compiler::PackageHandoffDeclarations::capture(
-                    &stage.source(),
-                    &build.native_formations,
-                    authors,
-                    timings,
-                )?;
-                if let Some(key) = capture_key {
-                    handoff_declarations::record_retained_declarations(key, &captured);
-                }
-                captured
-            }
+                timings,
+            )?
         };
         let handoff = handoff
             .with_retained_provider_selections(
