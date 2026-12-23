@@ -204,21 +204,20 @@ machine invalidate_atoms_loop(
     transition (idx >= atom_len) {
         true -> acc,
         false -> {
-            let row: HostAtomRow = atoms[idx];
-            transition (row.opaque_identity != changed_id) {
+            transition (atoms[idx].opaque_identity != changed_id) {
                 true -> acc,
                 false -> {
-                    let is_ancestor: bool8 = path_may_be_prefix_fail_closed(row.path_len, row.seg0, row.seg1, changed_len, changed_seg0, changed_seg1);
+                    let is_ancestor: bool8 = path_may_be_prefix_fail_closed(
+                        atoms[idx].path_len,
+                        atoms[idx].seg0,
+                        atoms[idx].seg1,
+                        changed_len,
+                        changed_seg0,
+                        changed_seg1
+                    );
                     transition (is_ancestor) {
                         true -> {
-                            atoms[idx] = HostAtomRow {
-                                opaque_identity: row.opaque_identity,
-                                path_len: row.path_len,
-                                seg0: row.seg0,
-                                seg1: row.seg1,
-                                payload_kind: HOST_MODIFIED,
-                                host_identity: row.host_identity
-                            };
+                            atoms[idx].payload_kind = HOST_MODIFIED;
                             invalidate_atoms_loop(atoms, atom_len, idx + 1u64, changed_id, changed_len, changed_seg0, changed_seg1, sat_inc_u64(acc))
                         },
                         false -> invalidate_atoms_loop(atoms, atom_len, idx + 1u64, changed_id, changed_len, changed_seg0, changed_seg1, acc)

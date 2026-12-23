@@ -221,12 +221,22 @@ machine fill_dense_missing_loop(
 )
     requires slot_index <= dense.length
     terminates by dense.length - slot_index {
-    match slot_index < dense.length {
-        false -> {},
+    transition (dense.length >= 4u64 && slot_index <= dense.length - 4u64) {
         true -> {
             dense[slot_index] = MISSING_INDEX;
-            fill_dense_missing_loop(dense, slot_index + 1u64)
-        }
+            dense[slot_index + 1u64] = MISSING_INDEX;
+            dense[slot_index + 2u64] = MISSING_INDEX;
+            dense[slot_index + 3u64] = MISSING_INDEX;
+            fill_dense_missing_loop(dense, slot_index + 4u64)
+        },
+        false ->
+            match slot_index < dense.length {
+                false -> {},
+                true -> {
+                    dense[slot_index] = MISSING_INDEX;
+                    fill_dense_missing_loop(dense, slot_index + 1u64)
+                }
+            }
     }
 }
 
@@ -2145,19 +2155,21 @@ machine validate_machine_blocks_loop(
     terminates by source_blocks.length - block_index {
     transition block_index < source_blocks.length {
         true -> {
-            let src_b: VmControlSourceBlock = source_blocks[block_index];
-            let fast_b: VmControlFastBlock = fast_blocks[block_index];
-            let slices_ok: bool8 = src_b.ops_len == fast_b.ops_len && src_b.ops_start <= source_ops.length && src_b.ops_len <= source_ops.length - src_b.ops_start
-                && fast_b.ops_start <= fast_ops.length && fast_b.ops_len <= fast_ops.length - fast_b.ops_start;
+            let src_ops_start: u64 = source_blocks[block_index].ops_start;
+            let src_ops_len: u64 = source_blocks[block_index].ops_len;
+            let fast_ops_start: u64 = fast_blocks[block_index].ops_start;
+            let fast_ops_len: u64 = fast_blocks[block_index].ops_len;
+            let slices_ok: bool8 = src_ops_len == fast_ops_len && src_ops_start <= source_ops.length && src_ops_len <= source_ops.length - src_ops_start
+                && fast_ops_start <= fast_ops.length && fast_ops_len <= fast_ops.length - fast_ops_start;
             match slices_ok {
                 false -> false,
                 true ->
                     match validate_block_ops_loop(
                             source_ops,
-                            src_b.ops_start,
+                            src_ops_start,
                             fast_ops,
-                            fast_b.ops_start,
-                            src_b.ops_len,
+                            fast_ops_start,
+                            src_ops_len,
                             0u64,
                             callees,
                             struct_params,
@@ -2166,7 +2178,15 @@ machine validate_machine_blocks_loop(
                             struct_args,
                             fast_struct_pairs,
                             dense_slot_limit
-                        ) && validate_vm_control_terminator(source_blocks, block_entry_claims_empty, src_b, fast_b, value_ids, arg_slots, dense_slot_limit) {
+                        ) && validate_vm_control_terminator(
+                            source_blocks,
+                            block_entry_claims_empty,
+                            source_blocks[block_index],
+                            fast_blocks[block_index],
+                            value_ids,
+                            arg_slots,
+                            dense_slot_limit
+                        ) {
                         false -> false,
                         true ->
                             validate_machine_blocks_loop(

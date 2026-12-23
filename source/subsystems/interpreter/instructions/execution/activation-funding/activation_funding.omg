@@ -661,12 +661,22 @@ machine clear_u64_loop(
 )
     requires idx <= buf.length
     terminates by buf.length - idx {
-    match idx < buf.length {
-        false -> {},
+    transition (buf.length >= 4u64 && idx <= buf.length - 4u64) {
         true -> {
             buf[idx] = 0u64;
-            clear_u64_loop(buf, idx + 1u64)
-        }
+            buf[idx + 1u64] = 0u64;
+            buf[idx + 2u64] = 0u64;
+            buf[idx + 3u64] = 0u64;
+            clear_u64_loop(buf, idx + 4u64)
+        },
+        false ->
+            match idx < buf.length {
+                false -> {},
+                true -> {
+                    buf[idx] = 0u64;
+                    clear_u64_loop(buf, idx + 1u64)
+                }
+            }
     }
 }
 
