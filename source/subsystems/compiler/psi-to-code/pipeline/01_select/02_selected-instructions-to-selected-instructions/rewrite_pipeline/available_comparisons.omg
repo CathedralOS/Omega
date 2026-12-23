@@ -74,7 +74,8 @@ machine index_rows(
     state: @mutable Analysis,
     rows: @[|ir|::SelectedInstructionEntry],
     first: u64,
-    i: u64
+    i: u64,
+    track_defs: bool8
 )
     requires i <= rows.length
     terminates by rows.length - i {
@@ -97,7 +98,7 @@ machine index_rows(
                 },
                 false -> {}
             };
-            match !(state.query in Query::Redundant) {
+            match track_defs {
                 false -> {},
                 true -> {
                     match dst < REGISTERS && |uses|::writes_destination(inst.opcode) {
@@ -119,7 +120,7 @@ machine index_rows(
                     };
                 }
             };
-            index_rows(state, rows, first, i + 1)
+            index_rows(state, rows, first, i + 1, track_defs)
         }
     }
 }
@@ -416,7 +417,7 @@ machine visit_blocks(
                         false -> {
                             state.reached[local] = false;
                             state.input[local].known = false;
-                            index_rows(state, @program.instructions[first..first + len], first, 0);
+                            index_rows(state, @program.instructions[first..first + len], first, 0, !(state.query in Query::Redundant));
                         },
                         true -> {
                             mutable facts: Condition = state.input[local];
