@@ -247,26 +247,47 @@ public machine test_compare_rows_replacements_and_budget(
         }
     ];
 
-    let merged: |cmp|::MergeRowsResult = |cmp|::merge_acceptance_rows(@base_rows[..], @cand_rows[..], true, true, 1u64, true, 1u64, @mutable budget);
+    mutable merged_rows: [|cmp|::PackagePolicyRowChange; 8];
+    let merged: |cmp|::MergeRowsSliceResult = |cmp|::merge_acceptance_rows_into(
+        @base_rows[..],
+        @cand_rows[..],
+        true,
+        true,
+        1u64,
+        true,
+        1u64,
+        @mutable budget,
+        @mutable merged_rows[..]
+    );
     require_true(merged.status == |cmp|::COMPARE_OK);
     require_true(merged.len == 3u64);
-    require_true(merged.rows[0u64].change_kind == |cmp|::CHANGE_REMOVED);
-    require_true(merged.rows[0u64].key_lo == 20u64);
-    require_true(merged.rows[0u64].audit_recommended);
-    require_true(merged.rows[1u64].change_kind == |cmp|::CHANGE_MODIFIED);
-    require_true(merged.rows[1u64].requires_decision);
-    require_true(merged.rows[1u64].audit_recommended);
-    require_true(merged.rows[2u64].change_kind == |cmp|::CHANGE_ADDED);
-    require_true(merged.rows[2u64].key_lo == 40u64);
-    require_true(!merged.rows[2u64].requires_decision);
+    require_true(merged_rows[0u64].change_kind == |cmp|::CHANGE_REMOVED);
+    require_true(merged_rows[0u64].key_lo == 20u64);
+    require_true(merged_rows[0u64].audit_recommended);
+    require_true(merged_rows[1u64].change_kind == |cmp|::CHANGE_MODIFIED);
+    require_true(merged_rows[1u64].requires_decision);
+    require_true(merged_rows[1u64].audit_recommended);
+    require_true(merged_rows[2u64].change_kind == |cmp|::CHANGE_ADDED);
+    require_true(merged_rows[2u64].key_lo == 40u64);
+    require_true(!merged_rows[2u64].requires_decision);
 
     // When occurrence context changes, even identical row key 10 stays visible.
-    let merged_ctx: |cmp|::MergeRowsResult = |cmp|::merge_acceptance_rows(@base_rows[..], @cand_rows[..], true, true, 1u64, true, 2u64, @mutable budget);
+    let merged_ctx: |cmp|::MergeRowsSliceResult = |cmp|::merge_acceptance_rows_into(
+        @base_rows[..],
+        @cand_rows[..],
+        true,
+        true,
+        1u64,
+        true,
+        2u64,
+        @mutable budget,
+        @mutable merged_rows[..]
+    );
     require_true(merged_ctx.status == |cmp|::COMPARE_OK);
     require_true(merged_ctx.len == 4u64);
-    require_true(merged_ctx.rows[0u64].change_kind == |cmp|::CHANGE_MODIFIED);
-    require_true(merged_ctx.rows[0u64].baseline_context == 1u64);
-    require_true(merged_ctx.rows[0u64].candidate_context == 2u64);
+    require_true(merged_rows[0u64].change_kind == |cmp|::CHANGE_MODIFIED);
+    require_true(merged_rows[0u64].baseline_context == 1u64);
+    require_true(merged_rows[0u64].candidate_context == 2u64);
 
     // Source replacements: root changed + 1 shared binding changed (1 unchanged, 1 only in old, 1 only in new).
     mutable old_b: [|cmp|::BindingSelection; 3] = [
@@ -309,21 +330,38 @@ public machine test_compare_rows_replacements_and_budget(
             selected_key: 400u64
         }
     ];
-    let repls: |cmp|::ReplacementsResult = |cmp|::compare_source_replacements(true, 10u64, 11u64, @old_b[..], @new_b[..], @mutable budget);
+    mutable repl_items: [|cmp|::SourceReplacement; 8];
+    let repls: |cmp|::ReplacementsSliceResult = |cmp|::compare_source_replacements_into(
+        true,
+        10u64,
+        11u64,
+        @old_b[..],
+        @new_b[..],
+        @mutable budget,
+        @mutable repl_items[..]
+    );
     require_true(repls.status == |cmp|::COMPARE_OK);
     require_true(repls.len == 2u64);
-    require_true(repls.items[0u64].is_root);
-    require_true(repls.items[0u64].baseline_key == 10u64);
-    require_true(repls.items[0u64].candidate_key == 11u64);
-    require_true(!repls.items[1u64].is_root);
-    require_true(repls.items[1u64].alias_id == 2u64);
-    require_true(repls.items[1u64].candidate_key == 201u64);
+    require_true(repl_items[0u64].is_root);
+    require_true(repl_items[0u64].baseline_key == 10u64);
+    require_true(repl_items[0u64].candidate_key == 11u64);
+    require_true(!repl_items[1u64].is_root);
+    require_true(repl_items[1u64].alias_id == 2u64);
+    require_true(repl_items[1u64].candidate_key == 201u64);
 
     // Budget ceiling refusal when changed_rows exceeds maximum_changed_rows.
     mutable tight: |cmp|::PackagePolicyChangeLimits = limits;
     tight.maximum_changed_rows = 1u64;
     mutable tight_budget: |cmp|::ChangeBudget = |cmp|::new_change_budget(tight);
-    let over: |cmp|::ReplacementsResult = |cmp|::compare_source_replacements(true, 10u64, 11u64, @old_b[..], @new_b[..], @mutable tight_budget);
+    let over: |cmp|::ReplacementsSliceResult = |cmp|::compare_source_replacements_into(
+        true,
+        10u64,
+        11u64,
+        @old_b[..],
+        @new_b[..],
+        @mutable tight_budget,
+        @mutable repl_items[..]
+    );
     require_true(over.status == |cmp|::COMPARE_ERR_LIMIT_CHANGED_ROWS);
 }
 
@@ -375,29 +413,64 @@ public machine test_shortest_dependency_paths_and_limits(
             alias_bytes: 6u64
         }
     ];
-    let tree: |pth|::ShortestPathTree = |pth|::build_shortest_path_tree(5u64, 0u32, @edges[..], @mutable budget);
-    require_true(tree.status == |pth|::PATH_OK);
+    mutable parents: [|pth|::ParentLink; 8];
+    mutable queue: [u32; 8];
+    mutable steps: [|pth|::DependencyPathStep; 8];
+    let tree_status: u8 = |pth|::build_shortest_path_tree_into(5u64, 0u32, @edges[..], @mutable budget, @mutable parents[..], @mutable queue[..]);
+    require_true(tree_status == |pth|::PATH_OK);
 
     // Root path has 0 steps.
-    let p0: |pth|::ExtractedPathResult = |pth|::extract_dependency_path(@tree, @edges[..], 0u32, @mutable budget);
+    let p0: |pth|::ExtractedPathSliceResult = |pth|::extract_dependency_path_into(
+        0u32,
+        5u64,
+        @parents[..],
+        @edges[..],
+        0u32,
+        @mutable budget,
+        @mutable steps[..]
+    );
     require_true(p0.status == |pth|::PATH_OK && p0.steps_len == 0u64);
 
     // Shortest canonical path to 3 is 0 -> 1 -> 3.
-    let p3: |pth|::ExtractedPathResult = |pth|::extract_dependency_path(@tree, @edges[..], 3u32, @mutable budget);
+    let p3: |pth|::ExtractedPathSliceResult = |pth|::extract_dependency_path_into(
+        0u32,
+        5u64,
+        @parents[..],
+        @edges[..],
+        3u32,
+        @mutable budget,
+        @mutable steps[..]
+    );
     require_true(p3.status == |pth|::PATH_OK);
     require_true(p3.steps_len == 2u64);
-    require_true(p3.steps[0u64].requester_idx == 0u32 && p3.steps[0u64].target_idx == 1u32 && p3.steps[0u64].alias_id == 10u64);
-    require_true(p3.steps[1u64].requester_idx == 1u32 && p3.steps[1u64].target_idx == 3u32 && p3.steps[1u64].alias_id == 30u64);
+    require_true(steps[0u64].requester_idx == 0u32 && steps[0u64].target_idx == 1u32 && steps[0u64].alias_id == 10u64);
+    require_true(steps[1u64].requester_idx == 1u32 && steps[1u64].target_idx == 3u32 && steps[1u64].alias_id == 30u64);
 
     // Unreachable package 4 -> PATH_ERR_INVALID_SOURCE_PATH.
-    let p4: |pth|::ExtractedPathResult = |pth|::extract_dependency_path(@tree, @edges[..], 4u32, @mutable budget);
+    let p4: |pth|::ExtractedPathSliceResult = |pth|::extract_dependency_path_into(
+        0u32,
+        5u64,
+        @parents[..],
+        @edges[..],
+        4u32,
+        @mutable budget,
+        @mutable steps[..]
+    );
     require_true(p4.status == |pth|::PATH_ERR_INVALID_SOURCE_PATH);
 
     // Tight step limit (1 step) refuses 2-step path to 3.
     mutable tight_lim: |cmp|::PackagePolicyChangeLimits = limits;
     tight_lim.maximum_dependency_path_steps = 1u64;
     mutable tight_b: |cmp|::ChangeBudget = |cmp|::new_change_budget(tight_lim);
-    let p3_lim: |pth|::ExtractedPathResult = |pth|::extract_dependency_path(@tree, @edges[..], 3u32, @mutable tight_b);
+    let p3_lim: |pth|::ExtractedPathSliceResult = |pth|::extract_dependency_path_into(
+        0u32,
+        5u64,
+        @parents[..],
+        @edges[..],
+        3u32,
+        @mutable tight_b,
+        @mutable steps[..]
+    );
     require_true(p3_lim.status == |pth|::PATH_ERR_LIMIT_STEPS);
 }
 
@@ -1367,9 +1440,29 @@ public machine test_unified_decision_compare_and_paths_entrypoints(
 
     // paths: shortest path tree from root 0 -> 1 succeeds; unreachable target 2 fails closed.
     let edges: [|pth|::DependencyEdge; 1] = [|pth|::DependencyEdge { requester_idx: 0u32, selected_idx: 1u32, purpose: 0u8, dependency_index: 0u32, alias_id: 1u64, alias_bytes: 4u64 }];
-    let tree: |pth|::ShortestPathTree = |de|::dec_build_shortest_path_tree(3u64, 0u32, @edges[..], @mutable budget);
-    let found: |pth|::ExtractedPathResult = |de|::dec_extract_dependency_path(@tree, @edges[..], 1u32, @mutable budget);
-    let missing: |pth|::ExtractedPathResult = |de|::dec_extract_dependency_path(@tree, @edges[..], 2u32, @mutable budget);
+    mutable parents: [|pth|::ParentLink; 4];
+    mutable queue: [u32; 4];
+    mutable steps: [|pth|::DependencyPathStep; 4];
+    let tree_st: u8 = |de|::dec_build_shortest_path_tree_into(3u64, 0u32, @edges[..], @mutable budget, @mutable parents[..], @mutable queue[..]);
+    require_true(tree_st == |pth|::PATH_OK);
+    let found: |pth|::ExtractedPathSliceResult = |de|::dec_extract_dependency_path_into(
+        0u32,
+        3u64,
+        @parents[..],
+        @edges[..],
+        1u32,
+        @mutable budget,
+        @mutable steps[..]
+    );
+    let missing: |pth|::ExtractedPathSliceResult = |de|::dec_extract_dependency_path_into(
+        0u32,
+        3u64,
+        @parents[..],
+        @edges[..],
+        2u32,
+        @mutable budget,
+        @mutable steps[..]
+    );
     require_true(found.status == |pth|::PATH_OK && found.steps_len == 1u64);
     require_true(missing.status == |pth|::PATH_ERR_INVALID_SOURCE_PATH);
 }
