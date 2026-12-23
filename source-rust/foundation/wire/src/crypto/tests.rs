@@ -237,6 +237,105 @@ fn blake3_matches_official_test_vectors_and_streaming_splits() {
 }
 
 #[test]
+fn blake3_simd_matches_scalar_across_lengths_alignments_and_counter_wrap() {
+    let lengths: &[usize] = &[
+        0, 1, 63, 64, 65, 1023, 1024, 1025, 2048, 4095, 4096, 4097, 8191, 8192, 8193, 16384, 32768,
+        65536, 131072, 1_048_576,
+    ];
+    let buffer = blake3_pattern(1_048_576 + 32);
+
+    for &byte_count in lengths {
+        let input = &buffer[..byte_count];
+        let simd_hash = blake3::hash(input);
+        let scalar_hash = blake3::hash_scalar_reference(input);
+        assert_eq!(
+            simd_hash, scalar_hash,
+            "SIMD vs scalar mismatch at byte_count={byte_count}"
+        );
+    }
+
+    // Unaligned slice offsets covering 8-chunk AVX2 and 4-chunk SSE4.1/NEON tails.
+    for offset in [1usize, 3, 7, 15, 31] {
+        for byte_count in [4096usize, 8192, 12288, 13312, 17408] {
+            let input = &buffer[offset..offset + byte_count];
+            assert_eq!(
+                blake3::hash(input),
+                blake3::hash_scalar_reference(input),
+                "unaligned SIMD vs scalar mismatch at offset={offset}, byte_count={byte_count}"
+            );
+        }
+    }
+
+    // Streaming arbitrary chunk splits against scalar reference.
+    let stream_input = &buffer[..25_000];
+    let expected = blake3::hash_scalar_reference(stream_input);
+    for split in [
+        1usize, 17, 63, 64, 65, 1023, 1024, 1025, 4095, 4096, 4097, 8191, 8192, 8193,
+    ] {
+        let mut hasher = blake3::Hasher::new();
+        for piece in stream_input.chunks(split) {
+            hasher.update(piece);
+        }
+        assert_eq!(
+            hasher.finalize(),
+            expected,
+            "streaming split={split} mismatch against scalar reference"
+        );
+    }
+
+    // High base_counter crossing u32::MAX within a single 8-chunk SIMD batch.
+    let chunk_count = 15usize;
+    let chunks_bytes = &buffer[..chunk_count * blake3::CHUNK_LEN_BYTES];
+    let mut simd_cvs = vec![[0u32; 8]; chunk_count];
+    let mut scalar_cvs = vec![[0u32; 8]; chunk_count];
+    let wrap_counter = u64::from(u32::MAX) - 3;
+    blake3::hash_full_chunks_range(chunks_bytes, wrap_counter, &mut simd_cvs);
+    blake3::hash_full_chunks_scalar_reference(chunks_bytes, wrap_counter, &mut scalar_cvs);
+    assert_eq!(
+        simd_cvs, scalar_cvs,
+        "chunk counter u32::MAX wrap mismatch between SIMD and scalar"
+    );
+}
+
+#[test]
+#[ignore = "throughput microbenchmark; run with --release -- --ignored --nocapture"]
+fn blake3_throughput_benchmark() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    for (label, size, iterations) in [
+        ("1MiB", 1 << 20, 64usize),
+        ("16MiB", 16 << 20, 16usize),
+        ("200MiB", 200 << 20, 3usize),
+    ] {
+        let data = blake3_pattern(size);
+        let warmup = blake3::hash(black_box(&data));
+        let start = Instant::now();
+        let mut last = warmup;
+        for _ in 0..iterations {
+            last = blake3::hash(black_box(&data));
+        }
+        let elapsed = start.elapsed().as_secs_f64();
+        let gib_per_sec = (size as f64 * iterations as f64) / elapsed / (1024.0 * 1024.0 * 1024.0);
+        let scalar_iters = if size >= (16 << 20) { 1usize } else { 4usize };
+        let scalar_start = Instant::now();
+        let mut scalar_last = last;
+        for _ in 0..scalar_iters {
+            scalar_last = blake3::hash_scalar_reference(black_box(&data));
+        }
+        let scalar_elapsed = scalar_start.elapsed().as_secs_f64();
+        let scalar_gib_per_sec =
+            (size as f64 * scalar_iters as f64) / scalar_elapsed / (1024.0 * 1024.0 * 1024.0);
+        assert_eq!(last, scalar_last);
+        eprintln!(
+            "BLAKE3_BENCH {label}: simd={gib_per_sec:.2} GiB/s | scalar={scalar_gib_per_sec:.2} GiB/s | speedup={:.2}x | digest={}",
+            gib_per_sec / scalar_gib_per_sec,
+            last.to_hex()
+        );
+    }
+}
+
+#[test]
 fn sha1_checked_matches_fips_vectors_and_detects_shambles_collision() {
     let mut hasher = Sha1::new();
     hasher.update(b"");
