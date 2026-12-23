@@ -243,19 +243,18 @@ pub(crate) fn emit_invocation(
             path: argument.path.clone(),
             access: argument.access,
         };
-        operands.extend(
-            super::super::call_arguments::structural_argument(
-                source,
-                operation.ok_or(SelectedInstructionError::custody())?,
-                argument_index,
-                &semantic,
-                argument,
-                indices,
-                builder,
-            )?
-            .into_iter()
-            .map(|register| (argument_index as u32, register)),
-        );
+        let registers = super::super::call_arguments::structural_argument(
+            source,
+            operation.ok_or(SelectedInstructionError::custody())?,
+            argument_index,
+            &semantic,
+            argument,
+            indices,
+            builder,
+        )?;
+        for &register in registers.as_slice() {
+            operands.push((argument_index as u32, register));
+        }
     }
     let placements = call.binding.operand_placements();
     let operand_order = |(position, _): &(u32, VirtualRegisterId)| {

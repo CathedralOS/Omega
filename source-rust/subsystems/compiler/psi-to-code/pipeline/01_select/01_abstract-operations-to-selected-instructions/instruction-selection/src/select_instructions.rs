@@ -122,7 +122,13 @@ pub fn select_instructions(
         optimization_unit: receipt.optimization_unit(),
         work_schedule: receipt.work_schedule(),
     };
-    Ok(SelectedInstructionBody::new(
+    let legalized_operations::PreparedInstructionSelection {
+        plan,
+        selections,
+        budget_per_pass,
+        ..
+    } = program;
+    let body = SelectedInstructionBody::new(
         selected_instruction_body::issuer::INSTRUCTION_SELECTION,
         selected_instruction_body::SelectedInstructionParts {
             body: std::sync::Arc::new(
@@ -135,10 +141,67 @@ pub fn select_instructions(
             program: selected_program,
             custody,
             register_environment,
-            selections: program.selections,
-            budget_per_pass: program.budget_per_pass,
+            selections,
+            budget_per_pass,
         },
-    ))
+    );
+    parallel_drop_prepared_plan(plan);
+    Ok(body)
+}
+
+fn parallel_drop_prepared_plan(
+    plan_arc: std::sync::Arc<legalized_operations::PreparedExecutionPlan>,
+) {
+    let Ok(prepared) = std::sync::Arc::try_unwrap(plan_arc) else {
+        return;
+    };
+    let plan = prepared.into_plan();
+    if worker_budget::current_workers() <= 1 || plan.scalar_functions.len() < 128 {
+        drop(plan);
+        return;
+    }
+    let legalized_operations::LegalizedOperationPlan {
+        scalar_functions,
+        invariant_scalar_parameters,
+        installation_operations,
+        function_abis,
+        borrowed_storage_layouts,
+        publication,
+        execution,
+        proved_value_ranges,
+        place_facts,
+        inlined_origins,
+        ..
+    } = plan;
+    worker_budget::join(
+        || {
+            use worker_budget::prelude::*;
+            scalar_functions
+                .into_par_iter()
+                .with_min_len(64)
+                .for_each(drop);
+        },
+        || {
+            worker_budget::join(
+                || {
+                    use worker_budget::prelude::*;
+                    place_facts.into_par_iter().with_min_len(64).for_each(drop);
+                },
+                || {
+                    drop((
+                        inlined_origins,
+                        borrowed_storage_layouts,
+                        publication,
+                        execution,
+                        proved_value_ranges,
+                        invariant_scalar_parameters,
+                        installation_operations,
+                        function_abis,
+                    ));
+                },
+            );
+        },
+    );
 }
 
 /// Computes `(allow_opportunistic_vector_registers, allow_vector128_copy)`.

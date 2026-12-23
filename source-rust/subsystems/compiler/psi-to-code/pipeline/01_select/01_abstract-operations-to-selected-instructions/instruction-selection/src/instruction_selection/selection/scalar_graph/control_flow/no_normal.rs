@@ -75,6 +75,7 @@ pub(crate) fn build(
         row,
         environment,
         builder.call_key_index,
+        builder.call_tables,
         true,
     )?;
     let site = super::super::call_arguments::TerminalInvocation {

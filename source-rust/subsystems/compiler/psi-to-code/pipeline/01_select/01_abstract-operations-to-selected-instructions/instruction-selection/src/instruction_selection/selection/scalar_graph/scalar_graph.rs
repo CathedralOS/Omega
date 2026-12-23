@@ -337,9 +337,14 @@ pub(crate) fn select_function(
             allow_scalar_cleanup: input.target_scalar_cleanup,
         },
     );
+    let call_tables =
+        crate::instruction_selection::selection::call_abi::function_tables::FunctionCallTables::new(
+            source,
+        );
     let mut builder = Builder {
         environment,
         call_key_index,
+        call_tables: &call_tables,
         backings,
         publication,
         installations: input.installations(),
@@ -1727,6 +1732,8 @@ pub(crate) struct Builder<'a> {
     pub(crate) environment: &'a register_environment::ValidatedTargetRegisterEnvironment,
     pub(crate) call_key_index:
         &'a crate::instruction_selection::selection::call_abi::key_index::CallKeyIndex,
+    pub(crate) call_tables:
+        &'a crate::instruction_selection::selection::call_abi::function_tables::FunctionCallTables,
     pub(crate) scaled_loads: bool,
     pub(crate) allow_vector128_copy: bool,
     pub(crate) x86_deployment_features: target::X86FeatureSet,
