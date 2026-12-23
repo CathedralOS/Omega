@@ -15,12 +15,20 @@ machine ctor_field_origin(
     field_offset: u32,
     want_case: u64
 ) -> u32 {
-    let direct: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, recv_val);
+    let direct_blk: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, recv_val);
+    let direct: u32 = match direct_blk == recv_val {
+        true -> |branch_bounds|::unique_immutable_init(program, recv_val),
+        false -> direct_blk
+    };
     let src: u32 = match direct > 0u32 && ((direct - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS && workspace.val_ctor_origin[(direct - 1u32) as u64] != |lpir|::VALUE_NONE {
         true -> workspace.val_ctor_origin[(direct - 1u32) as u64],
         false -> direct
     };
-    let resolved: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, src);
+    let resolved_blk: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, src);
+    let resolved: u32 = match resolved_blk == src {
+        true -> |branch_bounds|::unique_immutable_init(program, src),
+        false -> resolved_blk
+    };
     transition resolved == 0u32 || ((resolved - 1u32) as u64) >= program.insts.length {
         true -> |lpir|::VALUE_NONE,
         false -> {
@@ -359,9 +367,18 @@ machine param_field_bound_holds(
         false -> {
             let ctor_leaf: u32 = walk_ctor_leaf(program, block_idx, workspace, arg_val, @bound.offsets, bound.depth);
             let leaf_slot: u64 = (ctor_leaf as u64) -| 1u64;
-            let via_ctor: bool8 = match !bound.is_length && ctor_leaf != |lpir|::VALUE_NONE && leaf_slot < verdict.ranges.length && verdict.ranges[leaf_slot].known {
+            let via_ctor: bool8 = match !bound.is_length && ctor_leaf != |lpir|::VALUE_NONE && leaf_slot < verdict.ranges.length && leaf_slot < program.insts.length {
                 true -> {
-                    let r: |cverdict|::Interval = verdict.ranges[leaf_slot];
+                    let r: |cverdict|::Interval = narrow_ctor_leaf_range(
+                        program,
+                        facts,
+                        caller_idx,
+                        block_idx,
+                        workspace,
+                        verdict,
+                        ctor_leaf,
+                        verdict.ranges[leaf_slot]
+                    );
                     let fb: |lpir|::FieldBound = |lpir|::FieldBound {
                         lower: bound.lower,
                         upper: bound.upper,
@@ -369,7 +386,7 @@ machine param_field_bound_holds(
                         endpoint: bound.endpoint,
                         ..
                     };
-                    |lpir|::field_range_holds(fb, r.minimum, r.maximum)
+                    r.known && |lpir|::field_range_holds(fb, r.minimum, r.maximum)
                 },
                 false -> false
             };
@@ -1200,6 +1217,112 @@ machine apply_field_bounds(
                 let bound: |lpir|::FieldBound = program.field_bounds[index];
                 let next: |cverdict|::Interval = apply_one_bound(program, facts, block_idx, receiver_val, field_offset, active_case, carrier, acc, bound);
                 scan_field_bounds(program, facts, block_idx, receiver_val, field_offset, active_case, carrier, next, index + 1u64)
+            }
+        }
+    }
+}
+
+machine narrow_immutable_local_dominators(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    local: u64,
+    branches: @[|branch_bounds|::Branch],
+    positive: @|branch_bounds|::BlockSet,
+    negative: @|branch_bounds|::BlockSet,
+    slot: u64,
+    prior: |cverdict|::Interval
+) -> |cverdict|::Interval
+    requires slot <= branches.length
+    terminates by branches.length - slot {
+    transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
+        false -> prior,
+        true -> {
+            let yes: bool8 = |branch_bounds|::has_block(positive, slot);
+            let no: bool8 = |branch_bounds|::has_block(negative, slot);
+            let branch: |branch_bounds|::Branch = branches[slot];
+            let next: |cverdict|::Interval = match yes != no {
+                false -> prior,
+                true -> {
+                    let dest: u64 = match yes {
+                        true -> branch.positive,
+                        false -> branch.negative
+                    };
+                    |branch_bounds|::narrow_with_program(program, facts, verdict, branch, dest, local, prior)
+                }
+            };
+            narrow_immutable_local_dominators(program, facts, verdict, local, branches, positive, negative, slot + 1u64, next)
+        }
+    }
+}
+
+machine narrow_ctor_leaf_range(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    caller_idx: u32,
+    block_idx: u32,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    ctor_leaf: u32,
+    base: |cverdict|::Interval
+) -> |cverdict|::Interval {
+    let leaf_slot: u64 = (ctor_leaf as u64) -| 1u64;
+    let seed: |cverdict|::Interval = match base.known {
+        true -> base,
+        false ->
+            match ctor_leaf != 0u32 && leaf_slot < program.insts.length {
+                false -> base,
+                true -> {
+                    let carrier_ty: u32 = |branch_bounds|::unwrap_integer_carrier(facts, program.insts[leaf_slot].type_id);
+                    match carrier_ty != |lowered_types|::TYPE_NONE {
+                        true ->
+                            |branch_bounds|::carrier(
+                                |lowered_types|::type_data_b(@facts.pool, carrier_ty),
+                                |lowered_types|::type_data_a(@facts.pool, carrier_ty) == 1u32
+                            ),
+                        false -> base
+                    }
+                }
+            }
+    };
+    let caller_slot: u64 = (caller_idx as u64) -| 1u64;
+    transition caller_idx == 0u32 || caller_slot >= program.machines.length || block_idx == 0u32 {
+        true -> seed,
+        false -> {
+            let block_start: u64 = program.machines[caller_slot].block_start as u64;
+            let block_slot: u64 = ((block_idx as u64) -| 1u64) -| block_start;
+            transition ((block_idx as u64) -| 1u64) < block_start || block_slot >= workspace.dominators.length {
+                true -> seed,
+                false -> {
+                    let via_proj: |cverdict|::Interval = |projection_bounds|::interval(
+                        program,
+                        facts,
+                        @workspace.history,
+                        verdict,
+                        ctor_leaf,
+                        |projection_bounds|::Observation::Value,
+                        @workspace.branches[..],
+                        @workspace.dominators[block_slot].positive,
+                        @workspace.dominators[block_slot].negative,
+                        seed
+                    );
+                    let stable_leaf: u32 = |branch_bounds|::stable_local(program, ctor_leaf);
+                    match stable_leaf != |lpir|::LOCAL_NONE {
+                        true ->
+                            narrow_immutable_local_dominators(
+                                program,
+                                facts,
+                                verdict,
+                                stable_leaf as u64,
+                                @workspace.branches[..],
+                                @workspace.dominators[block_slot].positive,
+                                @workspace.dominators[block_slot].negative,
+                                0u64,
+                                via_proj
+                            ),
+                        false -> via_proj
+                    }
+                }
             }
         }
     }
