@@ -2548,7 +2548,16 @@ impl Machine {
         }
         let name = input.identifier_at(source_span);
         if context.allows_type_expression()
-            && (next_code == Some(LESS)
+            && ((next_code == Some(LESS)
+                && crate::token_input::delimiters::closing_angle(
+                    after_first.compact_kinds(),
+                    if context.allows_struct_literal() {
+                        crate::token_input::delimiters::BraceRole::OperandGroup
+                    } else {
+                        crate::token_input::delimiters::BraceRole::BodyBoundary
+                    },
+                )
+                .is_some())
                 || (next_code == Some(CompactTokenKind::IDENTIFIER)
                     && after_first.first_spelling_bytes() == Some(b"in")))
             && let Some((type_reference, after_type)) = try_generic_type_operand(
@@ -2650,7 +2659,17 @@ impl Machine {
         })?;
 
         if context.allows_type_expression()
-            && (input.at_punctuation(PunctuationKind::Less) || input.at_contextual("in"))
+            && ((input.at_punctuation(PunctuationKind::Less)
+                && crate::token_input::delimiters::closing_angle(
+                    input.compact_kinds(),
+                    if context.allows_struct_literal() {
+                        crate::token_input::delimiters::BraceRole::OperandGroup
+                    } else {
+                        crate::token_input::delimiters::BraceRole::BodyBoundary
+                    },
+                )
+                .is_some())
+                || input.at_contextual("in"))
             && let Some((type_reference, rest)) = try_generic_type_operand(
                 syntax_trees,
                 start,
