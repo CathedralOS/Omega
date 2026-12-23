@@ -958,6 +958,82 @@ machine u64_slice_contains_loop(
     }
 }
 
+machine u64_prefix_nondecreasing_loop(
+    items: @[u64],
+    count: u64,
+    pos: u64
+) -> bool8
+    requires count <= items.length
+    requires pos <= count
+    terminates by count - pos {
+    match pos >= count {
+        true -> true,
+        false ->
+            match pos == 0u64 {
+                true -> u64_prefix_nondecreasing_loop(items, count, 1u64),
+                false ->
+                    match items[pos - 1u64] <= items[pos] {
+                        false -> false,
+                        true -> u64_prefix_nondecreasing_loop(items, count, pos + 1u64)
+                    }
+            }
+    }
+}
+
+machine u64_prefix_strictly_ascending_loop(
+    items: @[u64],
+    count: u64,
+    pos: u64
+) -> bool8
+    requires count <= items.length
+    requires pos <= count
+    terminates by count - pos {
+    match pos >= count {
+        true -> true,
+        false ->
+            match pos == 0u64 {
+                true -> u64_prefix_strictly_ascending_loop(items, count, 1u64),
+                false ->
+                    match items[pos - 1u64] < items[pos] {
+                        false -> false,
+                        true -> u64_prefix_strictly_ascending_loop(items, count, pos + 1u64)
+                    }
+            }
+    }
+}
+
+machine collect_unique_sorted_cases_loop(
+    arm_cases: @[u64],
+    arm_count: u64,
+    pos: u64,
+    out_cases: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires arm_count <= arm_cases.length
+    requires pos <= arm_count
+    requires out_len <= out_cases.length
+    ensures result <= out_cases.length
+    terminates by arm_count - pos {
+    match pos == arm_count {
+        true -> out_len,
+        false -> {
+            let c: u64 = arm_cases[pos];
+            let is_dup: bool8 = out_len > 0u64 && out_cases[out_len - 1u64] == c;
+            match is_dup {
+                true -> collect_unique_sorted_cases_loop(arm_cases, arm_count, pos + 1u64, out_cases, out_len),
+                false ->
+                    match out_len < out_cases.length {
+                        true -> {
+                            out_cases[out_len] = c;
+                            collect_unique_sorted_cases_loop(arm_cases, arm_count, pos + 1u64, out_cases, out_len + 1u64)
+                        },
+                        false -> out_len
+                    }
+            }
+        }
+    }
+}
+
 machine collect_unique_cases_loop(
     arm_cases: @[u64],
     arm_count: u64,
@@ -998,7 +1074,10 @@ public machine group_distinct_case_arms(
 ) -> CaseGroupingSummary
     requires arm_count <= arm_cases.length
     requires arm_count <= out_cases.length {
-    let unique_count: u64 = collect_unique_cases_loop(arm_cases, arm_count, 0u64, out_cases, 0u64);
+    let unique_count: u64 = match u64_prefix_nondecreasing_loop(arm_cases, arm_count, 0u64) {
+        true -> collect_unique_sorted_cases_loop(arm_cases, arm_count, 0u64, out_cases, 0u64),
+        false -> collect_unique_cases_loop(arm_cases, arm_count, 0u64, out_cases, 0u64)
+    };
     CaseGroupingSummary {
         unique_count: unique_count,
         all_distinct_fast_path: unique_count == arm_count
@@ -1055,6 +1134,66 @@ machine find_case_group_loop(
     }
 }
 
+machine bsearch_case_group_loop(
+    unique_cases: @[u64],
+    unique_count: u64,
+    target_case: u64,
+    low: u64,
+    span: u64
+) -> u64
+    requires unique_count <= unique_cases.length
+    requires low <= unique_count
+    requires span <= unique_count - low
+    ensures result <= unique_count
+    terminates by span {
+    match span == 0u64 {
+        true -> unique_count,
+        false -> {
+            let half: u64 = span / 2u64;
+            match half < span && half <= unique_count - low {
+                false -> unique_count,
+                true -> {
+                    let mid: u64 = low + half;
+                    let cur: u64 = unique_cases[mid];
+                    match cur == target_case {
+                        true -> mid,
+                        false ->
+                            match cur < target_case {
+                                true -> bsearch_case_group_loop(unique_cases, unique_count, target_case, mid + 1u64, (span - half) - 1u64),
+                                false -> bsearch_case_group_loop(unique_cases, unique_count, target_case, low, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_case_group_sorted(
+    unique_cases: @[u64],
+    unique_count: u64,
+    target_case: u64
+) -> u64
+    requires unique_count <= unique_cases.length
+    ensures result <= unique_count {
+    match unique_count > 0u64 {
+        false -> unique_count,
+        true -> {
+            let first: u64 = unique_cases[0u64];
+            match target_case < first {
+                true -> unique_count,
+                false -> {
+                    let delta: u64 = target_case - first;
+                    match delta < unique_count && unique_cases[delta] == target_case {
+                        true -> delta,
+                        false -> bsearch_case_group_loop(unique_cases, unique_count, target_case, 0u64, unique_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine zero_case_group_buf_loop(
     buf: @mutable [u64],
     limit: u64,
@@ -1094,6 +1233,7 @@ machine count_case_arm_groups_loop(
     arm_count: u64,
     unique_cases: @[u64],
     unique_count: u64,
+    unique_sorted: bool8,
     arm_groups: @mutable [u64],
     group_offsets: @mutable [u64],
     arm_index: u64
@@ -1105,7 +1245,10 @@ machine count_case_arm_groups_loop(
     transition arm_index >= arm_count {
         true -> {},
         false -> {
-            let group_slot: u64 = find_case_group_loop(unique_cases, unique_count, arm_cases[arm_index], 0u64);
+            let group_slot: u64 = match unique_sorted {
+                true -> find_case_group_sorted(unique_cases, unique_count, arm_cases[arm_index]),
+                false -> find_case_group_loop(unique_cases, unique_count, arm_cases[arm_index], 0u64)
+            };
             arm_groups[arm_index] = group_slot;
             match group_slot < unique_count && group_slot + 1u64 < group_offsets.length {
                 true -> {
@@ -1119,7 +1262,7 @@ machine count_case_arm_groups_loop(
                 },
                 false -> {}
             };
-            count_case_arm_groups_loop(arm_cases, arm_count, unique_cases, unique_count, arm_groups, group_offsets, arm_index + 1u64)
+            count_case_arm_groups_loop(arm_cases, arm_count, unique_cases, unique_count, unique_sorted, arm_groups, group_offsets, arm_index + 1u64)
         }
     }
 }
@@ -1207,7 +1350,8 @@ public machine group_case_arms_csr(
             match summary.unique_count <= arm_count {
                 true -> {
                     zero_case_group_buf_loop(group_offsets, summary.unique_count + 1u64, 0u64);
-                    count_case_arm_groups_loop(arm_cases, arm_count, @out_cases[..], summary.unique_count, arm_groups, group_offsets, 0u64);
+                    let unique_sorted: bool8 = u64_prefix_strictly_ascending_loop(@out_cases[..], summary.unique_count, 0u64);
+                    count_case_arm_groups_loop(arm_cases, arm_count, @out_cases[..], summary.unique_count, unique_sorted, arm_groups, group_offsets, 0u64);
                     prefix_sum_case_groups_loop(summary.unique_count, group_offsets, write_cursors, 0u64, 0u64);
                     scatter_case_arm_positions_loop(arm_count, summary.unique_count, @arm_groups[..], write_cursors, group_positions, 0u64);
                     summary

@@ -136,22 +136,7 @@ public machine test_assembly_graph_reachability_and_unranked_loop_detection()
 
     mutable seen: [bool8; 5] = [false, false, false, false, false];
     mutable stack: [u32; 16] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
     ];
     // Unranked cyclic block 1 is reported (unreachable block 4 is ignored).
     let unranked1: u64 = |ag|::find_unranked_loop_block(
@@ -505,6 +490,41 @@ public machine test_flat_csr_case_arm_grouping()
     require_true(group_offsets[0u64] == 0u64 && group_offsets[1u64] == 2u64 && group_offsets[2u64] == 4u64 && group_offsets[3u64] == 5u64);
     require_true(group_positions[0u64] == 0u64 && group_positions[1u64] == 2u64);
     require_true(group_positions[2u64] == 1u64 && group_positions[3u64] == 4u64 && group_positions[4u64] == 3u64);
+
+    // 3. Sorted non-decreasing cases with adjacent duplicates: [1, 1, 2, 3, 3]
+    //    exercises the O(A) sorted dedup + O(1) offset probe CSR path.
+    let sorted_dup: [u64; 5] = [1u64, 1u64, 2u64, 3u64, 3u64];
+    let s3: |ag|::CaseGroupingSummary = |ag|::group_case_arms_csr(
+        @sorted_dup[..],
+        5u64,
+        @mutable out_cases[..],
+        @mutable arm_groups[..],
+        @mutable group_offsets[..],
+        @mutable write_cursors[..],
+        @mutable group_positions[..]
+    );
+    require_true(s3.unique_count == 3u64 && !s3.all_distinct_fast_path);
+    require_true(out_cases[0u64] == 1u64 && out_cases[1u64] == 2u64 && out_cases[2u64] == 3u64);
+    require_true(group_offsets[0u64] == 0u64 && group_offsets[1u64] == 2u64 && group_offsets[2u64] == 3u64 && group_offsets[3u64] == 5u64);
+    require_true(group_positions[0u64] == 0u64 && group_positions[1u64] == 1u64 && group_positions[2u64] == 2u64);
+    require_true(group_positions[3u64] == 3u64 && group_positions[4u64] == 4u64);
+
+    // 4. Unsorted unique order [30, 10, 30, 20, 10] preserves first-seen order via linear fallback.
+    let unsorted_shared: [u64; 5] = [30u64, 10u64, 30u64, 20u64, 10u64];
+    let s4: |ag|::CaseGroupingSummary = |ag|::group_case_arms_csr(
+        @unsorted_shared[..],
+        5u64,
+        @mutable out_cases[..],
+        @mutable arm_groups[..],
+        @mutable group_offsets[..],
+        @mutable write_cursors[..],
+        @mutable group_positions[..]
+    );
+    require_true(s4.unique_count == 3u64 && !s4.all_distinct_fast_path);
+    require_true(out_cases[0u64] == 30u64 && out_cases[1u64] == 10u64 && out_cases[2u64] == 20u64);
+    require_true(group_offsets[0u64] == 0u64 && group_offsets[1u64] == 2u64 && group_offsets[2u64] == 4u64 && group_offsets[3u64] == 5u64);
+    require_true(group_positions[0u64] == 0u64 && group_positions[1u64] == 2u64 && group_positions[2u64] == 1u64);
+    require_true(group_positions[3u64] == 4u64 && group_positions[4u64] == 3u64);
 }
 
 public machine test_unranked_loop_and_must_init_fail_closed()
