@@ -19,11 +19,6 @@ use {provider_admission_source_imports}/source_imports.omg as b_imp;
 use {provider_admission_call_validation}/call_validation.omg as i_call;
 use {provider_admission_installation_and_bindings}/provider_installation_and_bindings.omg as i_cand;
 use {provider_admission_settlement_and_installation}/settlement_and_installation.omg as i_settle;
-use {provider_admission_callback_entries}/callback_entries.omg as e_cb;
-use {provider_admission_fixed_activations}/fixed_activations.omg as e_fa;
-use {provider_admission_installed_interrupt_helpers}/installed_interrupt_helpers.omg as e_iih;
-use {provider_admission_static_interrupts}/static_interrupts.omg as e_si;
-use {provider_admission_task_activations}/task_activations.omg as e_ta;
 use admission_and_handles.omg as ah;
 use installation_and_bindings.omg as ib;
 use task_stack_and_entries.omg as tse;
@@ -156,77 +151,6 @@ public machine test_review_context_table_validation(
     let mixed: [u32; 3] = [7u32, 7u32, 0u32];
     require_ok(|ah|::validate_review_context_tables(@bounds_ok[..], @mixed[..2u64], @binds_ok[..]) == |ah|::CTX_DUP_MECHANISM);
     require_ok(|ah|::validate_review_context_tables(@bounds_ok[..], @mixed[..], @binds_ok[..]) == |ah|::CTX_DUP_OR_EMPTY_BOUNDARY);
-}
-
-public machine test_static_interrupt_admission_validation(
-    bufs: @mutable PaTestBufs
-)
-    satisfies ProviderAdmissionTests::run
-    crashes? Trap {
-    require_ok(bufs.bits_out[0u64].mask <= 18446744073709551615u64);
-    let regs: [|ah|::InterruptRegRow; 2] = [
-        |ah|::InterruptRegRow {
-            machine_id: 1u32,
-            operation_id: 10u32,
-            application_index: 0u32,
-            is_reached: true
-        },
-        |ah|::InterruptRegRow {
-            machine_id: 2u32,
-            operation_id: 20u32,
-            application_index: 1u32,
-            is_reached: false
-        }
-    ];
-    let props_ok: [|ah|::InterruptProposalRow; 1] = [|ah|::InterruptProposalRow { machine_id: 1u32, operation_id: 10u32, application_index: 0u32, placement_index: 7u32 }];
-    let props_empty: [|ah|::InterruptProposalRow; 0] = [];
-    let props_dup_placement: [|ah|::InterruptProposalRow; 2] = [
-        |ah|::InterruptProposalRow {
-            machine_id: 1u32,
-            operation_id: 10u32,
-            application_index: 0u32,
-            placement_index: 7u32
-        },
-        |ah|::InterruptProposalRow {
-            machine_id: 2u32,
-            operation_id: 20u32,
-            application_index: 1u32,
-            placement_index: 7u32
-        }
-    ];
-
-    require_ok(|ah|::validate_static_interrupt_admission(false, @regs[..], @props_ok[..]) == |ah|::INT_OK);
-    require_ok(|ah|::validate_static_interrupt_admission(true, @regs[..], @props_ok[..]) == |ah|::INT_WASM_UNSUPPORTED);
-    require_ok(|ah|::validate_static_interrupt_admission(false, @regs[..], @props_empty[..]) == |ah|::INT_MISSING_REACHED_HANDLER);
-    require_ok(|ah|::validate_static_interrupt_admission(false, @regs[..], @props_dup_placement[..]) == |ah|::INT_DUP_PROPOSAL);
-
-    // Reached handler (2, 20, app=0) must not be masked by an unreached
-    // registration (1, 10, app=0) sharing the same application_index.
-    let aliased_regs: [|ah|::InterruptRegRow; 2] = [
-        |ah|::InterruptRegRow {
-            machine_id: 1u32,
-            operation_id: 10u32,
-            application_index: 0u32,
-            is_reached: false
-        },
-        |ah|::InterruptRegRow {
-            machine_id: 2u32,
-            operation_id: 20u32,
-            application_index: 0u32,
-            is_reached: true
-        }
-    ];
-    require_ok(|ah|::validate_static_interrupt_admission(false, @aliased_regs[..], @props_ok[..]) == |ah|::INT_MISSING_REACHED_HANDLER);
-
-    // Zero machine_id or operation_id in interrupt registrations must fail closed.
-    let zero_machine_reg: [|ah|::InterruptRegRow; 1] = [|ah|::InterruptRegRow { machine_id: 0u32, operation_id: 10u32, application_index: 0u32, is_reached: false }];
-    let zero_op_reg: [|ah|::InterruptRegRow; 1] = [|ah|::InterruptRegRow { machine_id: 1u32, operation_id: 0u32, application_index: 0u32, is_reached: false }];
-    require_ok(|ah|::validate_static_interrupt_admission(false, @zero_machine_reg[..], @props_empty[..]) == |ah|::INT_UNKNOWN_REGISTRATION);
-    require_ok(|ah|::validate_static_interrupt_admission(false, @zero_op_reg[..], @props_empty[..]) == |ah|::INT_UNKNOWN_REGISTRATION);
-    let mixed: [|ah|::InterruptRegRow; 3] = [regs[0u64], regs[0u64], zero_op_reg[0u64]];
-    require_ok(|ah|::validate_static_interrupt_admission(false, @mixed[..2u64], @props_empty[..]) == |ah|::INT_DUP_REGISTRATION);
-    require_ok(|ah|::validate_static_interrupt_admission(false, @mixed[..], @props_empty[..]) == |ah|::INT_UNKNOWN_REGISTRATION);
-    require_ok(|ah|::validate_static_interrupt_admission(true, @mixed[..], @props_empty[..]) == |ah|::INT_WASM_UNSUPPORTED);
 }
 
 public machine test_task_wcsu_stack_composition(
@@ -1055,78 +979,6 @@ public machine test_installation_contracts(
     require_ok(|i_call|::external_completion_provider_result(@decl) == |i_call|::VALIDATION_OK);
     decl.accepts_provider_result = false;
     require_ok(|i_call|::external_completion_provider_result(@decl) != |i_call|::VALIDATION_OK);
-}
-
-public machine test_wired_entries_and_activations_subpackages(
-    bufs: @mutable PaTestBufs
-)
-    satisfies ProviderAdmissionTests::run
-    crashes? Trap {
-    let _touch_handles: u64 = bufs.handles_out.length;
-
-    let base_req: |tse|::EntryAdmissionRequest = |tse|::EntryAdmissionRequest {
-        provider_context: |e_iih|::ProgramProviderContext { psi: 42u64, profile: 1u64, selected_plans_digest: 777u64 },
-        expected_psi: 42u64,
-        expected_profile: 1u64,
-        expected_plans_digest: 777u64
-    };
-
-    mutable cb_ctx: |e_cb|::AdmissionContext;
-    cb_ctx.plan_psi = 42u64;
-    cb_ctx.target_id = 1u64;
-    mutable cb_proposals: [|e_cb|::ProjectedCallbackArgument; 1];
-
-    mutable fa_in: |e_fa|::SettleInput;
-    fa_in.profile = |e_fa|::PROFILE_LINUX_X64;
-    fa_in.pointer_size = 8u64;
-    fa_in.catalog_valid = true;
-
-    mutable si_in: |e_si|::AdmitInput;
-    si_in.plan_psi = 42u64;
-    si_in.artifact_psi = 42u64;
-    si_in.is_wasm = false;
-
-    mutable ta_in: |e_ta|::ValidateActivationsInput;
-    ta_in.reach_target = 1u64;
-    ta_in.profile_target = 1u64;
-
-    // Positive: all 5 entries subpackages admit cleanly.
-    let ok_verdict: |tse|::EntryAdmissionVerdict = |tse|::admit_entries_and_activations(base_req, @cb_ctx, @cb_proposals[..], 0u64, @fa_in, @si_in, @ta_in);
-    require_ok(ok_verdict.status == |tse|::ENTRY_ADMIT_OK && ok_verdict.callback_status == |e_cb|::STATUS_OK && ok_verdict.fixed_activation_status == |e_fa|::FA_OK
-        && ok_verdict.interrupt_helper_status == |e_iih|::IIH_OK && ok_verdict.static_interrupt_status == |e_si|::SI_OK && ok_verdict.task_activation_status == |e_ta|::TA_OK);
-
-    // Negative 1: duplicate canonical body machine id in callback entries (`ENTRY_ADMIT_ERR_CALLBACK_ENTRIES`).
-    mutable bad_cb_ctx: |e_cb|::AdmissionContext = cb_ctx;
-    bad_cb_ctx.has_installed_interrupts = true;
-    bad_cb_ctx.machine_count = 2u64;
-    mutable dup_body: |e_cb|::CanonicalBody;
-    dup_body.machine_id = 5u64;
-    dup_body.has_declaration = true;
-    dup_body.declaration_id = 99u64;
-    bad_cb_ctx.machines[0] = dup_body;
-    bad_cb_ctx.machines[1] = dup_body;
-    require_ok(|tse|::admit_entries_and_activations(base_req, @bad_cb_ctx, @cb_proposals[..], 0u64, @fa_in, @si_in, @ta_in).status == |tse|::ENTRY_ADMIT_ERR_CALLBACK_ENTRIES);
-
-    // Negative 2: unsupported UEFI profile in fixed activations (`ENTRY_ADMIT_ERR_FIXED_ACTIVATIONS`).
-    mutable bad_fa_in: |e_fa|::SettleInput = fa_in;
-    bad_fa_in.profile = |e_fa|::PROFILE_UEFI_X64;
-    require_ok(|tse|::admit_entries_and_activations(base_req, @cb_ctx, @cb_proposals[..], 0u64, @bad_fa_in, @si_in, @ta_in).status == |tse|::ENTRY_ADMIT_ERR_FIXED_ACTIVATIONS);
-
-    // Negative 3: mismatched selected_plans_digest in program provider context (`ENTRY_ADMIT_ERR_INTERRUPT_HELPERS`).
-    mutable bad_iih_req: |tse|::EntryAdmissionRequest = base_req;
-    bad_iih_req.expected_plans_digest = 778u64;
-    require_ok(|tse|::admit_entries_and_activations(bad_iih_req, @cb_ctx, @cb_proposals[..], 0u64, @fa_in, @si_in, @ta_in).status == |tse|::ENTRY_ADMIT_ERR_INTERRUPT_HELPERS);
-
-    // Negative 4: mismatched Psi identity in static interrupts (`ENTRY_ADMIT_ERR_STATIC_INTERRUPTS`).
-    mutable bad_si_in: |e_si|::AdmitInput = si_in;
-    bad_si_in.artifact_psi = 43u64;
-    require_ok(|tse|::admit_entries_and_activations(base_req, @cb_ctx, @cb_proposals[..], 0u64, @fa_in, @bad_si_in, @ta_in).status == |tse|::ENTRY_ADMIT_ERR_STATIC_INTERRUPTS);
-
-    // Negative 5: mismatched reach_target vs profile_target in task activations (`ENTRY_ADMIT_ERR_TASK_ACTIVATIONS`).
-    mutable bad_ta_in: |e_ta|::ValidateActivationsInput = ta_in;
-    bad_ta_in.demand_count = 1u64;
-    bad_ta_in.profile_target = 2u64;
-    require_ok(|tse|::admit_entries_and_activations(base_req, @cb_ctx, @cb_proposals[..], 0u64, @fa_in, @si_in, @bad_ta_in).status == |tse|::ENTRY_ADMIT_ERR_TASK_ACTIVATIONS);
 }
 
 public machine test_wired_all_provider_admission_entrypoints(

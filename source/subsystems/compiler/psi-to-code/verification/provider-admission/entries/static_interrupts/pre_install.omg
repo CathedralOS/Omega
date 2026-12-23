@@ -1,0 +1,324 @@
+// Both sides of an installation position in block order. Reverse edges
+// find predecessors of the install. Forward traversal stops at the install.
+use static_interrupts.omg as si;
+
+public data CfgEdge [copy] {
+    source_block: u64;
+    target_block: u64;
+}
+
+public machine compute_pre_install_reachability_csr(
+    block_count: u64,
+    has_entry: bool8,
+    entry_block_index: u64,
+    install_block_index: u64,
+    edges: @[CfgEdge],
+    can_reach_install_out: @mutable [bool8],
+    reachable_before_install_out: @mutable [bool8],
+    forward_offsets_scratch: @mutable [u64],
+    reverse_offsets_scratch: @mutable [u64],
+    forward_cursors_scratch: @mutable [u64],
+    reverse_cursors_scratch: @mutable [u64],
+    forward_targets_scratch: @mutable [u64],
+    reverse_sources_scratch: @mutable [u64],
+    queue_scratch: @mutable [u64]
+) -> u64 {
+    let edge_count: u64 = edges.length;
+    transition block_count >= 9223372036854775807 || edge_count >= 9223372036854775807 || can_reach_install_out.length < block_count || reachable_before_install_out.length < block_count
+            || forward_offsets_scratch.length <= block_count || reverse_offsets_scratch.length <= block_count || forward_cursors_scratch.length < block_count
+            || reverse_cursors_scratch.length < block_count || forward_targets_scratch.length < edge_count || reverse_sources_scratch.length < edge_count
+            || queue_scratch.length < block_count {
+        true -> |si|::SI_ERR_CAPACITY,
+        _ -> {
+            zero_bool_slice(can_reach_install_out, block_count, 0u64);
+            zero_bool_slice(reachable_before_install_out, block_count, 0u64);
+            match install_block_index < block_count && (!has_entry || entry_block_index < block_count) && all_edges_in_bounds(edges, block_count, 0u64) {
+                true -> {
+                    zero_u64_slice(forward_offsets_scratch, block_count + 1u64, 0u64);
+                    zero_u64_slice(reverse_offsets_scratch, block_count + 1u64, 0u64);
+                    let degrees_ok: bool8 = count_edge_degrees(edges, block_count, edge_count, forward_offsets_scratch, reverse_offsets_scratch, 0u64);
+                    let forward_prefix_ok: bool8 = prefix_sum_offsets(forward_offsets_scratch, forward_cursors_scratch, block_count, edge_count, 0u64);
+                    let reverse_prefix_ok: bool8 = prefix_sum_offsets(reverse_offsets_scratch, reverse_cursors_scratch, block_count, edge_count, 0u64);
+                    let scatter_ok: bool8 = scatter_edges(
+                        edges,
+                        block_count,
+                        forward_cursors_scratch,
+                        forward_targets_scratch,
+                        reverse_cursors_scratch,
+                        reverse_sources_scratch,
+                        0u64
+                    );
+                    match degrees_ok && forward_prefix_ok && reverse_prefix_ok && scatter_ok {
+                        true -> {
+                            can_reach_install_out[install_block_index] = true;
+                            queue_scratch[0u64] = install_block_index;
+                            bfs_walk(
+                                block_count,
+                                false,
+                                install_block_index,
+                                reverse_offsets_scratch,
+                                reverse_sources_scratch,
+                                can_reach_install_out,
+                                queue_scratch,
+                                0u64,
+                                1u64
+                            );
+                            match has_entry {
+                                true -> {
+                                    reachable_before_install_out[entry_block_index] = true;
+                                    queue_scratch[0u64] = entry_block_index;
+                                    bfs_walk(
+                                        block_count,
+                                        true,
+                                        install_block_index,
+                                        forward_offsets_scratch,
+                                        forward_targets_scratch,
+                                        reachable_before_install_out,
+                                        queue_scratch,
+                                        0u64,
+                                        1u64
+                                    );
+                                },
+                                false -> {}
+                            };
+                            |si|::SI_OK
+                        },
+                        false -> |si|::SI_ERR_CAPACITY
+                    }
+                },
+                false -> |si|::SI_ERR_INVALID_CFG
+            }
+        }
+    }
+
+    machine all_edges_in_bounds(
+        edges: @[CfgEdge],
+        block_count: u64,
+        edge_index: u64
+    ) -> bool8
+        requires edge_index <= edges.length
+        terminates by edges.length - edge_index {
+        transition edge_index < edges.length {
+            true -> {
+                let edge: CfgEdge = edges[edge_index];
+                match edge.source_block < block_count && edge.target_block < block_count {
+                    true -> all_edges_in_bounds(edges, block_count, edge_index + 1u64),
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+
+    machine zero_bool_slice(
+        flags: @mutable [bool8],
+        limit_count: u64,
+        slot_index: u64
+    )
+        requires limit_count <= flags.length && slot_index <= limit_count
+        terminates by limit_count - slot_index {
+        transition slot_index < limit_count {
+            true -> {
+                flags[slot_index] = false;
+                zero_bool_slice(flags, limit_count, slot_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine zero_u64_slice(
+        values: @mutable [u64],
+        limit_count: u64,
+        slot_index: u64
+    )
+        requires limit_count <= values.length && slot_index <= limit_count
+        terminates by limit_count - slot_index {
+        transition slot_index < limit_count {
+            true -> {
+                values[slot_index] = 0u64;
+                zero_u64_slice(values, limit_count, slot_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine count_edge_degrees(
+        edges: @[CfgEdge],
+        block_count: u64,
+        edge_limit: u64,
+        forward_offsets: @mutable [u64],
+        reverse_offsets: @mutable [u64],
+        edge_index: u64
+    ) -> bool8
+        requires block_count < 9223372036854775807
+            && edge_limit < 9223372036854775807
+            && block_count < forward_offsets.length
+            && block_count < reverse_offsets.length
+            && edges.length <= edge_limit
+            && edge_index <= edges.length
+        terminates by edges.length - edge_index {
+        transition edge_index < edges.length {
+            true -> {
+                let edge: CfgEdge = edges[edge_index];
+                match edge.source_block < block_count && edge.target_block < block_count {
+                    true -> {
+                        let forward_slot: u64 = edge.source_block + 1u64;
+                        let reverse_slot: u64 = edge.target_block + 1u64;
+                        match forward_offsets[forward_slot] < edge_limit && reverse_offsets[reverse_slot] < edge_limit {
+                            true -> {
+                                forward_offsets[forward_slot] = forward_offsets[forward_slot] + 1u64;
+                                reverse_offsets[reverse_slot] = reverse_offsets[reverse_slot] + 1u64;
+                                count_edge_degrees(edges, block_count, edge_limit, forward_offsets, reverse_offsets, edge_index + 1u64)
+                            },
+                            false -> false
+                        }
+                    },
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+
+    machine prefix_sum_offsets(
+        offsets: @mutable [u64],
+        cursors: @mutable [u64],
+        block_count: u64,
+        edge_limit: u64,
+        block_index: u64
+    ) -> bool8
+        requires block_count < 9223372036854775807
+            && edge_limit < 9223372036854775807
+            && block_count < offsets.length
+            && block_count <= cursors.length
+            && block_index <= block_count
+        terminates by block_count - block_index {
+        transition block_index < block_count {
+            true -> {
+                let running_total: u64 = offsets[block_index];
+                cursors[block_index] = running_total;
+                let degree: u64 = offsets[block_index + 1u64];
+                match running_total <= edge_limit && degree <= edge_limit - running_total {
+                    true -> {
+                        offsets[block_index + 1u64] = running_total + degree;
+                        prefix_sum_offsets(offsets, cursors, block_count, edge_limit, block_index + 1u64)
+                    },
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+
+    machine scatter_edges(
+        edges: @[CfgEdge],
+        block_count: u64,
+        forward_cursors: @mutable [u64],
+        forward_targets: @mutable [u64],
+        reverse_cursors: @mutable [u64],
+        reverse_sources: @mutable [u64],
+        edge_index: u64
+    ) -> bool8
+        requires block_count <= forward_cursors.length && block_count <= reverse_cursors.length && edge_index <= edges.length
+        terminates by edges.length - edge_index {
+        transition edge_index < edges.length {
+            true -> {
+                let edge: CfgEdge = edges[edge_index];
+                match edge.source_block < block_count && edge.target_block < block_count {
+                    true -> {
+                        let forward_pos: u64 = forward_cursors[edge.source_block];
+                        let reverse_pos: u64 = reverse_cursors[edge.target_block];
+                        match forward_pos < forward_targets.length && reverse_pos < reverse_sources.length {
+                            true -> {
+                                forward_targets[forward_pos] = edge.target_block;
+                                forward_cursors[edge.source_block] = forward_pos + 1u64;
+                                reverse_sources[reverse_pos] = edge.source_block;
+                                reverse_cursors[edge.target_block] = reverse_pos + 1u64;
+                                scatter_edges(edges, block_count, forward_cursors, forward_targets, reverse_cursors, reverse_sources, edge_index + 1u64)
+                            },
+                            false -> false
+                        }
+                    },
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+
+    machine enqueue_neighbors(
+        block_count: u64,
+        neighbors: @[u64],
+        edge_cursor: u64,
+        edge_end: u64,
+        visited: @mutable [bool8],
+        queue: @mutable [u64],
+        tail_index: u64
+    ) -> u64
+        requires block_count < 9223372036854775807
+            && block_count <= visited.length
+            && block_count <= queue.length
+            && edge_cursor <= edge_end
+            && edge_end <= neighbors.length
+            && tail_index <= block_count
+        ensures result <= block_count
+        terminates by edge_end - edge_cursor {
+        transition edge_cursor < edge_end {
+            true -> {
+                let neighbor_block: u64 = neighbors[edge_cursor];
+                let next_tail: u64 = match neighbor_block < block_count && !visited[neighbor_block] && tail_index < block_count {
+                    true -> {
+                        visited[neighbor_block] = true;
+                        queue[tail_index] = neighbor_block;
+                        tail_index + 1u64
+                    },
+                    false -> tail_index
+                };
+                enqueue_neighbors(block_count, neighbors, edge_cursor + 1u64, edge_end, visited, queue, next_tail)
+            },
+            false -> tail_index
+        }
+    }
+
+    machine bfs_walk(
+        block_count: u64,
+        stop_at_install: bool8,
+        install_block_index: u64,
+        offsets: @[u64],
+        neighbors: @[u64],
+        visited: @mutable [bool8],
+        queue: @mutable [u64],
+        head_index: u64,
+        tail_index: u64
+    )
+        requires block_count < 9223372036854775807
+            && block_count < offsets.length
+            && block_count <= visited.length
+            && block_count <= queue.length
+            && head_index <= tail_index
+            && tail_index <= block_count
+        terminates by block_count - head_index {
+        transition head_index < tail_index {
+            true -> {
+                let block_index: u64 = queue[head_index];
+                let next_tail: u64 = match (stop_at_install && block_index == install_block_index) || block_index >= block_count {
+                    true -> tail_index,
+                    false -> {
+                        let start_offset: u64 = offsets[block_index];
+                        let end_offset: u64 = offsets[block_index + 1u64];
+                        match start_offset <= end_offset && end_offset <= neighbors.length {
+                            true -> enqueue_neighbors(block_count, neighbors, start_offset, end_offset, visited, queue, tail_index),
+                            false -> tail_index
+                        }
+                    }
+                };
+                let next_head: u64 = head_index + 1u64;
+                match next_head <= next_tail {
+                    true -> bfs_walk(block_count, stop_at_install, install_block_index, offsets, neighbors, visited, queue, next_head, next_tail),
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+}

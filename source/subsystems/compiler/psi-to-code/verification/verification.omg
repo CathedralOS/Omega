@@ -16,10 +16,6 @@ use {installation_admission}/selected.omg;
 use {installation_admission_selected_control_and_spills}/selected_control_and_spills.omg as control;
 use {installation_admission_selected_expressions}/selected_expressions.omg as expressions;
 use {native_provider_admission}/task_stack_and_entries.omg as entries;
-use {provider_admission_callback_entries}/callback_entries.omg as callbacks;
-use {provider_admission_fixed_activations}/fixed_activations.omg as fixed;
-use {provider_admission_static_interrupts}/static_interrupts.omg as interrupts;
-use {provider_admission_task_activations}/task_activations.omg as tasks;
 use {provider_stack_contribution}/admit_same_stack_contribution.omg as contribution;
 use {provider_cohorts}/model/cohort_model.omg as cohorts;
 use {wire}/hashes/digest_encoder.omg;
@@ -61,18 +57,6 @@ public machine verify_selected_installation(
         left,
         right
     )
-}
-
-public machine verify_provider_entries(
-    request: |entries|::EntryAdmissionRequest,
-    context: @|callbacks|::AdmissionContext,
-    proposals: @[|callbacks|::ProjectedCallbackArgument],
-    activations: @|fixed|::SettleInput,
-    interrupt_input: @|interrupts|::AdmitInput,
-    task_input: @|tasks|::ValidateActivationsInput
-) -> |entries|::EntryAdmissionVerdict
-    requires proposals.length <= |callbacks|::MAX_OCCURRENCES {
-    |entries|::admit_entries_and_activations(request, context, proposals, proposals.length, activations, interrupt_input, task_input)
 }
 
 public machine verify_provider_stack(

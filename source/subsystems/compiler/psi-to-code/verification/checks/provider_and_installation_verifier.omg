@@ -1,6 +1,7 @@
 // Installation admission, provider admission, provider correspondence,
 // native-binding admission, and target-provider verification.
 
+use {provider_admission_static_interrupts}/static_interrupts.omg as si;
 use {installation_admission}/guards/admit_installation_guards.omg as inst_guards;
 use {installation_admission}/resources/ram.omg as inst_ram;
 use {installation_admission}/guards/arrival.omg as inst_arrival;
@@ -73,10 +74,6 @@ public data InstallationAdmissionInput [copy] {
     require_no_floating_state: bool8;
     preemption_mode: u8;
     register_operation: u8;
-}
-
-public data ProviderAdmissionInput [copy] {
-    is_wasm: bool8;
 }
 
 public data ProviderCorrespondenceInput [copy] {
@@ -227,12 +224,29 @@ public machine verify_installation_admission_gates(
 
 // Fail-closed provider admission composing `native_provider_admission`.
 public machine verify_provider_admission_gates(
-    input: ProviderAdmissionInput,
+    program_psi: u64,
     review_boundaries: @[|prov_admission|::BoundaryDeclRow],
     mechanism_boundaries: @[u32],
     native_binding_boundaries: @[u32],
-    interrupt_registrations: @[|prov_admission|::InterruptRegRow],
-    interrupt_proposals: @[|prov_admission|::InterruptProposalRow],
+    interrupt_plan: |si|::InstallationPlan,
+    interrupt_reached: @[|si|::OperationSite],
+    interrupt_boundaries: @[|si|::BoundaryDecl],
+    interrupt_operations: @[|si|::ModuleOperation],
+    interrupt_registrations: @[|si|::CheckedRegistration],
+    interrupt_callbacks: @[|si|::CheckedCallback],
+    interrupt_helpers: @[|si|::AdmittedHelperRow],
+    interrupt_proposals: @[|si|::InstalledInterruptProposal],
+    interrupt_occurrences: @[|si|::RetainedOccurrence],
+    interrupt_registrars: @[|si|::SelectedRegistrar],
+    interrupt_binders: @[|si|::RegistrarBinder],
+    interrupt_boundary_index_scratch: @mutable [|si|::SiKeyIndex],
+    interrupt_reached_scratch: @mutable [|si|::OperationSite],
+    interrupt_covered_scratch: @mutable [|si|::OperationSite],
+    interrupt_operation_index_scratch: @mutable [|si|::SiSiteIndex],
+    interrupt_registration_index_scratch: @mutable [|si|::SiSiteIndex],
+    interrupt_callback_index_scratch: @mutable [|si|::SiCallbackIndex],
+    interrupt_admitted_applications_out: @mutable [|si|::SiKeyIndex],
+    interrupt_admitted_placements_out: @mutable [|si|::SiKeyIndex],
     candidates: @[|prov_install|::CandidateRow],
     selected_adapters: @[|prov_install|::SelectedAdapterRow],
     out_selected_machines: @mutable [u64],
@@ -247,12 +261,33 @@ public machine verify_provider_admission_gates(
                 detail_code: review_status
             },
         false -> {
-            let interrupt_status: u32 = |prov_admission|::validate_static_interrupt_admission(input.is_wasm, interrupt_registrations, interrupt_proposals);
-            transition interrupt_status != |prov_admission|::INT_OK {
+            let interrupts: |si|::AdmitSummary = |si|::admit_static_interrupts(
+                program_psi,
+                interrupt_plan,
+                interrupt_reached,
+                interrupt_boundaries,
+                interrupt_operations,
+                interrupt_registrations,
+                interrupt_callbacks,
+                interrupt_helpers,
+                interrupt_proposals,
+                interrupt_occurrences,
+                interrupt_registrars,
+                interrupt_binders,
+                interrupt_boundary_index_scratch,
+                interrupt_reached_scratch,
+                interrupt_covered_scratch,
+                interrupt_operation_index_scratch,
+                interrupt_registration_index_scratch,
+                interrupt_callback_index_scratch,
+                interrupt_admitted_applications_out,
+                interrupt_admitted_placements_out
+            );
+            transition interrupts.status != |si|::SI_OK {
                 true -> AdmissionCheckResult {
                         passed: false,
                         status_code: PROV_ADM_ERR_STATIC_INTERRUPTS,
-                        detail_code: interrupt_status
+                        detail_code: interrupts.status as u32
                     },
                 false -> {
                     let select_result: |prov_install|::SelectResult = |prov_install|::select_provider_candidates(
