@@ -89,22 +89,6 @@ public machine find_first_unranked_cyclic_block_scc_into(
     )
 }
 
-public machine find_first_unranked_cyclic_block_scc(
-    block_count: u64,
-    reachable: @[bool8],
-    has_ranking: @[bool8],
-    succ_offsets: @[u32],
-    succ_targets: @[u32]
-) -> u64
-    requires block_count <= 64u64
-    requires block_count <= reachable.length
-    requires block_count <= has_ranking.length
-    requires block_count + 1u64 <= succ_offsets.length
-    requires succ_targets.length <= 4096u64
-    ensures result <= block_count {
-    |asm|::find_first_unranked_cyclic_block_scc(block_count, reachable, has_ranking, succ_offsets, succ_targets)
-}
-
 public machine solve_assembly_must_init_worklist(
     block_count: u64,
     all_scratch_mask: u64,
@@ -161,19 +145,6 @@ public machine peel_open_parameter_mismatch_into(
     visited: @mutable [u64]
 ) -> |rej|::OpenParamResult {
     |rej|::peel_open_parameter_mismatch_into(is_rigid, has_alternative, unconstrained, has_rem_excluded, rem_pos, leaves, exp_idx, found_idx, visited)
-}
-
-public machine peel_open_parameter_mismatch(
-    is_rigid: bool8,
-    has_alternative: bool8,
-    unconstrained: bool8,
-    has_rem_excluded: bool8,
-    rem_pos: u64,
-    leaves: @[|rej|::OpenLeaf],
-    exp_idx: u64,
-    found_idx: u64
-) -> |rej|::OpenParamResult {
-    |rej|::peel_open_parameter_mismatch(is_rigid, has_alternative, unconstrained, has_rem_excluded, rem_pos, leaves, exp_idx, found_idx)
 }
 
 public machine classify_mistyped(

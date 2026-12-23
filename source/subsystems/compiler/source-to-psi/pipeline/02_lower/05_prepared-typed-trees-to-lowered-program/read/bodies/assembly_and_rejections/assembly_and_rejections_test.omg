@@ -161,12 +161,14 @@ public machine test_open_parameter_mismatch_and_region_rejections()
         }
     ];
 
+    mutable visited: [u64; 1];
+
     // Fast path when non-rigid and no alternative returns unmatched immediately.
-    let fast: |rej|::OpenParamResult = |rej|::peel_open_parameter_mismatch(false, false, false, false, 0u64, @leaves[..], 2u64, 3u64);
+    let fast: |rej|::OpenParamResult = |rej|::peel_open_parameter_mismatch_into(false, false, false, false, 0u64, @leaves[..], 2u64, 3u64, @mutable visited[..]);
     assert_true(!fast.matched);
 
     // Unconstrained rigid body peels matching shared refs to Param(0) vs Concrete.
-    let hit: |rej|::OpenParamResult = |rej|::peel_open_parameter_mismatch(true, false, true, false, 0u64, @leaves[..], 2u64, 3u64);
+    let hit: |rej|::OpenParamResult = |rej|::peel_open_parameter_mismatch_into(true, false, true, false, 0u64, @leaves[..], 2u64, 3u64, @mutable visited[..]);
     assert_true(hit.matched && hit.parameter_expected && hit.param_id == 0u64);
 
     // Unified erased-equality region checks detect local lifetime and unrelated input region.
@@ -206,10 +208,47 @@ public machine test_assembly_graph_tarjan_scc_and_must_init_worklist()
     let succ_offsets: [u32; 6] = [0u32, 1u32, 3u32, 4u32, 5u32, 6u32];
     let succ_targets: [u32; 6] = [1u32, 2u32, 3u32, 1u32, 3u32, 4u32];
 
+    mutable disc: [u64; 5];
+    mutable low: [u64; 5];
+    mutable on_stack: [bool8; 5];
+    mutable on_cycle: [bool8; 5];
+    mutable tarjan_stack: [u64; 5];
+    mutable dfs_nodes: [u64; 5];
+    mutable dfs_edges: [u64; 5];
+    mutable scc_members: [u64; 5];
+
     // Block 0 is acyclic; block 1 is ranked; block 2 is first unranked cyclic block!
-    assert_true(|asm|::find_first_unranked_cyclic_block_scc(5u64, @reachable[..], @has_ranking_one_unranked[..], @succ_offsets[..], @succ_targets[..]) == 2u64);
+    assert_true(|asm|::find_first_unranked_cyclic_block_scc_into(
+        5u64,
+        @reachable[..],
+        @has_ranking_one_unranked[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @mutable disc[..],
+        @mutable low[..],
+        @mutable on_stack[..],
+        @mutable on_cycle[..],
+        @mutable tarjan_stack[..],
+        @mutable dfs_nodes[..],
+        @mutable dfs_edges[..],
+        @mutable scc_members[..]
+    ) == 2u64);
     // Ranking 1, 2, 3 leaves no unranked reachable cyclic block (unreachable block 4 ignored).
-    assert_true(|asm|::find_first_unranked_cyclic_block_scc(5u64, @reachable[..], @has_ranking_all_cyclic_ranked[..], @succ_offsets[..], @succ_targets[..]) == 5u64);
+    assert_true(|asm|::find_first_unranked_cyclic_block_scc_into(
+        5u64,
+        @reachable[..],
+        @has_ranking_all_cyclic_ranked[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @mutable disc[..],
+        @mutable low[..],
+        @mutable on_stack[..],
+        @mutable on_cycle[..],
+        @mutable tarjan_stack[..],
+        @mutable dfs_nodes[..],
+        @mutable dfs_edges[..],
+        @mutable scc_members[..]
+    ) == 5u64);
 
     // Must-init forward worklist on the same 4 reachable blocks (0..3) + unreachable 4:
     //   all_scratch_mask = 0b111 (3 slots)

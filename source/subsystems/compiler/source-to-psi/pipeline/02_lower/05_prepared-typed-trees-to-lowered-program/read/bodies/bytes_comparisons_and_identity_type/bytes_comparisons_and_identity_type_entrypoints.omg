@@ -1,22 +1,6 @@
 use bytes_and_comparisons.omg as bc;
 use identity_type.omg as it;
 
-public machine classify_mathematical_expr(
-    nodes: @[|bc|::ClauseExprRow],
-    arms: @[u64],
-    root_idx: u64
-) -> |bc|::ClassifyResult {
-    |bc|::classify_mathematical_expr(nodes, arms, root_idx)
-}
-
-public machine classify_rational_expr(
-    nodes: @[|bc|::ClauseExprRow],
-    arms: @[u64],
-    root_idx: u64
-) -> |bc|::ClassifyResult {
-    |bc|::classify_rational_expr(nodes, arms, root_idx)
-}
-
 public machine classify_mathematical_expr_with_scratch(
     nodes: @[|bc|::ClauseExprRow],
     arms: @[u64],

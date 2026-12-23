@@ -262,35 +262,6 @@ public machine collect_type_const_checks_into(
     }
 }
 
-// Mirrors statements.rs::type_const_argument_checks with a zero-stack unary peel
-// fast path (legacy 1024-node visited wrapper).
-public machine collect_type_const_checks(
-    is_mathematical: bool8,
-    is_relevant: bool8,
-    type_is_inferred: bool8,
-    names_indexed_data: bool8,
-    nodes: @[TypeRefNode],
-    arg_handles: @[u64],
-    root: u64,
-    work: @mutable [u64],
-    out_exprs: @mutable [u64]
-) -> ConstCheckResult
-    ensures result.out_len <= out_exprs.length {
-    mutable visited: [bool8; 1024];
-    collect_type_const_checks_into(
-        is_mathematical,
-        is_relevant,
-        type_is_inferred,
-        names_indexed_data,
-        nodes,
-        arg_handles,
-        root,
-        work,
-        @mutable visited[..],
-        out_exprs
-    )
-}
-
 // Mirrors statements.rs::cite_theorem eligibility check.
 public machine can_cite_theorem(
     is_mathematical: bool8,

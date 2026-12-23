@@ -73,14 +73,6 @@ public data TypeShapeEntry [copy] {
     field_region_start: [u64; 4];
 }
 
-public data FrontierWalkResult [copy] {
-    status: u64;
-    known: bool8;
-    saw_borrowing_opaque: bool8;
-    member_count: u64;
-    members: [MemberEntry; 8];
-}
-
 public data FrontierWalkSliceResult [copy] {
     status: u64;
     known: bool8;
@@ -110,12 +102,6 @@ public data RefOutputEntry [copy] {
     path: StructuralPath;
     access: u64;
     dep_count: u64;
-}
-
-public data RefOutputsResult [copy] {
-    status: u64;
-    count: u64;
-    outputs: [RefOutputEntry; 8];
 }
 
 public data RefOutputsSliceResult [copy] {
@@ -1156,35 +1142,6 @@ public machine walk_frontier_slice(
     }
 }
 
-public machine walk_frontier(
-    types: @[TypeShapeEntry],
-    root_type: u64,
-    root_regions: [RegionKey; 4],
-    root_region_count: u64,
-    allow_borrowing_opaque: bool8,
-    allow_rigid_non_reference: bool8
-) -> FrontierWalkResult {
-    mutable stack: [WorkFrame; 16];
-    mutable members: [MemberEntry; 8];
-    let res: FrontierWalkSliceResult = walk_frontier_slice(
-        types,
-        root_type,
-        @root_regions[..],
-        root_region_count,
-        allow_borrowing_opaque,
-        allow_rigid_non_reference,
-        @mutable stack[..],
-        @mutable members[..]
-    );
-    FrontierWalkResult {
-        status: res.status,
-        known: res.known,
-        saw_borrowing_opaque: res.saw_borrowing_opaque,
-        member_count: res.member_count,
-        members: members
-    }
-}
-
 machine find_matching_stored_count_loop(
     inputs: @[InputDependency],
     input_count: u64,
@@ -1322,17 +1279,6 @@ public machine declared_reference_outputs_slice(
                 }
             }
     }
-}
-
-public machine declared_reference_outputs(
-    slots: @[OutputSlotInput],
-    slot_count: u64,
-    inputs: @[InputDependency],
-    input_count: u64
-) -> RefOutputsResult {
-    mutable entries: [RefOutputEntry; 8];
-    let res: RefOutputsSliceResult = declared_reference_outputs_slice(slots, slot_count, inputs, input_count, @mutable entries[..]);
-    RefOutputsResult { status: res.status, count: res.count, outputs: entries }
 }
 
 // Mirrors Rust `references/results.rs::publish_results`: skip allocating and

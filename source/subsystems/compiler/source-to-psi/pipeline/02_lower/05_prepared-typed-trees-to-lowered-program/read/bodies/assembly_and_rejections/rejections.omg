@@ -185,21 +185,6 @@ public machine peel_open_parameter_mismatch_into(
     }
 }
 
-// Legacy 1024-leaf stack-local wrapper over `peel_open_parameter_mismatch_into`.
-public machine peel_open_parameter_mismatch(
-    is_rigid: bool8,
-    has_alternative: bool8,
-    unconstrained: bool8,
-    has_rem_excluded: bool8,
-    rem_pos: u64,
-    leaves: @[OpenLeaf],
-    exp_idx: u64,
-    found_idx: u64
-) -> OpenParamResult {
-    mutable visited: [u64; 16];
-    peel_open_parameter_mismatch_into(is_rigid, has_alternative, unconstrained, has_rem_excluded, rem_pos, leaves, exp_idx, found_idx, @mutable visited[..])
-}
-
 machine scan_region_rejection(
     expected_regs: @[RegionTag],
     found_regs: @[RegionTag],
