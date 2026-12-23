@@ -2,6 +2,7 @@
 // choose either the record constructor or the value of the field.
 // Inspect each incoming value before the join loses its branch facts.
 use result_fields.omg;
+use proofs/bounds/integer_bounds.omg as integers;
 use proofs/bounds/projection_bounds.omg as projection;
 use call_preconditions.omg as preconditions;
 use proofs/bounds/branch_bounds.omg as bounds;
@@ -53,7 +54,7 @@ machine proves_record(
         _ -> {
             let owner: |ir|::LoweredMachine = program.machines[goal.owner];
             let valid_limit: bool8 = match {
-                goal.result_peer != 0 -> param == 0 && !goal.value_param_is_length,
+                goal.result_peer != 0 || param == 0 -> param == 0 && !goal.value_param_is_length,
                 param <= (owner.param_start as u64) || param >(owner.param_start as u64) + (owner.param_count as u64) || param > program.locals.length -> false,
                 _ -> {
                     let limit: |ir|::LoweredLocal = program.locals[param - 1];
@@ -99,6 +100,8 @@ machine argument_bound(
     let load: |ir|::LoweredInst = |records|::instruction(program, value);
     transition {
         caller == 0 || caller > program.machine_count || caller > program.machines.length || field == 0 || block_local >= workspace.dominators.length -> false,
+        load.op == |ir|::OP_STRUCT_INIT && constructor_bound(program, facts, workspace, verdict, caller, block_idx, block_local, load, field - 1, limit, length) ->
+            true,
         |records|::proves(program, facts, verdict, caller, value, field, 0, limit, length, @workspace.branches[..], @workspace.dominators[block_local].positive, @workspace.dominators[block_local].negative) ->
             true,
         |types|::type_kind(@facts.pool, load.type_id) != |types|::TY_KIND_DATA -> false,
@@ -116,7 +119,8 @@ machine argument_bound(
                 ..
             };
             goal.prefix_offsets[0] = field - 1;
-            proves_record(program, facts, workspace, verdict, goal, block_idx, block_local, value, load.type_id)
+            // A missing argument binding must never be treated as a constant zero.
+            param != 0 && proves_record(program, facts, workspace, verdict, goal, block_idx, block_local, value, load.type_id)
         }
     }
 }
@@ -170,9 +174,32 @@ machine visit(
                             }
                         },
                         item.record == 0 -> {
-                            transition scalar(program, facts, workspace, verdict, goal, item.block_idx, item.block_local, block - 1, item.id, id, inst) {
-                                true -> visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
-                                false -> false
+                            transition {
+                                scalar(program, facts, workspace, verdict, goal, item.block_idx, item.block_local, block - 1, item.id, id, inst) ->
+                                    visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
+                                inst.op != |ir|::OP_FIELD_READ -> false,
+                                _ -> {
+                                    let producer: u32 = |records|::result_projection(program, id as u32);
+                                    transition producer != 0 {
+                                        false -> false,
+                                        true ->
+                                            visit_call_record(
+                                                program,
+                                                facts,
+                                                workspace,
+                                                verdict,
+                                                goal,
+                                                item,
+                                                producer as u64,
+                                                |records|::instruction(program, producer),
+                                                inst.arg_b,
+                                                pending,
+                                                slot,
+                                                count,
+                                                remaining
+                                            )
+                                    }
+                                }
                             }
                         },
                         goal.result_peer != 0 -> {
@@ -181,7 +208,8 @@ machine visit(
                                 false -> false
                             }
                         },
-                        inst.op == |ir|::OP_CALL -> visit_call_record(program, facts, workspace, verdict, goal, item, id, inst, pending, slot, count, remaining),
+                        inst.op == |ir|::OP_CALL ->
+                            visit_call_record(program, facts, workspace, verdict, goal, item, id, inst, goal.prefix_offsets[0], pending, slot, count, remaining),
                         inst.op == |ir|::OP_LOAD_LOCAL && owned_record(program, facts, inst) -> {
                             let effect: u32 = match item.effect == 0 {
                                 true -> workspace.history.previous[id - 1],
@@ -194,20 +222,19 @@ machine visit(
                             }
                         },
                         inst.op == |ir|::OP_LOAD_LOCAL || inst.op == |ir|::OP_PARAM -> {
-                            transition |records|::input_bound(program, facts, id as u32, goal) {
+                            transition goal.value_param != 0 && |records|::input_bound(program, facts, id as u32, goal) {
                                 true -> visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
                                 false -> false
                             }
                         },
                         inst.op != |ir|::OP_STRUCT_INIT -> false,
                         _ -> {
-                            let field: u32 = goal.prefix_offsets[0];
-                            let pos: u64 = (inst.arg_a as u64) + (field as u64);
-                            transition field < inst.arg_b && pos < (program.arg_count as u64) && pos < program.args.length {
+                            let arg: u32 = constructor_field(program, inst, goal.prefix_offsets[0]);
+                            transition arg != 0 {
                                 true -> {
                                     pending[slot] = Value {
                                         effect: 0,
-                                        id: program.args[pos],
+                                        id: arg,
                                         record: 0,
                                         block_idx: item.block_idx,
                                         block_local: item.block_local
@@ -353,33 +380,69 @@ machine ordered_fields(
     item: Value,
     inst: |ir|::LoweredInst
 ) -> bool8 {
-    let low: u32 = goal.prefix_offsets[0];
-    let high: u32 = goal.result_peer -| 1;
-    let base: u64 = inst.arg_a as u64;
-    let lo: u64 = base + (low as u64);
-    let hi: u64 = base + (high as u64);
-    transition inst.op == |ir|::OP_STRUCT_INIT && low < inst.arg_b && high < inst.arg_b && goal.owner < 4294967295u64 && lo < program.arg_count
-            && hi < program.arg_count && lo < program.args.length && hi < program.args.length {
-        false -> false,
+    let right: u32 = constructor_field(program, inst, goal.result_peer -| 1);
+    goal.owner < 4294967295u64 && constructor_bound(
+        program,
+        facts,
+        workspace,
+        verdict,
+        (goal.owner + 1) as u32,
+        item.block_idx,
+        item.block_local,
+        inst,
+        goal.prefix_offsets[0],
+        right,
+        false
+    )
+}
+
+// The caller can bind the other side to any expression, including a
+// projected field. A sibling result supplies it from the same constructor.
+machine constructor_bound(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    workspace: @|flow|::MachineCheckWorkspace,
+    verdict: @|checks|::CheckedProgramVerdict,
+    caller: u32,
+    block_idx: u32,
+    block_local: u64,
+    inst: |ir|::LoweredInst,
+    field: u32,
+    right: u32,
+    length: bool8
+) -> bool8 {
+    let left: u32 = constructor_field(program, inst, field);
+    left != 0 && right != 0 && (length || |records|::instruction(program, right).type_id == |types|::TYPE_U64) && |preconditions|::comparison_holds(
+        program,
+        facts,
+        workspace,
+        caller,
+        block_idx,
+        block_local,
+        |types|::TYPE_U64,
+        |ir|::ParameterRelation::LessOrEqual,
+        left,
+        false,
+        right,
+        length,
+        verdict
+    )
+}
+
+machine constructor_field(
+    program: @|ir|::LoweredProgram,
+    inst: |ir|::LoweredInst,
+    field: u32
+) -> u32 {
+    let pos: u64 = (inst.arg_a as u64) + (field as u64);
+    transition inst.op == |ir|::OP_STRUCT_INIT && field < inst.arg_b && pos < program.arg_count && pos < program.args.length {
+        false -> 0,
         true -> {
-            let left: u32 = program.args[lo];
-            let right: u32 = program.args[hi];
-            |records|::instruction(program, left).type_id == |types|::TYPE_U64 && |records|::instruction(program, right).type_id == |types|::TYPE_U64
-                && |preconditions|::comparison_holds(
-                program,
-                facts,
-                workspace,
-                (goal.owner + 1) as u32,
-                item.block_idx,
-                item.block_local,
-                |types|::TYPE_U64,
-                |ir|::ParameterRelation::LessOrEqual,
-                left,
-                false,
-                right,
-                false,
-                verdict
-            )
+            let arg: u32 = program.args[pos];
+            match |records|::instruction(program, arg).type_id == |types|::TYPE_U64 {
+                true -> arg,
+                false -> 0
+            }
         }
     }
 }
@@ -427,6 +490,7 @@ machine visit_call_record(
     item: Value,
     call_id: u64,
     call_inst: |ir|::LoweredInst,
+    field: u32,
     pending: @mutable [Value],
     slot: u64,
     count: u64,
@@ -443,11 +507,32 @@ machine visit_call_record(
         true -> false,
         false -> {
             let callee: |ir|::LoweredMachine = program.machines[cid - 1u64];
+            // Change only the producer lookup. Pending alternatives still
+            // refer to the field of the original return value.
+            mutable source: |ir|::EnsuresFieldBound = goal;
+            source.prefix_offsets[0] = field;
             transition {
                 callee.return_type != call_inst.type_id -> false,
-                preserved_input(program, facts, goal, cid - 1, call_id, call_inst, 0) ->
+                goal.value_param != 0 && preserved_input(program, facts, source, cid - 1, call_id, call_inst, 0) ->
                     visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
-                _ -> scan_callee_bounds(program, facts, workspace, verdict, goal, item, cid - 1u64, call_inst, pending, slot, count, remaining, 0u64, limit)
+                _ ->
+                    scan_callee_bounds(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        goal,
+                        item,
+                        cid - 1u64,
+                        call_inst,
+                        field,
+                        pending,
+                        slot,
+                        count,
+                        remaining,
+                        0u64,
+                        limit
+                    )
             }
         }
     }
@@ -461,6 +546,7 @@ machine visit_call_record(
         item: Value,
         callee_slot: u64,
         call_inst: |ir|::LoweredInst,
+        field: u32,
         pending: @mutable [Value],
         slot: u64,
         count: u64,
@@ -474,17 +560,20 @@ machine visit_call_record(
             true -> false,
             false -> {
                 let eb: |ir|::EnsuresFieldBound = program.ensures_field_bounds[index];
-                let actual_arg: u32 = |records|::result_bound_argument(program, call_inst, callee_slot, goal.prefix_offsets[0], eb);
-                // A constant upper endpoint can discharge this obligation
-                // independently of the caller's unsigned count or length.
-                let zero: bool8 = eb.owner == callee_slot && eb.param_local == 0 && eb.prefix_depth == 1 && eb.prefix_offsets[0] == goal.prefix_offsets[0]
+                let actual_arg: u32 = |records|::result_bound_argument(program, call_inst, callee_slot, field, eb);
+                // Only zero is below every unsigned parameter.
+                let maximum: u64 = match goal.value_param == 0 {
+                    true -> goal.endpoint,
+                    false -> 0
+                };
+                let constant: bool8 = eb.owner == callee_slot && eb.param_local == 0 && eb.prefix_depth == 1 && eb.prefix_offsets[0] == field
                     && !eb.has_index && eb.suffix_depth == 0 && eb.upper && eb.value_param == 0 && eb.result_peer == 0 && !eb.value_param_is_length
-                    && eb.endpoint == match eb.strict {
-                    true -> 1u64,
-                    false -> 0u64
+                    && match eb.strict {
+                    true -> eb.endpoint > 0 && eb.endpoint - 1 <= maximum,
+                    false -> eb.endpoint <= maximum
                 };
                 transition {
-                    zero -> visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
+                    constant -> visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
                     actual_arg == 0 ->
                         scan_callee_bounds(
                             program,
@@ -495,6 +584,7 @@ machine visit_call_record(
                             item,
                             callee_slot,
                             call_inst,
+                            field,
                             pending,
                             slot,
                             count,
@@ -509,17 +599,27 @@ machine visit_call_record(
                                     true -> (goal.owner + 1u64) as u32,
                                     false -> 0u32
                                 };
-                                let proved: bool8 = goal.value_param_is_length && owner_id != 0u32 && |preconditions|::proves_collection_at_most_param(
-                                    program,
-                                    facts,
-                                    workspace,
-                                    owner_id,
-                                    item.block_idx,
-                                    item.block_local,
-                                    actual_arg,
-                                    goal.value_param,
-                                    verdict
-                                );
+                                let arg: u64 = actual_arg as u64;
+                                let proved: bool8 = match goal.value_param == 0 {
+                                    true ->
+                                        arg > 0 && arg <= workspace.collection_lengths.length && |integers|::within(
+                                            workspace.collection_lengths[arg - 1],
+                                            0,
+                                            goal.endpoint as i128
+                                        ),
+                                    false ->
+                                        goal.value_param_is_length && owner_id != 0u32 && |preconditions|::proves_collection_at_most_param(
+                                            program,
+                                            facts,
+                                            workspace,
+                                            owner_id,
+                                            item.block_idx,
+                                            item.block_local,
+                                            actual_arg,
+                                            goal.value_param,
+                                            verdict
+                                        )
+                                };
                                 transition proved {
                                     true -> visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1u64),
                                     false ->
@@ -532,6 +632,7 @@ machine visit_call_record(
                                             item,
                                             callee_slot,
                                             call_inst,
+                                            field,
                                             pending,
                                             slot,
                                             count,
@@ -626,7 +727,7 @@ machine scalar(
         true -> (goal.owner + 1u64) as u32,
         false -> 0u32
     };
-    let by_comparison: bool8 = owner_id != 0u32 && |preconditions|::proves_value_at_most_param(
+    let by_comparison: bool8 = goal.value_param != 0 && owner_id != 0u32 && |preconditions|::proves_value_at_most_param(
         program,
         facts,
         workspace,
@@ -640,6 +741,7 @@ machine scalar(
         verdict
     );
     transition {
+        goal.value_param == 0 -> id > 0 && id <= verdict.ranges.length && |integers|::within(verdict.ranges[id - 1], 0, goal.endpoint as i128),
         by_comparison -> true,
         inst.op == |ir|::OP_CONST_UINT || inst.op == |ir|::OP_CONST_INT -> inst.imm_u64 == 0,
         !goal.value_param_is_length && inst.op == |ir|::OP_LOAD_LOCAL -> id <= 4294967295u64 && |bounds|::stable_local(program, id as u32) == goal.value_param,

@@ -2886,3 +2886,72 @@ public machine test_ordered_field_arguments()
         @mutable workspace
     );
 }
+
+public machine test_repacked_result_fields()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let bad: u8 = |verdict|::CHECK_REFUSAL_POSTCONDITION;
+    let call: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
+    expect(
+        "data R [copy] { x: u64; n: u64; } data S [copy] { count: u64; } machine take(r: R, end: u64) requires r.n <= end {} machine run(input: R) { transition input.n <= input.x { true -> { take(R { x: 0, n: input.n }, input.x); }, false -> {} } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } data S [copy] { count: u64; } machine take(r: R, end: u64) requires r.n <= end {} machine run(input: R) { transition input.n <= input.x { true -> { take(R { x: 0, n: input.x }, input.n); }, false -> {} } }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } data S [copy] { count: u64; } machine read() -> R ensures result.n <= 4 { R { x: 9, n: 4 } } machine run() -> S ensures result.count <= 4 { let v: R = read(); S { count: v.n } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } data S [copy] { count: u64; } machine read() -> R ensures result.n <= 4 { R { x: 9, n: 4 } } machine run() -> S ensures result.count <= 3 { let v: R = read(); S { count: v.n } }",
+        bad,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } data S [copy] { count: u64; } machine read() -> R ensures result.n <= 4 { R { x: 9, n: 4 } } machine run() -> S ensures result.count <= 4 { let v: R = read(); S { count: v.x } }",
+        bad,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } data S [copy] { count: u64; } machine read() -> R ensures result.n < 5 { R { x: 9, n: 4 } } machine run() -> S ensures result.count <= 4 { let v: R = read(); S { count: v.n } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } data S [copy] { count: u64; } machine read(s: @[u8]) -> R ensures result.n <= s.length { R { x: 9, n: s.length } } machine run() -> S ensures result.count <= 4 { mutable bytes: [u8; 4]; let v: R = read(@bytes[..]); S { count: v.n } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } data S [copy] { count: u64; } machine read(s: @[u8]) -> R ensures result.n <= s.length { R { x: 9, n: s.length } } machine run() -> S ensures result.count <= 4 { mutable bytes: [u8; 5]; let v: R = read(@bytes[..]); S { count: v.n } }",
+        bad,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } data S [copy] { count: u64; } machine read(s: @[u8]) -> R ensures result.n <= s.length { R { x: 9, n: s.length } } machine run(s: @[u8], other: @[u8]) -> S ensures result.count <= s.length { let v: R = read(s); S { count: v.n } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } data S [copy] { count: u64; } machine read(s: @[u8]) -> R ensures result.n <= s.length { R { x: 9, n: s.length } } machine run(s: @[u8], other: @[u8]) -> S ensures result.count <= s.length { let v: R = read(other); S { count: v.n } }",
+        bad,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } data S [copy] { count: u64; } machine reset() -> R ensures result.n == 0 { R { x: 1, n: 0 } } machine run(flag: bool8) -> R ensures result.n <= 4 { match flag { true -> reset(), false -> R { x: 9, n: 4 } } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } data S [copy] { count: u64; } machine reset() -> R ensures result.n == 0 { R { x: 1, n: 0 } } machine run(flag: bool8) -> R ensures result.n <= 4 { match flag { true -> reset(), false -> R { x: 9, n: 5 } } }",
+        bad,
+        @mutable workspace
+    );
+}
