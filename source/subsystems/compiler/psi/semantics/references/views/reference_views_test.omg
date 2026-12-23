@@ -134,4 +134,41 @@ public machine test_wired_all_reference_views_entrypoints()
     };
     expect(|entrypoints|::reference_views_descriptor_declared_access(shape) == |rv|::RV_ACCESS_SHARED);
     expect(|entrypoints|::reference_views_descriptor_geometry_matches(shape, shape));
+
+    // Nonzero-base contiguous descriptor lookup + tight-capacity duplicate absorb_qualifications.
+    let dense_contracts: [u32; 3] = [10u32, 11u32, 12u32];
+    let dense_descs: [|ev|::CallableDescriptorRow; 3] = [
+        |ev|::CallableDescriptorRow {
+            descriptor_id: 100u32,
+            contract_id: 10u32,
+            machine_id: 500u32
+        },
+        |ev|::CallableDescriptorRow {
+            descriptor_id: 101u32,
+            contract_id: 11u32,
+            machine_id: 501u32
+        },
+        |ev|::CallableDescriptorRow {
+            descriptor_id: 102u32,
+            contract_id: 12u32,
+            machine_id: 502u32
+        }
+    ];
+    let hit_nonzero: |ev|::SelectedMachineResult = |ev|::selected_callable_machine(
+        true,
+        12u32,
+        102u32,
+        12u32,
+        @dense_contracts[..],
+        3u64,
+        @dense_descs[..],
+        3u64
+    );
+    expect(hit_nonzero.found && hit_nonzero.machine_id == 502u32);
+
+    // Tight capacity buffer: target has len 2, cap 3, source has 3 entries with 2 duplicates.
+    mutable tight: [u32; 3] = [20u32, 10u32, 0u32];
+    let tight_add: [u32; 3] = [10u32, 20u32, 15u32];
+    let tight_len: u64 = |ev|::absorb_qualifications(@mutable tight[..], 2u64, @tight_add[..], 3u64);
+    expect(tight_len == 3u64 && tight[0u64] == 10u32 && tight[1u64] == 15u32 && tight[2u64] == 20u32);
 }

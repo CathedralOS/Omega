@@ -32,14 +32,50 @@ machine slice_contains_u32_step(
     target: u32
 ) -> bool8
     requires idx <= len
-    requires len <= arr.length
-    terminates by len - idx {
-    transition idx == len {
-        true -> false,
-        false -> {
-            transition arr[idx] == target {
+    requires len <= arr.length {
+    match idx == 0u64 && len > 0u64 {
+        true -> {
+            let t64: u64 = target as u64;
+            match t64 > 0u64 && t64 - 1u64 < len && arr[t64 - 1u64] == target {
                 true -> true,
-                false -> slice_contains_u32_step(arr, idx + 1u64, len, target)
+                false ->
+                    match t64 < len && arr[t64] == target {
+                        true -> true,
+                        false -> {
+                            let first_id: u64 = arr[0u64] as u64;
+                            match t64 >= first_id {
+                                true -> {
+                                    let delta: u64 = t64 - first_id;
+                                    match delta < len && arr[delta] == target {
+                                        true -> true,
+                                        false -> scan(arr, 0u64, len, target)
+                                    }
+                                },
+                                false -> scan(arr, 0u64, len, target)
+                            }
+                        }
+                    }
+            }
+        },
+        false -> scan(arr, idx, len, target)
+    }
+
+    machine scan(
+        values: @[u32],
+        pos: u64,
+        limit: u64,
+        wanted: u32
+    ) -> bool8
+        requires pos <= limit
+        requires limit <= values.length
+        terminates by limit - pos {
+        transition pos == limit {
+            true -> false,
+            false -> {
+                transition values[pos] == wanted {
+                    true -> true,
+                    false -> scan(values, pos + 1u64, limit, wanted)
+                }
             }
         }
     }
@@ -53,13 +89,51 @@ machine find_descriptor_step(
 ) -> u64
     requires idx <= len
     requires len <= descs.length
-    terminates by len - idx {
-    transition idx == len {
-        true -> descs.length,
-        false -> {
-            transition descs[idx].descriptor_id == descriptor_id {
-                true -> idx,
-                false -> find_descriptor_step(descs, idx + 1u64, len, descriptor_id)
+    ensures result <= descs.length {
+    match idx == 0u64 && len > 0u64 {
+        true -> {
+            let d64: u64 = descriptor_id as u64;
+            match d64 > 0u64 && d64 - 1u64 < len && descs[d64 - 1u64].descriptor_id == descriptor_id {
+                true -> d64 - 1u64,
+                false ->
+                    match d64 < len && descs[d64].descriptor_id == descriptor_id {
+                        true -> d64,
+                        false -> {
+                            let first_id: u64 = descs[0u64].descriptor_id as u64;
+                            match d64 >= first_id {
+                                true -> {
+                                    let delta: u64 = d64 - first_id;
+                                    match delta < len && descs[delta].descriptor_id == descriptor_id {
+                                        true -> delta,
+                                        false -> scan(descs, 0u64, len, descriptor_id)
+                                    }
+                                },
+                                false -> scan(descs, 0u64, len, descriptor_id)
+                            }
+                        }
+                    }
+            }
+        },
+        false -> scan(descs, idx, len, descriptor_id)
+    }
+
+    machine scan(
+        rows: @[CallableDescriptorRow],
+        pos: u64,
+        limit: u64,
+        wanted: u32
+    ) -> u64
+        requires pos <= limit
+        requires limit <= rows.length
+        ensures result <= rows.length
+        terminates by limit - pos {
+        transition pos == limit {
+            true -> rows.length,
+            false -> {
+                transition rows[pos].descriptor_id == wanted {
+                    true -> pos,
+                    false -> scan(rows, pos + 1u64, limit, wanted)
+                }
             }
         }
     }
@@ -211,6 +285,51 @@ machine sort_quals_heapsort(
     }
 }
 
+machine copy_quals_into(
+    target: @mutable [u32],
+    base_len: u64,
+    source: @[u32],
+    idx: u64,
+    source_len: u64
+)
+    requires source_len <= source.length
+    requires base_len <= target.length
+    requires source_len <= target.length - base_len
+    requires idx <= source_len
+    terminates by source_len - idx {
+    transition idx == source_len {
+        true -> {},
+        false -> {
+            target [base_len + idx] = source[idx];
+            copy_quals_into(target, base_len, source, idx + 1u64, source_len)
+        }
+    }
+}
+
+machine dedup_sorted_quals(
+    quals: @mutable [u32],
+    count: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires count <= quals.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
+    ensures result <= count
+    terminates by count - read_idx {
+    transition read_idx >= count {
+        true -> write_idx,
+        false -> {
+            let candidate: u32 = quals[read_idx];
+            match candidate == quals[write_idx - 1u64] {
+                true -> dedup_sorted_quals(quals, count, read_idx + 1u64, write_idx),
+                false -> {
+                    quals[write_idx] = candidate;
+                    dedup_sorted_quals(quals, count, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
 machine absorb_loop_step(
     target: @mutable [u32],
     target_len: u64,
@@ -251,13 +370,28 @@ public machine absorb_qualifications(
 ) -> u64
     requires target_len <= target.length
     requires source_len <= source.length {
-    let new_len: u64 = absorb_loop_step(target, target_len, source, 0u64, source_len);
-    transition new_len > 1u64 && new_len <= target.length {
+    match source_len <= target.length - target_len {
         true -> {
-            sort_quals_heapsort(target, new_len);
-            new_len
+            copy_quals_into(target, target_len, source, 0u64, source_len);
+            let combined_len: u64 = target_len + source_len;
+            match combined_len <= 1u64 {
+                true -> combined_len,
+                false -> {
+                    sort_quals_heapsort(target, combined_len);
+                    dedup_sorted_quals(target, combined_len, 1u64, 1u64)
+                }
+            }
         },
-        false -> new_len
+        false -> {
+            let new_len: u64 = absorb_loop_step(target, target_len, source, 0u64, source_len);
+            transition new_len > 1u64 && new_len <= target.length {
+                true -> {
+                    sort_quals_heapsort(target, new_len);
+                    new_len
+                },
+                false -> new_len
+            }
+        }
     }
 }
 
