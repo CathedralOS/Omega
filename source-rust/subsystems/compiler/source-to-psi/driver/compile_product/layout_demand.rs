@@ -113,7 +113,7 @@ impl<'syntax> LayoutDemandIndex<'syntax> {
 // A declaration may already be queued as a root when a reference first
 // selects its provider. Track the two events independently in each scope.
 struct LayoutVisits {
-    declarations: Vec<bool>,
+    declarations: Vec<u64>,
     pending_references: Vec<u64>,
 }
 
@@ -148,14 +148,56 @@ pub(super) enum LayoutRoots<'a> {
     Recasts(&'a [u32]),
 }
 
-/// Read-only declaration, call-graph CSR, and symbol-filter tables built once
-/// and shared across every target scope and root walk during layout demand.
+#[inline]
+fn bit_is_set(words: &[u64], index: usize) -> bool {
+    let word = index >> 6;
+    word < words.len() && (words[word] & (1u64 << (index & 63))) != 0
+}
+
+#[inline]
+fn bit_test_and_set(words: &mut [u64], index: usize) -> bool {
+    let word = index >> 6;
+    if word >= words.len() {
+        return false;
+    }
+    let mask = 1u64 << (index & 63);
+    let was_set = (words[word] & mask) != 0;
+    words[word] |= mask;
+    !was_set
+}
+
+#[inline]
+fn expr_has_static_call_args(
+    typed: &TypedSyntaxProgram,
+    handle: syntax_trees::expression::ExpressionHandle,
+) -> bool {
+    use syntax_trees::expression::ExpressionNode;
+    let ExpressionNode::Call(call) = typed.ast.expressions.expression(handle) else {
+        return false;
+    };
+    if !call.machine_arguments.is_empty() {
+        return true;
+    }
+    call.callee.is_valid()
+        && matches!(
+            typed.ast.expressions.expression(call.callee),
+            ExpressionNode::Name {
+                application: Some(app),
+                ..
+            } if !app.arguments.is_empty()
+        )
+}
+
+/// Read-only declaration, call-graph CSR, and symbol/call/type bitset filters
+/// built once and shared across every target scope and root walk.
 pub(super) struct LayoutDemandShared<'syntax> {
     index: LayoutDemandIndex<'syntax>,
     spec_call_offsets: Vec<usize>,
     spec_call_targets: Vec<prepared_source::side_table::PreparedCallTarget>,
     layout_storage_symbols_sorted: Vec<u32>,
     base_reference_filter: Vec<u64>,
+    has_const_call_bits: Vec<u64>,
+    non_trivial_type_bits: Vec<u64>,
 }
 
 impl<'syntax> LayoutDemandShared<'syntax> {
@@ -204,12 +246,61 @@ impl<'syntax> LayoutDemandShared<'syntax> {
                 *word |= 1u64 << (symbol % 64);
             }
         }
+        use typed_trees::side_table::TypeKind;
+        let expr_len = typed.dense_index.expressions.len();
+        let expr_words = expr_len.div_ceil(64);
+        let has_const_call_bits = if worker_budget::current_workers() > 1 && expr_words >= 64 {
+            use worker_budget::prelude::*;
+            (0..expr_words)
+                .into_par_iter()
+                .map(|word_index| {
+                    let base = word_index << 6;
+                    let limit = (base + 64).min(expr_len);
+                    let mut mask = 0u64;
+                    for slot in base..limit {
+                        if let Some(handle) = typed.dense_index.expressions.handle_at(slot)
+                            && expr_has_static_call_args(typed, handle)
+                        {
+                            mask |= 1u64 << (slot & 63);
+                        }
+                    }
+                    mask
+                })
+                .collect()
+        } else {
+            let mut bits = vec![0u64; expr_words];
+            for slot in 0..expr_len {
+                if let Some(handle) = typed.dense_index.expressions.handle_at(slot)
+                    && expr_has_static_call_args(typed, handle)
+                {
+                    bits[slot >> 6] |= 1u64 << (slot & 63);
+                }
+            }
+            bits
+        };
+        let type_rows = &typed.typed.type_pool.rows;
+        let mut non_trivial_type_bits = vec![0u64; type_rows.len().div_ceil(64)];
+        for (slot, row) in type_rows.iter().enumerate() {
+            if matches!(
+                row.kind,
+                TypeKind::Reference
+                    | TypeKind::Slice
+                    | TypeKind::Array
+                    | TypeKind::Tuple
+                    | TypeKind::GenericInstance
+                    | TypeKind::Data
+            ) {
+                non_trivial_type_bits[slot >> 6] |= 1u64 << (slot & 63);
+            }
+        }
         Self {
             index,
             spec_call_offsets,
             spec_call_targets,
             layout_storage_symbols_sorted,
             base_reference_filter,
+            has_const_call_bits,
+            non_trivial_type_bits,
         }
     }
 }
@@ -269,13 +360,15 @@ pub(super) fn collect_demanded_layout_storage_types_with_shared(
     let spec_call_targets = shared.spec_call_targets.as_slice();
     let layout_storage_symbols_sorted = shared.layout_storage_symbols_sorted.as_slice();
     let spec_count = prepared.specs.len();
-    let mut visited_specs = vec![false; spec_count];
+    let type_row_count = typed.typed.type_pool.rows.len();
+    let decl_count = index.declarations.len();
+    let mut visited_specs = vec![0u64; spec_count.div_ceil(64)];
     let mut spec_worklist: Vec<SpecId> = Vec::new();
-    let mut visited_types = vec![false; typed.typed.type_pool.rows.len()];
+    let mut visited_types = vec![0u64; type_row_count.div_ceil(64)];
     let mut type_worklist: Vec<TypeId> = Vec::new();
-    let mut visited_data_symbols = vec![false; index.declarations.len()];
+    let mut visited_data_symbols = vec![0u64; decl_count.div_ceil(64)];
     let mut visited_symbols = LayoutVisits {
-        declarations: vec![false; index.declarations.len()],
+        declarations: vec![0u64; decl_count.div_ceil(64)],
         pending_references: shared.base_reference_filter.clone(),
     };
     // Only these symbols can add a declaration, specialization or provider.
@@ -314,26 +407,29 @@ pub(super) fn collect_demanded_layout_storage_types_with_shared(
     let mut demanded_plain_seen = if layout_storage_symbols_sorted.is_empty() {
         Vec::new()
     } else {
-        vec![false; typed.typed.type_pool.rows.len()]
+        vec![0u64; type_row_count.div_ceil(64)]
     };
     let mut symbol_worklist = Vec::new();
     let mut demanded: Vec<DemandedLayoutStorage> = Vec::new();
+    let has_const_call_bits = shared.has_const_call_bits.as_slice();
+    let non_trivial_type_bits = shared.non_trivial_type_bits.as_slice();
 
-    let enqueue_spec = |spec_id: SpecId, visited: &mut [bool], queue: &mut Vec<SpecId>| {
-        let index = spec_id.raw().saturating_sub(1) as usize;
-        if index < visited.len() && !visited[index] {
-            visited[index] = true;
+    let enqueue_spec = |spec_id: SpecId, visited: &mut [u64], queue: &mut Vec<SpecId>| {
+        let slot = spec_id.raw().saturating_sub(1) as usize;
+        if slot < spec_count && bit_test_and_set(visited, slot) {
             queue.push(spec_id);
         }
     };
-    let enqueue_type = |type_id: TypeId, visited: &mut [bool], queue: &mut Vec<TypeId>| {
-        let index = type_id.raw().saturating_sub(1) as usize;
-        if index < visited.len() && !visited[index] {
-            visited[index] = true;
+    let enqueue_type = |type_id: TypeId, visited: &mut [u64], queue: &mut Vec<TypeId>| {
+        let slot = type_id.raw().saturating_sub(1) as usize;
+        if slot < type_row_count
+            && bit_is_set(non_trivial_type_bits, slot)
+            && bit_test_and_set(visited, slot)
+        {
             queue.push(type_id);
         }
     };
-    let seed_type = |ty, visited: &mut [bool], worklist: &mut Vec<TypeId>| {
+    let seed_type = |ty, visited: &mut [u64], worklist: &mut Vec<TypeId>| {
         if !recasts_only {
             enqueue_type(ty, visited, worklist);
         }
@@ -341,16 +437,15 @@ pub(super) fn collect_demanded_layout_storage_types_with_shared(
     let enqueue_symbol = |symbol_raw: u32,
                           visited_syms: &mut LayoutVisits,
                           sym_queue: &mut Vec<usize>,
-                          visited_specs: &mut [bool],
+                          visited_specs: &mut [u64],
                           spec_worklist: &mut Vec<SpecId>| {
         if symbol_raw == 0 {
             return;
         }
         if let Some(slot) = index.slot(symbol_raw) {
-            if visited_syms.declarations[slot] {
+            if !bit_test_and_set(&mut visited_syms.declarations, slot) {
                 return;
             }
-            visited_syms.declarations[slot] = true;
             sym_queue.push(slot);
         }
         // A prepared specialization can exist without a root syntax item.
@@ -464,7 +559,7 @@ pub(super) fn collect_demanded_layout_storage_types_with_shared(
     let enqueue_reference = |symbol,
                              visited_syms: &mut LayoutVisits,
                              sym_queue: &mut Vec<usize>,
-                             visited_specs: &mut [bool],
+                             visited_specs: &mut [u64],
                              spec_worklist: &mut Vec<SpecId>| {
         // Body walks and specializations share the same provider choices.
         // Keep per-call layout arguments in the expression walk below.
@@ -549,11 +644,9 @@ pub(super) fn collect_demanded_layout_storage_types_with_shared(
                     return;
                 };
                 if row.kind != TypeKind::GenericInstance
-                    || !typed
-                        .resolved
-                        .layout_storage_symbols
-                        .iter()
-                        .any(|sym| sym.raw() == row.data_first)
+                    || layout_storage_symbols_sorted
+                        .binary_search(&row.data_first)
+                        .is_err()
                 {
                     return;
                 }
@@ -714,9 +807,9 @@ pub(super) fn collect_demanded_layout_storage_types_with_shared(
         |machine: &Machine,
          visited_syms: &mut LayoutVisits,
          sym_queue: &mut Vec<usize>,
-         visited_specs: &mut [bool],
+         visited_specs: &mut [u64],
          spec_worklist: &mut Vec<SpecId>,
-         visited_types: &mut [bool],
+         visited_types: &mut [u64],
          type_worklist: &mut Vec<TypeId>,
          demanded: &mut Vec<DemandedLayoutStorage>| {
             let mut machine_stack: Vec<&Machine> = vec![machine];
@@ -1128,7 +1221,10 @@ pub(super) fn collect_demanded_layout_storage_types_with_shared(
                         &mut spec_worklist,
                     );
                 }
-                if let Some(handle) = typed.dense_index.expressions.handle_at(expr_slot as usize) {
+                if bit_is_set(has_const_call_bits, expr_slot as usize)
+                    && let Some(handle) =
+                        typed.dense_index.expressions.handle_at(expr_slot as usize)
+                {
                     collect_generic_provider_call_layouts(handle, &mut demanded);
                 }
             }
@@ -1171,16 +1267,15 @@ pub(super) fn collect_demanded_layout_storage_types_with_shared(
     }
 
     let enqueue_data_members = |data_sym: u32,
-                                visited_data: &mut [bool],
-                                visited_types: &mut [bool],
+                                visited_data: &mut [u64],
+                                visited_types: &mut [u64],
                                 type_worklist: &mut Vec<TypeId>| {
         let Some(slot) = index.slot(data_sym) else {
             return;
         };
-        if visited_data[slot] {
+        if !bit_test_and_set(visited_data, slot) {
             return;
         }
-        visited_data[slot] = true;
         match index.declarations[slot].1 {
             LayoutDeclaration::Data(data) => {
                 for member in typed.ast.items.data_members(data.members) {
@@ -1249,9 +1344,8 @@ pub(super) fn collect_demanded_layout_storage_types_with_shared(
                     .is_ok()
                 {
                     let type_index = type_id.raw().saturating_sub(1) as usize;
-                    if type_index < demanded_plain_seen.len() {
-                        if !demanded_plain_seen[type_index] {
-                            demanded_plain_seen[type_index] = true;
+                    if type_index < type_row_count && !demanded_plain_seen.is_empty() {
+                        if bit_test_and_set(&mut demanded_plain_seen, type_index) {
                             demanded.push(DemandedLayoutStorage {
                                 layout_type_id: type_id,
                                 policy_const_overrides: Vec::new(),
