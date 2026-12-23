@@ -106,6 +106,12 @@ public data DecodedConformanceMethodSymbol [copy] {
     member_index: u32;
 }
 
+// Rows are contiguous in declaration order. Nested rows precede their parent.
+public data AggregateOperand [copy] {
+    field: u32;
+    value: ConstValue;
+}
+
 public data ConstValue [copy] {
     kind: u8;
     // A nullary constructor retains its declaration, independent of layout.
@@ -116,6 +122,8 @@ public data ConstValue [copy] {
     // Aggregate literals and deferred calls retain their expression and syntax page.
     source_expression: u32;
     source_module: u32;
+    // Zero for a positional array. Records retain the declaring data symbol.
+    record_owner: u32;
 }
 
 public data PrepareRefusal [copy] {
@@ -357,10 +365,10 @@ public data PreparedSyntaxSideTable {
     closed_call_indexed_count: u32;
     closed_call_epoch: u16;
     sym_const: [ConstValue; MAX_PREPARED_SYMS];
-    // Unlike expression slots, the evaluated elements of a declared array
+    // Unlike expression slots, the operands of a constant aggregate
     // remain addressable when preparation advances to another syntax page.
-    array_elements: [ConstValue; MAX_PREPARED_SYMS];
-    array_element_count: u64;
+    aggregate_operands: [AggregateOperand; MAX_PREPARED_SYMS];
+    aggregate_operand_count: u64;
     expr_const: [ConstValue; MAX_PREPARED_EXPRS];
     sym_field_offset: [u32; MAX_PREPARED_SYMS];
     sym_field_count: [u32; MAX_PREPARED_SYMS];
@@ -493,11 +501,12 @@ public machine const_aggregate(
     }
 }
 
-// Array payloads keep the source handle for lowering. The two scalar
+// Packed aggregates keep the source handle for local lowering. The two scalar
 // words of this aggregate hold a one-based start and an element count.
-public machine const_array(
+public machine const_row(
     expression: u32,
     owner: u32,
+    record: u32,
     first: u64,
     count: u32
 ) -> ConstValue {
@@ -505,6 +514,7 @@ public machine const_array(
         kind: CONST_AGGREGATE,
         source_expression: expression,
         source_module: owner,
+        record_owner: record,
         u64_val: first +| 1,
         i64_val: count as i64,
         ..
@@ -518,12 +528,12 @@ public machine array_element(
 ) -> ConstValue {
     let first: u64 = array.u64_val -| 1;
     transition {
-        array.kind != CONST_AGGREGATE || array.u64_val == 0 || array.i64_val <= 0 || index.kind != CONST_UINT -> const_none(),
+        array.kind != CONST_AGGREGATE || array.record_owner != 0 || array.u64_val == 0 || array.i64_val <= 0 || index.kind != CONST_UINT -> const_none(),
         _ -> {
             let count: u64 = array.i64_val as u64;
             let slot: u64 = first +| index.u64_val;
-            transition index.u64_val < count && first +| count <= prepared.array_element_count && slot < prepared.array_elements.length {
-                true -> prepared.array_elements[slot],
+            transition index.u64_val < count && first +| count <= prepared.aggregate_operand_count && slot < prepared.aggregate_operands.length {
+                true -> prepared.aggregate_operands[slot].value,
                 false -> const_none()
             }
         }
@@ -851,7 +861,7 @@ machine init_prepared_side_table_with_extent(
     let previous_expressions_empty: bool8 = prepared.expressions_empty;
     let previous_spec_count: u64 = prepared.specs.count as u64;
     let reused: bool8 = was_initialized || prepared_extent_is_known(previous_symbols) || prepared.specs.count != 0u32 || prepared.open_count != 0u32
-        || prepared.closed_count != 0u32 || prepared.array_element_count != 0u64 || prepared.pending_bodies != 0u64 || prepared.prepared_bodies != 0u64;
+        || prepared.closed_count != 0u32 || prepared.aggregate_operand_count != 0u64 || prepared.pending_bodies != 0u64 || prepared.prepared_bodies != 0u64;
     prepared.initialized = true;
     prepared.expressions_empty = false;
     prepared.exposed_symbols = match next_extent {
@@ -894,7 +904,7 @@ machine init_prepared_side_table_with_extent(
         }
     };
     |record_layouts|::reset(@mutable prepared.record_plans);
-    prepared.array_element_count = 0;
+    prepared.aggregate_operand_count = 0;
     prepared.pending_bodies = 0;
     prepared.prepared_bodies = 0;
     prepared.open_count = 0;
