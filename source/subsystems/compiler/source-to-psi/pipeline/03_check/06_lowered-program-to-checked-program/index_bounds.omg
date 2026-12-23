@@ -924,6 +924,7 @@ machine guarded_index_below_length(
             program,
             facts,
             verdict,
+            @workspace.history,
             |lowered_types|::TYPE_U64,
             machine_idx,
             @workspace.branches[..],
