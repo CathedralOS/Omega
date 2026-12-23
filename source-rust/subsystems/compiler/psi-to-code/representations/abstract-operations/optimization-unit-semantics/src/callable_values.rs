@@ -286,6 +286,7 @@ fn project<'a, 'f>(
                 if let Some((_, result)) = node.operation.structural_result() {
                     body.retain_structural_result(position, result.place);
                 }
+                let mut is_primary_invocation = false;
                 if let Some((target, scalar, structural)) = invocation(&node.operation) {
                     let site = match node.operation {
                         O::InvokeNoNormal { psi_edge, .. } => {
@@ -521,9 +522,13 @@ fn project<'a, 'f>(
                         structural,
                     ) {
                         Ok(call) => {
+                            is_primary_invocation =
+                                matches!(site, CallableInvocationSite::Invocation(_));
                             body.retain_invocation(site, position, Ok(call))?;
                         }
                         Err(reason) => {
+                            is_primary_invocation =
+                                matches!(site, CallableInvocationSite::Invocation(_));
                             body.retain_invocation(site, position, Err(reason))?;
                         }
                     }
@@ -552,9 +557,7 @@ fn project<'a, 'f>(
                             }
                             definition
                         }
-                        _ if body.has_primary_invocation(position) => {
-                            CallableDefinition::Invocation(position)
-                        }
+                        _ if is_primary_invocation => CallableDefinition::Invocation(position),
                         O::EstablishActivationClaim { .. }
                         | O::ReleaseActivationClaim { .. }
                         | O::SplitActivationClaim { .. }
