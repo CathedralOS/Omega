@@ -725,3 +725,26 @@ machine simd_lexer_neon_fixed64_and_run_ends_twins(
         _ -> require_true(false)
     }
 }
+
+// Positive/negative boundary twins for Wave 2 Stage 00 NEON fast paths:
+// inline `..`/`..=`/`<<`/`<<%`/`<<|`/`<<!`, `transition`/`capability`/`calling_convention`,
+// `0u64..10u64` vs `0.5`/`1e5`/`0x1a`, `r2`/`rr`/`rb` vs `r"raw"`, pure-decimal & 1-op fixed-64 paths,
+// and trailing-digit-at-byte-63 (`999999999.5`) boundaries.
+machine simd_lexer_fast_path_and_dirty_count_twins(
+    ts: @mutable |lex|::TokenStream,
+    kinds: @mutable [u8; 512],
+    starts: @mutable [u32; 512],
+    lens: @mutable [u32; 512]
+)
+    satisfies SimdLexerTests::run
+    crashes? Trap {
+    let s_ops: [u8; 164] = "let a = 0u64..10u64; let b = 0u64..=9u64; let c = x << 2; let d = x <<% 3; let e = x <<| 4; let f = x <<! 5; let g = 0.5; let h = 1e5; let k = 0x1a; let z = 12345; ";
+    let s_kws: [u8; 166] = "transition capability calling_convention calling_conventio2 abcdefghijklmnopqr transition_id capability_id r2 rr rb r\"raw\" r#\"raw2\"# // comment line\nlet ok = 1u64;   ";
+    let s_edge_num: [u8; 165] = "let a = b + c; let d = e + f; let g = h + i; let j = k + 999999999.5 + 42 + 7; x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x ";
+    let s_single_op: [u8; 167] = "alpha::beta + gamma + delta + epsilon + zeta + eta + theta + iota -> kappa == lambda != mu >= nu && xi || omicron; let n1 = 10; let n2 = 20; let n3 = 30; let n4 = 40; ";
+
+    require_true(assert_all_four_agree(@s_ops[..], ts, kinds, starts, lens));
+    require_true(assert_all_four_agree(@s_kws[..], ts, kinds, starts, lens));
+    require_true(assert_all_four_agree(@s_edge_num[..], ts, kinds, starts, lens));
+    require_true(assert_all_four_agree(@s_single_op[..], ts, kinds, starts, lens));
+}
