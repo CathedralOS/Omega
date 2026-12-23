@@ -283,7 +283,7 @@ pub(crate) fn rejudge_optimized_closure(
             },
             None,
             policy,
-            &mut Vec::new(),
+            &mut None,
             &mut activity,
             &mut further,
         )
@@ -419,7 +419,7 @@ fn judge_compilation_with_activity_and_policy(
             } else {
                 crate::PassOneDischargeReuse::None
             };
-            let mut pending_prelude_captures = Vec::new();
+            let mut pending_prelude = None;
             match examine_with_retention_and_reuse(
                 Ok(closure),
                 &carried,
@@ -429,7 +429,7 @@ fn judge_compilation_with_activity_and_policy(
                 reuse_mode,
                 verified_prelude,
                 policy,
-                &mut pending_prelude_captures,
+                &mut pending_prelude,
                 activity,
                 &mut further,
             ) {
@@ -445,11 +445,11 @@ fn judge_compilation_with_activity_and_policy(
                     );
                     if let Ok(RouteVerdict::Accepted(ref accepted)) = verdict
                         && let Some(prelude_context) = verified_prelude
-                        && !pending_prelude_captures.is_empty()
+                        && let Some(pending) = pending_prelude
                     {
-                        crate::publication::prelude_reuse::record_accepted_captures(
-                            prelude_context.ledger,
-                            pending_prelude_captures,
+                        crate::publication::prelude_reuse::freeze_accepted_prelude(
+                            prelude_context.preludes,
+                            pending,
                             accepted,
                         );
                     }

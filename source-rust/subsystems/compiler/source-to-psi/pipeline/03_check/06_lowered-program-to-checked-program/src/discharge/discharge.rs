@@ -103,6 +103,7 @@ use terminal_codec::ObligationEvidenceSeal;
 use terminal_psi::{TerminalMachine, TerminalModule};
 
 /// Results from the affine check (`verdict::check_affine`) that machine checking reads.
+#[derive(Debug, Clone)]
 pub(crate) struct VerifiedAffine {
     /// Borrowed names that each machine's verified ownership walk ends, grouped by edge
     /// (only machines that end borrows appear, sorted by machine).
@@ -2186,8 +2187,7 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 && let Some(entry) = plan.hit_for_slot(machine_slot)
             {
                 drop(owned_formed);
-                let mut reused_discharge = entry.clone_discharge();
-                let reused_seals = entry.seals.clone();
+                let (mut reused_discharge, reused_seals) = entry.discharge_and_seals();
                 release_accepted_machine_tables(
                     tables,
                     lowered,

@@ -21,7 +21,7 @@ pub(crate) struct BuildPrelude {
     prepared: typed_trees_to_prepared_typed_trees::PreparedBuildPrelude,
     lowered_declarations: Option<prepared_typed_trees_to_lowered_program::BuildPreludeDeclarations>,
     finished_prelude_storage: prepared_typed_trees_to_lowered_program::FinishedPreludeStorageLedger,
-    verified_prelude: lowered_program_to_checked_program::VerifiedPreludeLedger,
+    verified_preludes: lowered_program_to_checked_program::VerifiedBuildPreludes,
 }
 
 // Count new slots at the stage that creates them. Lowering still sees the
@@ -65,10 +65,10 @@ impl BuildPrelude {
         }
     }
 
-    pub(super) fn verified_prelude(
+    pub(super) fn verified_preludes(
         &self,
-    ) -> &lowered_program_to_checked_program::VerifiedPreludeLedger {
-        &self.verified_prelude
+    ) -> &lowered_program_to_checked_program::VerifiedBuildPreludes {
+        &self.verified_preludes
     }
 
     pub(super) fn recycle(
@@ -165,7 +165,7 @@ impl BuildPrelude {
             lowered_declarations,
             finished_prelude_storage:
                 prepared_typed_trees_to_lowered_program::FinishedPreludeStorageLedger::new(),
-            verified_prelude: lowered_program_to_checked_program::VerifiedPreludeLedger::new(),
+            verified_preludes: Default::default(),
         })
     }
 }

@@ -29,7 +29,7 @@ pub(crate) mod prelude_reuse;
 pub use accepted_closure::AcceptedClosure;
 pub use advisories::AcceptedAdvisories;
 pub use checked_program::CheckedPublication;
-pub use prelude_reuse::VerifiedPreludeLedger;
+pub use prelude_reuse::VerifiedBuildPreludes;
 
 use super::verdict::{
     CompilationJudgment, CompilationJudgmentOptions, CompilationRefusal, PassOneReuse,
@@ -87,13 +87,13 @@ pub fn judge_publication<Input: CompilationForPublication>(
         .map_err(|rejection| rejection.diagnostics)
 }
 
-/// Judge a lowered Build compilation while reusing Stage 06 verified proofs for
-/// closed, immutable prelude machines recorded in `ledger`.
+/// Judge a lowered Build compilation, borrowing the frozen results in `preludes`
+/// when everything outside its entry matches one, and freezing its own otherwise.
 pub fn judge_publication_with_verified_prelude<Input: CompilationForPublication>(
     input: Input,
     selections: ::optimization::PsiOptimizationSelections,
     policy: crate::ProofWorkPolicy,
-    ledger: &VerifiedPreludeLedger,
+    preludes: &VerifiedBuildPreludes,
     prelude_source_mask: &[bool],
 ) -> Result<(CheckedPublication<Input>, AcceptedAdvisories), Vec<Diagnostic>> {
     judge_publication_inner(
@@ -102,7 +102,7 @@ pub fn judge_publication_with_verified_prelude<Input: CompilationForPublication>
         policy,
         CompilationJudgmentOptions::PRODUCTION_LAZY_ADVISORIES,
         Some(prelude_reuse::VerifiedPreludeContext {
-            ledger,
+            preludes,
             prelude_source_mask,
         }),
     )
