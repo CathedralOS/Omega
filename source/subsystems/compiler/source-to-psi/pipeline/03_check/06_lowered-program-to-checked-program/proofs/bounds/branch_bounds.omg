@@ -440,7 +440,8 @@ public machine loaded_local(
         true -> {
             let inst: |ir|::LoweredInst = program.insts[index - 1];
             let local: u64 = inst.arg_a as u64;
-            match inst.op == |ir|::OP_LOAD_LOCAL && local > 0 && local <= (program.local_count as u64) && local <= program.locals.length && program.locals[local - 1].type_id == inst.type_id {
+            match (inst.op == |ir|::OP_LOAD_LOCAL || inst.op == |ir|::OP_PARAM) && local > 0 && local <= (program.local_count as u64) && local <= program.locals.length
+                    && program.locals[local - 1].type_id == inst.type_id {
                 true -> inst.arg_a,
                 false -> 0
             }

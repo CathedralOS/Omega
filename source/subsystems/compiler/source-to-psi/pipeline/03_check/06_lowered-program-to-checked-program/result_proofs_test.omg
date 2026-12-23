@@ -320,8 +320,10 @@ public machine test_slice_length_result_upper_bound_checking_twins()
     let caller_buf: u32 = |ir|::append_local(@mutable program, 2u32, mut_slice_u8, true, true);
     let caller_other: u32 = |ir|::append_local(@mutable program, 3u32, mut_slice_u8, true, true);
     let caller_entry: u32 = |ir|::append_block(@mutable program);
-    let p_buf_inst: u32 = |ir|::append_inst(@mutable program, caller_entry, |ir|::OP_PARAM, mut_slice_u8, caller_buf, 0u32, 0u64);
-    let p_other_inst: u32 = |ir|::append_inst(@mutable program, caller_entry, |ir|::OP_PARAM, mut_slice_u8, caller_other, 0u32, 0u64);
+    _ = |ir|::append_inst(@mutable program, caller_entry, |ir|::OP_PARAM, mut_slice_u8, caller_buf, 0u32, 0u64);
+    _ = |ir|::append_inst(@mutable program, caller_entry, |ir|::OP_PARAM, mut_slice_u8, caller_other, 0u32, 0u64);
+    let p_buf_inst: u32 = |ir|::append_inst(@mutable program, caller_entry, |ir|::OP_LOAD_LOCAL, mut_slice_u8, caller_buf, 0u32, 0u64);
+    let p_other_inst: u32 = |ir|::append_inst(@mutable program, caller_entry, |ir|::OP_LOAD_LOCAL, mut_slice_u8, caller_other, 0u32, 0u64);
     program.args[0] = p_buf_inst;
     program.arg_count = 1u32;
     let call_res: u32 = |ir|::append_inst(@mutable program, caller_entry, |ir|::OP_CALL, |types|::TYPE_U64, 77u32, 0u32, 1u64);
