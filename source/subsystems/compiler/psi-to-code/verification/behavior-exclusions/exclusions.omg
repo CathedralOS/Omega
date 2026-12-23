@@ -7,8 +7,6 @@ use {compiler_foundation}/semantic-records/source/authority.omg as auth;
 public const CRASH_BIT_TRAP: u8 = 1u8;
 public const CRASH_BIT_ABORT: u8 = 2u8;
 
-public const MAX_EXCLUDED_SERVICES: u64 = 16u64;
-
 public const SVC_LOOKUP_OK: u8 = 0u8;
 public const SVC_LOOKUP_MISSING: u8 = 1u8;
 public const SVC_LOOKUP_AMBIGUOUS: u8 = 2u8;
@@ -60,22 +58,7 @@ public machine exclusion_counts_empty(
 public machine exclusions_empty(
 ) -> BehaviorExclusions {
     let z: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     BehaviorExclusions {
         crash_mask: 0u8,
@@ -91,12 +74,6 @@ public machine exclusions_is_empty(
     ex: BehaviorExclusions
 ) -> bool8 {
     ex.crash_mask == 0u8 && ex.physical_mask == 0u16 && ex.service_count == 0u64 && ex.absent_service_count == 0u64
-}
-
-public machine exclusions_has_semantic(
-    ex: BehaviorExclusions
-) -> bool8 {
-    ex.crash_mask != 0u8 || ex.service_count != 0u64 || ex.absent_service_count != 0u64
 }
 
 public machine excludes_crash_cause(
@@ -173,17 +150,6 @@ public machine excludes_service_slice(
     }
 }
 
-public machine excludes_service(
-    ex: BehaviorExclusions,
-    service_id: u64
-) -> bool8 {
-    let n: u64 = ex.service_count;
-    transition n > MAX_EXCLUDED_SERVICES {
-        true -> false,
-        _ -> sorted_u64_contains(@ex.services[0..n], n, service_id)
-    }
-}
-
 public machine exclusions_with_crash(
     ex: BehaviorExclusions,
     cause: u8
@@ -210,11 +176,6 @@ public machine exclusions_with_physical_class(
         absent_service_count: ex.absent_service_count,
         absent_services: ex.absent_services
     }
-}
-
-public data ExclusionUpdateResult [copy] {
-    ok: bool8;
-    exclusions: BehaviorExclusions;
 }
 
 public data InsertSortedResult [copy] {
@@ -584,133 +545,6 @@ public machine exclusions_union_into(
                 }
             }
     }
-}
-
-public machine exclusions_with_service_checked(
-    ex: BehaviorExclusions,
-    service_id: u64
-) -> ExclusionUpdateResult {
-    mutable svcs: [u64; 16] = ex.services;
-    let n: u64 = ex.service_count;
-    transition n > 16u64 {
-        true -> ExclusionUpdateResult { ok: false, exclusions: ex },
-        _ -> {
-            let res: InsertSortedResult = insert_sorted_unique_u64_into(@mutable svcs[..], n, service_id);
-            transition res.ok {
-                true ->
-                    ExclusionUpdateResult {
-                        ok: true,
-                        exclusions: BehaviorExclusions {
-                            crash_mask: ex.crash_mask,
-                            physical_mask: ex.physical_mask,
-                            service_count: res.count,
-                            services: svcs,
-                            absent_service_count: ex.absent_service_count,
-                            absent_services: ex.absent_services
-                        }
-                    },
-                _ -> ExclusionUpdateResult { ok: false, exclusions: ex }
-            }
-        }
-    }
-}
-
-public machine exclusions_with_service(
-    ex: BehaviorExclusions,
-    service_id: u64
-) -> BehaviorExclusions {
-    exclusions_with_service_checked(ex, service_id).exclusions
-}
-
-public machine exclusions_with_absent_service_checked(
-    ex: BehaviorExclusions,
-    identity_token: u64
-) -> ExclusionUpdateResult {
-    mutable abs: [u64; 16] = ex.absent_services;
-    let n: u64 = ex.absent_service_count;
-    transition n > 16u64 {
-        true -> ExclusionUpdateResult { ok: false, exclusions: ex },
-        _ -> {
-            let res: InsertSortedResult = insert_sorted_unique_u64_into(@mutable abs[..], n, identity_token);
-            transition res.ok {
-                true ->
-                    ExclusionUpdateResult {
-                        ok: true,
-                        exclusions: BehaviorExclusions {
-                            crash_mask: ex.crash_mask,
-                            physical_mask: ex.physical_mask,
-                            service_count: ex.service_count,
-                            services: ex.services,
-                            absent_service_count: res.count,
-                            absent_services: abs
-                        }
-                    },
-                _ -> ExclusionUpdateResult { ok: false, exclusions: ex }
-            }
-        }
-    }
-}
-
-public machine exclusions_with_absent_service(
-    ex: BehaviorExclusions,
-    identity_token: u64
-) -> BehaviorExclusions {
-    exclusions_with_absent_service_checked(ex, identity_token).exclusions
-}
-
-public machine exclusions_union_checked(
-    left: BehaviorExclusions,
-    right: BehaviorExclusions
-) -> ExclusionUpdateResult {
-    transition left.service_count > 16u64 || right.service_count > 16u64 || left.absent_service_count > 16u64 || right.absent_service_count > 16u64 {
-        true -> ExclusionUpdateResult { ok: false, exclusions: left },
-        _ -> {
-            mutable svcs: [u64; 16] = left.services;
-            mutable abs: [u64; 16] = left.absent_services;
-            mutable dst_counts: ExclusionCounts = ExclusionCounts {
-                crash_mask: left.crash_mask,
-                physical_mask: left.physical_mask,
-                service_count: left.service_count,
-                absent_service_count: left.absent_service_count
-            };
-            let rhs_counts: ExclusionCounts = ExclusionCounts {
-                crash_mask: right.crash_mask,
-                physical_mask: right.physical_mask,
-                service_count: right.service_count,
-                absent_service_count: right.absent_service_count
-            };
-            let ok: bool8 = exclusions_union_into(
-                @mutable svcs[..],
-                @mutable abs[..],
-                @mutable dst_counts,
-                @right.services[..],
-                @right.absent_services[..],
-                rhs_counts
-            );
-            transition ok {
-                true ->
-                    ExclusionUpdateResult {
-                        ok: true,
-                        exclusions: BehaviorExclusions {
-                            crash_mask: dst_counts.crash_mask,
-                            physical_mask: dst_counts.physical_mask,
-                            service_count: dst_counts.service_count,
-                            services: svcs,
-                            absent_service_count: dst_counts.absent_service_count,
-                            absent_services: abs
-                        }
-                    },
-                _ -> ExclusionUpdateResult { ok: false, exclusions: left }
-            }
-        }
-    }
-}
-
-public machine exclusions_union(
-    left: BehaviorExclusions,
-    right: BehaviorExclusions
-) -> BehaviorExclusions {
-    exclusions_union_checked(left, right).exclusions
 }
 
 // Mirrors `service_for_exclusion`: requires exactly one non-zero matching service declaration.

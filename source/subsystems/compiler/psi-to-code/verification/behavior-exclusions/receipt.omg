@@ -73,58 +73,11 @@ public data CanonicalBehaviorExclusionSet [copy] {
     service_spans: [ByteSpan; 16]; // sorted lexicographically, deduplicated, indexing into service_text_pool
 }
 
-public data BehaviorExclusionReceipt [copy] {
-    schema: u32;
-    artifact_identity: [u8; 32];
-    vocabulary_marker: u32;
-    program_fingerprint: [u8; 32];
-    target_span: ByteSpan;
-    entry: u64;
-    selected_machine_count: u64;
-    selected_machines: [u64; 16]; // sorted, deduplicated
-    selected_provider_closure: [u8; 32];
-    terminal_authority_closure_review: [u8; 32];
-    has_realization_identity: bool8;
-    realization_identity: [u8; 32];
-    exclusions: CanonicalBehaviorExclusionSet;
-    evidence_digest: [u8; 32];
-}
-
 public machine zero_digest32(
 ) -> [u8; 32] {
     [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ]
 }
 
@@ -268,34 +221,6 @@ public machine canonical_set_covers_slice(
             },
             _ -> true
         }
-    }
-}
-
-public machine canonical_set_covers(
-    superset: CanonicalBehaviorExclusionSet,
-    super_pool: @[u8],
-    required: CanonicalBehaviorExclusionSet,
-    req_pool: @[u8]
-) -> bool8 {
-    let rn: u64 = required.service_count;
-    let sn: u64 = superset.service_count;
-    transition rn > 16u64 || sn > 16u64 {
-        true -> false,
-        _ ->
-            canonical_set_covers_slice(
-                CanonicalExclusionMasks {
-                    crash_mask: superset.crash_mask,
-                    physical_mask: superset.physical_mask
-                },
-                @superset.service_spans[0u64..sn],
-                super_pool,
-                CanonicalExclusionMasks {
-                    crash_mask: required.crash_mask,
-                    physical_mask: required.physical_mask
-                },
-                @required.service_spans[0u64..rn],
-                req_pool
-            )
     }
 }
 
@@ -565,109 +490,6 @@ public machine compute_receipt_digest_checked_slice(
     }
 }
 
-machine receipt_to_header(
-    receipt: BehaviorExclusionReceipt
-) -> ReceiptHeader {
-    ReceiptHeader {
-        schema: receipt.schema,
-        artifact_identity: receipt.artifact_identity,
-        vocabulary_marker: receipt.vocabulary_marker,
-        program_fingerprint: receipt.program_fingerprint,
-        target_span: receipt.target_span,
-        entry: receipt.entry,
-        selected_provider_closure: receipt.selected_provider_closure,
-        terminal_authority_closure_review: receipt.terminal_authority_closure_review,
-        has_realization_identity: receipt.has_realization_identity,
-        realization_identity: receipt.realization_identity,
-        exclusion_masks: CanonicalExclusionMasks {
-            crash_mask: receipt.exclusions.crash_mask,
-            physical_mask: receipt.exclusions.physical_mask
-        },
-        evidence_digest: receipt.evidence_digest
-    }
-}
-
-// Fail-closed receipt digest computation, bit-identical to Rust `compute_receipt_digest`.
-public machine compute_receipt_digest_checked(
-    enc: @mutable |dde|::DomainDigestEncoder,
-    receipt: BehaviorExclusionReceipt,
-    text_pool: @[u8]
-) -> ReceiptDigestResult {
-    let mn: u64 = receipt.selected_machine_count;
-    let sn: u64 = receipt.exclusions.service_count;
-    transition mn > 16u64 || sn > 16u64 {
-        true -> ReceiptDigestResult { ok: false, digest: zero_digest32() },
-        _ ->
-            compute_receipt_digest_checked_slice(
-                enc,
-                receipt_to_header(receipt),
-                @receipt.selected_machines[0u64..mn],
-                @receipt.exclusions.service_spans[0u64..sn],
-                text_pool
-            )
-    }
-}
-
-// Bit-identical to Rust `compute_receipt_digest` in `receipt.rs`.
-public machine compute_receipt_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
-    receipt: BehaviorExclusionReceipt,
-    text_pool: @[u8]
-) -> [u8; 32] {
-    compute_receipt_digest_checked(enc, receipt, text_pool).digest
-}
-
-public machine receipt_seal(
-    enc: @mutable |dde|::DomainDigestEncoder,
-    artifact_identity: [u8; 32],
-    vocabulary_marker: u32,
-    program_fingerprint: [u8; 32],
-    target_span: ByteSpan,
-    entry: u64,
-    selected_machine_count: u64,
-    selected_machines: [u64; 16],
-    selected_provider_closure: [u8; 32],
-    terminal_authority_closure_review: [u8; 32],
-    has_realization_identity: bool8,
-    realization_identity: [u8; 32],
-    exclusions: CanonicalBehaviorExclusionSet,
-    text_pool: @[u8]
-) -> BehaviorExclusionReceipt {
-    let draft: BehaviorExclusionReceipt = BehaviorExclusionReceipt {
-        schema: BEHAVIOR_EXCLUSION_SCHEMA_V1,
-        artifact_identity: artifact_identity,
-        vocabulary_marker: vocabulary_marker,
-        program_fingerprint: program_fingerprint,
-        target_span: target_span,
-        entry: entry,
-        selected_machine_count: selected_machine_count,
-        selected_machines: selected_machines,
-        selected_provider_closure: selected_provider_closure,
-        terminal_authority_closure_review: terminal_authority_closure_review,
-        has_realization_identity: has_realization_identity,
-        realization_identity: realization_identity,
-        exclusions: exclusions,
-        evidence_digest: zero_digest32()
-    };
-    let dig: [u8; 32] = compute_receipt_digest(enc, draft, text_pool);
-    BehaviorExclusionReceipt {
-        schema: draft.schema,
-        artifact_identity: draft.artifact_identity,
-        vocabulary_marker: draft.vocabulary_marker,
-        program_fingerprint: draft.program_fingerprint,
-        target_span: draft.target_span,
-        entry: draft.entry,
-        selected_machine_count: draft.selected_machine_count,
-        selected_machines: draft.selected_machines,
-        selected_provider_closure: draft.selected_provider_closure,
-        terminal_authority_closure_review: draft.terminal_authority_closure_review,
-        has_realization_identity: draft.has_realization_identity,
-        realization_identity: draft.realization_identity,
-        exclusions: draft.exclusions,
-        evidence_digest: dig
-    }
-}
-
 public machine receipt_seal_slice(
     enc: @mutable |dde|::DomainDigestEncoder,
     header: ReceiptHeader,
@@ -732,31 +554,6 @@ public machine receipt_verify_integrity_slice(
     }
 }
 
-public machine receipt_verify_integrity(
-    enc: @mutable |dde|::DomainDigestEncoder,
-    receipt: BehaviorExclusionReceipt,
-    text_pool: @[u8]
-) -> u8 {
-    transition receipt.schema != BEHAVIOR_EXCLUSION_SCHEMA_V1 {
-        true -> RCPT_ERR_UNSUPPORTED_SCHEMA,
-        _ -> {
-            let mn: u64 = receipt.selected_machine_count;
-            let sn: u64 = receipt.exclusions.service_count;
-            transition mn > 16u64 || sn > 16u64 {
-                true -> RCPT_ERR_MALFORMED,
-                _ ->
-                    receipt_verify_integrity_slice(
-                        enc,
-                        receipt_to_header(receipt),
-                        @receipt.selected_machines[0u64..mn],
-                        @receipt.exclusions.service_spans[0u64..sn],
-                        text_pool
-                    )
-            }
-        }
-    }
-}
-
 machine u64_slices_eq(
     a: @[u64],
     na: u64,
@@ -790,20 +587,6 @@ machine u64_slices_eq(
             _ -> true
         }
     }
-}
-
-public data SavedPublicationCheckInputs [copy] {
-    artifact_identity: [u8; 32];
-    vocabulary_marker: u32;
-    program_fingerprint: [u8; 32];
-    target_span: ByteSpan;
-    entry: u64;
-    expected_scope_count: u64;
-    expected_scope: [u64; 16];
-    selected_provider_closure: [u8; 32];
-    terminal_authority_closure_review: [u8; 32];
-    has_realization_identity: bool8;
-    realization_identity: [u8; 32];
 }
 
 // Mirrors `verify_saved_publication_exclusions` pre-check over unbounded caller
@@ -879,60 +662,6 @@ public machine verify_saved_publication_claim_slice(
                                 }
                             }
                         }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `verify_saved_publication_exclusions` pre-check (integrity, freshness,
-// and policy coverage) prior to fresh closure re-verification.
-public machine verify_saved_publication_claim(
-    enc: @mutable |dde|::DomainDigestEncoder,
-    inputs: SavedPublicationCheckInputs,
-    claimed: BehaviorExclusionReceipt,
-    required: CanonicalBehaviorExclusionSet,
-    text_pool: @[u8]
-) -> u8 {
-    let integ: u8 = receipt_verify_integrity(enc, claimed, text_pool);
-    transition integ != RCPT_OK {
-        true -> integ,
-        _ -> {
-            let cn: u64 = claimed.selected_machine_count;
-            let en: u64 = inputs.expected_scope_count;
-            let csn: u64 = claimed.exclusions.service_count;
-            let rsn: u64 = required.service_count;
-            transition cn > 16u64 || en > 16u64 {
-                true -> RCPT_ERR_SCOPE_DIFFERS,
-                _ -> {
-                    transition csn > 16u64 || rsn > 16u64 {
-                        true -> RCPT_ERR_WEAKER_POLICY,
-                        _ ->
-                            verify_saved_publication_claim_slice(
-                                enc,
-                                SavedPublicationCheckHeader {
-                                    artifact_identity: inputs.artifact_identity,
-                                    vocabulary_marker: inputs.vocabulary_marker,
-                                    program_fingerprint: inputs.program_fingerprint,
-                                    target_span: inputs.target_span,
-                                    entry: inputs.entry,
-                                    selected_provider_closure: inputs.selected_provider_closure,
-                                    terminal_authority_closure_review: inputs.terminal_authority_closure_review,
-                                    has_realization_identity: inputs.has_realization_identity,
-                                    realization_identity: inputs.realization_identity
-                                },
-                                @inputs.expected_scope[0u64..en],
-                                receipt_to_header(claimed),
-                                @claimed.selected_machines[0u64..cn],
-                                @claimed.exclusions.service_spans[0u64..csn],
-                                CanonicalExclusionMasks {
-                                    crash_mask: required.crash_mask,
-                                    physical_mask: required.physical_mask
-                                },
-                                @required.service_spans[0u64..rsn],
-                                text_pool
-                            )
                     }
                 }
             }
