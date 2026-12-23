@@ -1026,6 +1026,20 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         (!after.at_punctuation(PunctuationKind::LeftParen)).then_some(after)
     }
 
+    #[inline(always)]
+    fn qualifier_tokens_contiguous(&self, start: usize) -> bool {
+        if let Some(ends) = self.ends {
+            let starts = self.stream.starts();
+            ends[start] == starts[start + 1]
+                && ends[start + 1] == starts[start + 2]
+                && ends[start + 2] == starts[start + 3]
+        } else {
+            // Raw token streams keep trivia tokens in `kinds`, so checking
+            // adjacent indices already proves no trivia sits between them.
+            true
+        }
+    }
+
     /// Fast-path parser for contiguous `|alias|::decl` with no internal trivia
     /// and no following `::` / `<` / `{` / `in`. Returns `(name_identifier, rest)`
     /// after recording the file qualifier once, or `None` to fall back cleanly.
@@ -1047,17 +1061,9 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             || kinds[start + 2] != PIPE
             || kinds[start + 3] != COLON_COLON
             || !CompactTokenKind(kinds[start + 4]).is_identifier_for_parser()
+            || !self.qualifier_tokens_contiguous(start)
         {
             return None;
-        }
-        if let Some(ends) = self.ends {
-            let starts = self.stream.starts();
-            if ends[start] != starts[start + 1]
-                || ends[start + 1] != starts[start + 2]
-                || ends[start + 2] != starts[start + 3]
-            {
-                return None;
-            }
         }
         let after_decl = self.advanced_range(self.start + 5, self.end);
         let next_code = after_decl.first_compact_kind().map(|kind| kind.0);
@@ -1090,15 +1096,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             && CompactTokenKind(kinds[start + 1]).is_identifier_for_parser()
             && kinds[start + 2] == PIPE
             && kinds[start + 3] == COLON_COLON
-            && match self.ends {
-                None => true,
-                Some(ends) => {
-                    let starts = self.stream.starts();
-                    ends[start] == starts[start + 1]
-                        && ends[start + 1] == starts[start + 2]
-                        && ends[start + 2] == starts[start + 3]
-                }
-            }
+            && self.qualifier_tokens_contiguous(start)
         {
             let alias = Self {
                 start: self.start + 1,
