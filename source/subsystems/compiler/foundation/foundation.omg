@@ -1193,11 +1193,27 @@ public machine fe_proof_term_validate_entry_slice(
     fields: @[|pto|::ProofTermFieldEntry],
     arguments: @[|pto|::MathArgumentEntry],
     proj_fields: @[|pto|::ByteSliceSpan],
-    scalars: @|sterms|::FullScalarArena,
+    scalar_nodes: @[|sterms|::FullScalarNode],
+    scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    scalar_arguments: @[u16],
+    scalar_limbs: @[u64],
     entry_index: u64
 ) -> u8
     requires entry_index < entries.length {
-    |pto|::proof_term_validate_entry_slice(entries, elements, fields, arguments, proj_fields, scalars, entry_index)
+    |pto|::proof_term_validate_entry_slice(
+        entries,
+        elements,
+        fields,
+        arguments,
+        proj_fields,
+        scalar_nodes,
+        scalar_projections,
+        scalar_path_segments,
+        scalar_arguments,
+        scalar_limbs,
+        entry_index
+    )
 }
 
 public machine fe_proof_term_validate_slice(
@@ -1206,10 +1222,26 @@ public machine fe_proof_term_validate_slice(
     fields: @[|pto|::ProofTermFieldEntry],
     arguments: @[|pto|::MathArgumentEntry],
     proj_fields: @[|pto|::ByteSliceSpan],
-    scalars: @|sterms|::FullScalarArena,
+    scalar_nodes: @[|sterms|::FullScalarNode],
+    scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    scalar_arguments: @[u16],
+    scalar_limbs: @[u64],
     limit: u64
 ) -> u8 {
-    |pto|::proof_term_validate_slice(entries, elements, fields, arguments, proj_fields, scalars, limit)
+    |pto|::proof_term_validate_slice(
+        entries,
+        elements,
+        fields,
+        arguments,
+        proj_fields,
+        scalar_nodes,
+        scalar_projections,
+        scalar_path_segments,
+        scalar_arguments,
+        scalar_limbs,
+        limit
+    )
 }
 
 public machine fe_proof_term_visit_value_ids_into(
@@ -1259,7 +1291,11 @@ public machine fe_proof_term_cmp_into(
     left_arguments: @[|pto|::MathArgumentEntry],
     left_proj_fields: @[|pto|::ByteSliceSpan],
     left_bytes: @[u8],
-    left_scalars: @|sterms|::FullScalarArena,
+    left_scalar_nodes: @[|sterms|::FullScalarNode],
+    left_scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    left_scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    left_scalar_arguments: @[u16],
+    left_scalar_limbs: @[u64],
     left_root: u16,
     right_entries: @[|pto|::ProofTermEntry],
     right_elements: @[u16],
@@ -1267,11 +1303,15 @@ public machine fe_proof_term_cmp_into(
     right_arguments: @[|pto|::MathArgumentEntry],
     right_proj_fields: @[|pto|::ByteSliceSpan],
     right_bytes: @[u8],
-    right_scalars: @|sterms|::FullScalarArena,
+    right_scalar_nodes: @[|sterms|::FullScalarNode],
+    right_scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    right_scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    right_scalar_arguments: @[u16],
+    right_scalar_limbs: @[u64],
     right_root: u16,
     step_budget: u64,
     steps: @mutable [|pto|::ProofWorkStep],
-    expr_scratch: @mutable |eops|::ExprWorkScratch,
+    scalar_steps: @mutable [|eops|::ExprPairStep],
     overflowed: @mutable bool8
 ) -> u8 {
     |pto|::proof_term_cmp_into(
@@ -1281,7 +1321,11 @@ public machine fe_proof_term_cmp_into(
         left_arguments,
         left_proj_fields,
         left_bytes,
-        left_scalars,
+        left_scalar_nodes,
+        left_scalar_projections,
+        left_scalar_path_segments,
+        left_scalar_arguments,
+        left_scalar_limbs,
         left_root,
         right_entries,
         right_elements,
@@ -1289,11 +1333,15 @@ public machine fe_proof_term_cmp_into(
         right_arguments,
         right_proj_fields,
         right_bytes,
-        right_scalars,
+        right_scalar_nodes,
+        right_scalar_projections,
+        right_scalar_path_segments,
+        right_scalar_arguments,
+        right_scalar_limbs,
         right_root,
         step_budget,
         steps,
-        expr_scratch,
+        scalar_steps,
         overflowed
     )
 }
@@ -1305,7 +1353,11 @@ public machine fe_proof_term_eq_into(
     left_arguments: @[|pto|::MathArgumentEntry],
     left_proj_fields: @[|pto|::ByteSliceSpan],
     left_bytes: @[u8],
-    left_scalars: @|sterms|::FullScalarArena,
+    left_scalar_nodes: @[|sterms|::FullScalarNode],
+    left_scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    left_scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    left_scalar_arguments: @[u16],
+    left_scalar_limbs: @[u64],
     left_root: u16,
     right_entries: @[|pto|::ProofTermEntry],
     right_elements: @[u16],
@@ -1313,11 +1365,15 @@ public machine fe_proof_term_eq_into(
     right_arguments: @[|pto|::MathArgumentEntry],
     right_proj_fields: @[|pto|::ByteSliceSpan],
     right_bytes: @[u8],
-    right_scalars: @|sterms|::FullScalarArena,
+    right_scalar_nodes: @[|sterms|::FullScalarNode],
+    right_scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    right_scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    right_scalar_arguments: @[u16],
+    right_scalar_limbs: @[u64],
     right_root: u16,
     step_budget: u64,
     steps: @mutable [|pto|::ProofWorkStep],
-    expr_scratch: @mutable |eops|::ExprWorkScratch,
+    scalar_steps: @mutable [|eops|::ExprPairStep],
     overflowed: @mutable bool8
 ) -> bool8 {
     |pto|::proof_term_eq_into(
@@ -1327,7 +1383,11 @@ public machine fe_proof_term_eq_into(
         left_arguments,
         left_proj_fields,
         left_bytes,
-        left_scalars,
+        left_scalar_nodes,
+        left_scalar_projections,
+        left_scalar_path_segments,
+        left_scalar_arguments,
+        left_scalar_limbs,
         left_root,
         right_entries,
         right_elements,
@@ -1335,11 +1395,15 @@ public machine fe_proof_term_eq_into(
         right_arguments,
         right_proj_fields,
         right_bytes,
-        right_scalars,
+        right_scalar_nodes,
+        right_scalar_projections,
+        right_scalar_path_segments,
+        right_scalar_arguments,
+        right_scalar_limbs,
         right_root,
         step_budget,
         steps,
-        expr_scratch,
+        scalar_steps,
         overflowed
     )
 }
@@ -1351,14 +1415,35 @@ public machine fe_proof_term_hash_into(
     arguments: @[|pto|::MathArgumentEntry],
     proj_fields: @[|pto|::ByteSliceSpan],
     bytes: @[u8],
-    scalars: @|sterms|::FullScalarArena,
+    scalar_nodes: @[|sterms|::FullScalarNode],
+    scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    scalar_arguments: @[u16],
+    scalar_limbs: @[u64],
     root: u16,
     step_budget: u64,
     index_stack: @mutable [u16],
-    expr_scratch: @mutable |eops|::ExprWorkScratch,
+    scalar_hash_stack: @mutable [u16],
     overflowed: @mutable bool8
 ) -> u64 {
-    |pto|::proof_term_hash_into(entries, elements, fields, arguments, proj_fields, bytes, scalars, root, step_budget, index_stack, expr_scratch, overflowed)
+    |pto|::proof_term_hash_into(
+        entries,
+        elements,
+        fields,
+        arguments,
+        proj_fields,
+        bytes,
+        scalar_nodes,
+        scalar_projections,
+        scalar_path_segments,
+        scalar_arguments,
+        scalar_limbs,
+        root,
+        step_budget,
+        index_stack,
+        scalar_hash_stack,
+        overflowed
+    )
 }
 
 public machine fe_proof_term_clone_into(

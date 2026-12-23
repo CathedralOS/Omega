@@ -68,7 +68,8 @@ data TestProofScratch {
     index_stack: [u16; 64];
     visited_values: [u64; 32];
     visited_value_len: u64;
-    expr_scratch: |expression_ops|::ExprWorkScratch;
+    scalar_steps: [|expression_ops|::ExprPairStep; 64];
+    scalar_hash_stack: [u16; 64];
     walk_scratch: TestWalkScratch;
     overflowed: bool8;
 }
@@ -2528,12 +2529,22 @@ machine test_proof_cmp(
     let l_alen: u64 = require_bound(left.argument_len, 32u64);
     let l_plen: u64 = require_bound(left.proj_field_len, 32u64);
     let l_blen: u64 = require_bound(left.byte_len, 256u64);
+    let l_snlen: u64 = require_bound(left_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let l_splen: u64 = require_bound(left_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let l_sslen: u64 = require_bound(left_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let l_salen: u64 = require_bound(left_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let l_sllen: u64 = require_bound(left_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
     let r_elen: u64 = require_bound(right.entry_len, 32u64);
     let r_clen: u64 = require_bound(right.element_len, 32u64);
     let r_flen: u64 = require_bound(right.field_len, 32u64);
     let r_alen: u64 = require_bound(right.argument_len, 32u64);
     let r_plen: u64 = require_bound(right.proj_field_len, 32u64);
     let r_blen: u64 = require_bound(right.byte_len, 256u64);
+    let r_snlen: u64 = require_bound(right_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let r_splen: u64 = require_bound(right_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let r_sslen: u64 = require_bound(right_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let r_salen: u64 = require_bound(right_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let r_sllen: u64 = require_bound(right_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
     |proof_terms_ops|::proof_term_cmp_into(
         @left.entries[0u64..l_elen],
         @left.elements[0u64..l_clen],
@@ -2541,7 +2552,11 @@ machine test_proof_cmp(
         @left.arguments[0u64..l_alen],
         @left.proj_fields[0u64..l_plen],
         @left.bytes[0u64..l_blen],
-        left_scalars,
+        @left_scalars.nodes[0u64..l_snlen],
+        @left_scalars.projections[0u64..l_splen],
+        @left_scalars.path_segments[0u64..l_sslen],
+        @left_scalars.arguments[0u64..l_salen],
+        @left_scalars.limbs[0u64..l_sllen],
         left_root,
         @right.entries[0u64..r_elen],
         @right.elements[0u64..r_clen],
@@ -2549,11 +2564,15 @@ machine test_proof_cmp(
         @right.arguments[0u64..r_alen],
         @right.proj_fields[0u64..r_plen],
         @right.bytes[0u64..r_blen],
-        right_scalars,
+        @right_scalars.nodes[0u64..r_snlen],
+        @right_scalars.projections[0u64..r_splen],
+        @right_scalars.path_segments[0u64..r_sslen],
+        @right_scalars.arguments[0u64..r_salen],
+        @right_scalars.limbs[0u64..r_sllen],
         right_root,
         512u64,
         @mutable scratch.steps[..],
-        @mutable scratch.expr_scratch,
+        @mutable scratch.scalar_steps[..],
         @mutable scratch.overflowed
     )
 }
@@ -2574,12 +2593,22 @@ machine test_proof_eq(
     let l_alen: u64 = require_bound(left.argument_len, 32u64);
     let l_plen: u64 = require_bound(left.proj_field_len, 32u64);
     let l_blen: u64 = require_bound(left.byte_len, 256u64);
+    let l_snlen: u64 = require_bound(left_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let l_splen: u64 = require_bound(left_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let l_sslen: u64 = require_bound(left_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let l_salen: u64 = require_bound(left_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let l_sllen: u64 = require_bound(left_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
     let r_elen: u64 = require_bound(right.entry_len, 32u64);
     let r_clen: u64 = require_bound(right.element_len, 32u64);
     let r_flen: u64 = require_bound(right.field_len, 32u64);
     let r_alen: u64 = require_bound(right.argument_len, 32u64);
     let r_plen: u64 = require_bound(right.proj_field_len, 32u64);
     let r_blen: u64 = require_bound(right.byte_len, 256u64);
+    let r_snlen: u64 = require_bound(right_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let r_splen: u64 = require_bound(right_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let r_sslen: u64 = require_bound(right_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let r_salen: u64 = require_bound(right_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let r_sllen: u64 = require_bound(right_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
     |proof_terms_ops|::proof_term_eq_into(
         @left.entries[0u64..l_elen],
         @left.elements[0u64..l_clen],
@@ -2587,7 +2616,11 @@ machine test_proof_eq(
         @left.arguments[0u64..l_alen],
         @left.proj_fields[0u64..l_plen],
         @left.bytes[0u64..l_blen],
-        left_scalars,
+        @left_scalars.nodes[0u64..l_snlen],
+        @left_scalars.projections[0u64..l_splen],
+        @left_scalars.path_segments[0u64..l_sslen],
+        @left_scalars.arguments[0u64..l_salen],
+        @left_scalars.limbs[0u64..l_sllen],
         left_root,
         @right.entries[0u64..r_elen],
         @right.elements[0u64..r_clen],
@@ -2595,11 +2628,15 @@ machine test_proof_eq(
         @right.arguments[0u64..r_alen],
         @right.proj_fields[0u64..r_plen],
         @right.bytes[0u64..r_blen],
-        right_scalars,
+        @right_scalars.nodes[0u64..r_snlen],
+        @right_scalars.projections[0u64..r_splen],
+        @right_scalars.path_segments[0u64..r_sslen],
+        @right_scalars.arguments[0u64..r_salen],
+        @right_scalars.limbs[0u64..r_sllen],
         right_root,
         512u64,
         @mutable scratch.steps[..],
-        @mutable scratch.expr_scratch,
+        @mutable scratch.scalar_steps[..],
         @mutable scratch.overflowed
     )
 }
@@ -2617,6 +2654,11 @@ machine test_proof_hash(
     let alen: u64 = require_bound(arena.argument_len, 32u64);
     let plen: u64 = require_bound(arena.proj_field_len, 32u64);
     let blen: u64 = require_bound(arena.byte_len, 256u64);
+    let snlen: u64 = require_bound(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let splen: u64 = require_bound(scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let sslen: u64 = require_bound(scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let salen: u64 = require_bound(scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let sllen: u64 = require_bound(scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
     |proof_terms_ops|::proof_term_hash_into(
         @arena.entries[0u64..elen],
         @arena.elements[0u64..clen],
@@ -2624,11 +2666,15 @@ machine test_proof_hash(
         @arena.arguments[0u64..alen],
         @arena.proj_fields[0u64..plen],
         @arena.bytes[0u64..blen],
-        scalars,
+        @scalars.nodes[0u64..snlen],
+        @scalars.projections[0u64..splen],
+        @scalars.path_segments[0u64..sslen],
+        @scalars.arguments[0u64..salen],
+        @scalars.limbs[0u64..sllen],
         root,
         512u64,
         @mutable scratch.index_stack[..],
-        @mutable scratch.expr_scratch,
+        @mutable scratch.scalar_hash_stack[..],
         @mutable scratch.overflowed
     )
 }
@@ -2794,13 +2840,22 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
     let a_alen: u64 = require_bound(bufs.proof_arena_a.argument_len, 32u64);
     let a_plen: u64 = require_bound(bufs.proof_arena_a.proj_field_len, 32u64);
     let a_blen: u64 = require_bound(bufs.proof_arena_a.byte_len, 256u64);
+    let sa_nlen: u64 = require_bound(bufs.scalars_a.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let sa_plen: u64 = require_bound(bufs.scalars_a.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let sa_slen: u64 = require_bound(bufs.scalars_a.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let sa_alen: u64 = require_bound(bufs.scalars_a.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let sa_llen: u64 = require_bound(bufs.scalars_a.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
     require_true(|proof_terms_ops|::proof_term_validate_slice(
         @bufs.proof_arena_a.entries[0u64..a_elen],
         @bufs.proof_arena_a.elements[0u64..a_clen],
         @bufs.proof_arena_a.fields[0u64..a_flen],
         @bufs.proof_arena_a.arguments[0u64..a_alen],
         @bufs.proof_arena_a.proj_fields[0u64..a_plen],
-        @bufs.scalars_a,
+        @bufs.scalars_a.nodes[0u64..sa_nlen],
+        @bufs.scalars_a.projections[0u64..sa_plen],
+        @bufs.scalars_a.path_segments[0u64..sa_slen],
+        @bufs.scalars_a.arguments[0u64..sa_alen],
+        @bufs.scalars_a.limbs[0u64..sa_llen],
         a_elen
     ) == |proof_terms|::PROOF_OK);
 
@@ -2885,7 +2940,11 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
         @bufs.proof_arena_a.fields[0u64..a_flen2],
         @bufs.proof_arena_a.arguments[0u64..a_alen2],
         @bufs.proof_arena_a.proj_fields[0u64..a_plen2],
-        @bufs.scalars_a,
+        @bufs.scalars_a.nodes[0u64..sa_nlen],
+        @bufs.scalars_a.projections[0u64..sa_plen],
+        @bufs.scalars_a.path_segments[0u64..sa_slen],
+        @bufs.scalars_a.arguments[0u64..sa_alen],
+        @bufs.scalars_a.limbs[0u64..sa_llen],
         bad_ctor_idx
     ) == |proof_terms|::PROOF_ERR_EMPTY_FIELD_IDENTITY);
 
@@ -3652,13 +3711,22 @@ public machine test_proof_terms_ops_unbounded_slices(
     require_true(prj_res.some && prj_res.term_index == 73u16 && elen_a == 74u64 && plen_a == 40u64);
 
     // 3. Validate all 74 entries over caller slices:
+    let sa_nlen: u64 = require_bound(bufs.scalars_a.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let sa_plen: u64 = require_bound(bufs.scalars_a.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let sa_slen: u64 = require_bound(bufs.scalars_a.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let sa_alen: u64 = require_bound(bufs.scalars_a.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let sa_llen: u64 = require_bound(bufs.scalars_a.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
     let val_status: u8 = |fe|::fe_proof_term_validate_slice(
         @entries_a[0u64..74u64],
         @elems_a[0u64..70u64],
         @fields_a[0u64..40u64],
         @args_a[0u64..40u64],
         @proj_a[0u64..40u64],
-        @bufs.scalars_a,
+        @bufs.scalars_a.nodes[0u64..sa_nlen],
+        @bufs.scalars_a.projections[0u64..sa_plen],
+        @bufs.scalars_a.path_segments[0u64..sa_slen],
+        @bufs.scalars_a.arguments[0u64..sa_alen],
+        @bufs.scalars_a.limbs[0u64..sa_llen],
         elen_a
     );
     require_true(val_status == |proof_terms|::PROOF_OK);
@@ -3668,7 +3736,11 @@ public machine test_proof_terms_ops_unbounded_slices(
         @fields_a[0u64..40u64],
         @args_a[0u64..40u64],
         @proj_a[0u64..40u64],
-        @bufs.scalars_a,
+        @bufs.scalars_a.nodes[0u64..sa_nlen],
+        @bufs.scalars_a.projections[0u64..sa_plen],
+        @bufs.scalars_a.path_segments[0u64..sa_slen],
+        @bufs.scalars_a.arguments[0u64..sa_alen],
+        @bufs.scalars_a.limbs[0u64..sa_llen],
         73u64
     ) == |proof_terms|::PROOF_OK);
     require_true(|fe|::fe_proof_term_validate_entry_slice(
@@ -3677,7 +3749,11 @@ public machine test_proof_terms_ops_unbounded_slices(
         @fields_a[0u64..40u64],
         @args_a[0u64..40u64],
         @proj_a[0u64..10u64],
-        @bufs.scalars_a,
+        @bufs.scalars_a.nodes[0u64..sa_nlen],
+        @bufs.scalars_a.projections[0u64..sa_plen],
+        @bufs.scalars_a.path_segments[0u64..sa_slen],
+        @bufs.scalars_a.arguments[0u64..sa_alen],
+        @bufs.scalars_a.limbs[0u64..sa_llen],
         73u64
     ) != |proof_terms|::PROOF_OK);
 
@@ -3744,6 +3820,8 @@ public machine test_proof_terms_ops_unbounded_slices(
     // 5. Iterative Eq, Cmp, and Hash over 70-element Array (> 64 stack cap!) + undersized steps fail-closed:
     mutable cmp_steps: [|proof_terms_ops|::ProofWorkStep; 80] = zero_value::<[|proof_terms_ops|::ProofWorkStep; 80]>();
     mutable hash_stack: [u16; 80] = zero_value::<[u16; 80]>();
+    mutable scalar_cmp_steps: [|expression_ops|::ExprPairStep; 32] = zero_value::<[|expression_ops|::ExprPairStep; 32]>();
+    mutable scalar_hash_stack: [u16; 32] = zero_value::<[u16; 32]>();
     mutable ovf: bool8 = false;
 
     require_true(|fe|::fe_proof_term_eq_into(
@@ -3753,7 +3831,11 @@ public machine test_proof_terms_ops_unbounded_slices(
         @args_a[0u64..40u64],
         @proj_a[0u64..40u64],
         @bytes_a[0u64..300u64],
-        @bufs.scalars_a,
+        @bufs.scalars_a.nodes[0u64..sa_nlen],
+        @bufs.scalars_a.projections[0u64..sa_plen],
+        @bufs.scalars_a.path_segments[0u64..sa_slen],
+        @bufs.scalars_a.arguments[0u64..sa_alen],
+        @bufs.scalars_a.limbs[0u64..sa_llen],
         70u16,
         @entries_b[0u64..74u64],
         @elems_b[0u64..70u64],
@@ -3761,11 +3843,15 @@ public machine test_proof_terms_ops_unbounded_slices(
         @args_b[0u64..40u64],
         @proj_b[0u64..40u64],
         @bytes_b[0u64..300u64],
-        @bufs.scalars_a,
+        @bufs.scalars_a.nodes[0u64..sa_nlen],
+        @bufs.scalars_a.projections[0u64..sa_plen],
+        @bufs.scalars_a.path_segments[0u64..sa_slen],
+        @bufs.scalars_a.arguments[0u64..sa_alen],
+        @bufs.scalars_a.limbs[0u64..sa_llen],
         70u16,
         512u64,
         @mutable cmp_steps[..],
-        @mutable bufs.expr_scratch,
+        @mutable scalar_cmp_steps[..],
         @mutable ovf
     ));
     require_true(!ovf);
@@ -3777,11 +3863,15 @@ public machine test_proof_terms_ops_unbounded_slices(
         @args_a[0u64..40u64],
         @proj_a[0u64..40u64],
         @bytes_a[0u64..300u64],
-        @bufs.scalars_a,
+        @bufs.scalars_a.nodes[0u64..sa_nlen],
+        @bufs.scalars_a.projections[0u64..sa_plen],
+        @bufs.scalars_a.path_segments[0u64..sa_slen],
+        @bufs.scalars_a.arguments[0u64..sa_alen],
+        @bufs.scalars_a.limbs[0u64..sa_llen],
         70u16,
         512u64,
         @mutable hash_stack[..],
-        @mutable bufs.expr_scratch,
+        @mutable scalar_hash_stack[..],
         @mutable ovf
     );
     require_true(!ovf);
@@ -3792,11 +3882,15 @@ public machine test_proof_terms_ops_unbounded_slices(
         @args_b[0u64..40u64],
         @proj_b[0u64..40u64],
         @bytes_b[0u64..300u64],
-        @bufs.scalars_a,
+        @bufs.scalars_a.nodes[0u64..sa_nlen],
+        @bufs.scalars_a.projections[0u64..sa_plen],
+        @bufs.scalars_a.path_segments[0u64..sa_slen],
+        @bufs.scalars_a.arguments[0u64..sa_alen],
+        @bufs.scalars_a.limbs[0u64..sa_llen],
         70u16,
         512u64,
         @mutable hash_stack[..],
-        @mutable bufs.expr_scratch,
+        @mutable scalar_hash_stack[..],
         @mutable ovf
     );
     require_true(!ovf && hash_a == hash_b);
@@ -3810,7 +3904,11 @@ public machine test_proof_terms_ops_unbounded_slices(
         @args_a[0u64..40u64],
         @proj_a[0u64..40u64],
         @bytes_a[0u64..300u64],
-        @bufs.scalars_a,
+        @bufs.scalars_a.nodes[0u64..sa_nlen],
+        @bufs.scalars_a.projections[0u64..sa_plen],
+        @bufs.scalars_a.path_segments[0u64..sa_slen],
+        @bufs.scalars_a.arguments[0u64..sa_alen],
+        @bufs.scalars_a.limbs[0u64..sa_llen],
         70u16,
         @entries_b[0u64..74u64],
         @elems_b[0u64..70u64],
@@ -3818,11 +3916,15 @@ public machine test_proof_terms_ops_unbounded_slices(
         @args_b[0u64..40u64],
         @proj_b[0u64..40u64],
         @bytes_b[0u64..300u64],
-        @bufs.scalars_a,
+        @bufs.scalars_a.nodes[0u64..sa_nlen],
+        @bufs.scalars_a.projections[0u64..sa_plen],
+        @bufs.scalars_a.path_segments[0u64..sa_slen],
+        @bufs.scalars_a.arguments[0u64..sa_alen],
+        @bufs.scalars_a.limbs[0u64..sa_llen],
         70u16,
         512u64,
         @mutable cmp_steps[..],
-        @mutable bufs.expr_scratch,
+        @mutable scalar_cmp_steps[..],
         @mutable ovf
     );
     require_true(cmp_lt == |expression_ops|::EXPR_CMP_LT && !ovf);
@@ -3836,7 +3938,11 @@ public machine test_proof_terms_ops_unbounded_slices(
         @args_a[0u64..40u64],
         @proj_a[0u64..40u64],
         @bytes_a[0u64..300u64],
-        @bufs.scalars_a,
+        @bufs.scalars_a.nodes[0u64..sa_nlen],
+        @bufs.scalars_a.projections[0u64..sa_plen],
+        @bufs.scalars_a.path_segments[0u64..sa_slen],
+        @bufs.scalars_a.arguments[0u64..sa_alen],
+        @bufs.scalars_a.limbs[0u64..sa_llen],
         70u16,
         @entries_b[0u64..74u64],
         @elems_b[0u64..70u64],
@@ -3844,11 +3950,15 @@ public machine test_proof_terms_ops_unbounded_slices(
         @args_b[0u64..40u64],
         @proj_b[0u64..40u64],
         @bytes_b[0u64..300u64],
-        @bufs.scalars_a,
+        @bufs.scalars_a.nodes[0u64..sa_nlen],
+        @bufs.scalars_a.projections[0u64..sa_plen],
+        @bufs.scalars_a.path_segments[0u64..sa_slen],
+        @bufs.scalars_a.arguments[0u64..sa_alen],
+        @bufs.scalars_a.limbs[0u64..sa_llen],
         70u16,
         512u64,
         @mutable tiny_steps[..],
-        @mutable bufs.expr_scratch,
+        @mutable scalar_cmp_steps[..],
         @mutable ovf
     );
     require_true(cmp_ovf == |expression_ops|::EXPR_CMP_ERROR && ovf);
@@ -3856,8 +3966,73 @@ public machine test_proof_terms_ops_unbounded_slices(
     // 6. Visit ValueIds across 70-element Array of 70 Scalar entries (> 32 visited values, > 64 stack!):
     mutable snodes_70: [|scalar_terms|::FullScalarNode; 70] = zero_value::<[|scalar_terms|::FullScalarNode; 70]>();
     mutable sproj_1: [|scalar_terms|::ScalarReadProjectionEntry; 1] = zero_value::<[|scalar_terms|::ScalarReadProjectionEntry; 1]>();
+    mutable spath_1: [|scalar_terms|::CanonicalPathSegment; 1] = zero_value::<[|scalar_terms|::CanonicalPathSegment; 1]>();
     mutable sargs_1: [u16; 1] = zero_value::<[u16; 1]>();
+    mutable slimbs_1: [u64; 1] = zero_value::<[u64; 1]>();
     convert_70_to_scalars(@mutable entries_b[..], @mutable snodes_70[..], 0u64);
+    // Validate and compare/hash scalar entry #69 (> 32 legacy scalar cap!):
+    require_true(|fe|::fe_proof_term_validate_entry_slice(
+        @entries_b[0u64..74u64],
+        @elems_b[0u64..70u64],
+        @fields_b[0u64..40u64],
+        @args_b[0u64..40u64],
+        @proj_b[0u64..40u64],
+        @snodes_70[..],
+        @sproj_1[0u64..0u64],
+        @spath_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        @slimbs_1[0u64..0u64],
+        69u64
+    ) == |proof_terms|::PROOF_OK);
+    require_true(|fe|::fe_proof_term_eq_into(
+        @entries_b[0u64..74u64],
+        @elems_b[0u64..70u64],
+        @fields_b[0u64..40u64],
+        @args_b[0u64..40u64],
+        @proj_b[0u64..40u64],
+        @bytes_b[0u64..300u64],
+        @snodes_70[..],
+        @sproj_1[0u64..0u64],
+        @spath_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        @slimbs_1[0u64..0u64],
+        69u16,
+        @entries_b[0u64..74u64],
+        @elems_b[0u64..70u64],
+        @fields_b[0u64..40u64],
+        @args_b[0u64..40u64],
+        @proj_b[0u64..40u64],
+        @bytes_b[0u64..300u64],
+        @snodes_70[..],
+        @sproj_1[0u64..0u64],
+        @spath_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        @slimbs_1[0u64..0u64],
+        69u16,
+        512u64,
+        @mutable cmp_steps[..],
+        @mutable scalar_cmp_steps[..],
+        @mutable ovf
+    ) && !ovf);
+    let _: u64 = |fe|::fe_proof_term_hash_into(
+        @entries_b[0u64..74u64],
+        @elems_b[0u64..70u64],
+        @fields_b[0u64..40u64],
+        @args_b[0u64..40u64],
+        @proj_b[0u64..40u64],
+        @bytes_b[0u64..300u64],
+        @snodes_70[..],
+        @sproj_1[0u64..0u64],
+        @spath_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        @slimbs_1[0u64..0u64],
+        69u16,
+        512u64,
+        @mutable hash_stack[..],
+        @mutable scalar_hash_stack[..],
+        @mutable ovf
+    );
+    require_true(!ovf);
 
     mutable visited_vals: [u64; 80] = zero_value::<[u64; 80]>();
     mutable visited_len: u64 = 0u64;

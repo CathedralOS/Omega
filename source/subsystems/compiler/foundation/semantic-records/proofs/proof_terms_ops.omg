@@ -428,7 +428,11 @@ public machine proof_term_validate_entry_slice(
     fields: @[ProofTermFieldEntry],
     arguments: @[MathArgumentEntry],
     proj_fields: @[ByteSliceSpan],
-    scalars: @|scalar_terms|::FullScalarArena,
+    scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    scalar_arguments: @[u16],
+    scalar_limbs: @[u64],
     entry_index: u64
 ) -> u8
     requires entry_index < entries.length {
@@ -439,24 +443,35 @@ public machine proof_term_validate_entry_slice(
                 true -> |proof_terms|::PROOF_ERR_EMPTY_TYPE_IDENTITY,
                 false -> |proof_terms|::PROOF_OK
             },
-        1u8 -> check_math_app(arguments, scalars, entry),
+        1u8 -> check_math_app(arguments, scalar_nodes, scalar_projections, scalar_path_segments, scalar_arguments, scalar_limbs, entry),
         2u8 -> check_array(elements, entry_index, entry),
         3u8 -> check_construction(fields, entry_index, entry),
         4u8 -> |proof_terms|::PROOF_OK,
         5u8 -> |proof_terms|::PROOF_OK,
-        6u8 -> check_scalar(scalars, entry.scalar_node as u64),
+        6u8 -> check_scalar(scalar_nodes, scalar_projections, scalar_path_segments, scalar_arguments, scalar_limbs, entry.scalar_node as u64),
         7u8 -> check_projection(proj_fields, entry),
         _ -> |proof_terms|::PROOF_ERR_INVALID_KIND
     }
 
     machine check_scalar(
-        scalars: @|scalar_terms|::FullScalarArena,
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        scalar_arguments: @[u16],
+        scalar_limbs: @[u64],
         scalar_idx: u64
     ) -> u8 {
-        match scalar_idx < scalars.node_len && scalar_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES {
+        match scalar_idx < scalar_nodes.length {
             false -> |proof_terms|::PROOF_ERR_INVALID_SCALAR,
             true ->
-                match |scalar_terms|::validate_full_scalar_node(scalars, scalar_idx) == |scalar_terms|::SCALAR_OK {
+                match |scalar_terms|::validate_full_scalar_node_slice(
+                        scalar_nodes,
+                        scalar_projections,
+                        scalar_path_segments,
+                        scalar_arguments,
+                        scalar_limbs,
+                        scalar_idx
+                    ) == |scalar_terms|::SCALAR_OK {
                     true -> |proof_terms|::PROOF_OK,
                     false -> |proof_terms|::PROOF_ERR_INVALID_SCALAR
                 }
@@ -465,7 +480,11 @@ public machine proof_term_validate_entry_slice(
 
     machine check_math_app(
         arguments: @[MathArgumentEntry],
-        scalars: @|scalar_terms|::FullScalarArena,
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        scalar_arguments: @[u16],
+        scalar_limbs: @[u64],
         entry: ProofTermEntry
     ) -> u8 {
         let start: u64 = entry.child_start as u64;
@@ -475,14 +494,18 @@ public machine proof_term_validate_entry_slice(
             false ->
                 match start <= arguments.length && count <= arguments.length - start {
                     false -> |proof_terms|::PROOF_ERR_INVALID_KIND,
-                    true -> scan_args(arguments, scalars, start, start + count)
+                    true -> scan_args(arguments, scalar_nodes, scalar_projections, scalar_path_segments, scalar_arguments, scalar_limbs, start, start + count)
                 }
         }
     }
 
     machine scan_args(
         arguments: @[MathArgumentEntry],
-        scalars: @|scalar_terms|::FullScalarArena,
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        scalar_arguments: @[u16],
+        scalar_limbs: @[u64],
         position: u64,
         end: u64
     ) -> u8
@@ -493,14 +516,31 @@ public machine proof_term_validate_entry_slice(
             true -> {
                 let arg: MathArgumentEntry = arguments[position];
                 match arg.kind == MATH_ARG_SCALAR {
-                    false -> scan_args(arguments, scalars, position + 1u64, end),
+                    false -> scan_args(arguments, scalar_nodes, scalar_projections, scalar_path_segments, scalar_arguments, scalar_limbs, position + 1u64, end),
                     true ->
                         match arg.type_id.len == 0u16 {
                             true -> |proof_terms|::PROOF_ERR_EMPTY_TYPE_IDENTITY,
                             false -> {
-                                let status: u8 = check_scalar(scalars, arg.scalar_node as u64);
+                                let status: u8 = check_scalar(
+                                    scalar_nodes,
+                                    scalar_projections,
+                                    scalar_path_segments,
+                                    scalar_arguments,
+                                    scalar_limbs,
+                                    arg.scalar_node as u64
+                                );
                                 match status == |proof_terms|::PROOF_OK {
-                                    true -> scan_args(arguments, scalars, position + 1u64, end),
+                                    true ->
+                                        scan_args(
+                                            arguments,
+                                            scalar_nodes,
+                                            scalar_projections,
+                                            scalar_path_segments,
+                                            scalar_arguments,
+                                            scalar_limbs,
+                                            position + 1u64,
+                                            end
+                                        ),
                                     false -> status
                                 }
                             }
@@ -629,12 +669,30 @@ public machine proof_term_validate_slice(
     fields: @[ProofTermFieldEntry],
     arguments: @[MathArgumentEntry],
     proj_fields: @[ByteSliceSpan],
-    scalars: @|scalar_terms|::FullScalarArena,
+    scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    scalar_arguments: @[u16],
+    scalar_limbs: @[u64],
     limit: u64
 ) -> u8 {
     match limit > entries.length {
         true -> |proof_terms|::PROOF_ERR_INVALID_KIND,
-        false -> scan(entries, elements, fields, arguments, proj_fields, scalars, 0u64, limit)
+        false ->
+            scan(
+                entries,
+                elements,
+                fields,
+                arguments,
+                proj_fields,
+                scalar_nodes,
+                scalar_projections,
+                scalar_path_segments,
+                scalar_arguments,
+                scalar_limbs,
+                0u64,
+                limit
+            )
     }
 
     machine scan(
@@ -643,7 +701,11 @@ public machine proof_term_validate_slice(
         fields: @[ProofTermFieldEntry],
         arguments: @[MathArgumentEntry],
         proj_fields: @[ByteSliceSpan],
-        scalars: @|scalar_terms|::FullScalarArena,
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        scalar_arguments: @[u16],
+        scalar_limbs: @[u64],
         entry_index: u64,
         limit: u64
     ) -> u8
@@ -652,9 +714,35 @@ public machine proof_term_validate_slice(
         match entry_index < limit {
             false -> |proof_terms|::PROOF_OK,
             true -> {
-                let status: u8 = proof_term_validate_entry_slice(entries, elements, fields, arguments, proj_fields, scalars, entry_index);
+                let status: u8 = proof_term_validate_entry_slice(
+                    entries,
+                    elements,
+                    fields,
+                    arguments,
+                    proj_fields,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    entry_index
+                );
                 match status == |proof_terms|::PROOF_OK {
-                    true -> scan(entries, elements, fields, arguments, proj_fields, scalars, entry_index + 1u64, limit),
+                    true ->
+                        scan(
+                            entries,
+                            elements,
+                            fields,
+                            arguments,
+                            proj_fields,
+                            scalar_nodes,
+                            scalar_projections,
+                            scalar_path_segments,
+                            scalar_arguments,
+                            scalar_limbs,
+                            entry_index + 1u64,
+                            limit
+                        ),
                     false -> status
                 }
             }
@@ -1295,7 +1383,11 @@ public machine proof_term_cmp_into(
     left_arguments: @[MathArgumentEntry],
     left_proj_fields: @[ByteSliceSpan],
     left_bytes: @[u8],
-    left_scalars: @|scalar_terms|::FullScalarArena,
+    left_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    left_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    left_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    left_scalar_arguments: @[u16],
+    left_scalar_limbs: @[u64],
     left_root: u16,
     right_entries: @[ProofTermEntry],
     right_elements: @[u16],
@@ -1303,11 +1395,15 @@ public machine proof_term_cmp_into(
     right_arguments: @[MathArgumentEntry],
     right_proj_fields: @[ByteSliceSpan],
     right_bytes: @[u8],
-    right_scalars: @|scalar_terms|::FullScalarArena,
+    right_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    right_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    right_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    right_scalar_arguments: @[u16],
+    right_scalar_limbs: @[u64],
     right_root: u16,
     step_budget: u64,
     steps: @mutable [ProofWorkStep],
-    expr_scratch: @mutable |expression_ops|::ExprWorkScratch,
+    scalar_steps: @mutable [|expression_ops|::ExprPairStep],
     overflowed: @mutable bool8
 ) -> u8 {
     $overflowed = false;
@@ -1330,20 +1426,73 @@ public machine proof_term_cmp_into(
                 left_arguments,
                 left_proj_fields,
                 left_bytes,
-                left_scalars,
+                left_scalar_nodes,
+                left_scalar_projections,
+                left_scalar_path_segments,
+                left_scalar_arguments,
+                left_scalar_limbs,
                 right_entries,
                 right_elements,
                 right_fields,
                 right_arguments,
                 right_proj_fields,
                 right_bytes,
-                right_scalars,
+                right_scalar_nodes,
+                right_scalar_projections,
+                right_scalar_path_segments,
+                right_scalar_arguments,
+                right_scalar_limbs,
+                step_budget,
                 steps,
-                expr_scratch,
+                scalar_steps,
                 overflowed,
                 1u64,
                 step_budget
             )
+        }
+    }
+
+    machine cmp_scalar_one(
+        left_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        left_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        left_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        left_scalar_arguments: @[u16],
+        left_scalar_limbs: @[u64],
+        left_node: u16,
+        right_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        right_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        right_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        right_scalar_arguments: @[u16],
+        right_scalar_limbs: @[u64],
+        right_node: u16,
+        sub_step_budget: u64,
+        scalar_steps: @mutable [|expression_ops|::ExprPairStep],
+        overflowed: @mutable bool8
+    ) -> u8 {
+        mutable sub_ovf: bool8 = false;
+        let ord: u8 = |expression_ops|::scalar_term_cmp_into(
+            left_scalar_nodes,
+            left_scalar_projections,
+            left_scalar_path_segments,
+            left_scalar_arguments,
+            left_scalar_limbs,
+            left_node,
+            right_scalar_nodes,
+            right_scalar_projections,
+            right_scalar_path_segments,
+            right_scalar_arguments,
+            right_scalar_limbs,
+            right_node,
+            sub_step_budget,
+            scalar_steps,
+            @mutable sub_ovf
+        );
+        match sub_ovf {
+            true -> {
+                $overflowed = true;
+                |expression_ops|::EXPR_CMP_ERROR
+            },
+            false -> ord
         }
     }
 
@@ -1354,16 +1503,25 @@ public machine proof_term_cmp_into(
         left_arguments: @[MathArgumentEntry],
         left_proj_fields: @[ByteSliceSpan],
         left_bytes: @[u8],
-        left_scalars: @|scalar_terms|::FullScalarArena,
+        left_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        left_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        left_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        left_scalar_arguments: @[u16],
+        left_scalar_limbs: @[u64],
         right_entries: @[ProofTermEntry],
         right_elements: @[u16],
         right_fields: @[ProofTermFieldEntry],
         right_arguments: @[MathArgumentEntry],
         right_proj_fields: @[ByteSliceSpan],
         right_bytes: @[u8],
-        right_scalars: @|scalar_terms|::FullScalarArena,
+        right_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        right_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        right_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        right_scalar_arguments: @[u16],
+        right_scalar_limbs: @[u64],
+        sub_step_budget: u64,
         steps: @mutable [ProofWorkStep],
-        expr_scratch: @mutable |expression_ops|::ExprWorkScratch,
+        scalar_steps: @mutable [|expression_ops|::ExprPairStep],
         overflowed: @mutable bool8,
         stack_len: u64,
         remaining_steps: u64
@@ -1377,7 +1535,10 @@ public machine proof_term_cmp_into(
                     true -> |expression_ops|::EXPR_CMP_EQ,
                     false ->
                         match remaining_steps == 0u64 {
-                            true -> |expression_ops|::EXPR_CMP_ERROR,
+                            true -> {
+                                $overflowed = true;
+                                |expression_ops|::EXPR_CMP_ERROR
+                            },
                             false -> {
                                 let top_index: u64 = stack_len - 1u64;
                                 let step: ProofWorkStep = steps[top_index];
@@ -1393,16 +1554,25 @@ public machine proof_term_cmp_into(
                                                     left_arguments,
                                                     left_proj_fields,
                                                     left_bytes,
-                                                    left_scalars,
+                                                    left_scalar_nodes,
+                                                    left_scalar_projections,
+                                                    left_scalar_path_segments,
+                                                    left_scalar_arguments,
+                                                    left_scalar_limbs,
                                                     right_entries,
                                                     right_elements,
                                                     right_fields,
                                                     right_arguments,
                                                     right_proj_fields,
                                                     right_bytes,
-                                                    right_scalars,
+                                                    right_scalar_nodes,
+                                                    right_scalar_projections,
+                                                    right_scalar_path_segments,
+                                                    right_scalar_arguments,
+                                                    right_scalar_limbs,
+                                                    sub_step_budget,
                                                     steps,
-                                                    expr_scratch,
+                                                    scalar_steps,
                                                     overflowed,
                                                     top_index,
                                                     remaining_steps - 1u64
@@ -1421,7 +1591,11 @@ public machine proof_term_cmp_into(
                                                     left_arguments,
                                                     left_proj_fields,
                                                     left_bytes,
-                                                    left_scalars,
+                                                    left_scalar_nodes,
+                                                    left_scalar_projections,
+                                                    left_scalar_path_segments,
+                                                    left_scalar_arguments,
+                                                    left_scalar_limbs,
                                                     left_idx,
                                                     right_entries,
                                                     right_elements,
@@ -1429,10 +1603,15 @@ public machine proof_term_cmp_into(
                                                     right_arguments,
                                                     right_proj_fields,
                                                     right_bytes,
-                                                    right_scalars,
+                                                    right_scalar_nodes,
+                                                    right_scalar_projections,
+                                                    right_scalar_path_segments,
+                                                    right_scalar_arguments,
+                                                    right_scalar_limbs,
                                                     right_idx,
+                                                    sub_step_budget,
                                                     steps,
-                                                    expr_scratch,
+                                                    scalar_steps,
                                                     overflowed,
                                                     top_index,
                                                     remaining_steps - 1u64
@@ -1453,7 +1632,11 @@ public machine proof_term_cmp_into(
         left_arguments: @[MathArgumentEntry],
         left_proj_fields: @[ByteSliceSpan],
         left_bytes: @[u8],
-        left_scalars: @|scalar_terms|::FullScalarArena,
+        left_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        left_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        left_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        left_scalar_arguments: @[u16],
+        left_scalar_limbs: @[u64],
         left_idx: u64,
         right_entries: @[ProofTermEntry],
         right_elements: @[u16],
@@ -1461,10 +1644,15 @@ public machine proof_term_cmp_into(
         right_arguments: @[MathArgumentEntry],
         right_proj_fields: @[ByteSliceSpan],
         right_bytes: @[u8],
-        right_scalars: @|scalar_terms|::FullScalarArena,
+        right_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        right_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        right_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        right_scalar_arguments: @[u16],
+        right_scalar_limbs: @[u64],
         right_idx: u64,
+        sub_step_budget: u64,
         steps: @mutable [ProofWorkStep],
-        expr_scratch: @mutable |expression_ops|::ExprWorkScratch,
+        scalar_steps: @mutable [|expression_ops|::ExprPairStep],
         overflowed: @mutable bool8,
         stack_len: u64,
         next_steps: u64
@@ -1496,16 +1684,25 @@ public machine proof_term_cmp_into(
                                     left_arguments,
                                     left_proj_fields,
                                     left_bytes,
-                                    left_scalars,
+                                    left_scalar_nodes,
+                                    left_scalar_projections,
+                                    left_scalar_path_segments,
+                                    left_scalar_arguments,
+                                    left_scalar_limbs,
                                     right_entries,
                                     right_elements,
                                     right_fields,
                                     right_arguments,
                                     right_proj_fields,
                                     right_bytes,
-                                    right_scalars,
+                                    right_scalar_nodes,
+                                    right_scalar_projections,
+                                    right_scalar_path_segments,
+                                    right_scalar_arguments,
+                                    right_scalar_limbs,
+                                    sub_step_budget,
                                     steps,
-                                    expr_scratch,
+                                    scalar_steps,
                                     overflowed,
                                     stack_len,
                                     next_steps
@@ -1516,13 +1713,23 @@ public machine proof_term_cmp_into(
                         let ord: u8 = cmp_math_app(
                             left_arguments,
                             left_bytes,
-                            left_scalars,
+                            left_scalar_nodes,
+                            left_scalar_projections,
+                            left_scalar_path_segments,
+                            left_scalar_arguments,
+                            left_scalar_limbs,
                             left_entry,
                             right_arguments,
                             right_bytes,
-                            right_scalars,
+                            right_scalar_nodes,
+                            right_scalar_projections,
+                            right_scalar_path_segments,
+                            right_scalar_arguments,
+                            right_scalar_limbs,
                             right_entry,
-                            expr_scratch
+                            sub_step_budget,
+                            scalar_steps,
+                            overflowed
                         );
                         match ord != |expression_ops|::EXPR_CMP_EQ {
                             true -> ord,
@@ -1534,16 +1741,25 @@ public machine proof_term_cmp_into(
                                     left_arguments,
                                     left_proj_fields,
                                     left_bytes,
-                                    left_scalars,
+                                    left_scalar_nodes,
+                                    left_scalar_projections,
+                                    left_scalar_path_segments,
+                                    left_scalar_arguments,
+                                    left_scalar_limbs,
                                     right_entries,
                                     right_elements,
                                     right_fields,
                                     right_arguments,
                                     right_proj_fields,
                                     right_bytes,
-                                    right_scalars,
+                                    right_scalar_nodes,
+                                    right_scalar_projections,
+                                    right_scalar_path_segments,
+                                    right_scalar_arguments,
+                                    right_scalar_limbs,
+                                    sub_step_budget,
                                     steps,
-                                    expr_scratch,
+                                    scalar_steps,
                                     overflowed,
                                     stack_len,
                                     next_steps
@@ -1589,16 +1805,25 @@ public machine proof_term_cmp_into(
                                     left_arguments,
                                     left_proj_fields,
                                     left_bytes,
-                                    left_scalars,
+                                    left_scalar_nodes,
+                                    left_scalar_projections,
+                                    left_scalar_path_segments,
+                                    left_scalar_arguments,
+                                    left_scalar_limbs,
                                     right_entries,
                                     right_elements,
                                     right_fields,
                                     right_arguments,
                                     right_proj_fields,
                                     right_bytes,
-                                    right_scalars,
+                                    right_scalar_nodes,
+                                    right_scalar_projections,
+                                    right_scalar_path_segments,
+                                    right_scalar_arguments,
+                                    right_scalar_limbs,
+                                    sub_step_budget,
                                     steps,
-                                    expr_scratch,
+                                    scalar_steps,
                                     overflowed,
                                     next_len,
                                     next_steps
@@ -1614,7 +1839,11 @@ public machine proof_term_cmp_into(
                             left_arguments,
                             left_proj_fields,
                             left_bytes,
-                            left_scalars,
+                            left_scalar_nodes,
+                            left_scalar_projections,
+                            left_scalar_path_segments,
+                            left_scalar_arguments,
+                            left_scalar_limbs,
                             left_entry,
                             right_entries,
                             right_elements,
@@ -1622,10 +1851,15 @@ public machine proof_term_cmp_into(
                             right_arguments,
                             right_proj_fields,
                             right_bytes,
-                            right_scalars,
+                            right_scalar_nodes,
+                            right_scalar_projections,
+                            right_scalar_path_segments,
+                            right_scalar_arguments,
+                            right_scalar_limbs,
                             right_entry,
+                            sub_step_budget,
                             steps,
-                            expr_scratch,
+                            scalar_steps,
                             overflowed,
                             stack_len,
                             next_steps
@@ -1642,16 +1876,25 @@ public machine proof_term_cmp_into(
                                     left_arguments,
                                     left_proj_fields,
                                     left_bytes,
-                                    left_scalars,
+                                    left_scalar_nodes,
+                                    left_scalar_projections,
+                                    left_scalar_path_segments,
+                                    left_scalar_arguments,
+                                    left_scalar_limbs,
                                     right_entries,
                                     right_elements,
                                     right_fields,
                                     right_arguments,
                                     right_proj_fields,
                                     right_bytes,
-                                    right_scalars,
+                                    right_scalar_nodes,
+                                    right_scalar_projections,
+                                    right_scalar_path_segments,
+                                    right_scalar_arguments,
+                                    right_scalar_limbs,
+                                    sub_step_budget,
                                     steps,
-                                    expr_scratch,
+                                    scalar_steps,
                                     overflowed,
                                     stack_len,
                                     next_steps
@@ -1670,16 +1913,25 @@ public machine proof_term_cmp_into(
                                     left_arguments,
                                     left_proj_fields,
                                     left_bytes,
-                                    left_scalars,
+                                    left_scalar_nodes,
+                                    left_scalar_projections,
+                                    left_scalar_path_segments,
+                                    left_scalar_arguments,
+                                    left_scalar_limbs,
                                     right_entries,
                                     right_elements,
                                     right_fields,
                                     right_arguments,
                                     right_proj_fields,
                                     right_bytes,
-                                    right_scalars,
+                                    right_scalar_nodes,
+                                    right_scalar_projections,
+                                    right_scalar_path_segments,
+                                    right_scalar_arguments,
+                                    right_scalar_limbs,
+                                    sub_step_budget,
                                     steps,
-                                    expr_scratch,
+                                    scalar_steps,
                                     overflowed,
                                     stack_len,
                                     next_steps
@@ -1687,12 +1939,22 @@ public machine proof_term_cmp_into(
                         }
                     },
                     6u8 -> {
-                        let ord: u8 = |expression_ops|::scalar_term_cmp(
-                            left_scalars,
+                        let ord: u8 = cmp_scalar_one(
+                            left_scalar_nodes,
+                            left_scalar_projections,
+                            left_scalar_path_segments,
+                            left_scalar_arguments,
+                            left_scalar_limbs,
                             left_entry.scalar_node,
-                            right_scalars,
+                            right_scalar_nodes,
+                            right_scalar_projections,
+                            right_scalar_path_segments,
+                            right_scalar_arguments,
+                            right_scalar_limbs,
                             right_entry.scalar_node,
-                            expr_scratch
+                            sub_step_budget,
+                            scalar_steps,
+                            overflowed
                         );
                         match ord != |expression_ops|::EXPR_CMP_EQ {
                             true -> ord,
@@ -1704,16 +1966,25 @@ public machine proof_term_cmp_into(
                                     left_arguments,
                                     left_proj_fields,
                                     left_bytes,
-                                    left_scalars,
+                                    left_scalar_nodes,
+                                    left_scalar_projections,
+                                    left_scalar_path_segments,
+                                    left_scalar_arguments,
+                                    left_scalar_limbs,
                                     right_entries,
                                     right_elements,
                                     right_fields,
                                     right_arguments,
                                     right_proj_fields,
                                     right_bytes,
-                                    right_scalars,
+                                    right_scalar_nodes,
+                                    right_scalar_projections,
+                                    right_scalar_path_segments,
+                                    right_scalar_arguments,
+                                    right_scalar_limbs,
+                                    sub_step_budget,
                                     steps,
-                                    expr_scratch,
+                                    scalar_steps,
                                     overflowed,
                                     stack_len,
                                     next_steps
@@ -1732,16 +2003,25 @@ public machine proof_term_cmp_into(
                                     left_arguments,
                                     left_proj_fields,
                                     left_bytes,
-                                    left_scalars,
+                                    left_scalar_nodes,
+                                    left_scalar_projections,
+                                    left_scalar_path_segments,
+                                    left_scalar_arguments,
+                                    left_scalar_limbs,
                                     right_entries,
                                     right_elements,
                                     right_fields,
                                     right_arguments,
                                     right_proj_fields,
                                     right_bytes,
-                                    right_scalars,
+                                    right_scalar_nodes,
+                                    right_scalar_projections,
+                                    right_scalar_path_segments,
+                                    right_scalar_arguments,
+                                    right_scalar_limbs,
+                                    sub_step_budget,
                                     steps,
-                                    expr_scratch,
+                                    scalar_steps,
                                     overflowed,
                                     stack_len,
                                     next_steps
@@ -1759,7 +2039,11 @@ public machine proof_term_cmp_into(
         left_arguments: @[MathArgumentEntry],
         left_proj_fields: @[ByteSliceSpan],
         left_bytes: @[u8],
-        left_scalars: @|scalar_terms|::FullScalarArena,
+        left_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        left_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        left_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        left_scalar_arguments: @[u16],
+        left_scalar_limbs: @[u64],
         left_entry: ProofTermEntry,
         right_entries: @[ProofTermEntry],
         right_elements: @[u16],
@@ -1767,10 +2051,15 @@ public machine proof_term_cmp_into(
         right_arguments: @[MathArgumentEntry],
         right_proj_fields: @[ByteSliceSpan],
         right_bytes: @[u8],
-        right_scalars: @|scalar_terms|::FullScalarArena,
+        right_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        right_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        right_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        right_scalar_arguments: @[u16],
+        right_scalar_limbs: @[u64],
         right_entry: ProofTermEntry,
+        sub_step_budget: u64,
         steps: @mutable [ProofWorkStep],
-        expr_scratch: @mutable |expression_ops|::ExprWorkScratch,
+        scalar_steps: @mutable [|expression_ops|::ExprPairStep],
         overflowed: @mutable bool8,
         stack_len: u64,
         next_steps: u64
@@ -1828,16 +2117,25 @@ public machine proof_term_cmp_into(
                             left_arguments,
                             left_proj_fields,
                             left_bytes,
-                            left_scalars,
+                            left_scalar_nodes,
+                            left_scalar_projections,
+                            left_scalar_path_segments,
+                            left_scalar_arguments,
+                            left_scalar_limbs,
                             right_entries,
                             right_elements,
                             right_fields,
                             right_arguments,
                             right_proj_fields,
                             right_bytes,
-                            right_scalars,
+                            right_scalar_nodes,
+                            right_scalar_projections,
+                            right_scalar_path_segments,
+                            right_scalar_arguments,
+                            right_scalar_limbs,
+                            sub_step_budget,
                             steps,
-                            expr_scratch,
+                            scalar_steps,
                             overflowed,
                             next_len,
                             next_steps
@@ -1946,13 +2244,23 @@ public machine proof_term_cmp_into(
     machine cmp_math_app(
         left_arguments: @[MathArgumentEntry],
         left_bytes: @[u8],
-        left_scalars: @|scalar_terms|::FullScalarArena,
+        left_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        left_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        left_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        left_scalar_arguments: @[u16],
+        left_scalar_limbs: @[u64],
         left_entry: ProofTermEntry,
         right_arguments: @[MathArgumentEntry],
         right_bytes: @[u8],
-        right_scalars: @|scalar_terms|::FullScalarArena,
+        right_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        right_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        right_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        right_scalar_arguments: @[u16],
+        right_scalar_limbs: @[u64],
         right_entry: ProofTermEntry,
-        expr_scratch: @mutable |expression_ops|::ExprWorkScratch
+        sub_step_budget: u64,
+        scalar_steps: @mutable [|expression_ops|::ExprPairStep],
+        overflowed: @mutable bool8
     ) -> u8 {
         let ty_ord: u8 = cmp_byte_spans_slice(left_bytes, left_entry.type_id, right_bytes, right_entry.type_id);
         match ty_ord != |expression_ops|::EXPR_CMP_EQ {
@@ -1965,15 +2273,25 @@ public machine proof_term_cmp_into(
                         let args_ord: u8 = cmp_math_arg_lists(
                             left_arguments,
                             left_bytes,
-                            left_scalars,
+                            left_scalar_nodes,
+                            left_scalar_projections,
+                            left_scalar_path_segments,
+                            left_scalar_arguments,
+                            left_scalar_limbs,
                             left_entry.child_start as u64,
                             left_entry.child_len as u64,
                             right_arguments,
                             right_bytes,
-                            right_scalars,
+                            right_scalar_nodes,
+                            right_scalar_projections,
+                            right_scalar_path_segments,
+                            right_scalar_arguments,
+                            right_scalar_limbs,
                             right_entry.child_start as u64,
                             right_entry.child_len as u64,
-                            expr_scratch
+                            sub_step_budget,
+                            scalar_steps,
+                            overflowed
                         );
                         match args_ord != |expression_ops|::EXPR_CMP_EQ {
                             true -> args_ord,
@@ -1988,15 +2306,25 @@ public machine proof_term_cmp_into(
     machine cmp_math_arg_lists(
         left_arguments: @[MathArgumentEntry],
         left_bytes: @[u8],
-        left_scalars: @|scalar_terms|::FullScalarArena,
+        left_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        left_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        left_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        left_scalar_arguments: @[u16],
+        left_scalar_limbs: @[u64],
         left_start: u64,
         left_len: u64,
         right_arguments: @[MathArgumentEntry],
         right_bytes: @[u8],
-        right_scalars: @|scalar_terms|::FullScalarArena,
+        right_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        right_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        right_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        right_scalar_arguments: @[u16],
+        right_scalar_limbs: @[u64],
         right_start: u64,
         right_len: u64,
-        expr_scratch: @mutable |expression_ops|::ExprWorkScratch
+        sub_step_budget: u64,
+        scalar_steps: @mutable [|expression_ops|::ExprPairStep],
+        overflowed: @mutable bool8
     ) -> u8 {
         match left_start <= left_arguments.length && left_len <= left_arguments.length - left_start && right_start <= right_arguments.length && right_len <= right_arguments.length - right_start {
             false -> |expression_ops|::cmp_u64(left_len, right_len),
@@ -2004,12 +2332,22 @@ public machine proof_term_cmp_into(
                 scan_args(
                     @left_arguments[left_start..left_start + left_len],
                     left_bytes,
-                    left_scalars,
+                    left_scalar_nodes,
+                    left_scalar_projections,
+                    left_scalar_path_segments,
+                    left_scalar_arguments,
+                    left_scalar_limbs,
                     @right_arguments[right_start..right_start + right_len],
                     right_bytes,
-                    right_scalars,
+                    right_scalar_nodes,
+                    right_scalar_projections,
+                    right_scalar_path_segments,
+                    right_scalar_arguments,
+                    right_scalar_limbs,
                     0u64,
-                    expr_scratch
+                    sub_step_budget,
+                    scalar_steps,
+                    overflowed
                 )
         }
     }
@@ -2017,12 +2355,22 @@ public machine proof_term_cmp_into(
     machine scan_args(
         left: @[MathArgumentEntry],
         left_bytes: @[u8],
-        left_scalars: @|scalar_terms|::FullScalarArena,
+        left_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        left_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        left_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        left_scalar_arguments: @[u16],
+        left_scalar_limbs: @[u64],
         right: @[MathArgumentEntry],
         right_bytes: @[u8],
-        right_scalars: @|scalar_terms|::FullScalarArena,
+        right_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        right_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        right_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        right_scalar_arguments: @[u16],
+        right_scalar_limbs: @[u64],
         offset: u64,
-        expr_scratch: @mutable |expression_ops|::ExprWorkScratch
+        sub_step_budget: u64,
+        scalar_steps: @mutable [|expression_ops|::ExprPairStep],
+        overflowed: @mutable bool8
     ) -> u8
         requires offset <= left.length && offset <= right.length
         terminates by left.length - offset {
@@ -2042,12 +2390,22 @@ public machine proof_term_cmp_into(
                                 match ty_ord != |expression_ops|::EXPR_CMP_EQ {
                                     true -> ty_ord,
                                     false ->
-                                        |expression_ops|::scalar_term_cmp(
-                                            left_scalars,
+                                        cmp_scalar_one(
+                                            left_scalar_nodes,
+                                            left_scalar_projections,
+                                            left_scalar_path_segments,
+                                            left_scalar_arguments,
+                                            left_scalar_limbs,
                                             left_arg.scalar_node,
-                                            right_scalars,
+                                            right_scalar_nodes,
+                                            right_scalar_projections,
+                                            right_scalar_path_segments,
+                                            right_scalar_arguments,
+                                            right_scalar_limbs,
                                             right_arg.scalar_node,
-                                            expr_scratch
+                                            sub_step_budget,
+                                            scalar_steps,
+                                            overflowed
                                         )
                                 }
                             }
@@ -2055,7 +2413,27 @@ public machine proof_term_cmp_into(
                 };
                 match arg_ord != |expression_ops|::EXPR_CMP_EQ {
                     true -> arg_ord,
-                    false -> scan_args(left, left_bytes, left_scalars, right, right_bytes, right_scalars, offset + 1u64, expr_scratch)
+                    false ->
+                        scan_args(
+                            left,
+                            left_bytes,
+                            left_scalar_nodes,
+                            left_scalar_projections,
+                            left_scalar_path_segments,
+                            left_scalar_arguments,
+                            left_scalar_limbs,
+                            right,
+                            right_bytes,
+                            right_scalar_nodes,
+                            right_scalar_projections,
+                            right_scalar_path_segments,
+                            right_scalar_arguments,
+                            right_scalar_limbs,
+                            offset + 1u64,
+                            sub_step_budget,
+                            scalar_steps,
+                            overflowed
+                        )
                 }
             }
         }
@@ -2145,7 +2523,11 @@ public machine proof_term_eq_into(
     left_arguments: @[MathArgumentEntry],
     left_proj_fields: @[ByteSliceSpan],
     left_bytes: @[u8],
-    left_scalars: @|scalar_terms|::FullScalarArena,
+    left_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    left_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    left_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    left_scalar_arguments: @[u16],
+    left_scalar_limbs: @[u64],
     left_root: u16,
     right_entries: @[ProofTermEntry],
     right_elements: @[u16],
@@ -2153,11 +2535,15 @@ public machine proof_term_eq_into(
     right_arguments: @[MathArgumentEntry],
     right_proj_fields: @[ByteSliceSpan],
     right_bytes: @[u8],
-    right_scalars: @|scalar_terms|::FullScalarArena,
+    right_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    right_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    right_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    right_scalar_arguments: @[u16],
+    right_scalar_limbs: @[u64],
     right_root: u16,
     step_budget: u64,
     steps: @mutable [ProofWorkStep],
-    expr_scratch: @mutable |expression_ops|::ExprWorkScratch,
+    scalar_steps: @mutable [|expression_ops|::ExprPairStep],
     overflowed: @mutable bool8
 ) -> bool8 {
     proof_term_cmp_into(
@@ -2167,7 +2553,11 @@ public machine proof_term_eq_into(
         left_arguments,
         left_proj_fields,
         left_bytes,
-        left_scalars,
+        left_scalar_nodes,
+        left_scalar_projections,
+        left_scalar_path_segments,
+        left_scalar_arguments,
+        left_scalar_limbs,
         left_root,
         right_entries,
         right_elements,
@@ -2175,11 +2565,15 @@ public machine proof_term_eq_into(
         right_arguments,
         right_proj_fields,
         right_bytes,
-        right_scalars,
+        right_scalar_nodes,
+        right_scalar_projections,
+        right_scalar_path_segments,
+        right_scalar_arguments,
+        right_scalar_limbs,
         right_root,
         step_budget,
         steps,
-        expr_scratch,
+        scalar_steps,
         overflowed
     ) == |expression_ops|::EXPR_CMP_EQ
 }
@@ -2192,11 +2586,15 @@ public machine proof_term_hash_into(
     arguments: @[MathArgumentEntry],
     proj_fields: @[ByteSliceSpan],
     bytes: @[u8],
-    scalars: @|scalar_terms|::FullScalarArena,
+    scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    scalar_arguments: @[u16],
+    scalar_limbs: @[u64],
     root: u16,
     step_budget: u64,
     index_stack: @mutable [u16],
-    expr_scratch: @mutable |expression_ops|::ExprWorkScratch,
+    scalar_hash_stack: @mutable [u16],
     overflowed: @mutable bool8
 ) -> u64 {
     $overflowed = false;
@@ -2215,14 +2613,53 @@ public machine proof_term_hash_into(
                 arguments,
                 proj_fields,
                 bytes,
-                scalars,
+                scalar_nodes,
+                scalar_projections,
+                scalar_path_segments,
+                scalar_arguments,
+                scalar_limbs,
+                step_budget,
                 index_stack,
-                expr_scratch,
+                scalar_hash_stack,
                 overflowed,
                 1u64,
                 step_budget
             )
         }
+    }
+
+    machine hash_scalar_one(
+        state: u64,
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        scalar_arguments: @[u16],
+        scalar_limbs: @[u64],
+        node: u16,
+        sub_step_budget: u64,
+        scalar_hash_stack: @mutable [u16],
+        overflowed: @mutable bool8
+    ) -> u64 {
+        mutable sub_ovf: bool8 = false;
+        let out: u64 = |expression_ops|::scalar_term_hash_into_slice(
+            state,
+            scalar_nodes,
+            scalar_projections,
+            scalar_path_segments,
+            scalar_arguments,
+            scalar_limbs,
+            node,
+            sub_step_budget,
+            scalar_hash_stack,
+            @mutable sub_ovf
+        );
+        match sub_ovf {
+            true -> {
+                $overflowed = true;
+            },
+            false -> {}
+        };
+        out
     }
 
     machine loop_hash(
@@ -2233,56 +2670,78 @@ public machine proof_term_hash_into(
         arguments: @[MathArgumentEntry],
         proj_fields: @[ByteSliceSpan],
         bytes: @[u8],
-        scalars: @|scalar_terms|::FullScalarArena,
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        scalar_arguments: @[u16],
+        scalar_limbs: @[u64],
+        sub_step_budget: u64,
         index_stack: @mutable [u16],
-        expr_scratch: @mutable |expression_ops|::ExprWorkScratch,
+        scalar_hash_stack: @mutable [u16],
         overflowed: @mutable bool8,
         stack_len: u64,
         remaining_steps: u64
     ) -> u64
         requires stack_len <= index_stack.length
         terminates by remaining_steps {
-        match remaining_steps == 0u64 || stack_len == 0u64 {
+        match stack_len == 0u64 {
             true -> state,
-            false -> {
-                let top_index: u64 = stack_len - 1u64;
-                let entry_idx: u64 = index_stack[top_index] as u64;
-                match entry_idx >= entries.length {
-                    true ->
-                        loop_hash(
-                            |expression_ops|::hash_mix_u8(state, 255u8),
-                            entries,
-                            elements,
-                            fields,
-                            arguments,
-                            proj_fields,
-                            bytes,
-                            scalars,
-                            index_stack,
-                            expr_scratch,
-                            overflowed,
-                            top_index,
-                            remaining_steps - 1u64
-                        ),
-                    false ->
-                        hash_entry(
-                            state,
-                            entries,
-                            elements,
-                            fields,
-                            arguments,
-                            proj_fields,
-                            bytes,
-                            scalars,
-                            entry_idx,
-                            index_stack,
-                            expr_scratch,
-                            overflowed,
-                            top_index,
-                            remaining_steps - 1u64
-                        )
+            false ->
+                match remaining_steps == 0u64 {
+                    true -> {
+                        $overflowed = true;
+                        state
+                    },
+                    false -> {
+                        let top_index: u64 = stack_len - 1u64;
+                        let entry_idx: u64 = index_stack[top_index] as u64;
+                        match entry_idx >= entries.length {
+                            true ->
+                                loop_hash(
+                                    |expression_ops|::hash_mix_u8(state, 255u8),
+                                    entries,
+                                    elements,
+                                    fields,
+                                    arguments,
+                                    proj_fields,
+                                    bytes,
+                                    scalar_nodes,
+                                    scalar_projections,
+                                    scalar_path_segments,
+                                    scalar_arguments,
+                                    scalar_limbs,
+                                    sub_step_budget,
+                                    index_stack,
+                                    scalar_hash_stack,
+                                    overflowed,
+                                    top_index,
+                                    remaining_steps - 1u64
+                                ),
+                            false ->
+                                hash_entry(
+                                    state,
+                                    entries,
+                                    elements,
+                                    fields,
+                                    arguments,
+                                    proj_fields,
+                                    bytes,
+                                    scalar_nodes,
+                                    scalar_projections,
+                                    scalar_path_segments,
+                                    scalar_arguments,
+                                    scalar_limbs,
+                                    entry_idx,
+                                    sub_step_budget,
+                                    index_stack,
+                                    scalar_hash_stack,
+                                    overflowed,
+                                    top_index,
+                                    remaining_steps - 1u64
+                                )
+                        }
+                    }
                 }
-            }
         }
     }
 
@@ -2294,10 +2753,15 @@ public machine proof_term_hash_into(
         arguments: @[MathArgumentEntry],
         proj_fields: @[ByteSliceSpan],
         bytes: @[u8],
-        scalars: @|scalar_terms|::FullScalarArena,
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        scalar_arguments: @[u16],
+        scalar_limbs: @[u64],
         entry_idx: u64,
+        sub_step_budget: u64,
         index_stack: @mutable [u16],
-        expr_scratch: @mutable |expression_ops|::ExprWorkScratch,
+        scalar_hash_stack: @mutable [u16],
         overflowed: @mutable bool8,
         stack_len: u64,
         next_steps: u64
@@ -2316,9 +2780,14 @@ public machine proof_term_hash_into(
                     arguments,
                     proj_fields,
                     bytes,
-                    scalars,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    sub_step_budget,
                     index_stack,
-                    expr_scratch,
+                    scalar_hash_stack,
                     overflowed,
                     stack_len,
                     next_steps
@@ -2326,7 +2795,21 @@ public machine proof_term_hash_into(
             },
             1u8 -> {
                 let with_ev: u64 = hash_byte_span_slice(hash_byte_span_slice(with_kind, bytes, entry.type_id), bytes, entry.evidence);
-                let with_args: u64 = hash_math_args(with_ev, arguments, bytes, scalars, entry.child_start as u64, entry.child_len as u64, expr_scratch);
+                let with_args: u64 = hash_math_args(
+                    with_ev,
+                    arguments,
+                    bytes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    entry.child_start as u64,
+                    entry.child_len as u64,
+                    sub_step_budget,
+                    scalar_hash_stack,
+                    overflowed
+                );
                 let next_state: u64 = |expression_ops|::hash_mix_u8(with_args, entry.formal_scope);
                 loop_hash(
                     next_state,
@@ -2336,9 +2819,14 @@ public machine proof_term_hash_into(
                     arguments,
                     proj_fields,
                     bytes,
-                    scalars,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    sub_step_budget,
                     index_stack,
-                    expr_scratch,
+                    scalar_hash_stack,
                     overflowed,
                     stack_len,
                     next_steps
@@ -2355,9 +2843,14 @@ public machine proof_term_hash_into(
                     arguments,
                     proj_fields,
                     bytes,
-                    scalars,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    sub_step_budget,
                     index_stack,
-                    expr_scratch,
+                    scalar_hash_stack,
                     overflowed,
                     next_len,
                     next_steps
@@ -2380,9 +2873,14 @@ public machine proof_term_hash_into(
                     arguments,
                     proj_fields,
                     bytes,
-                    scalars,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    sub_step_budget,
                     index_stack,
-                    expr_scratch,
+                    scalar_hash_stack,
                     overflowed,
                     next_len,
                     next_steps
@@ -2397,9 +2895,14 @@ public machine proof_term_hash_into(
                     arguments,
                     proj_fields,
                     bytes,
-                    scalars,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    sub_step_budget,
                     index_stack,
-                    expr_scratch,
+                    scalar_hash_stack,
                     overflowed,
                     stack_len,
                     next_steps
@@ -2413,25 +2916,46 @@ public machine proof_term_hash_into(
                     arguments,
                     proj_fields,
                     bytes,
-                    scalars,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    sub_step_budget,
                     index_stack,
-                    expr_scratch,
+                    scalar_hash_stack,
                     overflowed,
                     stack_len,
                     next_steps
                 ),
             6u8 ->
                 loop_hash(
-                    |expression_ops|::scalar_term_hash_into(with_kind, scalars, entry.scalar_node, expr_scratch),
+                    hash_scalar_one(
+                        with_kind,
+                        scalar_nodes,
+                        scalar_projections,
+                        scalar_path_segments,
+                        scalar_arguments,
+                        scalar_limbs,
+                        entry.scalar_node,
+                        sub_step_budget,
+                        scalar_hash_stack,
+                        overflowed
+                    ),
                     entries,
                     elements,
                     fields,
                     arguments,
                     proj_fields,
                     bytes,
-                    scalars,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    sub_step_budget,
                     index_stack,
-                    expr_scratch,
+                    scalar_hash_stack,
                     overflowed,
                     stack_len,
                     next_steps
@@ -2447,9 +2971,14 @@ public machine proof_term_hash_into(
                     arguments,
                     proj_fields,
                     bytes,
-                    scalars,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    sub_step_budget,
                     index_stack,
-                    expr_scratch,
+                    scalar_hash_stack,
                     overflowed,
                     stack_len,
                     next_steps
@@ -2462,15 +2991,36 @@ public machine proof_term_hash_into(
         state: u64,
         arguments: @[MathArgumentEntry],
         bytes: @[u8],
-        scalars: @|scalar_terms|::FullScalarArena,
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        scalar_arguments: @[u16],
+        scalar_limbs: @[u64],
         start: u64,
         count: u64,
-        expr_scratch: @mutable |expression_ops|::ExprWorkScratch
+        sub_step_budget: u64,
+        scalar_hash_stack: @mutable [u16],
+        overflowed: @mutable bool8
     ) -> u64 {
         let with_len: u64 = |expression_ops|::hash_mix_u64(state, count);
         match start <= arguments.length && count <= arguments.length - start {
             false -> with_len,
-            true -> scan_args(with_len, arguments, bytes, scalars, start, start + count, expr_scratch)
+            true ->
+                scan_args(
+                    with_len,
+                    arguments,
+                    bytes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    start,
+                    start + count,
+                    sub_step_budget,
+                    scalar_hash_stack,
+                    overflowed
+                )
         }
     }
 
@@ -2478,10 +3028,16 @@ public machine proof_term_hash_into(
         acc: u64,
         arguments: @[MathArgumentEntry],
         bytes: @[u8],
-        scalars: @|scalar_terms|::FullScalarArena,
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        scalar_arguments: @[u16],
+        scalar_limbs: @[u64],
         position: u64,
         end: u64,
-        expr_scratch: @mutable |expression_ops|::ExprWorkScratch
+        sub_step_budget: u64,
+        scalar_hash_stack: @mutable [u16],
+        overflowed: @mutable bool8
     ) -> u64
         requires position <= end && end <= arguments.length
         terminates by end - position {
@@ -2493,9 +3049,34 @@ public machine proof_term_hash_into(
                 let next_acc: u64 = match arg.kind == MATH_ARG_FORMAL {
                     true -> |expression_ops|::hash_mix_u64(with_kind, arg.formal_position as u64),
                     false ->
-                        |expression_ops|::scalar_term_hash_into(hash_byte_span_slice(with_kind, bytes, arg.type_id), scalars, arg.scalar_node, expr_scratch)
+                        hash_scalar_one(
+                            hash_byte_span_slice(with_kind, bytes, arg.type_id),
+                            scalar_nodes,
+                            scalar_projections,
+                            scalar_path_segments,
+                            scalar_arguments,
+                            scalar_limbs,
+                            arg.scalar_node,
+                            sub_step_budget,
+                            scalar_hash_stack,
+                            overflowed
+                        )
                 };
-                scan_args(next_acc, arguments, bytes, scalars, position + 1u64, end, expr_scratch)
+                scan_args(
+                    next_acc,
+                    arguments,
+                    bytes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    position + 1u64,
+                    end,
+                    sub_step_budget,
+                    scalar_hash_stack,
+                    overflowed
+                )
             }
         }
     }
