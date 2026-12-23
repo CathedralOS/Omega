@@ -973,12 +973,7 @@ pub(crate) fn reseat(
         }
         if builder
             .transport
-            .vector_ssa
-            .spec(destination.place())
-            .is_some()
-            && builder
-                .transport
-                .forward_packed_vectors(*value, destination.place())
+            .forward_packed_vectors(*value, destination.place())
         {
             builder.pending_provenance.operations.push(row.operation);
             builder
