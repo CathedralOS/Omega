@@ -1,4 +1,4 @@
-// Bounded lexer for omega_source::source_lex_slice and source_lex_slice_small.
+// Bounded lexer for omega_source::source_lex_slice and source_lex_into.
 // Both take source bytes and fill a caller-owned token window. Slot zero
 // stays empty. Successful scans expose source offsets in slots 1..=count.
 //
@@ -159,13 +159,6 @@ public data TokenStream {
     err_len: u64;
     err_kind: u16;
     ok: bool8; // True only if the entire input lexed without error or overflow.
-}
-
-public data SmallTokenStream {
-    tokens: [Token; 128]; // Compact 3 KiB token buffer for contracts, domain predicates, and rank expressions.
-    count: u64; // Always <= 127.
-    err_pos: u64;
-    ok: bool8;
 }
 
 // Parsed lifecycle example (unexported, checked by the compiler on every build):
@@ -909,12 +902,19 @@ machine resolve_file_qualifier(
     };
 }
 
-data ScanResult [copy] {
+public data ScanResult [copy] {
     count: u64;
     err_pos: u64;
     err_len: u64;
     err_kind: u16;
     ok: bool8;
+}
+
+public machine lex_into(
+    source: @[u8],
+    tokens: @mutable [Token]
+) -> ScanResult {
+    scan(source, tokens)
 }
 
 public machine lex_slice(
@@ -926,17 +926,6 @@ public machine lex_slice(
     stream.err_pos = result.err_pos;
     stream.err_len = result.err_len;
     stream.err_kind = result.err_kind;
-    stream.ok = result.ok;
-    result.ok
-}
-
-public machine lex_slice_small(
-    source: @[u8],
-    stream: @mutable SmallTokenStream
-) -> bool8 {
-    let result: ScanResult = scan(source, @mutable stream.tokens[..]);
-    stream.count = result.count;
-    stream.err_pos = result.err_pos;
     stream.ok = result.ok;
     result.ok
 }
@@ -1099,7 +1088,7 @@ machine scan(
                 transition {
                     step.status == STEP_SKIP && end_pos <= source.length && source.length - end_pos < source.length - byte_index ->
                         next_tok(source, end_pos, tokens, count),
-                    step.status == STEP_EMIT && count < TOK_LAST && count + 1 < tokens.length && step.start <= end_pos && end_pos <= source.length && source.length - end_pos < source.length - byte_index -> {
+                    step.status == STEP_EMIT && tokens.length > 0 && count < tokens.length - 1 && step.start <= end_pos && end_pos <= source.length && source.length - end_pos < source.length - byte_index -> {
                         let next: u64 = count + 1;
                         // A call or path named move differs from an ownership transfer.
                         match count > 0 && count < tokens.length && (step.kind == TOK_LPAREN || step.kind == TOK_COLON2) && tokens[count].kind == TOK_MOVE {

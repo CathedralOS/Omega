@@ -60,7 +60,7 @@ public data SourceTestWorkspace {
     order_work: [u32; 8];
     dp_work: [|an_order|::SubsetBest; 64];
     lex_stream: |lex|::TokenStream;
-    small_lex_stream: |lex|::SmallTokenStream;
+    small_lex_tokens: [|lex|::Token; 128];
 }
 
 public trait SourceFacadeTests {
@@ -1178,8 +1178,8 @@ public machine test_wired_all_source_entrypoints(
     require_true(!|entry|::source_lex_slice(@bad_lex[..], @mutable workspace.lex_stream));
     require_true(!workspace.lex_stream.ok);
 
-    require_true(|entry|::source_lex_slice_small(@good_lex[..], @mutable workspace.small_lex_stream));
-    require_true(workspace.small_lex_stream.ok && workspace.small_lex_stream.count == 7u64);
-    require_true(!|entry|::source_lex_slice_small(@bad_lex[..], @mutable workspace.small_lex_stream));
-    require_true(!workspace.small_lex_stream.ok);
+    let small_good: |lex|::ScanResult = |entry|::source_lex_into(@good_lex[..], @mutable workspace.small_lex_tokens[..]);
+    require_true(small_good.ok && small_good.count == 7u64);
+    let small_bad: |lex|::ScanResult = |entry|::source_lex_into(@bad_lex[..], @mutable workspace.small_lex_tokens[..]);
+    require_true(!small_bad.ok);
 }
