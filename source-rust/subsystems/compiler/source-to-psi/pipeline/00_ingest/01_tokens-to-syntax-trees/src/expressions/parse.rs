@@ -933,16 +933,30 @@ impl Machine {
         const LESS: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Less);
         const DOT: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Dot);
         const AS: u8 = CompactTokenKind::encode_keyword(KeywordKind::As);
+        const PIPE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Pipe);
         const TRUE: u8 = CompactTokenKind::encode_keyword(KeywordKind::True);
         const FALSE: u8 = CompactTokenKind::encode_keyword(KeywordKind::False);
 
-        let Some(code) = input.first_compact_kind() else {
-            return self.fail(input.error_here("expected expression"));
+        let code = loop {
+            let Some(code) = input.first_compact_kind() else {
+                return self.fail(input.error_here("expected expression"));
+            };
+            if code.0 == CompactTokenKind::IDENTIFIER
+                && input.first_spelling_bytes() == Some(b"move")
+            {
+                let after_move = input.restarted_after_first();
+                if after_move.first_compact_kind().map(|kind| kind.0)
+                    == Some(CompactTokenKind::IDENTIFIER)
+                {
+                    *input = after_move;
+                    continue;
+                }
+            }
+            if may_start_unary_prefix(code, input) {
+                return self.descend_unary_with_prefix(syntax_trees, context, input);
+            }
+            break code;
         };
-
-        if may_start_unary_prefix(code, input) {
-            return self.descend_unary_with_prefix(syntax_trees, context, input);
-        }
 
         let start_input = *input;
         let mut expression = if code.0 == CompactTokenKind::IDENTIFIER {
@@ -1014,6 +1028,62 @@ impl Machine {
                 }
                 _ => {
                     *input = after_first;
+                    return InlineStep::Value(expression);
+                }
+            }
+        } else if code.0 == PIPE
+            && let Some((name, after_decl)) = start_input.try_take_simple_file_qualified(
+                context.allows_struct_literal(),
+                context.allows_type_expression(),
+            )
+        {
+            let source_span = name.source_span();
+            let member = syntax_trees.expressions.append_identifier_path_member(name);
+            let expression = syntax_trees.expressions.insert_spanned(
+                ExpressionNode::Name {
+                    members: HandleSpan::from_parts(member, 1),
+                    application: None,
+                },
+                source_span,
+            );
+            let next_code = after_decl.first_compact_kind().map(|kind| kind.0);
+            match next_code {
+                Some(LEFT_PAREN) => {
+                    let after_open = after_decl.after_raw_prefix(1);
+                    return match self.begin_arguments(
+                        syntax_trees,
+                        context,
+                        ArgumentsPurpose::Call {
+                            callee: expression,
+                            machine_arguments: StaticCallArguments::default(),
+                            context: PostfixContext {
+                                expression: context,
+                                stage: SuffixStage::AfterPrefixes,
+                            },
+                        },
+                        after_open,
+                        source_span,
+                    ) {
+                        Ok(Step::Value(expression, rest)) => {
+                            *input = rest;
+                            InlineStep::Value(expression)
+                        }
+                        Ok(Step::Descend(descent, rest)) => {
+                            *input = rest;
+                            InlineStep::Descend(descent)
+                        }
+                        Ok(Step::Fields(..)) => {
+                            unreachable!("begin_arguments never returns fields")
+                        }
+                        Err(error) => self.fail(error),
+                    };
+                }
+                Some(DOT | LEFT_BRACKET | AS) => {
+                    *input = after_decl;
+                    expression
+                }
+                _ => {
+                    *input = after_decl;
                     return InlineStep::Value(expression);
                 }
             }
@@ -1223,7 +1293,6 @@ impl Machine {
         }
     }
 
-    #[cold]
     #[inline(never)]
     fn descend_unary_with_prefix<'tokens, 'source>(
         &mut self,
@@ -1231,7 +1300,154 @@ impl Machine {
         context: ExpressionContext,
         input: &mut Input<'tokens, 'source>,
     ) -> InlineStep {
+        const AT: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::At);
+        const BANG: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Exclamation);
+        const COLON_COLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::ColonColon);
+        const LEFT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftParen);
+        const LEFT_BRACKET: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBracket);
+        const LEFT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBrace);
+        const LESS: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Less);
+        const DOT: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Dot);
+        const AS: u8 = CompactTokenKind::encode_keyword(KeywordKind::As);
+
         let prefix_start = *input;
+        if let Some(first_code) = prefix_start.first_compact_kind()
+            && (first_code.0 == AT || first_code.0 == BANG)
+        {
+            let is_borrow = first_code.0 == AT;
+            if !is_borrow
+                || !context.allows_type_expression()
+                || !crate::expressions::primary::starts_lifetime_reference_type(prefix_start)
+            {
+                let prefix_span = prefix_start.current_source_span();
+                let after_op = prefix_start.restarted_after_first();
+                let (access, cursor) = if is_borrow {
+                    after_op.take_reference_access()
+                } else {
+                    (language_core::ReferenceAccess::Shared, after_op)
+                };
+                if cursor.first_compact_kind().map(|kind| kind.0)
+                    == Some(CompactTokenKind::IDENTIFIER)
+                    && !may_start_unary_prefix(
+                        CompactTokenKind(CompactTokenKind::IDENTIFIER),
+                        &cursor,
+                    )
+                {
+                    let after_id = cursor.restarted_after_first();
+                    let next_code = after_id.first_compact_kind().map(|kind| kind.0);
+                    let can_fast_wrap = !matches!(
+                        next_code,
+                        Some(
+                            COLON_COLON
+                                | CompactTokenKind::STRING_LITERAL
+                                | LEFT_PAREN
+                                | LEFT_BRACKET
+                        )
+                    ) && !(context.allows_struct_literal()
+                        && next_code == Some(LEFT_BRACE))
+                        && !(context.allows_type_expression()
+                            && (next_code == Some(LESS)
+                                || (next_code == Some(CompactTokenKind::IDENTIFIER)
+                                    && after_id.first_spelling_bytes() == Some(b"in"))))
+                        && {
+                            let mut probe = after_id;
+                            let mut ok = true;
+                            while probe.first_compact_kind().map(|kind| kind.0) == Some(DOT) {
+                                let after_dot = probe.restarted_after_first();
+                                if after_dot.first_compact_kind().map(|kind| kind.0)
+                                    != Some(CompactTokenKind::IDENTIFIER)
+                                {
+                                    ok = false;
+                                    break;
+                                }
+                                probe = after_dot.restarted_after_first();
+                            }
+                            ok && !matches!(
+                                probe.first_compact_kind().map(|kind| kind.0),
+                                Some(LEFT_PAREN | LEFT_BRACKET | COLON_COLON)
+                            )
+                        };
+                    if can_fast_wrap {
+                        let id_span = cursor.current_source_span();
+                        let name = cursor.identifier_at(id_span);
+                        let member = syntax_trees.expressions.append_identifier_path_member(name);
+                        let mut target = syntax_trees.expressions.insert_spanned(
+                            ExpressionNode::Name {
+                                members: HandleSpan::from_parts(member, 1),
+                                application: None,
+                            },
+                            id_span,
+                        );
+                        let mut rest = after_id;
+                        while rest.first_compact_kind().map(|kind| kind.0) == Some(DOT) {
+                            match parse_member_suffix(syntax_trees, target, rest) {
+                                Ok((next_expr, next_rest)) => {
+                                    target = next_expr;
+                                    rest = next_rest;
+                                }
+                                Err(error) => return self.fail(error),
+                            }
+                        }
+                        let tail_code = rest.first_compact_kind().map(|kind| kind.0);
+                        debug_assert!(!matches!(
+                            tail_code,
+                            Some(LEFT_PAREN | LEFT_BRACKET | COLON_COLON)
+                        ));
+                        {
+                            let wrapped = if is_borrow {
+                                syntax_trees.expressions.insert_spanned(
+                                    ExpressionNode::Borrow(
+                                        syntax_trees::expression::TableBorrowExpression {
+                                            target,
+                                            access,
+                                        },
+                                    ),
+                                    prefix_span,
+                                )
+                            } else {
+                                syntax_trees.expressions.insert_spanned(
+                                    ExpressionNode::Unary(
+                                        syntax_trees::expression::TableUnaryExpression {
+                                            operator:
+                                                syntax_trees::expression::UnaryOperator::LogicalNot,
+                                            operand: target,
+                                        },
+                                    ),
+                                    prefix_span,
+                                )
+                            };
+                            *input = rest;
+                            if tail_code != Some(AS) {
+                                return InlineStep::Value(wrapped);
+                            }
+                            return match self.suffixes(
+                                syntax_trees,
+                                PostfixContext {
+                                    expression: context,
+                                    stage: SuffixStage::AfterPrefixes,
+                                },
+                                wrapped,
+                                rest,
+                                prefix_span,
+                            ) {
+                                Ok(Step::Value(expression, after)) => {
+                                    *input = after;
+                                    InlineStep::Value(expression)
+                                }
+                                Ok(Step::Descend(descent, after)) => {
+                                    *input = after;
+                                    InlineStep::Descend(descent)
+                                }
+                                Ok(Step::Fields(..)) => {
+                                    unreachable!("suffixes never returns fields")
+                                }
+                                Err(error) => self.fail(error),
+                            };
+                        }
+                    }
+                }
+            }
+        }
         let first_prefix = match take_unary_prefix(prefix_start, context) {
             Ok(prefix_entry) => prefix_entry,
             Err(error) => return self.fail(error),

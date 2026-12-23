@@ -10,7 +10,7 @@ use syntax_trees::expression::{
     ExpressionHandle, ExpressionNode, MatchPattern, MatchSubjectCapture, TableDestructurePattern,
 };
 use syntax_trees::statement::DispatchPattern;
-use tokens::{KeywordKind, PunctuationKind};
+use tokens::{CompactTokenKind, KeywordKind, PunctuationKind};
 
 use crate::patterns::bindings::{BoundField, rewrite_row_bindings};
 
@@ -424,12 +424,85 @@ fn parse_component<'tokens, 'source>(
     parse_expression_handle_without_struct_literals(syntax_trees, input)
 }
 
+#[inline]
+fn next_semantic_code(codes: &[u8], index: &mut usize) -> Option<u8> {
+    while *index < codes.len() {
+        let code = codes[*index];
+        *index += 1;
+        if !CompactTokenKind(code).is_trivia() {
+            return Some(code);
+        }
+    }
+    None
+}
+
+#[inline]
+fn path_head_may_start_decomposition(input: Input<'_, '_>) -> bool {
+    const COLON_COLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::ColonColon);
+    const LEFT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBrace);
+    const LESS: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Less);
+    const PIPE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Pipe);
+
+    let codes = input.compact_kinds();
+    let mut index = 0usize;
+    let Some(first) = next_semantic_code(codes, &mut index) else {
+        return false;
+    };
+    if first == PIPE {
+        let _alias = next_semantic_code(codes, &mut index);
+        if next_semantic_code(codes, &mut index) != Some(PIPE)
+            || next_semantic_code(codes, &mut index) != Some(COLON_COLON)
+        {
+            return false;
+        }
+        let Some(seg) = next_semantic_code(codes, &mut index) else {
+            return false;
+        };
+        if !CompactTokenKind(seg).is_identifier_for_parser() {
+            return false;
+        }
+    } else if !CompactTokenKind(first).is_identifier_for_parser() {
+        return false;
+    }
+    while let Some(sep) = next_semantic_code(codes, &mut index) {
+        if sep == LEFT_BRACE {
+            return true;
+        }
+        if sep != COLON_COLON {
+            return false;
+        }
+        let Some(next) = next_semantic_code(codes, &mut index) else {
+            return false;
+        };
+        if next == LESS {
+            return true;
+        }
+        if !CompactTokenKind(next).is_identifier_for_parser() {
+            return false;
+        }
+    }
+    false
+}
+
 fn parse_decomposition<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     pattern_input: Input<'tokens, 'source>,
     subject: Handle<MatchSubjectCapture>,
 ) -> ParseResult<'tokens, 'source, Option<Decomposition>> {
-    if crate::patterns::positional::starts_positional_arm(pattern_input) {
+    const COLON_COLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::ColonColon);
+    const LEFT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBrace);
+    const LEFT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftParen);
+    const RIGHT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::RightParen);
+    const COMMA: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Comma);
+    const IF: u8 = CompactTokenKind::encode_keyword(KeywordKind::If);
+    const PIPE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Pipe);
+
+    let Some(first_code) = pattern_input.first_compact_kind() else {
+        return Ok((None, pattern_input));
+    };
+    if first_code.0 == LEFT_PAREN
+        && crate::patterns::positional::starts_positional_arm(pattern_input)
+    {
         // A positional pattern has no head: its subject's record gives each
         // place its field once the subject is typed.
         let (written, pattern_rest) =
@@ -445,82 +518,90 @@ fn parse_decomposition<'tokens, 'source>(
         ));
     }
 
-    let head_word = pattern_input.current_word_spelling();
-    if !pattern_input.at_path_head() || head_word == Some("_") {
+    let is_name_like = first_code.is_identifier_for_parser();
+    if !is_name_like && first_code.0 != PIPE {
         return Ok((None, pattern_input));
     }
 
-    // Leave file-qualified heads to the path parser so this probe never
-    // constructs a qualified spelling or records a file use.
-    let single_name = if pattern_input.at_name_like() {
-        let (name, rest) = pattern_input.take_identifier()?;
-        (!rest.at_punctuation(PunctuationKind::ColonColon)).then_some((name, rest))
+    let head_bytes = if first_code.0 == CompactTokenKind::IDENTIFIER {
+        let bytes = pattern_input.first_spelling_bytes();
+        if bytes == Some(b"_") {
+            return Ok((None, pattern_input));
+        }
+        bytes
     } else {
         None
     };
-    let (path, application_type, after_path) = if let Some((first, rest)) = single_name {
-        // The arm is already bounded by its arrow. Only an unqualified
-        // identifier before a guard, component boundary or end binds.
-        let bare_binding = pattern_input.at_identifier()
-            && (rest.is_empty()
-                || rest.at_keyword(KeywordKind::If)
-                || rest.at_punctuation(PunctuationKind::Comma)
-                || rest.at_punctuation(PunctuationKind::RightParen))
-            && !matches!(head_word, Some("true" | "false"));
-        if !bare_binding && !rest.at_punctuation(PunctuationKind::LeftBrace) {
-            return Ok((None, pattern_input));
-        }
 
-        let span = first.source_span();
-        let member = syntax_trees
-            .expressions
-            .append_identifier_path_member(first);
-        let members = HandleSpan::from_parts(member, 1);
-        if bare_binding {
-            let name = crate::expressions::primary::spanned(
-                syntax_trees,
-                ExpressionNode::Name {
-                    members,
-                    application: None,
-                },
-                span,
-            );
-            let pattern = TableDestructurePattern {
-                subject_binding: name,
-                has_rest: true,
-                ..Default::default()
-            };
-            return Ok((
-                Some(Decomposition::capture(syntax_trees, subject, pattern)),
-                rest,
-            ));
-        }
-        (members, Default::default(), rest)
+    let single_code_next = if is_name_like {
+        pattern_input
+            .restarted_after_first()
+            .first_compact_kind()
+            .map(|kind| kind.0)
     } else {
-        let checkpoint = syntax_trees.append_checkpoint();
-        if pattern_input.after_uninvoked_application().is_some()
-            && let Some((path, rest)) = crate::expressions::primary::try_uninvoked_application(
-                syntax_trees,
-                pattern_input,
-                Some(PunctuationKind::LeftBrace),
-            )
-        {
-            let (members, carrier) =
-                crate::patterns::bindings::retain_applied_head(syntax_trees, path);
-            (members, carrier, rest)
-        } else {
-            let (members, rest) = parse_path_handle_span(pattern_input, |member| {
-                syntax_trees
-                    .expressions
-                    .append_identifier_path_member(member)
-            })?;
-            if !rest.at_punctuation(PunctuationKind::LeftBrace) {
-                syntax_trees.rewind_appended(checkpoint);
+        Some(COLON_COLON)
+    };
+    let (path, application_type, after_path) =
+        if is_name_like && single_code_next != Some(COLON_COLON) {
+            let is_bare_binding = first_code.0 == CompactTokenKind::IDENTIFIER
+                && matches!(single_code_next, None | Some(IF | COMMA | RIGHT_PAREN))
+                && !matches!(head_bytes, Some(b"true" | b"false"));
+            if !is_bare_binding && single_code_next != Some(LEFT_BRACE) {
                 return Ok((None, pattern_input));
             }
+            let (first, rest) = pattern_input.take_identifier()?;
+            let span = first.source_span();
+            let member = syntax_trees
+                .expressions
+                .append_identifier_path_member(first);
+            let members = HandleSpan::from_parts(member, 1);
+            if is_bare_binding {
+                let name = crate::expressions::primary::spanned(
+                    syntax_trees,
+                    ExpressionNode::Name {
+                        members,
+                        application: None,
+                    },
+                    span,
+                );
+                let pattern = TableDestructurePattern {
+                    subject_binding: name,
+                    has_rest: true,
+                    ..Default::default()
+                };
+                return Ok((
+                    Some(Decomposition::capture(syntax_trees, subject, pattern)),
+                    rest,
+                ));
+            }
             (members, Default::default(), rest)
-        }
-    };
+        } else if !path_head_may_start_decomposition(pattern_input) {
+            return Ok((None, pattern_input));
+        } else {
+            let checkpoint = syntax_trees.append_checkpoint();
+            if pattern_input.after_uninvoked_application().is_some()
+                && let Some((path, rest)) = crate::expressions::primary::try_uninvoked_application(
+                    syntax_trees,
+                    pattern_input,
+                    Some(PunctuationKind::LeftBrace),
+                )
+            {
+                let (members, carrier) =
+                    crate::patterns::bindings::retain_applied_head(syntax_trees, path);
+                (members, carrier, rest)
+            } else {
+                let (members, rest) = parse_path_handle_span(pattern_input, |member| {
+                    syntax_trees
+                        .expressions
+                        .append_identifier_path_member(member)
+                })?;
+                if !rest.at_punctuation(PunctuationKind::LeftBrace) {
+                    syntax_trees.rewind_appended(checkpoint);
+                    return Ok((None, pattern_input));
+                }
+                (members, Default::default(), rest)
+            }
+        };
 
     let (parsed_fields, pattern_rest) =
         crate::patterns::fields::parse_destructure_fields(syntax_trees, after_path)?;

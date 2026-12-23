@@ -120,12 +120,13 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     #[inline(always)]
     fn token_byte_range(&self, token_index: usize) -> (usize, usize) {
         let starts = self.stream.starts();
-        let start = starts[token_index] as usize;
-        let end = match self.ends {
-            Some(ends) => ends[token_index] as usize,
-            None => starts[token_index + 1] as usize,
-        };
-        (start, end)
+        match self.ends {
+            Some(ends) => (starts[token_index] as usize, ends[token_index] as usize),
+            None => {
+                let pair = &starts[token_index..token_index + 2];
+                (pair[0] as usize, pair[1] as usize)
+            }
+        }
     }
 
     #[inline(always)]
@@ -1025,6 +1026,57 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         (!after.at_punctuation(PunctuationKind::LeftParen)).then_some(after)
     }
 
+    /// Fast-path parser for contiguous `|alias|::decl` with no internal trivia
+    /// and no following `::` / `<` / `{` / `in`. Returns `(name_identifier, rest)`
+    /// after recording the file qualifier once, or `None` to fall back cleanly.
+    #[inline]
+    pub(crate) fn try_take_simple_file_qualified(
+        self,
+        allows_struct_literal: bool,
+        allows_type_expression: bool,
+    ) -> Option<(Identifier, Self)> {
+        const PIPE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Pipe);
+        const COLON_COLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::ColonColon);
+        const LEFT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBrace);
+        const LESS: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Less);
+        let kinds = self.stream.kinds_raw();
+        let start = self.start as usize;
+        if start + 5 > self.end as usize
+            || kinds[start] != PIPE
+            || !CompactTokenKind(kinds[start + 1]).is_identifier_for_parser()
+            || kinds[start + 2] != PIPE
+            || kinds[start + 3] != COLON_COLON
+            || !CompactTokenKind(kinds[start + 4]).is_identifier_for_parser()
+        {
+            return None;
+        }
+        if let Some(ends) = self.ends {
+            let starts = self.stream.starts();
+            if ends[start] != starts[start + 1]
+                || ends[start + 1] != starts[start + 2]
+                || ends[start + 2] != starts[start + 3]
+            {
+                return None;
+            }
+        }
+        let after_decl = self.advanced_range(self.start + 5, self.end);
+        let next_code = after_decl.first_compact_kind().map(|kind| kind.0);
+        if next_code == Some(COLON_COLON)
+            || (allows_struct_literal && next_code == Some(LEFT_BRACE))
+            || (allows_type_expression
+                && (next_code == Some(LESS)
+                    || (next_code == Some(CompactTokenKind::IDENTIFIER)
+                        && after_decl.first_spelling_bytes() == Some(b"in"))))
+        {
+            return None;
+        }
+        let (alias_start, alias_end) = self.token_byte_range(start + 1);
+        let (decl_start, decl_end) = self.token_byte_range(start + 4);
+        let alias = &self.stream.source_text()[alias_start..alias_end];
+        let name = self.file_qualified_name_until(after_decl, alias, decl_end - decl_start);
+        Some((name, after_decl))
+    }
+
     /// Return the alias and declaration cursors for a file selector.
     #[inline]
     fn file_qualified_declaration(self) -> Result<(Self, Self), ParseError> {
@@ -1038,9 +1090,15 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             && CompactTokenKind(kinds[start + 1]).is_identifier_for_parser()
             && kinds[start + 2] == PIPE
             && kinds[start + 3] == COLON_COLON
-            && self.is_contiguous_at(0)
-            && self.is_contiguous_at(1)
-            && self.is_contiguous_at(2)
+            && match self.ends {
+                None => true,
+                Some(ends) => {
+                    let starts = self.stream.starts();
+                    ends[start] == starts[start + 1]
+                        && ends[start + 1] == starts[start + 2]
+                        && ends[start + 2] == starts[start + 3]
+                }
+            }
         {
             let alias = Self {
                 start: self.start + 1,
@@ -1126,12 +1184,13 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             return false;
         }
         let idx = self.start as usize;
-        let (byte_start, byte_end) = self.token_byte_range(idx);
-        if byte_end - byte_start != name.len() {
+        if !self.stream.compact_kind(idx).is_identifier_or_keyword() {
             return false;
         }
-        self.stream.compact_kind(idx).is_identifier_or_keyword()
-            && &self.stream.source_text()[byte_start..byte_end] == name
+        let (byte_start, byte_end) = self.token_byte_range(idx);
+        let name_bytes = name.as_bytes();
+        byte_end - byte_start == name_bytes.len()
+            && &self.stream.source_text().as_bytes()[byte_start..byte_end] == name_bytes
     }
 
     pub(crate) fn at_contract_continuation_keyword(&self) -> bool {
@@ -1404,7 +1463,15 @@ impl Iterator for TokenIter<'_, '_> {
 }
 
 #[inline(always)]
-fn skip_trivia_compact(kinds: &[u8], mut index: u32, end: u32) -> u32 {
+fn skip_trivia_compact(kinds: &[u8], index: u32, end: u32) -> u32 {
+    if index >= end || !CompactTokenKind(kinds[index as usize]).is_trivia() {
+        return index;
+    }
+    skip_trivia_compact_slow(kinds, index + 1, end)
+}
+
+#[cold]
+fn skip_trivia_compact_slow(kinds: &[u8], mut index: u32, end: u32) -> u32 {
     while index < end && CompactTokenKind(kinds[index as usize]).is_trivia() {
         index += 1;
     }

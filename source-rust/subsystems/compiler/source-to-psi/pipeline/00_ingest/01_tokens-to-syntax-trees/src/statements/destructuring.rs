@@ -75,7 +75,7 @@ pub(crate) fn parse_data_pattern_let_after_let<'tokens, 'source>(
     } else if first_code.is_identifier_for_parser()
         && matches!(
             after_let
-                .after_raw_prefix(1)
+                .restarted_after_first()
                 .first_compact_kind()
                 .map(|code| code.0),
             Some(COLON | LEFT_BRACKET)
