@@ -73,16 +73,61 @@ public machine test_proof_stratum_reachability_and_mathematical_data()
         }
     ];
 
+    mutable outer_visited: [bool8; 5];
+    mutable outer_stack: [u64; 5];
+    mutable cycle_visited: [bool8; 5];
+    mutable cycle_stack: [u64; 5];
+
     assert_true(|ps|::contains_itself_directly(@decls[..], @edges[..], 0u64));
     assert_true(!|ps|::contains_itself_directly(@decls[..], @edges[..], 1u64));
-    assert_true(|ps|::contains_itself(@decls[..], @edges[..], 0u64));
-    assert_true(!|ps|::contains_itself(@decls[..], @edges[..], 1u64));
+    assert_true(|ps|::contains_itself_with_scratch(@decls[..], @edges[..], 0u64, @mutable cycle_visited[..], @mutable cycle_stack[..]));
+    assert_true(!|ps|::contains_itself_with_scratch(@decls[..], @edges[..], 1u64, @mutable cycle_visited[..], @mutable cycle_stack[..]));
 
-    assert_true(|ps|::is_mathematical_data(@decls[..], @edges[..], 0u64));
-    assert_true(|ps|::is_mathematical_data(@decls[..], @edges[..], 1u64));
-    assert_true(!|ps|::is_mathematical_data(@decls[..], @edges[..], 2u64));
-    assert_true(|ps|::is_mathematical_data(@decls[..], @edges[..], 3u64));
-    assert_true(|ps|::is_mathematical_data(@decls[..], @edges[..], 4u64));
+    assert_true(|ps|::is_mathematical_data_with_scratch(
+        @decls[..],
+        @edges[..],
+        0u64,
+        @mutable outer_visited[..],
+        @mutable outer_stack[..],
+        @mutable cycle_visited[..],
+        @mutable cycle_stack[..]
+    ));
+    assert_true(|ps|::is_mathematical_data_with_scratch(
+        @decls[..],
+        @edges[..],
+        1u64,
+        @mutable outer_visited[..],
+        @mutable outer_stack[..],
+        @mutable cycle_visited[..],
+        @mutable cycle_stack[..]
+    ));
+    assert_true(!|ps|::is_mathematical_data_with_scratch(
+        @decls[..],
+        @edges[..],
+        2u64,
+        @mutable outer_visited[..],
+        @mutable outer_stack[..],
+        @mutable cycle_visited[..],
+        @mutable cycle_stack[..]
+    ));
+    assert_true(|ps|::is_mathematical_data_with_scratch(
+        @decls[..],
+        @edges[..],
+        3u64,
+        @mutable outer_visited[..],
+        @mutable outer_stack[..],
+        @mutable cycle_visited[..],
+        @mutable cycle_stack[..]
+    ));
+    assert_true(|ps|::is_mathematical_data_with_scratch(
+        @decls[..],
+        @edges[..],
+        4u64,
+        @mutable outer_visited[..],
+        @mutable outer_stack[..],
+        @mutable cycle_visited[..],
+        @mutable cycle_stack[..]
+    ));
 }
 
 public machine test_template_fields_and_proof_machines()
