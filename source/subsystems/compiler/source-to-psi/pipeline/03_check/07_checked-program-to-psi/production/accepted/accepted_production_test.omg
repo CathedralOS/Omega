@@ -152,7 +152,16 @@ public machine test_unsafe_service_identities_last_wins_and_lookup()
     identities[2u64] = |accepted|::UnsafeServiceIdentityRow { identity_digest: 300u64, atom_kind: 9u64 };
     identities[3u64] = |accepted|::UnsafeServiceIdentityRow { identity_digest: 200u64, atom_kind: 5u64 };
 
-    let unique_count: u64 = |accepted|::canonicalize_unsafe_service_identities(@mutable identities[..], 4u64);
+    mutable order_scratch: [u64; 16];
+    mutable copy_scratch: [|accepted|::UnsafeServiceIdentityRow; 16];
+    let canon: |accepted|::CanonicalizeUnsafeIdentitiesResult = |accepted|::canonicalize_unsafe_service_identities_with_scratch(
+        @mutable identities[..],
+        4u64,
+        @mutable order_scratch[..],
+        @mutable copy_scratch[..]
+    );
+    assert_true(canon.ok);
+    let unique_count: u64 = canon.count;
     assert_true(unique_count == 3u64);
 
     let hit_overridden: |accepted|::UnsafeServiceLookup = |accepted|::lookup_unsafe_service_atom(@identities[..], unique_count, 300u64);

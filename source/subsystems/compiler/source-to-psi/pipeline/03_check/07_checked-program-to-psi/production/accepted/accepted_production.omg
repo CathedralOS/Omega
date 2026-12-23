@@ -1022,50 +1022,6 @@ machine unsafe_identities_are_sorted_loop(
     }
 }
 
-machine insert_unsafe_identity_loop(
-    identities: @mutable [UnsafeServiceIdentityRow],
-    value: UnsafeServiceIdentityRow,
-    scan_index: u64
-)
-    requires scan_index < identities.length
-    terminates by scan_index {
-    match scan_index == 0u64 {
-        true -> {
-            identities[0u64] = value;
-        },
-        false -> {
-            let previous: UnsafeServiceIdentityRow = identities[scan_index - 1u64];
-            match value.identity_digest < previous.identity_digest {
-                true -> {
-                    identities[scan_index] = previous;
-                    insert_unsafe_identity_loop(identities, value, scan_index - 1u64)
-                },
-                false -> {
-                    identities[scan_index] = value;
-                }
-            }
-        }
-    }
-}
-
-machine sort_unsafe_identities_loop(
-    identities: @mutable [UnsafeServiceIdentityRow],
-    identity_count: u64,
-    current_index: u64
-)
-    requires identity_count <= identities.length
-    requires current_index <= identity_count
-    terminates by identity_count - current_index {
-    match current_index < identity_count {
-        false -> {},
-        true -> {
-            let value: UnsafeServiceIdentityRow = identities[current_index];
-            insert_unsafe_identity_loop(identities, value, current_index);
-            sort_unsafe_identities_loop(identities, identity_count, current_index + 1u64)
-        }
-    }
-}
-
 machine dedup_unsafe_identities_keep_last_loop(
     identities: @mutable [UnsafeServiceIdentityRow],
     identity_count: u64,
@@ -1093,26 +1049,6 @@ machine dedup_unsafe_identities_keep_last_loop(
                     dedup_unsafe_identities_keep_last_loop(identities, identity_count, read_index + 1u64, write_count + 1u64)
                 }
             }
-        }
-    }
-}
-
-public machine canonicalize_unsafe_service_identities(
-    identities: @mutable [UnsafeServiceIdentityRow],
-    identity_count: u64
-) -> u64
-    requires identity_count <= identities.length
-    ensures result <= identity_count {
-    match identity_count <= 1u64 {
-        true -> identity_count,
-        false -> {
-            match unsafe_identities_are_sorted_loop(identities, identity_count, 1u64) {
-                true -> {},
-                false -> {
-                    sort_unsafe_identities_loop(identities, identity_count, 1u64);
-                }
-            };
-            dedup_unsafe_identities_keep_last_loop(identities, identity_count, 1u64, 1u64)
         }
     }
 }
