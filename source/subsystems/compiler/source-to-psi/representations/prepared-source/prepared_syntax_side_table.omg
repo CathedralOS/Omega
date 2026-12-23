@@ -1723,7 +1723,7 @@ public machine get_sym_const_kind(
     prepared: @PreparedSyntaxSideTable,
     sym_id: u32
 ) -> u8 {
-    transition sym_id == 0u32 {
+    transition sym_id == 0u32 || (prepared.sym_dirty & SYM_DIRTY_CONST) == 0u32 {
         true -> CONST_NONE,
         false -> {
             let slot: u64 = (sym_id - 1u32) as u64;
@@ -1739,7 +1739,7 @@ public machine get_sym_const(
     prepared: @PreparedSyntaxSideTable,
     sym_id: u32
 ) -> ConstValue {
-    transition sym_id == 0u32 {
+    transition sym_id == 0u32 || (prepared.sym_dirty & SYM_DIRTY_CONST) == 0u32 {
         true -> const_none(),
         false -> {
             let slot: u64 = (sym_id - 1u32) as u64;
@@ -1775,7 +1775,7 @@ public machine get_const_eval_state(
     prepared: @PreparedSyntaxSideTable,
     sym_id: u32
 ) -> u8 {
-    transition sym_id == 0u32 {
+    transition sym_id == 0u32 || (prepared.sym_dirty & SYM_DIRTY_CONST_EVAL_STATE) == 0u32 {
         true -> CONST_STATE_UNVISITED,
         false -> {
             let slot: u64 = (sym_id - 1u32) as u64;
