@@ -39,6 +39,7 @@ use verdict_checks.omg;
 use crash_contracts.omg;
 use element_bounds.omg;
 use call_guarantees.omg;
+use embed_equations.omg;
 
 // Refute or prove the entire new resident, never the returned old value.
 machine atomic_update_preserves_domain(
@@ -1639,7 +1640,7 @@ machine check_instruction(
         },
         op == |lpir|::OP_STRUCT_INIT -> {
             |value_transfer|::check_arg_list(program, facts, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
-            match |cverdict|::is_ok(verdict) && !|field_restoration|::establishes(
+            match |cverdict|::is_ok(verdict) && (!|field_restoration|::establishes(
                     machine_idx,
                     program,
                     @facts.pool,
@@ -1648,7 +1649,7 @@ machine check_instruction(
                     @workspace.val_kb_mask[..],
                     @workspace.val_kb_value[..],
                     verdict
-                ) {
+                ) || !|embed_equations|::proves_record_init(program, facts, verdict, workspace, machine_idx, block_local_slot, inst)) {
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION, machine_idx, block_idx, inst_id, inst.type_id),
                 false -> {}
             };
@@ -2087,6 +2088,17 @@ machine check_instruction(
                                             };
                                             |result_checks|::apply_call_deref_ensures(program, callee, callee_slot, inst.arg_b, states);
                                             |guards|::record_call_ensures_no_wrap(program, callee_id, inst, block_local_slot, workspace);
+                                            |embed_equations|::record_call_ensures(
+                                                program,
+                                                facts,
+                                                verdict,
+                                                machine_idx,
+                                                callee_id,
+                                                inst_id,
+                                                inst.arg_b,
+                                                block_local_slot,
+                                                workspace
+                                            );
                                         },
                                         false -> {}
                                     };

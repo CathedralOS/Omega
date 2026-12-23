@@ -8,6 +8,7 @@ use {checked_program}/checked_program_verdict.omg as cverdict;
 use check_workspace.omg;
 use scalar_facts.omg;
 use ssa.omg;
+use embed_equations.omg;
 use result_checks.omg;
 use check_instruction.omg;
 use crash_contracts.omg;
@@ -144,7 +145,8 @@ machine check_block(
                             program,
                             facts,
                             machine_idx
-                        ) || !|result_checks|::proves_ensures_field_bounds(program, facts, machine_idx, block_id, block_local_slot, blk, workspace, verdict)) {
+                        ) || !|embed_equations|::proves_machine_ensures(program, facts, verdict, workspace, machine_idx, block_local_slot, blk.term_val_a)
+                            || !|result_checks|::proves_ensures_field_bounds(program, facts, machine_idx, block_id, block_local_slot, blk, workspace, verdict)) {
                         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_POSTCONDITION, machine_idx, block_id, 0, 0),
                         false -> {}
                     };

@@ -1,3 +1,4 @@
+use read/proofs/embed_equations.omg;
 use read/proofs/predicate_summaries.omg;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use read/binary_operators.omg as binary;
@@ -862,8 +863,12 @@ machine retain_no_wrap_args(
         !is_unsigned_or_address_64(@typed.pool, typed.expr_types[base_idx - 1]) || !is_unsigned_or_address_64(@typed.pool, typed.expr_types[len_idx - 1]) ->
             false,
         _ -> {
-            let base_subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, owner, base_idx - 1);
-            let len_subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, owner, len_idx - 1);
+            let param_owner: Target = match owner {
+                Target::Machine { machine_index,.. } -> Target::Machine { machine_index: machine_index, postcondition: false },
+                _ -> owner
+            };
+            let base_subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, param_owner, base_idx - 1);
+            let len_subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, param_owner, len_idx - 1);
             let record_ok: bool8 = owner in Target::Record && base_subj.field != 0u32 && len_subj.field != 0u32;
             let machine_ok: bool8 = !(owner in Target::Record) && base_subj.local != 0u32 && len_subj.local != 0u32 && base_subj.field == 0u32
                 && len_subj.field == 0u32;
@@ -941,7 +946,7 @@ machine embedded_u64_subject(
     transition {
         embed_symbol == 0u32 || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.call_targets.length || slot >= typed.expr_types.length ->
             empty,
-        resolved.expr_syms[slot] != embed_symbol || typed.call_targets[slot] != embed_symbol || |tside|::type_kind(@typed.pool, typed.expr_types[slot]) != |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
+        resolved.expr_syms[slot] != embed_symbol || (typed.call_targets[slot] != 0u32 && typed.call_targets[slot] != embed_symbol) || |tside|::type_kind(@typed.pool, typed.expr_types[slot]) != |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
             empty,
         _ ->
             match tables.expressions.nodes[slot] {
@@ -958,7 +963,13 @@ machine embedded_u64_subject(
                             transition arg_handle.generation == generation && arg_idx > 0u64 && arg_idx <= slot && arg_idx <= typed.expr_types.length
                                     && is_unsigned_or_address_64(@typed.pool, typed.expr_types[arg_idx - 1u64]) {
                                 false -> empty,
-                                true -> subject(tables, resolved, typed, prepared, program, owner, arg_idx - 1u64)
+                                true -> {
+                                    let param_owner: Target = match owner {
+                                        Target::Machine { machine_index,.. } -> Target::Machine { machine_index: machine_index, postcondition: false },
+                                        _ -> owner
+                                    };
+                                    subject(tables, resolved, typed, prepared, program, param_owner, arg_idx - 1u64)
+                                }
                             }
                         }
                     }
@@ -1872,7 +1883,7 @@ machine collect(
                                 Target::Machine { machine_index, postcondition } ->
                                     match postcondition {
                                         true ->
-                                            (expression.operator in |exprs|::BinaryOperator::LessOrEqual || expression.operator in |exprs|::BinaryOperator::GreaterOrEqual
+                                            ((expression.operator in |exprs|::BinaryOperator::LessOrEqual || expression.operator in |exprs|::BinaryOperator::GreaterOrEqual
                                                 || expression.operator in |exprs|::BinaryOperator::Equal) && (retain_embedding(
                                                 tables,
                                                 resolved,
@@ -1891,9 +1902,26 @@ machine collect(
                                                 a - 1,
                                                 b - 1,
                                                 program
-                                            ))),
+                                            )))) || |embed_equations|::retain_embed_comparison(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                true,
+                                                machine_index,
+                                                true,
+                                                0u32,
+                                                0u32,
+                                                generation,
+                                                expression.operator,
+                                                a - 1,
+                                                b - 1,
+                                                |ir|::EMBED_GUARD_NONE,
+                                                0u32,
+                                                program
+                                            ),
                                         false ->
-                                            expression.operator in |exprs|::BinaryOperator::LessOrEqual && binary_pair(tables, typed, id - 1).valid
+                                            (expression.operator in |exprs|::BinaryOperator::LessOrEqual && binary_pair(tables, typed, id - 1).valid
                                                 && embedded_sum(
                                                 tables,
                                                 resolved,
@@ -1903,8 +1931,44 @@ machine collect(
                                                 binary_pair(tables, typed, a - 1),
                                                 natural(prepared, b - 1),
                                                 program
+                                            )) || |embed_equations|::retain_embed_comparison(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                true,
+                                                machine_index,
+                                                false,
+                                                0u32,
+                                                0u32,
+                                                generation,
+                                                expression.operator,
+                                                a - 1,
+                                                b - 1,
+                                                |ir|::EMBED_GUARD_NONE,
+                                                0u32,
+                                                program
                                             )
                                     },
+                                Target::Record { symbol, subject as record_subject } ->
+                                    |embed_equations|::retain_embed_comparison(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        false,
+                                        0u64,
+                                        false,
+                                        symbol,
+                                        record_subject,
+                                        generation,
+                                        expression.operator,
+                                        a - 1,
+                                        b - 1,
+                                        |ir|::EMBED_GUARD_NONE,
+                                        0u32,
+                                        program
+                                    ) == true,
                                 _ -> false
                             },
                         expression.operator in |exprs|::BinaryOperator::Or ->
@@ -1920,10 +1984,24 @@ machine collect(
                                         b - 1,
                                         a - 1,
                                         program
-                                    ) || retain_disjunction(tables, resolved, typed, prepared, id - 1, generation, symbol, subject, program),
+                                    ) || retain_disjunction(tables, resolved, typed, prepared, id - 1, generation, symbol, subject, program) || |embed_equations|::retain_embed_disjunction(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        false,
+                                        0u64,
+                                        false,
+                                        symbol,
+                                        subject,
+                                        generation,
+                                        a - 1,
+                                        b - 1,
+                                        program
+                                    ),
                                 Target::Machine { machine_index, postcondition } ->
                                     postcondition && machine_index < (program.machine_count as u64) && machine_index < program.machines.length
-                                        && retain_result_zero_or_lower(
+                                        && (retain_result_zero_or_lower(
                                         tables,
                                         resolved,
                                         typed,
@@ -1934,7 +2012,21 @@ machine collect(
                                         a - 1,
                                         b - 1,
                                         program
-                                    ),
+                                    ) || |embed_equations|::retain_embed_disjunction(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        true,
+                                        machine_index,
+                                        true,
+                                        0u32,
+                                        0u32,
+                                        generation,
+                                        a - 1,
+                                        b - 1,
+                                        program
+                                    )),
                                 _ -> false
                             },
                         _ -> {

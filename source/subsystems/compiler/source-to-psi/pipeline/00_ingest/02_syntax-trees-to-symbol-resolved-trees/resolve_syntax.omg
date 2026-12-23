@@ -5010,6 +5010,23 @@ machine drain_worklist(
         }
     }
 
+    machine is_address_bound_name(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        members: |rel|::PageHandleSpan,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) -> bool8 {
+        let first: u64 = members.start.arena_index as u64;
+        transition members.count == 2u32 && first > 0u64 && first < tables.expressions.path_members.length && members.start.generation == tables.text.sources[0].generation {
+            false -> false,
+            true -> {
+                let head_id: u32 = intern_identifier(source, @tables.expressions.path_text, tables.expressions.path_members[first - 1u64], resolved);
+                let leaf_id: u32 = intern_identifier(source, @tables.expressions.path_text, tables.expressions.path_members[first], resolved);
+                |rside|::name_equals(@resolved.names, head_id, "address") && |rside|::name_equals(@resolved.names, leaf_id, "Bound")
+            }
+        }
+    }
+
     // Only the supported scalar subset can establish scalar guarantees.
     machine scalar_contract_node(
         source: @[u8],
@@ -5024,7 +5041,8 @@ machine drain_worklist(
             true ->
                 match tables.expressions.nodes[index - 1] {
                     |exprs|::ExpressionNode::Name { members, application,.. } ->
-                        members.count <= 1 && !|exprs|::has_application(application) && application.member.arena_index == 0,
+                        (members.count <= 1 || is_address_bound_name(source, tables, members, resolved)) && !|exprs|::has_application(application)
+                            && application.member.arena_index == 0,
                     |exprs|::ExpressionNode::Member { .. } -> true,
                     |exprs|::ExpressionNode::Indexed { .. } -> true,
                     |exprs|::ExpressionNode::Borrow { expression } -> expression.access == 0u8,

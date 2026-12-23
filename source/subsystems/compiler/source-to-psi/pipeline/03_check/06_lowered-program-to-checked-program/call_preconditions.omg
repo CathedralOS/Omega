@@ -1,6 +1,7 @@
 use proofs/bounds/argument_order.omg;
 use proofs/bounds/record_limits.omg;
 use proofs/bounds/parameter_order.omg as order_proof;
+use embed_equations.omg;
 use entry_guards.omg as guards;
 use proofs/bounds/branch_bounds.omg;
 use proofs/bounds/integer_bounds.omg;
@@ -36,7 +37,7 @@ machine check_preconditions(
         !|cverdict|::is_ok(verdict) -> {},
         index == 0 || index > program.machines.length || index > program.residual_requires.length ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, callee_id),
-        program.residual_requires[index - 1] || block >= workspace.dominators.length || !|guards|::admits(block_idx, machine_idx, program, facts, verdict, workspace, block, |lpir|::LoweredInst { op: |lpir|::OP_CALL, arg_a: callee_id, arg_b: base,.. }, program.guard_count) ->
+        program.residual_requires[index - 1] || block >= workspace.dominators.length || !|guards|::admits(block_idx, machine_idx, program, facts, verdict, workspace, block, |lpir|::LoweredInst { op: |lpir|::OP_CALL, arg_a: callee_id, arg_b: base,.. }, program.guard_count) || !|embed_equations|::proves_call_requires(program, facts, verdict, workspace, machine_idx, block, callee_id, base) ->
             refuse(verdict, machine_idx, block_idx, inst_id, callee_id, callee_id, 0),
         _ -> {
             let target: |lpir|::LoweredMachine = program.machines[index - 1];
