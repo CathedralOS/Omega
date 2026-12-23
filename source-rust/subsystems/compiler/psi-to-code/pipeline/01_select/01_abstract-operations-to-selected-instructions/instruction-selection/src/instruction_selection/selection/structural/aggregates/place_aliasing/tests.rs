@@ -1960,3 +1960,130 @@ fn direct_zero_store_admits_single_use_zeroed_and_rejects_streaming_multi_use_or
     assert!(!deferred_case.is_direct_zero_store_establish(op_zero, zero_place));
     assert!(!deferred_case.is_direct_zero_store(op_store, zero_place));
 }
+
+#[test]
+fn entry_vector128_parameter_retains_mention_index_without_packed_ops() {
+    let elem_ty = StructuralTypeId::new(1).unwrap();
+    let arr_ty = StructuralTypeId::new(2).unwrap();
+    let types = test_types(elem_ty, arr_ty);
+    let shape = ValueShape::integer(16, 4);
+    let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+    let u64_closed =
+        semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let b1 = BlockId::new(1).unwrap();
+    let param_place = PlaceId::new(6).unwrap();
+
+    let analyze_case = |with_vector128_param: bool| {
+        let param_shape = if with_vector128_param {
+            ValueShape::vector128(16)
+        } else {
+            shape
+        };
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::SystemVAMD64,
+            &CallSignature {
+                parameters: vec![param_shape],
+                result: None,
+            },
+        )
+        .unwrap();
+        let mut read_row = test_instruction(
+            1,
+            Kind::PrimitiveScalarRead {
+                source: param_place,
+                path: vec![terminal_psi::StructuralPathSegment::RuntimeIndex {
+                    index: semantic_vocabulary::ValueId::new(1).unwrap(),
+                    obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+                }],
+                indices: vec![legalized_operations::LegalizedRuntimeIndexOperand {
+                    operand: abstract_operations::AbstractResult {
+                        value: semantic_vocabulary::ValueId::new(1).unwrap(),
+                        scalar_type: ScalarType::Integer(
+                            IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+                        ),
+                    },
+                    stride: 4,
+                    extent: Some(4),
+                    obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+                    accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                        [0; 32],
+                    ),
+                }],
+                storage_scalar: u32_scalar,
+            },
+        );
+        read_row.result = Some(legalized_operations::LegalizedValueDefinition {
+            value: semantic_vocabulary::ValueId::new(2).unwrap(),
+            definition_site: operation_evidence::provenance::ValueDefinitionSite::Node {
+                block: b1,
+                node: 0,
+            },
+            scalar_type: semantic_vocabulary::ClosedScalarType::Integer(u64_closed),
+        });
+        let semantic = StructuralParameterDeclaration {
+            place: param_place,
+            position: 0,
+            structural_type: arr_ty,
+            access: StructuralAccess::Owned,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        };
+        let function = LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan: call_plan.clone(),
+            parameters: Vec::new(),
+            entry_block: b1,
+            structural: Some(LegalizedStructuralContract {
+                result: None,
+                structural_types: types.clone().into(),
+                parameters: vec![legalized_operations::LegalizedCallUnitParameter {
+                    semantic,
+                    target: target_vocabulary::TargetStructuralParameter {
+                        place: param_place,
+                        structural_type: arr_ty,
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        access: StructuralAccess::Owned,
+                        projected_qualifications: Vec::new(),
+                        shape,
+                        placement: call_plan.parameters[0].clone(),
+                    },
+                }],
+                structural_places: Vec::new(),
+                entry_claims: Vec::new(),
+                block_entry_claims: Vec::new(),
+                published_service_ceiling: Vec::new(),
+            }),
+            blocks: vec![LegalizedScalarBlock {
+                id: b1,
+                parameters: Vec::new(),
+                structural_parameters: Arc::from([]),
+                instructions: vec![read_row],
+                terminator: ret_unit(1),
+            }],
+        };
+        let geometries = NativeGeometries::new(
+            std::iter::once(function.native_layout_inputs()),
+            NativeTarget::linux_x64(),
+        )
+        .unwrap();
+        let (decl, inputs) = function.native_layout_inputs();
+        PlaceAliasingFacts::analyze(&NativeFunction::new(
+            &function,
+            geometries.get(decl, inputs).unwrap(),
+        ))
+    };
+
+    // Positive: EntryVector128 parameter retains mention index even with zero packed ops.
+    let vec_facts = analyze_case(true);
+    assert!(vec_facts.has_mention_index());
+    assert_eq!(vec_facts.mentions_of(param_place).len(), 1);
+
+    // Negative twin: non-vector128 parameter with zero packed ops does not retain mention index.
+    let scalar_facts = analyze_case(false);
+    assert!(!scalar_facts.has_mention_index());
+    assert!(scalar_facts.mentions_of(param_place).is_empty());
+}
