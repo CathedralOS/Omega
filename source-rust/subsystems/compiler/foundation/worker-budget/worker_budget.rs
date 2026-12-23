@@ -68,12 +68,67 @@ fn default_host_workers(available: usize) -> usize {
     available.clamp(1, DEFAULT_MAX_WORKERS)
 }
 
+/// Run `work` over `units` with one grow-only recycled arena `A` per thread.
+/// Runs inline on the calling thread when `workers <= 1 || units.len() < 4`;
+/// otherwise splits into contiguous disjoint chunks across `std::thread::scope`.
+/// Returns results in exact deterministic index order with zero locks or nesting.
+pub fn run_units<T: Sync, A, R: Send>(
+    units: &[T],
+    workers: usize,
+    init: impl Fn() -> A + Sync,
+    work: impl Fn(&mut A, usize, &T) -> R + Sync,
+) -> Vec<R> {
+    if units.is_empty() {
+        return Vec::new();
+    }
+    // Honor OMEGA_WORKERS first, falling back to RAYON_NUM_THREADS (via configured_host_workers).
+    let workers = workers.min(configured_host_workers());
+    if workers <= 1 || units.len() < 4 {
+        let mut arena = init();
+        return units
+            .iter()
+            .enumerate()
+            .map(|(index, unit)| work(&mut arena, index, unit))
+            .collect();
+    }
+    let chunk_size = units.len().div_ceil(workers.min(units.len()));
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = units
+            .chunks(chunk_size)
+            .enumerate()
+            .map(|(chunk_index, chunk)| {
+                let start = chunk_index * chunk_size;
+                let init = &init;
+                let work = &work;
+                scope.spawn(move || {
+                    let mut arena = init();
+                    chunk
+                        .iter()
+                        .enumerate()
+                        .map(|(offset, unit)| work(&mut arena, start + offset, unit))
+                        .collect::<Vec<R>>()
+                })
+            })
+            .collect();
+        let mut out = Vec::with_capacity(units.len());
+        for handle in handles {
+            match handle.join() {
+                Ok(part) => out.extend(part),
+                Err(payload) => std::panic::resume_unwind(payload),
+            }
+        }
+        out
+    })
+}
+
 fn configured_host_workers() -> usize {
-    if let Ok(raw) = std::env::var("RAYON_NUM_THREADS")
-        && let Ok(parsed) = raw.trim().parse::<usize>()
-        && parsed > 0
-    {
-        return parsed;
+    for var in ["OMEGA_WORKERS", "RAYON_NUM_THREADS"] {
+        if let Ok(raw) = std::env::var(var)
+            && let Ok(parsed) = raw.trim().parse::<usize>()
+            && parsed > 0
+        {
+            return parsed;
+        }
     }
     let available = thread::available_parallelism()
         .map(std::num::NonZeroUsize::get)

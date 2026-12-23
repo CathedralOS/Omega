@@ -1492,117 +1492,19 @@ pub(super) fn compile_product_for_extent_target(
                 demanded
             };
         let initial_specs = prepared_side_table.specialization_count();
-        let mut demands = if let Some(shared) = initial_shared.as_ref()
-            && !scopes.is_empty()
-            && worker_budget::current_workers() > 1
-        {
-            use worker_budget::prelude::*;
-            let scope_inputs: Vec<_> = scopes
-                .iter()
-                .map(|scope| {
-                    let mut scope_roots: Vec<u32> = scope
-                        .entry_declarations
-                        .iter()
-                        .map(|sym| sym.raw())
-                        .collect();
-                    if scope_roots.is_empty() {
-                        for explicit in &prepared_product.providers {
-                            let matches_target = explicit
-                                .target
-                                .is_none_or(|target| target.canonical_name() == scope.target);
-                            if matches_target {
-                                let prov_sym = explicit.provider.symbol.raw();
-                                if !scope_roots.contains(&prov_sym) {
-                                    scope_roots.push(prov_sym);
-                                }
-                            }
-                        }
-                    }
-                    let scope_entry_spec =
-                        if !scope.entry_declarations.is_empty() && scope.checks_subject {
-                            entry_specialization
-                        } else {
-                            None
-                        };
-                    (scope_roots, scope_entry_spec)
-                })
-                .collect();
-            let mut tasks: Vec<(usize, bool)> = Vec::with_capacity(scopes.len() + 1);
-            for (scope_index, scope) in scopes.iter().enumerate() {
-                let (scope_roots, scope_entry_spec) = &scope_inputs[scope_index];
-                if scope_roots.is_empty() && scope_entry_spec.is_none() && !scope.checks_subject {
-                    continue;
-                }
-                tasks.push((scope_index, false));
-                if scope.checks_subject && !inspected.is_empty() {
-                    tasks.push((scope_index, true));
-                }
-            }
-            if tasks.len() > 1 {
-                let task_results: Vec<_> = tasks
-                    .par_iter()
-                    .map(|&(scope_index, is_inspection)| {
-                        let scope = &scopes[scope_index];
-                        let (scope_roots, scope_entry_spec) = &scope_inputs[scope_index];
-                        let roots = if is_inspection {
-                            if declaration_only {
-                                LayoutRoots::Recasts(inspected)
-                            } else {
-                                LayoutRoots::Inspection(inspected)
-                            }
-                        } else {
-                            LayoutRoots::Product {
-                                entry: *scope_entry_spec,
-                                symbols: scope_roots,
-                            }
-                        };
-                        collect_demanded_layout_storage_types_with_shared(
-                            &typed,
-                            &prepared_side_table,
-                            shared,
-                            roots,
-                            &scope.providers,
-                            &prepared_provider_selections,
-                            Some(scope.target.as_str()),
-                        )
-                    })
-                    .collect();
-                let mut per_scope: Vec<Vec<_>> = (0..scopes.len()).map(|_| Vec::new()).collect();
-                for ((scope_index, _), result) in tasks.into_iter().zip(task_results) {
-                    let target = &mut per_scope[scope_index];
-                    for demand in result {
-                        if !target.contains(&demand) {
-                            target.push(demand);
-                        }
-                    }
-                }
-                per_scope
-            } else {
-                Vec::new()
-            }
-        } else {
-            Vec::new()
-        }
-        .into_iter();
         for scope in scopes {
             // Settlement may append plan specializations. Once that happens
             // subsequent walks must see the newly reachable type arguments.
-            let demanded = demands
-                .next()
-                .filter(|_| prepared_side_table.specialization_count() == initial_specs)
-                .unwrap_or_else(|| {
-                    let rebuilt;
-                    let shared_ref = if prepared_side_table.specialization_count() == initial_specs
-                    {
-                        initial_shared.as_ref()
-                    } else if typed.resolved.layout_storage_symbols.is_empty() {
-                        None
-                    } else {
-                        rebuilt = LayoutDemandShared::new(&typed, &prepared_side_table);
-                        Some(&rebuilt)
-                    };
-                    demand_for_scope(scope, &prepared_side_table, shared_ref)
-                });
+            let rebuilt;
+            let shared_ref = if prepared_side_table.specialization_count() == initial_specs {
+                initial_shared.as_ref()
+            } else if typed.resolved.layout_storage_symbols.is_empty() {
+                None
+            } else {
+                rebuilt = LayoutDemandShared::new(&typed, &prepared_side_table);
+                Some(&rebuilt)
+            };
+            let demanded = demand_for_scope(scope, &prepared_side_table, shared_ref);
             if demanded.is_empty() {
                 continue;
             }
@@ -1698,47 +1600,10 @@ pub(super) fn compile_product_for_extent_target(
         .collect();
     // Declaration forms read the same frozen frontend tables as body lowering and
     // nothing it produces. Their refusal still surfaces after a lowering refusal.
-    let (lowered, (declaration_forms, declaration_time)) = worker_budget::join(
+    let lowered = timings.record_result_counted(
+        stages::LOWER,
         || {
-            timings.record_result_counted(
-                stages::LOWER,
-                || {
-                    lower_from_side_tables_with_extra_roots_conformances_and_calls(
-                        SideTableLoweringInput {
-                            syntax: &typed.ast,
-                            dense_index: &typed.dense_index,
-                            resolved: &typed.resolved,
-                            typed: &typed.typed,
-                            prepared: &prepared_side_table,
-                            entry_specialization,
-                        },
-                        &source.parsed.files,
-                        &extra_root_symbols,
-                        &provider_conformance_symbols,
-                        &calling_policy_specs,
-                        &prepared_provider_selections,
-                        &closed_native_specializations,
-                        product_target,
-                    )
-                    .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
-                },
-                |result| match result {
-                    Ok((elaboration, ..)) => artifacts::compile_timings::BoundaryCounts::new(
-                        prepared_bodies,
-                        "prepared_bodies",
-                        elaboration.lowered_instruction_count(),
-                        "lowered_instructions",
-                    ),
-                    Err(_) => artifacts::compile_timings::BoundaryCounts::input(
-                        prepared_bodies,
-                        "prepared_bodies",
-                    ),
-                },
-            )
-        },
-        || {
-            let started = Instant::now();
-            let forms = lower_side_table_declaration_forms_for_sources(
+            lower_from_side_tables_with_extra_roots_conformances_and_calls(
                 SideTableLoweringInput {
                     syntax: &typed.ast,
                     dense_index: &typed.dense_index,
@@ -1747,13 +1612,46 @@ pub(super) fn compile_product_for_extent_target(
                     prepared: &prepared_side_table,
                     entry_specialization,
                 },
-                target,
-                &declaration_user_sources,
+                &source.parsed.files,
+                &extra_root_symbols,
+                &provider_conformance_symbols,
+                &calling_policy_specs,
+                &prepared_provider_selections,
+                &closed_native_specializations,
+                product_target,
             )
-            .map_err(crate::driver::side_table_pipeline::lowering_diagnostics);
-            (forms, started.elapsed())
+            .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
+        },
+        |result| match result {
+            Ok((elaboration, ..)) => artifacts::compile_timings::BoundaryCounts::new(
+                prepared_bodies,
+                "prepared_bodies",
+                elaboration.lowered_instruction_count(),
+                "lowered_instructions",
+            ),
+            Err(_) => artifacts::compile_timings::BoundaryCounts::input(
+                prepared_bodies,
+                "prepared_bodies",
+            ),
         },
     );
+    let (declaration_forms, declaration_time) = {
+        let started = Instant::now();
+        let forms = lower_side_table_declaration_forms_for_sources(
+            SideTableLoweringInput {
+                syntax: &typed.ast,
+                dense_index: &typed.dense_index,
+                resolved: &typed.resolved,
+                typed: &typed.typed,
+                prepared: &prepared_side_table,
+                entry_specialization,
+            },
+            target,
+            &declaration_user_sources,
+        )
+        .map_err(crate::driver::side_table_pipeline::lowering_diagnostics);
+        (forms, started.elapsed())
+    };
     let (
         mut elaboration,
         mathematics,

@@ -717,25 +717,7 @@ pub(super) fn close_specializations(
     }
     let has_trait_defaults =
         !typed.trait_default_calls.is_empty() || !typed.inherited_conformance_defaults.is_empty();
-    let worker_count = worker_budget::current_workers();
     let _ = syntax;
-    let precomputed = if worker_count > 1
-        && worklist.pending_specs().len() >= parallel_close::PARALLEL_SPEC_THRESHOLD
-    {
-        Some(parallel_close::precompute_seeded_specs(
-            inputs,
-            index,
-            prepared,
-            &coercions,
-            coercion_base,
-            has_trait_defaults,
-            worklist.pending_specs(),
-            worker_count,
-        ))
-    } else {
-        None
-    };
-
     while let Some(next) = worklist.pop() {
         let caller_spec = match next {
             Ok(id) => id,
@@ -744,21 +726,6 @@ pub(super) fn close_specializations(
                 break;
             }
         };
-        if let Some((chunk_outputs, lookup)) = precomputed.as_ref()
-            && parallel_close::try_replay_precomputed(
-                inputs,
-                index,
-                prepared,
-                worklist,
-                has_trait_defaults,
-                caller_spec,
-                chunk_outputs,
-                lookup,
-                &mut scratch,
-            )
-        {
-            continue;
-        }
         close_single_specialization_serial(
             inputs,
             index,

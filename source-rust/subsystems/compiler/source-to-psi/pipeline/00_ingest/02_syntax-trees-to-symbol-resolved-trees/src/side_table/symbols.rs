@@ -711,7 +711,6 @@ struct InstalledDeclarations {
     decl_meta: Vec<DeclMeta>,
     previous: Vec<u32>,
     buckets: Vec<ParentNameBucket>,
-    parent_name_key_count: usize,
     overload_group_members: Vec<(SymbolId, SymbolId)>,
     trait_parents: Vec<(SymbolId, SymbolId)>,
     source_modules_dense: Vec<u32>,
@@ -726,89 +725,10 @@ struct InstalledDeclarations {
     build_reflection_modules: Vec<SymbolId>,
     builtin_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
     layout_modules: Vec<SymbolId>,
-    code_layout_modules: Vec<SymbolId>,
     cpu_feature_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
 }
 
 impl SideTableSymbolIndex {
-    #[inline]
-    pub(super) fn is_frozen(&self) -> bool {
-        self.installed.is_some()
-    }
-
-    pub(super) fn freeze_for_parallel_bodies(&mut self) -> Vec<SymbolId> {
-        if self.installed.is_none() {
-            let saved_builtins = std::mem::take(&mut self.transient_builtin_types);
-            self.freeze_declarations();
-            saved_builtins
-        } else {
-            Vec::new()
-        }
-    }
-
-    pub(super) fn unfreeze_after_parallel_bodies(&mut self, saved_builtins: Vec<SymbolId>) {
-        debug_assert!(!self.transient_active && self.records.is_empty());
-        if let Some(installed) = self.installed.take() {
-            let prefix = Arc::unwrap_or_clone(installed);
-            self.records = prefix.records;
-            self.decl_meta = prefix.decl_meta;
-            self.parent_name_prev = prefix.previous;
-            self.parent_name_buckets = prefix.buckets;
-            self.parent_name_key_count = prefix.parent_name_key_count;
-            self.overload_group_members = prefix.overload_group_members;
-            self.trait_parents = prefix.trait_parents;
-            self.source_modules_dense = prefix.source_modules_dense;
-            self.source_modules = prefix.source_modules;
-            self.toolchain_sources = prefix.toolchain_sources;
-            self.build_prelude_namespaces = prefix.build_prelude_namespaces;
-            self.build_members = prefix.build_members;
-            self.build_scope_sources = prefix.build_scope_sources;
-            self.build_package_product_groups = prefix.build_package_product_groups;
-            self.product_module_groups = prefix.product_module_groups;
-            self.core_service_modules = prefix.core_service_modules;
-            self.build_reflection_modules = prefix.build_reflection_modules;
-            self.builtin_modules = prefix.builtin_modules;
-            self.layout_modules = prefix.layout_modules;
-            self.code_layout_modules = prefix.code_layout_modules;
-            self.cpu_feature_modules = prefix.cpu_feature_modules;
-        }
-        if let Some(installed_names) = self.names.installed.take() {
-            debug_assert!(self.names.spans.is_empty());
-            self.names = Arc::unwrap_or_clone(installed_names);
-        }
-        if !saved_builtins.is_empty() {
-            let mut combined = saved_builtins;
-            combined.extend(std::mem::take(&mut self.transient_builtin_types));
-            self.transient_builtin_types = combined;
-        }
-    }
-
-    #[inline]
-    pub(super) fn next_transient_symbol_index(&self) -> usize {
-        self.next_transient_symbol_index
-            .max(self.declaration_count())
-    }
-
-    #[inline]
-    pub(super) fn set_transient_symbol_index(&mut self, next: usize) {
-        self.next_transient_symbol_index = next;
-        self.transient_base_index = next;
-    }
-
-    pub(super) fn take_transient_builtin_types(&mut self) -> Vec<SymbolId> {
-        std::mem::take(&mut self.transient_builtin_types)
-    }
-
-    pub(super) fn adopt_parallel_body_transients(
-        &mut self,
-        next_transient_index: usize,
-        builtins: Vec<SymbolId>,
-    ) {
-        self.next_transient_symbol_index = next_transient_index;
-        self.transient_base_index = next_transient_index;
-        self.transient_builtin_types.extend(builtins);
-    }
-
     pub(super) fn freeze_declarations(&mut self) {
         assert!(self.installed.is_none() && !self.transient_active);
         self.reserve_body_ids();
@@ -820,7 +740,6 @@ impl SideTableSymbolIndex {
             decl_meta: std::mem::take(&mut self.decl_meta),
             previous: std::mem::take(&mut self.parent_name_prev),
             buckets: std::mem::take(&mut self.parent_name_buckets),
-            parent_name_key_count: self.parent_name_key_count,
             overload_group_members: std::mem::take(&mut self.overload_group_members),
             trait_parents: std::mem::take(&mut self.trait_parents),
             source_modules_dense: std::mem::take(&mut self.source_modules_dense),
@@ -835,10 +754,10 @@ impl SideTableSymbolIndex {
             build_reflection_modules: std::mem::take(&mut self.build_reflection_modules),
             builtin_modules: std::mem::take(&mut self.builtin_modules),
             layout_modules: std::mem::take(&mut self.layout_modules),
-            code_layout_modules: std::mem::take(&mut self.code_layout_modules),
             cpu_feature_modules: std::mem::take(&mut self.cpu_feature_modules),
         }));
         self.parent_name_key_count = 0;
+        self.code_layout_modules.clear();
         let installed = Arc::new(std::mem::take(&mut self.names));
         self.names.installed = Some(installed);
         self.transient_buckets = Vec::new();

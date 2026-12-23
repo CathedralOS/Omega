@@ -8,7 +8,6 @@ use source_files::LoadedSources;
 use source_text::SourcePosition;
 use std::time::Instant;
 use syntax_trees::{ParsedSource, ParsedSources, ParsedUnit, SyntaxTrees};
-use worker_budget::prelude::*;
 
 pub(super) enum ReusableUnit<'a> {
     Borrowed(&'a ParsedUnit),
@@ -153,31 +152,17 @@ pub(super) fn parse(
     }
     let mut trees = Vec::with_capacity(page_count);
     let mut pages = Vec::with_capacity(if page_count == 1 { 0 } else { page_count });
-    let mut single_page_sources = worker_budget::within_budget(|| {
-        if let [(reused, files)] = page_files.as_mut_slice() {
-            let mut worker = WorkerScratch::default();
-            let (syntax, page) = restore_or_parse(0, reused.take(), files, &mut worker);
-            trees.push(syntax);
-            Some(page)
+    let mut worker = WorkerScratch::default();
+    let mut single_page_sources = None;
+    for (index, (reused, files)) in page_files.iter_mut().enumerate() {
+        let (syntax, page) = restore_or_parse(index, reused.take(), files, &mut worker);
+        trees.push(syntax);
+        if page_count == 1 {
+            single_page_sources = Some(page);
         } else {
-            let mut results = Vec::with_capacity(page_count);
-            page_files
-                .par_iter_mut()
-                .enumerate()
-                .map_init(
-                    WorkerScratch::default,
-                    |worker, (index, (reused, files))| {
-                        restore_or_parse(index, reused.take(), files, worker)
-                    },
-                )
-                .collect_into_vec(&mut results);
-            for (syntax, page) in results {
-                trees.push(syntax);
-                pages.push(page);
-            }
-            None
+            pages.push(page);
         }
-    });
+    }
     if timings_enabled {
         let mut total = PageTimings::default();
         for page in single_page_sources.iter().chain(&pages) {
@@ -291,7 +276,7 @@ fn page_ends(count: usize, layout: &Layout<'_, '_>) -> PageEnds {
     let fresh = count - retained;
     // Aim for ~4 pages per worker so uneven file sizes balance across rayon
     // without creating a separate page for every small file.
-    let page_budget = worker_budget::current_workers().saturating_mul(4).max(1);
+    let page_budget = 1usize;
     let files_per_page = fresh.div_ceil(page_budget).max(1);
     if retained == 0 || files_per_page == 1 {
         return PageEnds::Uniform {

@@ -6,9 +6,8 @@
 // `module_wire_record!` binds all fields of `TerminalModule` and its nested sub-structs with one
 // exhaustive destructuring pattern shared by `write` and `read`, so adding a field to the
 // in-memory model fails to compile until it is placed in the published section list. Machine
-// bodies (`ParallelMachines`) encode in 128-machine chunks across `worker_budget` workers when
-// more than one worker and at least two machines are present, then append each encoded byte slice
-// and its `EncodedIntegerTypes` in original order so output bytes stay deterministic.
+// bodies (`ParallelMachines`) encode sequentially in canonical machine order so output bytes
+// stay deterministic without per-chunk worker buffers.
 
 // Scope boundary: this module owns top-level section ordering and local decode invariants
 // (matching `VocabularyMarker::CURRENT`, unique non-empty identity table prefixed by `""`,
@@ -288,59 +287,6 @@ pub(crate) fn estimate_machine_bytes(machine: &terminal_psi::TerminalMachine) ->
         .saturating_add(op_count.saturating_mul(640))
 }
 
-/// Partition `machines` into contiguous, order-preserving `(range, estimated_bytes)`
-/// entries balanced by estimated encoded work. Each machine is measured once.
-pub(crate) fn weighted_machine_ranges_with_weights(
-    machines: &[terminal_psi::TerminalMachine],
-    workers: usize,
-) -> Vec<(std::ops::Range<usize>, usize)> {
-    const MAX_MACHINES_PER_CHUNK: usize = 64;
-    if machines.is_empty() {
-        return Vec::new();
-    }
-    let target_chunks = workers.saturating_mul(8).clamp(1, machines.len());
-    let mut weights = Vec::with_capacity(machines.len());
-    let mut total_weight = 0usize;
-    for machine in machines {
-        let machine_weight = estimate_machine_bytes(machine);
-        weights.push(machine_weight);
-        total_weight = total_weight.saturating_add(machine_weight);
-    }
-    let target_weight = total_weight.div_ceil(target_chunks).max(1);
-    let mut ranges = Vec::with_capacity(target_chunks + 4);
-    let mut start = 0usize;
-    while start < weights.len() {
-        let mut end = start;
-        let mut weight = 0usize;
-        while end < weights.len() && (end - start) < MAX_MACHINES_PER_CHUNK {
-            let machine_weight = weights[end];
-            if end > start && weight.saturating_add(machine_weight) > target_weight {
-                break;
-            }
-            weight = weight.saturating_add(machine_weight);
-            end += 1;
-            if weight >= target_weight {
-                break;
-            }
-        }
-        ranges.push((start..end, weight));
-        start = end;
-    }
-    ranges
-}
-
-/// Partition `machines` into contiguous, order-preserving ranges balanced by
-/// estimated encoded work so skewed giant machines spread evenly across workers.
-pub(crate) fn weighted_machine_ranges(
-    machines: &[terminal_psi::TerminalMachine],
-    workers: usize,
-) -> Vec<std::ops::Range<usize>> {
-    weighted_machine_ranges_with_weights(machines, workers)
-        .into_iter()
-        .map(|(range, _)| range)
-        .collect()
-}
-
 fn estimate_module_bytes(module: &TerminalModule) -> usize {
     let identity_bytes: usize = module
         .identities
@@ -349,16 +295,9 @@ fn estimate_module_bytes(module: &TerminalModule) -> usize {
         .fold(4usize, |total, entry| {
             total.saturating_add(4).saturating_add(entry.len())
         });
-    // When machines encode in parallel, `ParallelMachines::write` reserves the
-    // exact encoded byte count once after workers finish instead of guessing up front.
-    let parallel_machines = worker_budget::current_workers() > 1 && module.machines.len() >= 16;
-    let machine_bytes: usize = if parallel_machines {
-        0
-    } else {
-        module.machines.iter().fold(0usize, |total, machine| {
-            total.saturating_add(estimate_machine_bytes(machine))
-        })
-    };
+    let machine_bytes: usize = module.machines.iter().fold(0usize, |total, machine| {
+        total.saturating_add(estimate_machine_bytes(machine))
+    });
     let metadata_bytes = 0usize
         .saturating_add(module.types.structural_types.len().saturating_mul(96))
         .saturating_add(module.types.structural_domains.len().saturating_mul(48))
@@ -464,53 +403,7 @@ impl Field<Vec<terminal_psi::TerminalMachine>> for ParallelMachines {
         writer: &mut Writer,
         values: &Vec<terminal_psi::TerminalMachine>,
     ) -> Result<(), CodecError> {
-        let workers = worker_budget::current_workers();
-        if workers > 1 && values.len() >= 16 {
-            use worker_budget::prelude::*;
-            writer.len("list", values.len())?;
-            let ranges = weighted_machine_ranges_with_weights(values, workers);
-            // Dispatch heaviest chunks first (LPT), then reassemble in original machine order.
-            let mut work: Vec<(usize, std::ops::Range<usize>, usize)> = ranges
-                .into_iter()
-                .enumerate()
-                .map(|(index, (range, capacity))| (index, range, capacity))
-                .collect();
-            work.sort_unstable_by(|left, right| {
-                right.2.cmp(&left.2).then_with(|| left.0.cmp(&right.0))
-            });
-            let mut encoded: Vec<(
-                usize,
-                Vec<u8>,
-                psi_declaration_encoding::EncodedIntegerTypes,
-            )> = work
-                .into_par_iter()
-                .map(|(index, range, capacity)| {
-                    let chunk = &values[range];
-                    let mut local = Writer::with_capacity(capacity);
-                    for machine in chunk {
-                        Machine::write(&mut local, machine)?;
-                    }
-                    let (bytes, types) = local.finish_with_integer_types();
-                    Ok((index, bytes, types))
-                })
-                .collect::<Result<Vec<_>, CodecError>>()?;
-            encoded.sort_unstable_by_key(|(index, _, _)| *index);
-            let total_bytes: usize = encoded.iter().map(|(_, bytes, _)| bytes.len()).sum();
-            writer.reserve(total_bytes);
-            let mut to_drop = Vec::with_capacity(encoded.len());
-            for (_, bytes, types) in encoded {
-                writer.append_encoded(&bytes, types);
-                to_drop.push(bytes);
-            }
-            // Release large chunk buffers across workers instead of running
-            // dozens of sequential munmap syscalls on the coordinator thread.
-            if to_drop.len() >= 4 {
-                to_drop.into_par_iter().for_each(drop);
-            }
-            Ok(())
-        } else {
-            List::<Machine>::write(writer, values)
-        }
+        List::<Machine>::write(writer, values)
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Vec<terminal_psi::TerminalMachine>, CodecError> {

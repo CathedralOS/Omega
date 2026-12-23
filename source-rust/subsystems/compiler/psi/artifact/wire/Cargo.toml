@@ -27,7 +27,6 @@ terminal-psi = { path = "../.." }
 terminal-semantics = { path = "../../semantics" }
 
 layout-plans = { path = "../../layouts/geometry" }
-worker-budget = { path = "../../../foundation/worker-budget" }
 
 [dev-dependencies]
 numeric-literals = { path = "../../../foundation/numeric-literals" }
