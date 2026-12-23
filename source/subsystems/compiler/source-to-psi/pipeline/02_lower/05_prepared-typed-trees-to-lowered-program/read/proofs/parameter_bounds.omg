@@ -3979,10 +3979,24 @@ machine compare(
                                         true -> bound.i64_val as u64,
                                         false -> bound.u64_val
                                     };
-                                    transition !scalar_ne && !postcondition && (receiver == 0 || subject < tables.expressions.nodes.length && tables.expressions.nodes[subject] in |exprs|::ExpressionNode::Member)
-                                            && machine_index < (program.machine_count as u64) && machine_index < program.machines.length && nonneg_const
-                                            && (tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member || tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Indexed) {
-                                        true -> {
+                                    let shifted_field_ok: bool8 = !scalar_ne && !postcondition && receiver == 0 && machine_index < (program.machine_count as u64)
+                                        && machine_index < program.machines.length && nonneg_const && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Binary
+                                        && retain_shifted_param_field_bound(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        variable,
+                                        machine_index,
+                                        lower,
+                                        upper,
+                                        strict,
+                                        nonneg_ep,
+                                        program
+                                    );
+                                    transition {
+                                        shifted_field_ok -> true,
+                                        !scalar_ne && !postcondition && (receiver == 0 || subject < tables.expressions.nodes.length && tables.expressions.nodes[subject] in |exprs|::ExpressionNode::Member) && machine_index < (program.machine_count as u64) && machine_index < program.machines.length && nonneg_const && (tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member || tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Indexed) -> {
                                             let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
                                             mutable param_bound: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
                                                 is_length: receiver != 0,
@@ -4013,7 +4027,7 @@ machine compare(
                                                 false -> false
                                             }
                                         },
-                                        false -> {
+                                        _ -> {
                                             transition !scalar_ne && postcondition && receiver == 0 && machine_index < (program.machine_count as u64)
                                                     && machine_index < program.machines.length && bound.kind == |pside|::CONST_UINT && (tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member
                                                     || tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Indexed) {
@@ -6497,6 +6511,215 @@ machine retain_byte_predicate_requires(
                                 true
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Normalize exact constant-shifted unsigned parameter field comparisons such as
+// `requires state.depth - 1 < 4096` or `requires state.depth - 1 >= 0` into
+// equivalent bounds on `state.depth` plus exact non-underflow / non-overflow bounds.
+machine retain_shifted_param_field_bound(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    variable: u64,
+    machine_index: u64,
+    lower: bool8,
+    upper: bool8,
+    strict: bool8,
+    endpoint: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8
+    requires machine_index < program.machines.length && variable < tables.expressions.nodes.length {
+    let generation: u32 = tables.text.sources[0].generation;
+    let var_ty: u32 = match variable < typed.expr_types.length {
+        true -> |tside|::runtime_carrier(typed, typed.expr_types[variable]),
+        false -> |tside|::TYPE_NONE
+    };
+    let width: u32 = |tside|::type_data_b(@typed.pool, var_ty);
+    let unsigned_int: bool8 = |tside|::type_kind(@typed.pool, var_ty) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, var_ty) == 0u32
+        && width > 0u32 && width <= 64u32;
+    let carrier_max: u64 = |bits|::bit_width_mask_u64(width as u64);
+    let direct_call: bool8 = variable < typed.call_targets.length && typed.call_targets[variable] == 0u32;
+    transition !unsigned_int || !direct_call {
+        true -> false,
+        false ->
+            match tables.expressions.nodes[variable] {
+                |exprs|::ExpressionNode::Binary { expression } if !expression.negation && expression.policy == |numeric|::ARITH_EXACT && (expression.operator in |exprs|::BinaryOperator::Subtract || expression.operator in |exprs|::BinaryOperator::Add) ->
+                    extract_and_retain(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        generation,
+                        expression,
+                        carrier_max,
+                        machine_index,
+                        lower,
+                        upper,
+                        strict,
+                        endpoint,
+                        program
+                    ),
+                _ -> false
+            }
+    }
+
+    machine nonneg_constant(
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        slot: u64
+    ) -> bool8 {
+        match slot < prepared.expr_const.length {
+            false -> false,
+            true ->
+                prepared.expr_const[slot].kind == |pside|::CONST_UINT || (prepared.expr_const[slot].kind == |pside|::CONST_INT && prepared.expr_const[slot].i64_val >= 0i64)
+        }
+    }
+
+    machine nonneg_value(
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        slot: u64
+    ) -> u64 {
+        match slot < prepared.expr_const.length {
+            false -> 0u64,
+            true ->
+                match prepared.expr_const[slot].kind == |pside|::CONST_INT && prepared.expr_const[slot].i64_val >= 0i64 {
+                    true -> prepared.expr_const[slot].i64_val as u64,
+                    false -> prepared.expr_const[slot].u64_val
+                }
+        }
+    }
+
+    machine is_field_expr(
+        tables: @|trees|::SyntaxTreeTables,
+        slot: u64
+    ) -> bool8 {
+        slot < tables.expressions.nodes.length && (tables.expressions.nodes[slot] in |exprs|::ExpressionNode::Member || tables.expressions.nodes[slot] in |exprs|::ExpressionNode::Indexed)
+    }
+
+    machine extract_and_retain(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        generation: u32,
+        expression: |exprs|::TableBinaryExpression,
+        carrier_max: u64,
+        machine_index: u64,
+        lower: bool8,
+        upper: bool8,
+        strict: bool8,
+        endpoint: u64,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8
+        requires machine_index < program.machines.length {
+        let lhs_id: u64 = expression.left.arena_index as u64;
+        let rhs_id: u64 = expression.right.arena_index as u64;
+        transition expression.left.generation != generation || expression.right.generation != generation || lhs_id == 0u64 || rhs_id == 0u64 || lhs_id > tables.expressions.nodes.length
+                || rhs_id > tables.expressions.nodes.length {
+            true -> false,
+            false -> {
+                let lhs_slot: u64 = lhs_id - 1u64;
+                let rhs_slot: u64 = rhs_id - 1u64;
+                let is_sub: bool8 = expression.operator in |exprs|::BinaryOperator::Subtract;
+                let lhs_field_rhs_const: bool8 = is_field_expr(tables, lhs_slot) && nonneg_constant(prepared, rhs_slot);
+                let rhs_field_lhs_const: bool8 = !is_sub && is_field_expr(tables, rhs_slot) && nonneg_constant(prepared, lhs_slot);
+                transition !lhs_field_rhs_const && !rhs_field_lhs_const {
+                    true -> false,
+                    false -> {
+                        let field_slot: u64 = match lhs_field_rhs_const {
+                            true -> lhs_slot,
+                            false -> rhs_slot
+                        };
+                        let const_slot: u64 = match lhs_field_rhs_const {
+                            true -> rhs_slot,
+                            false -> lhs_slot
+                        };
+                        let delta: u64 = nonneg_value(prepared, const_slot);
+                        emit_shifted_bounds(
+                            tables,
+                            resolved,
+                            typed,
+                            prepared,
+                            field_slot,
+                            machine_index,
+                            is_sub,
+                            delta,
+                            carrier_max,
+                            lower,
+                            upper,
+                            strict,
+                            endpoint,
+                            program
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_shifted_bounds(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        field_slot: u64,
+        machine_index: u64,
+        is_sub: bool8,
+        delta: u64,
+        carrier_max: u64,
+        lower: bool8,
+        upper: bool8,
+        strict: bool8,
+        endpoint: u64,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8
+        requires machine_index < program.machines.length {
+        let valid_shift: bool8 = match is_sub {
+            true -> delta <= carrier_max && endpoint <= carrier_max - delta,
+            false -> delta <= carrier_max && endpoint >= delta
+        };
+        transition !valid_shift {
+            true -> false,
+            false -> {
+                let shifted_ep: u64 = match is_sub {
+                    true -> endpoint +| delta,
+                    false -> endpoint -| delta
+                };
+                let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
+                mutable main_bound: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
+                    is_length: false,
+                    owner: machine_index,
+                    lower: lower,
+                    upper: upper,
+                    strict: strict,
+                    endpoint: shifted_ep,
+                    ..
+                };
+                transition |data_bounds|::param_projection(tables, resolved, typed, prepared, field_slot, machine_row, program, @mutable main_bound)
+                        && !(main_bound.is_length && main_bound.has_index) {
+                    false -> false,
+                    true -> {
+                        |data_bounds|::retain_param_field(program, main_bound);
+                        match delta > 0u64 {
+                            false -> {},
+                            true -> {
+                                mutable domain_bound: |ir|::ParameterFieldBound = main_bound;
+                                domain_bound.lower = is_sub;
+                                domain_bound.upper = !is_sub;
+                                domain_bound.strict = false;
+                                domain_bound.endpoint = match is_sub {
+                                    true -> delta,
+                                    false -> carrier_max -| delta
+                                };
+                                |data_bounds|::retain_param_field(program, domain_bound);
+                            }
+                        };
+                        true
                     }
                 }
             }

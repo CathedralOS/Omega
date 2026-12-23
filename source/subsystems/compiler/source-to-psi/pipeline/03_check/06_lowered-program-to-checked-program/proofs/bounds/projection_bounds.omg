@@ -605,9 +605,21 @@ public machine interval(
                             Observation::Length -> branch.right_collection,
                             Observation::Value -> before_widening(program, branch.right_value)
                         };
-                        let left: bool8 = same_path(program, history, a, value, 0, program.insts.length);
-                        let right: bool8 = same_path(program, history, b, value, 0, program.insts.length);
-                        |bounds|::narrow_operand(branch, yes, left, right, prior)
+                        let left_s: ShiftedMatch = match observation {
+                            Observation::Length -> ShiftedMatch {
+                                    matched: same_path(program, history, a, value, 0, program.insts.length),
+                                    delta: 0i128
+                                },
+                            Observation::Value -> shifted_same_path(program, history, a, value)
+                        };
+                        let right_s: ShiftedMatch = match observation {
+                            Observation::Length -> ShiftedMatch {
+                                    matched: same_path(program, history, b, value, 0, program.insts.length),
+                                    delta: 0i128
+                                },
+                            Observation::Value -> shifted_same_path(program, history, b, value)
+                        };
+                        narrow_shifted_branch(branch, yes, left_s, right_s, prior)
                     }
                 };
                 refine(program, history, value, observation, branches, positive, negative, slot + 1, next)
@@ -705,6 +717,36 @@ public machine narrow_local_field(
         }
     }
 
+    machine shifted_local_field(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @History,
+        root_local: u32,
+        field_offset: u32,
+        value: u32
+    ) -> ShiftedMatch {
+        let direct: bool8 = matches_field_read(program, facts, history, root_local, field_offset, value);
+        let id: u64 = value as u64;
+        transition {
+            direct -> ShiftedMatch { matched: true, delta: 0i128 },
+            id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length -> ShiftedMatch { .. },
+            _ -> {
+                let row: |ir|::LoweredInst = program.insts[id - 1u64];
+                let rhs_c: ConstDelta = const_int_delta(program, row.arg_b);
+                let lhs_c: ConstDelta = const_int_delta(program, row.arg_a);
+                match {
+                    row.op == |ir|::OP_SUB && row.imm_u64 == 0u64 && rhs_c.known && matches_field_read(program, facts, history, root_local, field_offset, row.arg_a) ->
+                        ShiftedMatch { matched: true, delta: 0i128 -% rhs_c.value },
+                    row.op == |ir|::OP_ADD && row.imm_u64 == 0u64 && rhs_c.known && matches_field_read(program, facts, history, root_local, field_offset, row.arg_a) ->
+                        ShiftedMatch { matched: true, delta: rhs_c.value },
+                    row.op == |ir|::OP_ADD && row.imm_u64 == 0u64 && lhs_c.known && matches_field_read(program, facts, history, root_local, field_offset, row.arg_b) ->
+                        ShiftedMatch { matched: true, delta: lhs_c.value },
+                    _ -> ShiftedMatch { .. }
+                }
+            }
+        }
+    }
+
     machine walk(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
@@ -729,29 +771,23 @@ public machine narrow_local_field(
                     false -> current,
                     true -> {
                         let branch: |bounds|::Branch = branches[slot];
-                        let left: bool8 = matches_field_read(
-                            program,
-                            facts,
-                            history,
-                            root_local,
-                            field_offset,
-                            match is_length {
-                                true -> branch.left_collection,
-                                false -> branch.left_value
-                            }
-                        );
-                        let right: bool8 = matches_field_read(
-                            program,
-                            facts,
-                            history,
-                            root_local,
-                            field_offset,
-                            match is_length {
-                                true -> branch.right_collection,
-                                false -> branch.right_value
-                            }
-                        );
-                        |bounds|::narrow_operand(branch, yes, left, right, current)
+                        let left_s: ShiftedMatch = match is_length {
+                            true ->
+                                ShiftedMatch {
+                                    matched: matches_field_read(program, facts, history, root_local, field_offset, branch.left_collection),
+                                    delta: 0i128
+                                },
+                            false -> shifted_local_field(program, facts, history, root_local, field_offset, branch.left_value)
+                        };
+                        let right_s: ShiftedMatch = match is_length {
+                            true ->
+                                ShiftedMatch {
+                                    matched: matches_field_read(program, facts, history, root_local, field_offset, branch.right_collection),
+                                    delta: 0i128
+                                },
+                            false -> shifted_local_field(program, facts, history, root_local, field_offset, branch.right_value)
+                        };
+                        narrow_shifted_branch(branch, yes, left_s, right_s, current)
                     }
                 };
                 walk(program, facts, history, root_local, field_offset, is_length, branches, positive, negative, slot + 1u64, next)
@@ -891,5 +927,102 @@ public machine guarded_field_length(
                 }
             }
         }
+    }
+}
+
+data ShiftedMatch [copy] {
+    matched: bool8;
+    delta: i128;
+}
+
+data ConstDelta [copy] {
+    known: bool8;
+    value: i128;
+}
+
+const SHIFT_BOUND_LIMIT: i128 = 1000000000000000000000000i128;
+
+machine const_int_delta(
+    program: @|ir|::LoweredProgram,
+    value: u32
+) -> ConstDelta {
+    let id: u64 = value as u64;
+    transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+        true -> ConstDelta { .. },
+        false -> {
+            let row: |ir|::LoweredInst = program.insts[id - 1u64];
+            match {
+                row.op == |ir|::OP_CONST_UINT -> ConstDelta { known: true, value: row.imm_u64 as i128 },
+                row.op == |ir|::OP_CONST_INT && row.imm_u64 <= 9223372036854775807u64 -> ConstDelta { known: true, value: row.imm_u64 as i128 },
+                _ -> ConstDelta { .. }
+            }
+        }
+    }
+}
+
+machine shifted_same_path(
+    program: @|ir|::LoweredProgram,
+    history: @History,
+    candidate: u32,
+    target: u32
+) -> ShiftedMatch {
+    let direct: bool8 = same_path(program, history, candidate, target, 0, program.insts.length);
+    let id: u64 = candidate as u64;
+    transition {
+        direct -> ShiftedMatch { matched: true, delta: 0i128 },
+        id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length -> ShiftedMatch { .. },
+        _ -> {
+            let row: |ir|::LoweredInst = program.insts[id - 1u64];
+            let rhs_c: ConstDelta = const_int_delta(program, row.arg_b);
+            let lhs_c: ConstDelta = const_int_delta(program, row.arg_a);
+            match {
+                row.op == |ir|::OP_SUB && row.imm_u64 == 0u64 && rhs_c.known && same_path(program, history, row.arg_a, target, 0, program.insts.length) ->
+                    ShiftedMatch { matched: true, delta: 0i128 -% rhs_c.value },
+                row.op == |ir|::OP_ADD && row.imm_u64 == 0u64 && rhs_c.known && same_path(program, history, row.arg_a, target, 0, program.insts.length) ->
+                    ShiftedMatch { matched: true, delta: rhs_c.value },
+                row.op == |ir|::OP_ADD && row.imm_u64 == 0u64 && lhs_c.known && same_path(program, history, row.arg_b, target, 0, program.insts.length) ->
+                    ShiftedMatch { matched: true, delta: lhs_c.value },
+                _ -> ShiftedMatch { .. }
+            }
+        }
+    }
+}
+
+machine shift_interval(
+    interval: |checks|::Interval,
+    delta: i128
+) -> |checks|::Interval {
+    let in_range: bool8 = interval.known && delta >= -SHIFT_BOUND_LIMIT && delta <= SHIFT_BOUND_LIMIT && interval.minimum >= -SHIFT_BOUND_LIMIT
+        && interval.minimum <= SHIFT_BOUND_LIMIT && interval.maximum >= -SHIFT_BOUND_LIMIT && interval.maximum <= SHIFT_BOUND_LIMIT;
+    match in_range {
+        false -> |checks|::Interval { .. },
+        true -> |checks|::Interval {
+                known: true,
+                minimum: interval.minimum -% delta,
+                maximum: interval.maximum -% delta
+            }
+    }
+}
+
+machine narrow_shifted_branch(
+    branch: |bounds|::Branch,
+    yes: bool8,
+    left_s: ShiftedMatch,
+    right_s: ShiftedMatch,
+    prior: |checks|::Interval
+) -> |checks|::Interval {
+    match {
+        left_s.matched == right_s.matched -> prior,
+        left_s.matched && left_s.delta != 0i128 -> {
+            mutable shifted: |bounds|::Branch = branch;
+            shifted.right.range = shift_interval(branch.right.range, left_s.delta);
+            |bounds|::narrow_operand(shifted, yes, true, false, prior)
+        },
+        right_s.matched && right_s.delta != 0i128 -> {
+            mutable shifted: |bounds|::Branch = branch;
+            shifted.left.range = shift_interval(branch.left.range, right_s.delta);
+            |bounds|::narrow_operand(shifted, yes, false, true, prior)
+        },
+        _ -> |bounds|::narrow_operand(branch, yes, left_s.matched, right_s.matched, prior)
     }
 }
