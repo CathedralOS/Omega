@@ -196,7 +196,7 @@ impl FlowAdapter<'_> {
             }
             self.graph
                 .payload_scalar_definitions
-                .insert(position, vec![result.id]);
+                .insert(position, ScalarIdList::Single(result.id));
         }
         match &operation.kind {
             OperationKind::WriteOnlyPrimitiveStore {
@@ -346,8 +346,10 @@ impl FlowAdapter<'_> {
         // beside it. Retain the representation's projected uses;
         // reducing them to roots spuriously extends those loans.
         let mut ordinal = 0usize;
-        let mut private_tag_obs: Vec<(PlaceId, Option<DescriptorLocation>)> = Vec::new();
-        let mut local_home_obs: Vec<PlaceId> = Vec::new();
+        let call_structural_arguments = (operation.kind.module_invocation().is_some()
+            || operation.kind.callable_invocation().is_some()
+            || matches!(operation.kind, OperationKind::BoundaryCall { .. }))
+        .then(|| operation.kind.structural_arguments());
         let mut uses_ok = true;
         operation.kind.visit_storage_uses_with_arguments(|_| true, |used, access| {
             if !uses_ok {
@@ -428,7 +430,7 @@ impl FlowAdapter<'_> {
                 OperationKind::StorageAddress { .. } => None,
                 _ => selected.as_ref(),
             };
-            private_tag_obs.push((root, exposed.cloned()));
+            self.private_tags.observe(root, exposed);
             // Initializing a local or moving a value out of it gives no
             // other machine an address into that local's inline storage.
             let inline = |path: &[StructuralPathSegment], field| {
@@ -449,13 +451,10 @@ impl FlowAdapter<'_> {
                 OperationKind::MoveStructuralValue { source } => {
                     source.place == root && source.access == StructuralAccess::Owned
                 }
-                kind if (kind.module_invocation().is_some()
-                    || kind.callable_invocation().is_some()
-                    || matches!(kind, OperationKind::BoundaryCall { .. }))
-                    && kind
-                        .structural_arguments()
-                        .iter()
-                        .all(|arg| arg.place != root || arg.access == StructuralAccess::Owned) =>
+                _ if call_structural_arguments.as_ref().is_some_and(|args| {
+                    args.iter()
+                        .all(|arg| arg.place != root || arg.access == StructuralAccess::Owned)
+                }) =>
                 {
                     true
                 }
@@ -530,7 +529,7 @@ impl FlowAdapter<'_> {
                 _ => false,
             };
             if !value_only && !self.read_only_owner_input(operation, root, current_ordinal) {
-                local_home_obs.push(root);
+                self.local_homes.observe(root, None);
             }
             let selected = match selected {
                 Some(selected) => selected,
@@ -576,12 +575,6 @@ impl FlowAdapter<'_> {
         });
         if !uses_ok {
             return None;
-        }
-        for (root, exposed) in private_tag_obs {
-            self.private_tags.observe(root, exposed.as_ref());
-        }
-        for root in local_home_obs {
-            self.local_homes.observe(root, None);
         }
         Some(())
     }

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::descriptors::descriptor_lifetimes::{DescriptorFlowBinding, DescriptorFlowEdge};
-use crate::descriptors::descriptor_results::FlatIdMap;
+use crate::descriptors::descriptor_results::{FlatIdMap, ScalarIdList};
 use semantic_vocabulary::BlockId;
 
 fn position(value: u64) -> DescriptorPosition {
@@ -190,7 +190,8 @@ fn scalar_formal_renews_on_arrival_not_between_operations_in_its_block() {
         (middle, step(Some(observation))),
         (observation, step(None)),
     ]);
-    machine.payload_scalar_parameters = FlatIdMap::from([(capture.0, vec![parameter])]);
+    machine.payload_scalar_parameters =
+        FlatIdMap::from([(capture.0, ScalarIdList::Single(parameter))]);
     machine.payload_scalar_definitions.clear();
     let capture_at = |source| {
         require_completed_scalar_capture(
@@ -211,7 +212,7 @@ fn scalar_capture_refuses_renewed_operands() {
     let status = ValueId::new(8).unwrap();
     machine
         .payload_scalar_definitions
-        .insert(position(1), vec![status]);
+        .insert(position(1), ScalarIdList::Single(status));
     let capture = |machine: &DescriptorMachine, source, observation, values: &[ValueId]| {
         require_completed_scalar_capture(
             std::slice::from_ref(machine),
@@ -225,7 +226,7 @@ fn scalar_capture_refuses_renewed_operands() {
 
     machine
         .payload_scalar_definitions
-        .insert(position(4), vec![status]);
+        .insert(position(4), ScalarIdList::Single(status));
     assert!(capture(&machine, position(2), position(5), &[status]).is_err());
     assert!(capture(&machine, position(2), position(2), &[status]).is_err());
     assert!(capture(&machine, position(2), position(5), &[]).is_ok());

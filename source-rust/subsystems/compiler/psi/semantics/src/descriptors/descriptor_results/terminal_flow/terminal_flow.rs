@@ -467,10 +467,12 @@ fn adapt_flow(
         failure_detail,
     };
     for block in &machine.blocks {
-        adapter.graph.payload_scalar_parameters.insert(
-            block.id,
-            block.parameters.iter().map(|value| value.id).collect(),
-        );
+        if !block.parameters.is_empty() {
+            adapter.graph.payload_scalar_parameters.insert(
+                block.id,
+                block.parameters.iter().map(|value| value.id).collect(),
+            );
+        }
         for (index, operation) in block.operations.iter().enumerate() {
             adapter.adapt_operation(block, index, operation, &declarations)?;
         }

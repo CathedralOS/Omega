@@ -15,7 +15,7 @@
 // mutated machines and their transitive callers, and drops write frames and
 // prepared flows (which depend on direct callees outside dataflow summaries).
 
-// Scope boundary: `ModuleSummaries` only serves `DescriptorSlotKind::BorrowedStorage`
+// Scope boundary: `ModuleSummaries` serves the exact `DescriptorSlotKind` it was built for (`BorrowedStorage` or `References`)
 // over unedited rows of the exact row family (or pointer-equal types/nominal-calls
 // slice) it was built from, and refuses closures containing dynamic-call machines
 // whose adapted rows vary by closure.
@@ -26,7 +26,7 @@
 use super::StorageWriteTarget;
 use super::engine::Summary;
 use crate::descriptors::descriptor_results::{
-    DescriptorFlowStep, DescriptorPosition, DescriptorSlotKind, FlatIdMap,
+    DescriptorFlowStep, DescriptorMachine, DescriptorPosition, DescriptorSlotKind, FlatIdMap,
 };
 use crate::module_analyses::{DescriptorRowView, RowFamilyIdentity};
 use semantic_vocabulary::MachineId;
@@ -34,7 +34,7 @@ use std::sync::{Arc, OnceLock};
 use terminal_psi::generic_calls::NominalCallType;
 use terminal_psi::{StructuralTypeDeclaration, TerminalModule};
 
-/// Completed borrowed-storage summaries of one module's machines, shared by
+/// Completed per-machine summaries (`BorrowedStorage` or `References`) of one module, shared by
 /// the analyses that check its machines, including those on other workers.
 ///
 /// An analysis may use this table only if its rows are this module's
@@ -112,6 +112,7 @@ impl ReusableSummaries {
 }
 
 pub struct ModuleSummaries<'m> {
+    slot_kind: DescriptorSlotKind,
     types: &'m [StructuralTypeDeclaration],
     nominal_calls: &'m [NominalCallType],
     /// The bundle row family this table serves, or `None` for a table that
@@ -164,6 +165,22 @@ impl<'m> ModuleSummaries<'m> {
         )
     }
 
+    /// Build a shared summary table for parallel `DescriptorAnalysis::with_reference_slots`
+    /// workers over the exact immutable `types` and `machines` slices.
+    pub fn reference_slots(
+        types: &'m [StructuralTypeDeclaration],
+        machines: &'m [DescriptorMachine],
+    ) -> Self {
+        let mut summaries = Self::over(
+            types,
+            &[],
+            machines.iter().map(|machine| machine.id),
+            Vec::new(),
+        );
+        summaries.slot_kind = DescriptorSlotKind::References;
+        summaries
+    }
+
     pub(crate) fn over(
         types: &'m [StructuralTypeDeclaration],
         nominal_calls: &'m [NominalCallType],
@@ -198,6 +215,7 @@ impl<'m> ModuleSummaries<'m> {
             },
         );
         Self {
+            slot_kind: DescriptorSlotKind::BorrowedStorage,
             types,
             nominal_calls,
             family: None,
@@ -248,6 +266,7 @@ impl<'m> ModuleSummaries<'m> {
             .map(|_| std::sync::atomic::AtomicU8::new(0))
             .collect();
         Self {
+            slot_kind: DescriptorSlotKind::BorrowedStorage,
             types,
             nominal_calls: &[],
             family: None,
@@ -422,6 +441,7 @@ impl<'m> ModuleSummaries<'m> {
             }
         }
         Self {
+            slot_kind: DescriptorSlotKind::BorrowedStorage,
             types: &module.types.structural_types,
             nominal_calls: &[],
             family: Some(family),
@@ -448,7 +468,7 @@ impl<'m> ModuleSummaries<'m> {
         rows: DescriptorRowView<'_>,
         nominal_calls: &[NominalCallType],
     ) -> bool {
-        if slot_kind != DescriptorSlotKind::BorrowedStorage {
+        if slot_kind != self.slot_kind {
             return false;
         }
         match self.family {
