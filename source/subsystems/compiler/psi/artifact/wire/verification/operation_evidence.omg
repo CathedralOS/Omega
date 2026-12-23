@@ -371,9 +371,82 @@ public data SiteMatches {
     dense_operations: [OperationWord; 128];
     sparse_operations: [|prefix|::IdentitySlot; 4096];
     sparse_sealed: [u64; 64];
+    sparse_used: bool8;
     ambiguous: bool8;
     work: |loading|::LoadAccount;
     exhausted: bool8;
+}
+
+// Reset a reused SiteMatches summary without clearing sparse_operations unless
+// a previous module actually wrote sparse entries.
+public machine reset_site_matches(
+    sites: @mutable SiteMatches,
+    work: |loading|::LoadAccount
+) {
+    sites.owner = 0u64;
+    sites.matched = 0u64;
+    sites.goal_head = 0u64;
+    sites.duplicate_value = false;
+    sites.uses_call_operands = false;
+    sites.pending_operands = 0u64;
+    sites.ambiguous = false;
+    sites.work = work;
+    sites.exhausted = false;
+    clear_u64_slice(@mutable sites.seen[..], 0u64);
+    clear_dense_ops(@mutable sites.dense_operations[..], 0u64);
+    match sites.sparse_used {
+        true -> {
+            clear_sparse_ops(@mutable sites.sparse_operations[..], 0u64);
+            clear_u64_slice(@mutable sites.sparse_sealed[..], 0u64);
+            sites.sparse_used = false;
+        },
+        false -> {}
+    };
+
+    machine clear_u64_slice(
+        words: @mutable [u64],
+        index: u64
+    )
+        requires index <= words.length
+        terminates by words.length - index {
+        transition index < words.length {
+            true -> {
+                words[index] = 0u64;
+                clear_u64_slice(words, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear_dense_ops(
+        words: @mutable [OperationWord],
+        index: u64
+    )
+        requires index <= words.length
+        terminates by words.length - index {
+        transition index < words.length {
+            true -> {
+                words[index].owner = 0u64;
+                clear_dense_ops(words, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear_sparse_ops(
+        slots: @mutable [|prefix|::IdentitySlot],
+        index: u64
+    )
+        requires index <= slots.length
+        terminates by slots.length - index {
+        transition index < slots.length {
+            true -> {
+                slots[index].start = 0u64;
+                clear_sparse_ops(slots, index + 1u64)
+            },
+            false -> {}
+        }
+    }
 }
 
 // The Rust receiver builds SortedValueTypes from machine parameters,
@@ -643,6 +716,7 @@ public machine observe_operation(
         operation: u64,
         sealed: bool8
     ) {
+        sites.sparse_used = true;
         let owner: u64 = sites.owner;
         let position: ProbeResult = bucket(@sites.sparse_operations[..], owner, operation, true, @mutable sites.work);
         let slot: u64 = position.index;

@@ -55,7 +55,8 @@ machine collect_edges(
 machine publish_provenance(
     input: @|canon|::CanonicalPublishInput,
     graph: @|canon|::PublishedCalls,
-    metadata: @mutable |pub_entry|::PublishedEntryMetadata
+    metadata: @mutable |pub_entry|::PublishedEntryMetadata,
+    prov_bfs: @mutable |provenance|::ProvBfsScratch
 ) -> bool8
     requires input.machine_count <= |canon|::CANONICAL_MAX_MACHINES {
     transition {
@@ -66,7 +67,6 @@ machine publish_provenance(
                 |prefix|::CallableEntry::Machine { id } -> {
                     mutable providers: [|provenance|::ProviderCandidateEdge; |candidates|::CAPACITY];
                     collect_edges(input, @mutable providers[..], 0);
-                    mutable walk: |provenance|::ProvBfsScratch;
                     mutable span: |source_text|::SourceSpan;
                     |provenance|::prov_for_root_in_place(
                         @graph.edges[..graph.count],
@@ -76,7 +76,7 @@ machine publish_provenance(
                         "",
                         false,
                         span,
-                        @mutable walk,
+                        prov_bfs,
                         @mutable metadata.provenance
                     )
                 },

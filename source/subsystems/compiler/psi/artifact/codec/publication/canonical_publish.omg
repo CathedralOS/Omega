@@ -885,6 +885,7 @@ public data CanonicalPublishScratch {
     evidence_bytes: [u8; CANONICAL_MAX_EVIDENCE_BYTES];
     pub_bytes: [u8; CANONICAL_MAX_PUB_BYTES];
     metadata: |pub_entry|::PublishedEntryMetadata;
+    prov_bfs: |provenance|::ProvBfsScratch;
 }
 
 public data CanonicalPublishResult [copy] {
@@ -3866,7 +3867,11 @@ machine encode_publication(
         true -> fail,
         _ -> {
             scratch.calls.count = 0;
-            |publication_provenance|::clear_seen(@mutable scratch.calls.seen[..], 0);
+            let seen_limit: u64 = match input.machine_count <= scratch.calls.seen.length {
+                true -> input.machine_count,
+                false -> scratch.calls.seen.length
+            };
+            |publication_provenance|::clear_seen(@mutable scratch.calls.seen[..seen_limit], 0);
             let sem_res: |codec_bytes|::WriteResult = |semantic_sections|::encode_semantic_module(input, scratch, @mutable out[header_len..]);
             transition !sem_res.ok || sem_res.next_pos > out.length - header_len {
                 true -> fail,
@@ -3888,7 +3893,8 @@ machine encode_publication(
                             transition input.machine_count > CANONICAL_MAX_MACHINES || !|publication_provenance|::publish_provenance(
                                     input,
                                     @scratch.calls,
-                                    @mutable scratch.metadata
+                                    @mutable scratch.metadata,
+                                    @mutable scratch.prov_bfs
                                 ) || !|interfaces|::write_owners(@input.interfaces, @scratch.schema_keys, @scratch.calling_keys, @mutable scratch.metadata) {
                                 true -> fail,
                                 _ -> {
