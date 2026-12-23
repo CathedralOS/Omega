@@ -111,6 +111,8 @@ pub(crate) struct PlaceAliasingFacts {
     same_block_unmutated_leaf_copies: Vec<(OperationId, PlaceId)>,
     /// Flat sorted mention index retained for O(mentions) packed vector queries.
     mention_index: PlaceMentionIndex,
+    /// True when `mention_index` was built and retained for downstream queries.
+    has_mention_index: bool,
     /// Incoming CFG edge count per block, computed once when needed by deferred
     /// locals or multi-block packed vector chains.
     pred_counts: Vec<u32>,
@@ -1155,10 +1157,24 @@ impl PlaceAliasingFacts {
                 .as_ref()
                 .and_then(|signature| signature.result.as_ref())
                 .is_some();
+        let has_vector128_entry_param = source.structural.as_ref().is_some_and(|structural| {
+            structural.parameters.iter().any(|parameter| {
+                parameter.target.placement.shape.class == calling_conventions::ValueClass::Vector128
+                    && matches!(
+                        parameter.target.placement.locations.as_slice(),
+                        [calling_conventions::ValueLocation::Register {
+                            value_byte_offset: 0,
+                            byte_size: 16,
+                            ..
+                        }]
+                    )
+            })
+        });
+        let retain_mention_index = has_packed_op || has_vector128_entry_param;
         let mention_index = if indirect_return_eligible
             || direct_zero_store_eligible
             || has_leaf_copy
-            || has_packed_op
+            || retain_mention_index
         {
             PlaceMentionIndex::build(source)
         } else {
@@ -1562,12 +1578,13 @@ impl PlaceAliasingFacts {
             direct_zero_stores,
             direct_indirect_return_records,
             same_block_unmutated_leaf_copies,
-            mention_index: if has_packed_op {
+            mention_index: if retain_mention_index {
                 mention_index
             } else {
                 PlaceMentionIndex::default()
             },
-            pred_counts: if has_packed_op && source.blocks.len() > 1 {
+            has_mention_index: retain_mention_index,
+            pred_counts: if retain_mention_index && source.blocks.len() > 1 {
                 pred_counts
             } else {
                 Vec::new()
@@ -1672,6 +1689,10 @@ impl PlaceAliasingFacts {
                 .deferred_locals
                 .binary_search_by_key(&place, |entry| entry.dest)
                 .is_ok()
+    }
+
+    pub(crate) fn has_mention_index(&self) -> bool {
+        self.has_mention_index
     }
 
     pub(crate) fn mentions_of(&self, place: PlaceId) -> &[(PlaceId, u32, u32)] {
