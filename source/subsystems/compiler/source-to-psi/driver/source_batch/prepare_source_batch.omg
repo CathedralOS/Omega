@@ -127,25 +127,29 @@ machine prepare_page(
             // a constant declared on another page.
             prepare_roots(roots, resolved, typed, symbols, phase, 0, prepared);
         },
-        Pass::Constants { allow_wait } -> {
-            mutable constants: [|stage04_prepare|::ConstDeclEntry; |parser|::ROOT_ITEM_CAPACITY];
-            let count: u64 = collect_constants(roots, resolved, symbols, 0, @mutable constants[..], 0);
-            match count <= constants.length {
+        Pass::Constants { allow_wait } ->
+            match has_constant_root(roots, 0u64, roots.count) {
+                false -> {},
                 true -> {
-                    let outcome: |stage04_prepare|::ConstPassOutcome = |stage04_prepare|::prepare_constants_pass(
-                        @roots.tables,
-                        resolved,
-                        typed,
-                        @mutable constants[..count],
-                        prepared,
-                        allow_wait
-                    );
-                    progress.advanced = progress.advanced +| outcome.advanced;
-                    progress.waiting = progress.waiting || outcome.waiting;
-                },
-                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
-            };
-        },
+                    mutable constants: [|stage04_prepare|::ConstDeclEntry; |parser|::ROOT_ITEM_CAPACITY];
+                    let count: u64 = collect_constants(roots, resolved, symbols, 0, @mutable constants[..], 0);
+                    match count <= constants.length {
+                        true -> {
+                            let outcome: |stage04_prepare|::ConstPassOutcome = |stage04_prepare|::prepare_constants_pass(
+                                @roots.tables,
+                                resolved,
+                                typed,
+                                @mutable constants[..count],
+                                prepared,
+                                allow_wait
+                            );
+                            progress.advanced = progress.advanced +| outcome.advanced;
+                            progress.waiting = progress.waiting || outcome.waiting;
+                        },
+                        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
+                    };
+                }
+            },
         _ -> prepare_remaining(roots, resolved, typed, symbols, phase, prepared, |pside|::MAX_PREPARED_SYMS)
     }
 
@@ -168,6 +172,23 @@ machine prepare_page(
         match fuel > 0 && prepared.pending_bodies > 0 && prepared.prepared_bodies > prior && |pside|::is_ok(prepared) {
             true -> prepare_remaining(roots, resolved, typed, symbols, Pass::Requested, prepared, fuel - 1),
             false -> {}
+        }
+    }
+
+    machine has_constant_root(
+        roots: @|parser|::ParsedRootItems,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= roots.items.length
+        terminates by limit - index {
+        transition index < limit {
+            false -> false,
+            true ->
+                match roots.items[index] {
+                    |parser|::Root::Constant { .. } -> true,
+                    _ -> has_constant_root(roots, index + 1u64, limit)
+                }
         }
     }
 

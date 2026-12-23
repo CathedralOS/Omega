@@ -1426,6 +1426,71 @@ public machine lower_type_or_application(
 
 // Fast path for type references whose type is already available without a 3 KiB TypeWorkStack.
 // Returns TYPE_NONE when full worklist lowering (or refusal handling) is required.
+machine resolve_direct_leaf_ref(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    transition handle.arena_index == 0u32 {
+        true -> |tside|::TYPE_NONE,
+        false -> {
+            let existing: u32 = get_type_ref_type(typed, handle);
+            transition existing != |tside|::TYPE_NONE {
+                true -> existing,
+                false -> {
+                    let inner_slot: u64 = (handle.arena_index - 1u32) as u64;
+                    transition inner_slot < tables.type_references.count && inner_slot < tables.type_references.nodes.length && inner_slot < |tside|::MAX_TYPE_REF_TYPES
+                            && |tside|::is_ok(typed) {
+                        false -> |tside|::TYPE_NONE,
+                        true -> {
+                            let direct: u32 = match tables.type_references.nodes[inner_slot] {
+                                |types|::TypeReferenceNode::Unit -> |tside|::TYPE_UNIT,
+                                |types|::TypeReferenceNode::Named { .. } -> {
+                                    let sym: u32 = match inner_slot < resolved.type_syms.length {
+                                        true -> resolved.type_syms[inner_slot],
+                                        false -> |rside|::SYMBOL_NONE
+                                    };
+                                    transition sym == |rside|::SYMBOL_NONE {
+                                        true -> |tside|::TYPE_NONE,
+                                        false -> {
+                                            let kind: u8 = lookup_symbol_kind(resolved, sym);
+                                            let carrier: u32 = get_sym_type(typed, sym);
+                                            transition carrier == |tside|::TYPE_NONE || (kind == |rside|::KIND_DATA && elided_lifetime_application(
+                                                    resolved,
+                                                    sym
+                                                )) {
+                                                true -> |tside|::TYPE_NONE,
+                                                false -> named_argument(typed, kind, sym, carrier)
+                                            }
+                                        }
+                                    }
+                                },
+                                |types|::TypeReferenceNode::Callable { .. } -> {
+                                    let sym: u32 = match inner_slot < resolved.type_syms.length {
+                                        true -> resolved.type_syms[inner_slot],
+                                        false -> |rside|::SYMBOL_NONE
+                                    };
+                                    get_sym_type(typed, sym)
+                                },
+                                _ -> |tside|::TYPE_NONE
+                            };
+                            transition direct == |tside|::TYPE_NONE {
+                                true -> |tside|::TYPE_NONE,
+                                false -> {
+                                    typed.type_ref_types[inner_slot] = direct;
+                                    typed.metrics.lowered_type_refs = increment_metric_u32(typed.metrics.lowered_type_refs);
+                                    direct
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine try_lower_leaf_type_ref(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -1460,14 +1525,14 @@ machine try_lower_leaf_type_ref(
             get_sym_type(typed, sym)
         },
         |types|::TypeReferenceNode::Reference { referee, access,.. } -> {
-            let inner_ty: u32 = get_type_ref_type(typed, referee);
+            let inner_ty: u32 = resolve_direct_leaf_ref(tables, resolved, referee, typed);
             transition inner_ty == |tside|::TYPE_NONE {
                 true -> |tside|::TYPE_NONE,
                 false -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, inner_ty, access as u32, 0u32)
             }
         },
         |types|::TypeReferenceNode::Slice { element_type } -> {
-            let elem_ty: u32 = get_type_ref_type(typed, element_type);
+            let elem_ty: u32 = resolve_direct_leaf_ref(tables, resolved, element_type, typed);
             transition elem_ty == |tside|::TYPE_NONE {
                 true -> |tside|::TYPE_NONE,
                 false -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, elem_ty, 0u32, 0u32)
