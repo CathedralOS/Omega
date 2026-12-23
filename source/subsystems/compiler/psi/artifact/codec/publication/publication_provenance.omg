@@ -67,26 +67,18 @@ machine publish_provenance(
                     mutable providers: [|provenance|::ProviderCandidateEdge; |candidates|::CAPACITY];
                     collect_edges(input, @mutable providers[..], 0);
                     mutable walk: |provenance|::ProvBfsScratch;
-                    mutable rooted: |provenance|::TerminalMachineProvenance;
                     mutable span: |source_text|::SourceSpan;
-                    transition |provenance|::prov_for_root(
-                            @metadata.provenance,
-                            @graph.edges[..graph.count],
-                            @providers[..input.candidate_count],
-                            id,
-                            false,
-                            "",
-                            false,
-                            span,
-                            @mutable walk,
-                            @mutable rooted
-                        ) {
-                        true -> {
-                            metadata.provenance = rooted;
-                            true
-                        },
-                        false -> false
-                    }
+                    |provenance|::prov_for_root_in_place(
+                        @graph.edges[..graph.count],
+                        @providers[..input.candidate_count],
+                        id,
+                        false,
+                        "",
+                        false,
+                        span,
+                        @mutable walk,
+                        @mutable metadata.provenance
+                    )
                 },
                 _ -> true
             }

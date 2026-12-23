@@ -128,31 +128,31 @@ machine prov_push_str(
     )
         requires byte_index <= bytes.length && base <= PROV_MAX_STRINGS && bytes.length <= PROV_MAX_STRINGS - base
         terminates by bytes.length - byte_index {
-        copy_words_loop(@mutable p.strings[base + byte_index..base + bytes.length], @bytes[byte_index..bytes.length], 0u64);
+        copy_string_words(@mutable p.strings[base + byte_index..base + bytes.length], @bytes[byte_index..bytes.length], 0u64);
+    }
+}
 
-        machine copy_words_loop(
-            destination: @mutable [u8],
-            source: @[u8],
-            offset: u64
-        )
-            requires destination.length == source.length && offset <= source.length
-            terminates by source.length - offset {
-            transition {
-                source.length - offset >= 8u64 -> {
-                    |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
-                    copy_words_loop(destination, source, offset + 8u64)
-                },
-                source.length - offset >= 4u64 -> {
-                    |byte_obs|::store_u32_le(destination, offset, |byte_obs|::load_u32_le(source, offset));
-                    copy_words_loop(destination, source, offset + 4u64)
-                },
-                offset < source.length -> {
-                    destination[offset] = source[offset];
-                    copy_words_loop(destination, source, offset + 1u64)
-                },
-                _ -> {}
-            }
-        }
+machine copy_string_words(
+    destination: @mutable [u8],
+    source: @[u8],
+    offset: u64
+)
+    requires destination.length == source.length && offset <= source.length
+    terminates by source.length - offset {
+    transition {
+        source.length - offset >= 8u64 -> {
+            |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
+            copy_string_words(destination, source, offset + 8u64)
+        },
+        source.length - offset >= 4u64 -> {
+            |byte_obs|::store_u32_le(destination, offset, |byte_obs|::load_u32_le(source, offset));
+            copy_string_words(destination, source, offset + 4u64)
+        },
+        offset < source.length -> {
+            destination[offset] = source[offset];
+            copy_string_words(destination, source, offset + 1u64)
+        },
+        _ -> {}
     }
 }
 
@@ -705,9 +705,50 @@ public machine prov_for_root(
     match entry != 0u64 && machine_count <= PROV_MAX_MACHINES && string_length <= PROV_MAX_STRINGS {
         true -> {
             copy_machines(src, out, machine_count, 0u64);
-            copy_strings(src, out, string_length, 0u64);
+            copy_string_words(@mutable out.strings[..string_length], @src.strings[..string_length], 0u64);
             out.machine_count = machine_count;
             out.string_len = string_length;
+            prov_for_root_in_place(edges, providers, entry, has_root_name, root_name, has_root_span, root_span, scratch, out)
+        },
+        _ -> false
+    }
+
+    machine copy_machines(
+        src: @TerminalMachineProvenance,
+        out: @mutable TerminalMachineProvenance,
+        machine_count: u64,
+        machine_index: u64
+    )
+        requires machine_index <= machine_count && machine_count <= PROV_MAX_MACHINES
+        terminates by machine_count - machine_index {
+        transition machine_index < machine_count {
+            true -> {
+                out.machines[machine_index] = src.machines[machine_index];
+                copy_machines(src, out, machine_count, machine_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Compute caller attribution in place on an already-populated `out` table,
+// avoiding a full multi-megabyte stack copy when the caller does not need `src` preserved.
+public machine prov_for_root_in_place(
+    edges: @[BehaviorEdge],
+    providers: @[ProviderCandidateEdge],
+    entry: u64,
+    has_root_name: bool8,
+    root_name: @[u8],
+    has_root_span: bool8,
+    root_span: |st|::SourceSpan,
+    scratch: @mutable ProvBfsScratch,
+    out: @mutable TerminalMachineProvenance
+) -> bool8 {
+    out.caller_count = 0u64;
+    let machine_count: u64 = out.machine_count;
+    let string_length: u64 = out.string_len;
+    match entry != 0u64 && machine_count <= PROV_MAX_MACHINES && string_length <= PROV_MAX_STRINGS {
+        true -> {
             let name_ok: bool8 = match has_root_name {
                 true -> prov_set_name(out, entry, root_name, has_root_span, root_span),
                 _ -> true
@@ -718,9 +759,19 @@ public machine prov_for_root(
                     remember(scratch, entry, 0);
                     index_edges(scratch, edges, edges.length);
                     let providers_sorted: bool8 = providers_are_sorted(providers);
-                    bfs(edges, providers, providers_sorted, scratch, out, 0u64, 1u64, 1u64)
+                    let ok: bool8 = bfs(edges, providers, providers_sorted, scratch, out, 0u64, 1u64, 1u64);
+                    match ok {
+                        true -> true,
+                        _ -> {
+                            out.caller_count = 0u64;
+                            false
+                        }
+                    }
                 },
-                _ -> false
+                _ -> {
+                    out.caller_count = 0u64;
+                    false
+                }
             }
         },
         _ -> false
@@ -783,40 +834,6 @@ public machine prov_for_root(
                 }
             },
             _ -> low_index
-        }
-    }
-
-    machine copy_machines(
-        src: @TerminalMachineProvenance,
-        out: @mutable TerminalMachineProvenance,
-        machine_count: u64,
-        machine_index: u64
-    )
-        requires machine_index <= machine_count && machine_count <= PROV_MAX_MACHINES
-        terminates by machine_count - machine_index {
-        transition machine_index < machine_count {
-            true -> {
-                out.machines[machine_index] = src.machines[machine_index];
-                copy_machines(src, out, machine_count, machine_index + 1u64)
-            },
-            _ -> {}
-        }
-    }
-
-    machine copy_strings(
-        src: @TerminalMachineProvenance,
-        out: @mutable TerminalMachineProvenance,
-        string_length: u64,
-        byte_index: u64
-    )
-        requires byte_index <= string_length && string_length <= PROV_MAX_STRINGS
-        terminates by string_length - byte_index {
-        transition byte_index < string_length {
-            true -> {
-                out.strings[byte_index] = src.strings[byte_index];
-                copy_strings(src, out, string_length, byte_index + 1u64)
-            },
-            _ -> {}
         }
     }
 
