@@ -935,6 +935,7 @@ struct Analysis<'a> {
     carries_token_by_slot: Vec<bool>,
     is_task_by_slot: Vec<bool>,
     core_op_by_machine: Vec<Option<&'static str>>,
+    token_free_module: bool, // True when zero token types, task types, core sync ops, or owned-activation boundaries exist.
 }
 
 impl Analysis<'_> {
@@ -1319,7 +1320,270 @@ impl Analysis<'_> {
             )
     }
 
+    fn body_token_free(&self, machine: &TerminalMachine) -> TokenSummary {
+        let mut summary = TokenSummary {
+            inputs: machine.structural_parameters.len(),
+            ..Default::default()
+        };
+        let mut visited = vec![false; machine.blocks.len()];
+        let entry = machine.block_slot(machine.entry).expect("checked entry");
+        visited[entry] = true;
+        let dominators = (machine.termination == Termination::NoGuarantee
+            && machine.ranked_scc.is_none())
+        .then(|| crate::control_graph::dominators(machine));
+        let mut pending = vec![entry];
+        while let Some(slot) = pending.pop() {
+            let block = &machine.blocks[slot];
+            let mut at = location(machine);
+            for operation in &block.operations {
+                at = operation.id;
+                if let Some(call) = operation.declared_invocation() {
+                    self.call_token_free(&mut summary, machine.id, at, call.callee);
+                } else if let Some(call) = operation.kind.callable_invocation() {
+                    if let Some(callbacks) = self.callbacks(machine, operation) {
+                        for callback in callbacks {
+                            let first = summary.sites.len();
+                            self.call_token_free(
+                                &mut summary,
+                                machine.id,
+                                at,
+                                Target::Machine(callback),
+                            );
+                            for site in &mut summary.sites[first..] {
+                                if let Action::Wait(wait) = &site.action {
+                                    site.action = Action::Callback(wait.clone());
+                                }
+                            }
+                        }
+                    } else if self.pure_callback_contract(call.contract, false) {
+                        // Verified pure callback contract cannot wait, block,
+                        // suspend, crash recoverably, or touch sync tokens.
+                    } else {
+                        summary.sites.push(Snapshot {
+                            machine: machine.id,
+                            operation: at,
+                            live: Vec::new(),
+                            action: Action::Unknown,
+                            spawned: false,
+                        });
+                    }
+                } else if matches!(operation.kind, OperationKind::TrappingInteger { .. }) {
+                    summary.sites.push(Snapshot {
+                        machine: machine.id,
+                        operation: at,
+                        live: Vec::new(),
+                        action: Action::Crash,
+                        spawned: false,
+                    });
+                }
+                if operation.suspension_crossing.is_some() {
+                    summary.sites.push(Snapshot {
+                        machine: machine.id,
+                        operation: at,
+                        live: Vec::new(),
+                        action: Action::Suspend,
+                        spawned: false,
+                    });
+                }
+            }
+            if let Some((_, call)) = block.terminator.declared_invocation() {
+                self.call_token_free(&mut summary, machine.id, at, call.callee);
+            }
+            if let Terminator::Crash { cause, .. } = block.terminator {
+                summary.sites.push(Snapshot {
+                    machine: machine.id,
+                    operation: at,
+                    live: Vec::new(),
+                    action: match cause {
+                        CrashCause::Trap => Action::Crash,
+                        CrashCause::Abort => Action::Abort,
+                    },
+                    spawned: false,
+                });
+            }
+            let cleanup =
+                |summary: &mut TokenSummary,
+                 actions: &[terminal_psi::TerminalAffineCleanupAction]| {
+                    for action in actions {
+                        if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(invocation) =
+                            action
+                        {
+                            self.call_token_free(
+                                summary,
+                                machine.id,
+                                at,
+                                Target::Machine(invocation.cleanup_machine),
+                            );
+                        }
+                    }
+                };
+            if let Terminator::Return {
+                cleanup_actions, ..
+            }
+            | Terminator::ReturnUnit {
+                cleanup_actions, ..
+            }
+            | Terminator::ReturnStructural {
+                cleanup_actions, ..
+            } = &block.terminator
+            {
+                cleanup(&mut summary, cleanup_actions);
+            }
+            for edge in crate::control_graph::forwarded_bindings(block) {
+                let target = edge.target;
+                cleanup(&mut summary, edge.cleanup_actions);
+                let next = machine.block_slot(target).expect("checked successor");
+                if dominators
+                    .as_ref()
+                    .is_some_and(|tree| tree.dominates(target, block.id))
+                {
+                    summary.sites.push(Snapshot {
+                        machine: machine.id,
+                        operation: at,
+                        live: Vec::new(),
+                        action: Action::BackEdge,
+                        spawned: false,
+                    });
+                }
+                if !visited[next] {
+                    visited[next] = true;
+                    pending.push(next);
+                }
+            }
+        }
+        summary
+    }
+
+    fn call_token_free(
+        &self,
+        output: &mut TokenSummary,
+        machine: MachineId,
+        operation: OperationId,
+        target: Target,
+    ) {
+        let selection = match target {
+            Target::Machine(callee) => Some(TokenCall::Local(callee)),
+            Target::Boundary(slot) => (self.resolve)(slot),
+        };
+        let imported = matches!(selection, Some(TokenCall::Imported(_)));
+        let summary = match &selection {
+            Some(TokenCall::Imported(summary)) => summary.as_ref(),
+            Some(TokenCall::Local(callee)) => {
+                let Some(summary) = self
+                    .slots
+                    .slot(*callee)
+                    .and_then(|slot| self.summaries[slot].as_ref())
+                else {
+                    let action = match self.module.machine(*callee) {
+                        Some(body)
+                            if body.termination == Termination::Terminates
+                                || body.ranked_scc.is_some() =>
+                        {
+                            Action::Ranked
+                        }
+                        Some(_) => Action::BackEdge,
+                        None => Action::Unknown,
+                    };
+                    output.sites.push(Snapshot {
+                        machine,
+                        operation,
+                        live: Vec::new(),
+                        action,
+                        spawned: false,
+                    });
+                    return;
+                };
+                summary
+            }
+            Some(TokenCall::UnresolvedImport) => {
+                output.sites.push(Snapshot {
+                    machine,
+                    operation,
+                    live: Vec::new(),
+                    action: Action::MissingImport,
+                    spawned: false,
+                });
+                return;
+            }
+            Some(TokenCall::PendingProvider) | None => {
+                let Target::Boundary(slot) = target else {
+                    unreachable!()
+                };
+                let Some(boundary) = self.module.boundary_machine(slot) else {
+                    output.sites.push(Snapshot {
+                        machine,
+                        operation,
+                        live: Vec::new(),
+                        action: Action::MissingImport,
+                        spawned: false,
+                    });
+                    return;
+                };
+                let mut record = |action| {
+                    output.sites.push(Snapshot {
+                        machine,
+                        operation,
+                        live: Vec::new(),
+                        action,
+                        spawned: false,
+                    });
+                };
+                if let Some(declaration) = &boundary.declaration {
+                    if declaration.source.published_may_block {
+                        let reaches_wait_wake = self
+                            .reaches_wait_wake(&boundary.fixed_service_reach)
+                            || self.reaches_wait_wake(&boundary.published_service_ceiling)
+                            || boundary
+                                .owning_service
+                                .is_some_and(|service_id| self.reaches_wait_wake(&[service_id]));
+                        if reaches_wait_wake {
+                            record(Action::InternalWaitWake);
+                        } else {
+                            record(Action::Block);
+                        }
+                    }
+                    if declaration.source.published_may_suspend {
+                        record(Action::Suspend);
+                    }
+                }
+                if boundary
+                    .crash_routes
+                    .iter()
+                    .any(|route| route.cause == CrashCause::Trap)
+                {
+                    record(Action::Crash);
+                }
+                let Ok(bodies) = self.callees(slot) else {
+                    record(Action::Unknown);
+                    return;
+                };
+                for body in bodies {
+                    self.call_token_free(output, machine, operation, Target::Machine(body));
+                }
+                return;
+            }
+        };
+        if !summary.sites.is_empty() {
+            for site in &summary.sites {
+                let mut nested = site.clone();
+                if imported {
+                    nested.machine = machine;
+                    nested.operation = operation;
+                }
+                if !output.sites.contains(&nested) {
+                    output.sites.push(nested);
+                }
+            }
+        }
+        if !summary.handlers.is_empty() {
+            output.handlers.push(unknown());
+        }
+    }
+
     fn body(&self, machine: &TerminalMachine) -> TokenSummary {
+        if self.token_free_module {
+            return self.body_token_free(machine);
+        }
         let mut summary = TokenSummary {
             inputs: machine.structural_parameters.len(),
             ..Default::default()
@@ -2630,6 +2894,16 @@ pub(super) fn collect(
         .iter()
         .map(|machine| core_operation(module, machine))
         .collect();
+    let token_free_module = !carries_token_by_slot.iter().any(|&has| has)
+        && !is_task_by_slot.iter().any(|&has| has)
+        && !core_op_by_machine.iter().any(Option::is_some)
+        && !module.interfaces.boundary_machines.iter().any(|boundary| {
+            task_boundary(module, boundary).is_some()
+                || matches!(
+                    boundary.declaration.as_ref().map(|decl| decl.execution),
+                    Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(_))
+                )
+        });
     let mut analysis = Analysis {
         slots,
         module,
@@ -2642,6 +2916,7 @@ pub(super) fn collect(
         token_kinds_by_slot,
         carries_token_by_slot,
         is_task_by_slot,
+        token_free_module,
         core_op_by_machine,
     };
     if let Some(entry) = entry {
