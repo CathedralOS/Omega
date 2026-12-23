@@ -2,9 +2,44 @@
 
 use codecs/proofs/proof_scope.omg as ps;
 
-public data ProofScopeTestBufs {
-    model: |ps|::ProofScopeModel;
-    scratch: |ps|::ProofScopeScratch;
+data ProofScopeFixture {
+    identity_nonempty: [bool8; 8];
+    identity_len: u64;
+    decls: [|ps|::ProofScopeDeclSpec; 8];
+    decls_len: u64;
+    headers: [|ps|::ProofCallableHeaderSpec; 8];
+    headers_len: u64;
+    sync_targets: [|ps|::ProofSyncTargetSpec; 8];
+    sync_targets_len: u64;
+    pending_eval_owners: [u32; 8];
+    pending_eval_len: u64;
+    rec_components: [|ps|::ProofRecursiveComponentSpec; 8];
+    rec_components_len: u64;
+    rec_members: [u32; 8];
+    rec_members_len: u64;
+    rec_calls: [|ps|::ProofRecursiveCallSpec; 8];
+    rec_calls_len: u64;
+    callables: [|ps|::ProofCallableAssocSpec; 8];
+    callables_len: u64;
+    plan_symbols: [u32; 8];
+    plan_symbols_len: u64;
+    plan_machines: [|ps|::ProofPlanMachineSpec; 8];
+    plan_machines_len: u64;
+    plan_deps: [u32; 8];
+    plan_deps_len: u64;
+    plan_providers: [|ps|::ProofProviderCandidateSpec; 8];
+    plan_providers_len: u64;
+    graph_machines: [|ps|::ProofCallSummarySpec; 8];
+    graph_machines_len: u64;
+    graph_calls: [|ps|::ProofCallEdgeSpec; 8];
+    graph_calls_len: u64;
+    graph_bindings: [|ps|::ProofStaticBindingSpec; 8];
+    graph_bindings_len: u64;
+    graph_cleanup: [u32; 8];
+    graph_cleanup_len: u64;
+    decl_flags: [u8; 8];
+    state_owners: [u32; 8];
+    emitted_callables: [u64; 8];
 }
 
 public trait ProofScopeTests {
@@ -25,8 +60,43 @@ machine assert_ok(
     };
 }
 
+machine validate_fixture(
+    m: @mutable ProofScopeFixture
+) -> u8
+    reaches none {
+    transition m.identity_len > 8u64 || m.decls_len > 8u64 || m.headers_len > 8u64 || m.sync_targets_len > 8u64 || m.pending_eval_len > 8u64 || m.rec_components_len > 8u64
+            || m.rec_members_len > 8u64 || m.rec_calls_len > 8u64 || m.callables_len > 8u64 || m.plan_symbols_len > 8u64 || m.plan_machines_len > 8u64
+            || m.plan_deps_len > 8u64 || m.plan_providers_len > 8u64 || m.graph_machines_len > 8u64 || m.graph_calls_len > 8u64 || m.graph_bindings_len > 8u64
+            || m.graph_cleanup_len > 8u64 {
+        true -> |ps|::PS_ERR_SPAN,
+        _ ->
+            |ps|::ps_validate_scope_slice(
+                @m.identity_nonempty[..m.identity_len],
+                @m.decls[..m.decls_len],
+                @m.headers[..m.headers_len],
+                @m.sync_targets[..m.sync_targets_len],
+                @m.pending_eval_owners[..m.pending_eval_len],
+                @m.rec_components[..m.rec_components_len],
+                @m.rec_members[..m.rec_members_len],
+                @m.rec_calls[..m.rec_calls_len],
+                @m.callables[..m.callables_len],
+                @m.plan_symbols[..m.plan_symbols_len],
+                @m.plan_machines[..m.plan_machines_len],
+                @m.plan_deps[..m.plan_deps_len],
+                @m.plan_providers[..m.plan_providers_len],
+                @m.graph_machines[..m.graph_machines_len],
+                @m.graph_calls[..m.graph_calls_len],
+                @m.graph_bindings[..m.graph_bindings_len],
+                @m.graph_cleanup[..m.graph_cleanup_len],
+                @mutable m.decl_flags[..],
+                @mutable m.state_owners[..],
+                @mutable m.emitted_callables[..]
+            )
+    }
+}
+
 machine setup_valid_base(
-    m: @mutable |ps|::ProofScopeModel
+    m: @mutable ProofScopeFixture
 )
     reaches none {
     // 2 valid non-empty identities (1-based: 1 and 2).
@@ -174,109 +244,104 @@ machine setup_valid_base(
 public machine test_proof_scope_headers_and_recursion()
     satisfies ProofScopeTests::run
     crashes? Trap {
-    mutable storage: ProofScopeTestBufs;
-    let bufs: @mutable ProofScopeTestBufs = @mutable storage;
-    setup_valid_base(@mutable bufs.model);
-    assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_OK);
+    mutable model: ProofScopeFixture;
+    setup_valid_base(@mutable model);
+    assert_ok(validate_fixture(@mutable model) == |ps|::PS_OK);
 
     // Negative 1: missing declaration kind.
-    bufs.model.decls[1].kind = |ps|::PS_DECL_MISSING;
-    assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_ERR_DECL_ENTRY);
-    bufs.model.decls[1].kind = |ps|::PS_DECL_NOMINAL;
+    model.decls[1].kind = |ps|::PS_DECL_MISSING;
+    assert_ok(validate_fixture(@mutable model) == |ps|::PS_ERR_DECL_ENTRY);
+    model.decls[1].kind = |ps|::PS_DECL_NOMINAL;
 
     // Negative 2: non-increasing header declaration order.
-    bufs.model.headers[1] = bufs.model.headers[0];
-    bufs.model.headers_len = 2u64;
-    assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_ERR_HEADER_ORDER);
-    bufs.model.headers_len = 1u64;
+    model.headers[1] = model.headers[0];
+    model.headers_len = 2u64;
+    assert_ok(validate_fixture(@mutable model) == |ps|::PS_ERR_HEADER_ORDER);
+    model.headers_len = 1u64;
 
     // Negative 3: header custody package disagrees with header package.
-    bufs.model.headers[0].eval_custody_package = 9u32;
-    assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_ERR_HEADER_BODY);
-    bufs.model.headers[0].eval_custody_package = 7u32;
+    model.headers[0].eval_custody_package = 9u32;
+    assert_ok(validate_fixture(@mutable model) == |ps|::PS_ERR_HEADER_BODY);
+    model.headers[0].eval_custody_package = 7u32;
 
     // Negative 4: header callable identity disagrees with full Callable declaration.
-    bufs.model.headers[0].callable_identity = 2u32;
-    assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_ERR_HEADER_BODY);
-    bufs.model.headers[0].callable_identity = 1u32;
+    model.headers[0].callable_identity = 2u32;
+    assert_ok(validate_fixture(@mutable model) == |ps|::PS_ERR_HEADER_BODY);
+    model.headers[0].callable_identity = 1u32;
 
     // Negative 5: competing recursive component membership.
-    bufs.model.rec_components[1] = bufs.model.rec_components[0];
-    bufs.model.rec_components_len = 2u64;
-    assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_ERR_RECURSIVE);
-    bufs.model.rec_components_len = 1u64;
+    model.rec_components[1] = model.rec_components[0];
+    model.rec_components_len = 2u64;
+    assert_ok(validate_fixture(@mutable model) == |ps|::PS_ERR_RECURSIVE);
+    model.rec_components_len = 1u64;
 
     // Negative 6: recursive call callee disagrees with resolved edge machine.
-    bufs.model.rec_calls[0].callee = 2u32;
-    assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_ERR_RECURSIVE);
-    bufs.model.rec_calls[0].callee = 1u32;
+    model.rec_calls[0].callee = 2u32;
+    assert_ok(validate_fixture(@mutable model) == |ps|::PS_ERR_RECURSIVE);
+    model.rec_calls[0].callee = 1u32;
 
-    assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_OK);
+    assert_ok(validate_fixture(@mutable model) == |ps|::PS_OK);
 }
 
 public machine test_proof_scope_ownership_callables_and_bindings()
     satisfies ProofScopeTests::run
     crashes? Trap {
-    mutable storage: ProofScopeTestBufs;
-    let bufs: @mutable ProofScopeTestBufs = @mutable storage;
-    setup_valid_base(@mutable bufs.model);
-    assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_OK);
+    mutable model: ProofScopeFixture;
+    setup_valid_base(@mutable model);
+    assert_ok(validate_fixture(@mutable model) == |ps|::PS_OK);
 
     // Negative 1: duplicate emitted callable owner declaration.
-    bufs.model.callables[1].declaration = 1u32;
-    assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_ERR_CALLABLE_ASSOC);
-    bufs.model.callables[1].declaration = 2u32;
+    model.callables[1].declaration = 1u32;
+    assert_ok(validate_fixture(@mutable model) == |ps|::PS_ERR_CALLABLE_ASSOC);
+    model.callables[1].declaration = 2u32;
 
     // Negative 2: duplicate emitted callable key.
-    bufs.model.callables[1].callable_key = 100u64;
-    assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_ERR_CALLABLE_ASSOC);
-    bufs.model.callables[1].callable_key = 200u64;
+    model.callables[1].callable_key = 100u64;
+    assert_ok(validate_fixture(@mutable model) == |ps|::PS_ERR_CALLABLE_ASSOC);
+    model.callables[1].callable_key = 200u64;
 
     // Negative 3: state 3 claimed by both machine 1 and machine 2.
-    bufs.model.plan_machines[1].states_start = 1u32;
-    bufs.model.plan_machines[1].states_len = 1u32;
-    assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_ERR_STATE_OWNER);
-    bufs.model.plan_machines[1].states_len = 0u32;
+    model.plan_machines[1].states_start = 1u32;
+    model.plan_machines[1].states_len = 1u32;
+    assert_ok(validate_fixture(@mutable model) == |ps|::PS_ERR_STATE_OWNER);
+    model.plan_machines[1].states_len = 0u32;
 
     // Negative 4: machine 2 lists itself twice in its own state span.
-    bufs.model.plan_symbols[3] = 2u32;
-    bufs.model.plan_symbols[4] = 2u32;
-    bufs.model.plan_symbols_len = 5u64;
-    bufs.model.plan_machines[1].states_start = 3u32;
-    bufs.model.plan_machines[1].states_len = 2u32;
-    assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_ERR_STATE_OWNER);
-    bufs.model.plan_machines[1].states_start = 0u32;
-    bufs.model.plan_machines[1].states_len = 0u32;
-    bufs.model.plan_symbols_len = 3u64;
+    model.plan_symbols[3] = 2u32;
+    model.plan_symbols[4] = 2u32;
+    model.plan_symbols_len = 5u64;
+    model.plan_machines[1].states_start = 3u32;
+    model.plan_machines[1].states_len = 2u32;
+    assert_ok(validate_fixture(@mutable model) == |ps|::PS_ERR_STATE_OWNER);
+    model.plan_machines[1].states_start = 0u32;
+    model.plan_machines[1].states_len = 0u32;
+    model.plan_symbols_len = 3u64;
 
     // Negative 5: repeated static binder in machine 1.
-    bufs.model.plan_symbols[3] = 4u32;
-    bufs.model.plan_symbols_len = 4u64;
-    bufs.model.plan_machines[0].binders_len = 2u32;
-    assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_ERR_BINDER_DUP);
-    bufs.model.plan_machines[0].binders_len = 1u32;
-    bufs.model.plan_symbols_len = 3u64;
+    model.plan_symbols[3] = 4u32;
+    model.plan_symbols_len = 4u64;
+    model.plan_machines[0].binders_len = 2u32;
+    assert_ok(validate_fixture(@mutable model) == |ps|::PS_ERR_BINDER_DUP);
+    model.plan_machines[0].binders_len = 1u32;
+    model.plan_symbols_len = 3u64;
 
     // Negative 6: unknown call summary machine (decl 3 is not a plan machine).
-    bufs.model.graph_machines[1] = |ps|::ProofCallSummarySpec { machine: 3u32, calls_start: 0u32, calls_len: 0u32 };
-    bufs.model.graph_machines_len = 2u64;
-    assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_ERR_SUMMARY);
-    bufs.model.graph_machines_len = 1u64;
+    model.graph_machines[1] = |ps|::ProofCallSummarySpec { machine: 3u32, calls_start: 0u32, calls_len: 0u32 };
+    model.graph_machines_len = 2u64;
+    assert_ok(validate_fixture(@mutable model) == |ps|::PS_ERR_SUMMARY);
+    model.graph_machines_len = 1u64;
 
     // Negative 7: static binding arguments repeat parameter 3.
-    bufs.model.graph_bindings[1].parameter = 3u32;
-    assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_ERR_PARAM_DUP);
-    bufs.model.graph_bindings[1].parameter = 4u32;
+    model.graph_bindings[1].parameter = 3u32;
+    assert_ok(validate_fixture(@mutable model) == |ps|::PS_ERR_PARAM_DUP);
+    model.graph_bindings[1].parameter = 4u32;
 
-    assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_OK);
+    assert_ok(validate_fixture(@mutable model) == |ps|::PS_OK);
 }
 
 public machine test_proof_scope_unbounded_slices()
     satisfies ProofScopeTests::run
     crashes? Trap {
-    mutable storage: ProofScopeTestBufs;
-    let bufs: @mutable ProofScopeTestBufs = @mutable storage;
-    bufs.model.decls_len = 0u64;
     // 40-element tables (> 32 legacy cap) and 20 recursive components (> 16 legacy cap).
     mutable identity_nonempty: [bool8; 40] = zero_value::<[bool8; 40]>();
     mutable decls: [|ps|::ProofScopeDeclSpec; 40] = zero_value::<[|ps|::ProofScopeDeclSpec; 40]>();

@@ -2,15 +2,35 @@
 
 use codecs/proofs/math_proof_slots.omg as mp;
 
-public data MathProofSlotsTestBufs {
-    actual: |mp|::MpModuleModel;
-    expected: |mp|::MpModuleModel;
-    scratch: |mp|::MpSlotScratch;
-    interner: |mp|::MpTermRowInterner;
-    ids: [u64; 5];
-    row_a: [u8; 4];
-    row_b: [u8; 4];
-    row_c: [u8; 3];
+data TestMpModule {
+    identities: [u64; 8];
+    identities_len: u64;
+    carriers: [|mp|::MpCarrierRow; 8];
+    carriers_len: u64;
+    machines: [|mp|::MpMachineInput; 4];
+    machines_len: u64;
+    blocks: [|mp|::MpBlockInput; 8];
+    blocks_len: u64;
+    ops: [|mp|::MpOpSlotInput; 8];
+    ops_len: u64;
+}
+
+data TestMpScratch {
+    u32_buf: [u32; 8];
+    u64_buf: [u64; 8];
+    u64_buf2: [u64; 8];
+    actual_slots: [|mp|::MpSlotRecord; 16];
+    expected_slots: [|mp|::MpSlotRecord; 16];
+    matched: [bool8; 16];
+}
+
+data TestMpInterner {
+    state: |mp|::MpTermRowInternerSliceState;
+    row_bytes: [u8; 256];
+    row_offsets: [u64; 33];
+    row_hashes: [u64; 32];
+    previous: [u64; 32];
+    buckets: [u64; 64];
 }
 
 public trait MathProofSlotsTests {
@@ -32,7 +52,7 @@ machine assert_ok(
 }
 
 machine setup_valid_module(
-    m: @mutable |mp|::MpModuleModel
+    m: @mutable TestMpModule
 )
     reaches none {
     m.identities[0] = 0u64;
@@ -115,58 +135,121 @@ machine setup_valid_module(
     m.machines_len = 1u64;
 }
 
+machine bind_test_modules(
+    actual: @TestMpModule,
+    expected: @TestMpModule,
+    scratch: @mutable TestMpScratch
+) -> |mp|::MpBindModulesResult
+    reaches none {
+    transition actual.identities_len > 8u64 || actual.carriers_len > 8u64 || actual.machines_len > 4u64 || actual.blocks_len > 8u64 || actual.ops_len > 8u64
+            || expected.identities_len > 8u64 || expected.carriers_len > 8u64 || expected.machines_len > 4u64 || expected.blocks_len > 8u64 || expected.ops_len > 8u64 {
+        true -> |mp|::MpBindModulesResult {
+                status: |mp|::MP_ERR_OVERFLOW,
+                actual_len: 0u64,
+                expected_len: 0u64
+            },
+        _ ->
+            |mp|::mp_collect_and_bind_modules_slice(
+                @actual.identities[..actual.identities_len],
+                @actual.carriers[..actual.carriers_len],
+                @actual.machines[..actual.machines_len],
+                @actual.blocks[..actual.blocks_len],
+                @actual.ops[..actual.ops_len],
+                @expected.identities[..expected.identities_len],
+                @expected.carriers[..expected.carriers_len],
+                @expected.machines[..expected.machines_len],
+                @expected.blocks[..expected.blocks_len],
+                @expected.ops[..expected.ops_len],
+                @mutable scratch.u32_buf[..],
+                @mutable scratch.u64_buf[..],
+                @mutable scratch.u64_buf2[..],
+                @mutable scratch.actual_slots[..],
+                @mutable scratch.expected_slots[..],
+                @mutable scratch.matched[..]
+            )
+    }
+}
+
 public machine test_identity_table_and_term_row_interner()
     satisfies MathProofSlotsTests::run
     crashes? Trap {
-    mutable storage: MathProofSlotsTestBufs;
-    let bufs: @mutable MathProofSlotsTestBufs = @mutable storage;
+    mutable ids: [u64; 5] = [0u64, 10u64, 20u64, 30u64, 40u64];
+    mutable id_scratch: [u64; 8] = zero_value::<[u64; 8]>();
     // Positive identity table: [0, 10, 20, 30, 40].
-    bufs.ids[0] = 0u64;
-    bufs.ids[1] = 10u64;
-    bufs.ids[2] = 20u64;
-    bufs.ids[3] = 30u64;
-    bufs.ids[4] = 40u64;
-    assert_ok(|mp|::mp_validate_identity_table(@bufs.ids[..], @mutable bufs.scratch) == |mp|::MP_OK);
+    assert_ok(|mp|::mp_validate_identity_table_slice(@ids[..], @mutable id_scratch[..]) == |mp|::MP_OK);
 
     // Negative 1: non-empty entry 0 refused.
-    bufs.ids[0] = 1u64;
-    assert_ok(|mp|::mp_validate_identity_table(@bufs.ids[..], @mutable bufs.scratch) == |mp|::MP_ERR_IDENTITY_TABLE);
-    bufs.ids[0] = 0u64;
+    ids[0] = 1u64;
+    assert_ok(|mp|::mp_validate_identity_table_slice(@ids[..], @mutable id_scratch[..]) == |mp|::MP_ERR_IDENTITY_TABLE);
+    ids[0] = 0u64;
 
     // Negative 2: empty tail entry refused.
-    bufs.ids[3] = 0u64;
-    assert_ok(|mp|::mp_validate_identity_table(@bufs.ids[..], @mutable bufs.scratch) == |mp|::MP_ERR_IDENTITY_TABLE);
-    bufs.ids[3] = 30u64;
+    ids[3] = 0u64;
+    assert_ok(|mp|::mp_validate_identity_table_slice(@ids[..], @mutable id_scratch[..]) == |mp|::MP_ERR_IDENTITY_TABLE);
+    ids[3] = 30u64;
 
     // Negative 3: duplicate tail entry refused.
-    bufs.ids[4] = 20u64;
-    assert_ok(|mp|::mp_validate_identity_table(@bufs.ids[..], @mutable bufs.scratch) == |mp|::MP_ERR_IDENTITY_TABLE);
-    bufs.ids[4] = 40u64;
+    ids[4] = 20u64;
+    assert_ok(|mp|::mp_validate_identity_table_slice(@ids[..], @mutable id_scratch[..]) == |mp|::MP_ERR_IDENTITY_TABLE);
+    ids[4] = 40u64;
 
     // Flat byte-slab term-row interner deduplicates identical rows and preserves distinct rows.
-    |mp|::mp_interner_reset(@mutable bufs.interner);
-    bufs.row_a[0] = 1u8;
-    bufs.row_a[1] = 2u8;
-    bufs.row_a[2] = 3u8;
-    bufs.row_a[3] = 4u8;
-    bufs.row_b[0] = 1u8;
-    bufs.row_b[1] = 2u8;
-    bufs.row_b[2] = 3u8;
-    bufs.row_b[3] = 5u8;
-    bufs.row_c[0] = 1u8;
-    bufs.row_c[1] = 2u8;
-    bufs.row_c[2] = 3u8;
+    mutable interner: TestMpInterner = zero_value::<TestMpInterner>();
+    |mp|::mp_interner_reset_slice(@mutable interner.state, @mutable interner.row_offsets[..], @mutable interner.buckets[..]);
+    let row_a: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let row_b: [u8; 4] = [1u8, 2u8, 3u8, 5u8];
+    let row_c: [u8; 3] = [1u8, 2u8, 3u8];
 
-    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_a[..]) == 0u32);
-    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_b[..]) == 1u32);
-    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_a[..]) == 0u32);
-    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_c[..]) == 2u32);
-    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_c[..]) == 2u32);
-    assert_ok(bufs.interner.count == 3u64 && bufs.interner.row_bytes_len == 11u64);
+    assert_ok(|mp|::mp_intern_term_row_slice(
+        @mutable interner.state,
+        @mutable interner.row_bytes[..],
+        @mutable interner.row_offsets[..],
+        @mutable interner.row_hashes[..],
+        @mutable interner.previous[..],
+        @mutable interner.buckets[..],
+        @row_a[..]
+    ) == 0u32);
+    assert_ok(|mp|::mp_intern_term_row_slice(
+        @mutable interner.state,
+        @mutable interner.row_bytes[..],
+        @mutable interner.row_offsets[..],
+        @mutable interner.row_hashes[..],
+        @mutable interner.previous[..],
+        @mutable interner.buckets[..],
+        @row_b[..]
+    ) == 1u32);
+    assert_ok(|mp|::mp_intern_term_row_slice(
+        @mutable interner.state,
+        @mutable interner.row_bytes[..],
+        @mutable interner.row_offsets[..],
+        @mutable interner.row_hashes[..],
+        @mutable interner.previous[..],
+        @mutable interner.buckets[..],
+        @row_a[..]
+    ) == 0u32);
+    assert_ok(|mp|::mp_intern_term_row_slice(
+        @mutable interner.state,
+        @mutable interner.row_bytes[..],
+        @mutable interner.row_offsets[..],
+        @mutable interner.row_hashes[..],
+        @mutable interner.previous[..],
+        @mutable interner.buckets[..],
+        @row_c[..]
+    ) == 2u32);
+    assert_ok(|mp|::mp_intern_term_row_slice(
+        @mutable interner.state,
+        @mutable interner.row_bytes[..],
+        @mutable interner.row_offsets[..],
+        @mutable interner.row_hashes[..],
+        @mutable interner.previous[..],
+        @mutable interner.buckets[..],
+        @row_c[..]
+    ) == 2u32);
+    assert_ok(interner.state.count == 3u64 && interner.state.row_bytes_len == 11u64);
 }
 
 machine fill_term_rows(
-    interner: @mutable |mp|::MpTermRowInterner,
+    interner: @mutable TestMpInterner,
     row_index: u64
 ) -> bool8
     requires row_index <= 31u64
@@ -174,7 +257,15 @@ machine fill_term_rows(
     transition row_index < 31u64 {
         true -> {
             let row: [u8; 8] = [1u8, row_index as u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-            let inserted: u32 = |mp|::mp_intern_term_row(interner, @row[..]);
+            let inserted: u32 = |mp|::mp_intern_term_row_slice(
+                @mutable interner.state,
+                @mutable interner.row_bytes[..],
+                @mutable interner.row_offsets[..],
+                @mutable interner.row_hashes[..],
+                @mutable interner.previous[..],
+                @mutable interner.buckets[..],
+                @row[..]
+            );
             transition inserted == row_index as u32 {
                 true -> fill_term_rows(interner, row_index + 1u64),
                 _ -> false
@@ -187,65 +278,113 @@ machine fill_term_rows(
 public machine test_term_row_collision_at_capacity_and_reset()
     satisfies MathProofSlotsTests::run
     crashes? Trap {
-    mutable storage: MathProofSlotsTestBufs;
-    let bufs: @mutable MathProofSlotsTestBufs = @mutable storage;
+    mutable interner: TestMpInterner = zero_value::<TestMpInterner>();
+    |mp|::mp_interner_reset_slice(@mutable interner.state, @mutable interner.row_offsets[..], @mutable interner.buckets[..]);
+    let row_a: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
     // The high bit of the second byte leaves the six bucket bits unchanged.
     let first: [u8; 8] = [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     let last: [u8; 8] = [1u8, 128u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    assert_ok(fill_term_rows(@mutable bufs.interner, 0u64));
-    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @last[..]) == 31u32);
-    assert_ok(bufs.interner.row_bytes_len == 256u64 && bufs.interner.row_offsets[32] == 256u16);
-    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_a[..]) == |mp|::MP_NONE);
-    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @first[..]) == 0u32);
-    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @last[..]) == 31u32);
-    |mp|::mp_interner_reset(@mutable bufs.interner);
-    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @last[..]) == 0u32);
-    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @first[..]) == 1u32);
+    assert_ok(fill_term_rows(@mutable interner, 0u64));
+    assert_ok(|mp|::mp_intern_term_row_slice(
+        @mutable interner.state,
+        @mutable interner.row_bytes[..],
+        @mutable interner.row_offsets[..],
+        @mutable interner.row_hashes[..],
+        @mutable interner.previous[..],
+        @mutable interner.buckets[..],
+        @last[..]
+    ) == 31u32);
+    assert_ok(interner.state.row_bytes_len == 256u64 && interner.row_offsets[32] == 256u64);
+    assert_ok(|mp|::mp_intern_term_row_slice(
+        @mutable interner.state,
+        @mutable interner.row_bytes[..],
+        @mutable interner.row_offsets[..],
+        @mutable interner.row_hashes[..],
+        @mutable interner.previous[..],
+        @mutable interner.buckets[..],
+        @row_a[..]
+    ) == |mp|::MP_NONE);
+    assert_ok(|mp|::mp_intern_term_row_slice(
+        @mutable interner.state,
+        @mutable interner.row_bytes[..],
+        @mutable interner.row_offsets[..],
+        @mutable interner.row_hashes[..],
+        @mutable interner.previous[..],
+        @mutable interner.buckets[..],
+        @first[..]
+    ) == 0u32);
+    assert_ok(|mp|::mp_intern_term_row_slice(
+        @mutable interner.state,
+        @mutable interner.row_bytes[..],
+        @mutable interner.row_offsets[..],
+        @mutable interner.row_hashes[..],
+        @mutable interner.previous[..],
+        @mutable interner.buckets[..],
+        @last[..]
+    ) == 31u32);
+    |mp|::mp_interner_reset_slice(@mutable interner.state, @mutable interner.row_offsets[..], @mutable interner.buckets[..]);
+    assert_ok(|mp|::mp_intern_term_row_slice(
+        @mutable interner.state,
+        @mutable interner.row_bytes[..],
+        @mutable interner.row_offsets[..],
+        @mutable interner.row_hashes[..],
+        @mutable interner.previous[..],
+        @mutable interner.buckets[..],
+        @last[..]
+    ) == 0u32);
+    assert_ok(|mp|::mp_intern_term_row_slice(
+        @mutable interner.state,
+        @mutable interner.row_bytes[..],
+        @mutable interner.row_offsets[..],
+        @mutable interner.row_hashes[..],
+        @mutable interner.previous[..],
+        @mutable interner.buckets[..],
+        @first[..]
+    ) == 1u32);
 }
 
 public machine test_math_proof_slot_collection_and_binding()
     satisfies MathProofSlotsTests::run
     crashes? Trap {
-    mutable storage: MathProofSlotsTestBufs;
-    let bufs: @mutable MathProofSlotsTestBufs = @mutable storage;
-    setup_valid_module(@mutable bufs.actual);
-    setup_valid_module(@mutable bufs.expected);
-    assert_ok(|mp|::mp_collect_and_bind_modules(@bufs.actual, @bufs.expected, @mutable bufs.scratch) == |mp|::MP_OK);
-    assert_ok(bufs.scratch.actual_len == 4u64);
+    mutable actual: TestMpModule = zero_value::<TestMpModule>();
+    mutable expected: TestMpModule = zero_value::<TestMpModule>();
+    mutable scratch: TestMpScratch = zero_value::<TestMpScratch>();
+    setup_valid_module(@mutable actual);
+    setup_valid_module(@mutable expected);
+    let ok_res: |mp|::MpBindModulesResult = bind_test_modules(@actual, @expected, @mutable scratch);
+    assert_ok(ok_res.status == |mp|::MP_OK && ok_res.actual_len == 4u64);
 
     // Negative 1: duplicate carrier type_identity -> MP_ERR_KERNEL_CARRIER.
-    bufs.actual.carriers[1].type_identity = 1u32;
-    assert_ok(|mp|::mp_collect_and_bind_modules(@bufs.actual, @bufs.expected, @mutable bufs.scratch) == |mp|::MP_ERR_KERNEL_CARRIER);
-    bufs.actual.carriers[1].type_identity = 2u32;
+    actual.carriers[1].type_identity = 1u32;
+    assert_ok(bind_test_modules(@actual, @expected, @mutable scratch).status == |mp|::MP_ERR_KERNEL_CARRIER);
+    actual.carriers[1].type_identity = 2u32;
 
     // Negative 2: duplicate carrier identity text -> MP_ERR_SOURCE_CARRIER.
-    bufs.actual.identities[2] = 101u64;
-    assert_ok(|mp|::mp_collect_and_bind_modules(@bufs.actual, @bufs.expected, @mutable bufs.scratch) == |mp|::MP_ERR_SOURCE_CARRIER);
-    bufs.actual.identities[2] = 202u64;
+    actual.identities[2] = 101u64;
+    assert_ok(bind_test_modules(@actual, @expected, @mutable scratch).status == |mp|::MP_ERR_SOURCE_CARRIER);
+    actual.identities[2] = 202u64;
 
     // Negative 3: duplicate block_id in machine -> MP_ERR_SOURCE_CARRIER.
-    bufs.actual.blocks[2].block_id = 2u64;
-    assert_ok(|mp|::mp_collect_and_bind_modules(@bufs.actual, @bufs.expected, @mutable bufs.scratch) == |mp|::MP_ERR_SOURCE_CARRIER);
-    bufs.actual.blocks[2].block_id = 3u64;
+    actual.blocks[2].block_id = 2u64;
+    assert_ok(bind_test_modules(@actual, @expected, @mutable scratch).status == |mp|::MP_ERR_SOURCE_CARRIER);
+    actual.blocks[2].block_id = 3u64;
 
     // Negative 4: callee declaration hash mismatch on call slot -> MP_ERR_SOURCE_CARRIER.
-    bufs.actual.ops[0].callee_decl_hash = 888u64;
-    assert_ok(|mp|::mp_collect_and_bind_modules(@bufs.actual, @bufs.expected, @mutable bufs.scratch) == |mp|::MP_ERR_SOURCE_CARRIER);
-    bufs.actual.ops[0].callee_decl_hash = 777u64;
+    actual.ops[0].callee_decl_hash = 888u64;
+    assert_ok(bind_test_modules(@actual, @expected, @mutable scratch).status == |mp|::MP_ERR_SOURCE_CARRIER);
+    actual.ops[0].callee_decl_hash = 777u64;
 
     // Negative 5: destination block formal signature mismatch on conditional edge -> MP_ERR_SOURCE_CARRIER.
-    bufs.actual.blocks[2].block_formals_sig = 99u64;
-    assert_ok(|mp|::mp_collect_and_bind_modules(@bufs.actual, @bufs.expected, @mutable bufs.scratch) == |mp|::MP_ERR_SOURCE_CARRIER);
-    bufs.actual.blocks[2].block_formals_sig = 33u64;
+    actual.blocks[2].block_formals_sig = 99u64;
+    assert_ok(bind_test_modules(@actual, @expected, @mutable scratch).status == |mp|::MP_ERR_SOURCE_CARRIER);
+    actual.blocks[2].block_formals_sig = 33u64;
 
-    assert_ok(|mp|::mp_collect_and_bind_modules(@bufs.actual, @bufs.expected, @mutable bufs.scratch) == |mp|::MP_OK);
+    assert_ok(bind_test_modules(@actual, @expected, @mutable scratch).status == |mp|::MP_OK);
 }
 
 public machine test_indexed_theorem_roots_carriers_and_grants()
     satisfies MathProofSlotsTests::run
     crashes? Trap {
-    mutable storage: MathProofSlotsTestBufs;
-    let bufs: @mutable MathProofSlotsTestBufs = @mutable storage;
     // Carrier indexing & O(log C) binary search on unsorted carriers.
     mutable carriers: [|mp|::MpCarrierRow; 3] = [
         |mp|::MpCarrierRow { type_identity: 30u32, carrier_key_hash: 3000u64 },
@@ -305,16 +444,11 @@ public machine test_indexed_theorem_roots_carriers_and_grants()
     let granted: [u32; 4] = [1u32, 2u32, 5u32, 7u32];
     assert_ok(|mp|::mp_check_grants_sorted(@closure_ok[..], @granted[..]));
     assert_ok(!|mp|::mp_check_grants_sorted(@closure_bad[..], @granted[..]));
-    assert_ok(bufs.actual.carriers_len == 0u64);
 }
 
 public machine test_math_proof_slots_unbounded_slices()
     satisfies MathProofSlotsTests::run
     crashes? Trap {
-    mutable storage: MathProofSlotsTestBufs;
-    let bufs: @mutable MathProofSlotsTestBufs = @mutable storage;
-    bufs.actual.carriers_len = 0u64;
-
     // 1. Term-row interner slice API: 50 distinct 8-byte rows (400 bytes > 256 byte / > 32 row caps)
     //    with a non-power-of-two 71-bucket table.
     mutable istate: |mp|::MpTermRowInternerSliceState = |mp|::MpTermRowInternerSliceState { row_bytes_len: 0u64, count: 0u64 };

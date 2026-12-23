@@ -9,9 +9,6 @@ use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // - `wire/src/codecs/module_wire/proofs/proof_output_wire.rs`
 // - `wire/src/codecs/module_wire/storage/borrow_wire.rs`
 
-public const MAX_BUF: u64 = 256u64;
-public const MAX_LIST: u64 = 8u64;
-
 public const OK: u32 = 0u32;
 public const ERR_BUFFER_TOO_SMALL: u32 = 1u32;
 public const ERR_UNEXPECTED_END: u32 = 2u32;
@@ -312,15 +309,6 @@ public data DataSubjectRow [copy] {
     structural_type: u64;
 }
 
-public data HypothesisHeader [copy] {
-    param_count: u32;
-    subject_count: u64;
-    subjects: [DataSubjectRow; 8];
-    requires_count: u32;
-    ensures_count: u32;
-    proof_param_count: u32;
-}
-
 public data ReadHypothesisHeader [copy] {
     code: u32;
     offset: u64;
@@ -542,17 +530,6 @@ public machine read_hypothesis_header_into(
             }
         }
     }
-}
-
-public machine write_hypothesis_header(
-    buf: @mutable [u8],
-    offset: u64,
-    h: @HypothesisHeader
-) -> WireCursor
-    requires offset <= buf.length
-    requires h.subject_count <= MAX_LIST
-    ensures result.offset <= buf.length {
-    write_hypothesis_header_slice(buf, offset, h.param_count, @h.subjects[0u64..h.subject_count], h.requires_count, h.ensures_count, h.proof_param_count)
 }
 
 // ---------------------------------------------------------------------------

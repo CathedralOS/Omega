@@ -10,9 +10,6 @@ arrays, fixed 2-entry stack edge tuples, and a flat power-of-2 chained byte-slab
 interner instead of BTreeSet/HashMap allocations.
 */
 
-public const MP_MAX_ITEMS: u64 = 32u64;
-public const MP_MAX_BYTES: u64 = 256u64;
-public const MP_BUCKETS: u64 = 64u64;
 public const MP_NONE: u32 = 4294967295u32;
 
 public const MP_OK: u8 = 0u8;
@@ -83,42 +80,6 @@ public data MpSlotRecord [copy] {
     formals_len: u32;
 }
 
-public data MpModuleModel {
-    identities: [u64; 32];
-    identities_len: u64;
-    carriers: [MpCarrierRow; 32];
-    carriers_len: u64;
-    machines: [MpMachineInput; 16];
-    machines_len: u64;
-    blocks: [MpBlockInput; 32];
-    blocks_len: u64;
-    ops: [MpOpSlotInput; 32];
-    ops_len: u64;
-}
-
-public data MpSlotScratch {
-    u32_buf: [u32; 32];
-    u64_buf: [u64; 32];
-    u64_buf2: [u64; 32];
-    actual_slots: [MpSlotRecord; 32];
-    actual_len: u64;
-    expected_slots: [MpSlotRecord; 32];
-    expected_len: u64;
-    matched: [bool8; 32];
-}
-
-// The slab can end at byte 256. Links store row index + 1 (1..32),
-// so a zero-initialized bucket or predecessor ends the chain.
-public data MpTermRowInterner {
-    row_bytes: [u8; 256];
-    row_bytes_len: u64;
-    row_offsets: [u16; 33];
-    row_hashes: [u64; 32];
-    previous: [u8; 32];
-    buckets: [u8; 64];
-    count: u64;
-}
-
 public data MpTermRowInternerSliceState [copy] {
     row_bytes_len: u64;
     count: u64;
@@ -184,32 +145,6 @@ public machine mp_interner_reset_slice(
         _ -> {}
     };
     mp_clear_u64_slice(buckets, 0u64)
-}
-
-public machine mp_interner_reset(
-    interner: @mutable MpTermRowInterner
-)
-    reaches none {
-    interner.row_bytes_len = 0u64;
-    interner.row_offsets[0u64] = 0u16;
-    interner.count = 0u64;
-    mp_interner_clear_buckets(interner, 0u64)
-}
-
-machine mp_interner_clear_buckets(
-    interner: @mutable MpTermRowInterner,
-    bucket: u64
-)
-    requires bucket <= MP_BUCKETS
-    reaches none
-    terminates by MP_BUCKETS - bucket {
-    transition bucket < MP_BUCKETS {
-        true -> {
-            interner.buckets[bucket] = 0u8;
-            mp_interner_clear_buckets(interner, bucket + 1u64)
-        },
-        _ -> {}
-    }
 }
 
 machine mp_bytes_eq_slice(
@@ -356,82 +291,6 @@ public machine mp_intern_term_row_slice(
                             previous[row_index] = buckets[bucket];
                             buckets[bucket] = row_index + 1u64;
                             state.count = row_index + 1u64;
-                            row_index as u32
-                        },
-                        _ -> MP_NONE
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine mp_probe_chain(
-    interner: @MpTermRowInterner,
-    link: u8,
-    hash: u64,
-    row: @[u8],
-    steps: u64
-) -> u8
-    requires steps <= MP_MAX_ITEMS && interner.row_bytes_len <= MP_MAX_BYTES && row.length <= MP_MAX_BYTES
-    reaches none
-    terminates by MP_MAX_ITEMS - steps {
-    transition link == 0u8 || steps >= MP_MAX_ITEMS {
-        true -> 0u8,
-        _ -> {
-            let row_index: u64 = (link as u64) - 1u64;
-            transition row_index < interner.count && row_index < MP_MAX_ITEMS {
-                true -> {
-                    let hit: bool8 = match interner.row_hashes[row_index] == hash {
-                        true -> {
-                            let start: u64 = interner.row_offsets[row_index] as u64;
-                            let end: u64 = interner.row_offsets[row_index + 1u64] as u64;
-                            match start <= end && end <= interner.row_bytes_len && end <= MP_MAX_BYTES && (end - start) == row.length {
-                                true -> mp_bytes_eq_slice(@interner.row_bytes[start..end], row, 0u64),
-                                _ -> false
-                            }
-                        },
-                        _ -> false
-                    };
-                    transition hit {
-                        true -> link,
-                        _ -> mp_probe_chain(interner, interner.previous[row_index], hash, row, steps + 1u64)
-                    }
-                },
-                _ -> 0u8
-            }
-        }
-    }
-}
-
-// Return a zero-based wire index or MP_NONE on capacity overflow.
-// Probe before checking capacity so existing rows still resolve in a full slab.
-public machine mp_intern_term_row(
-    interner: @mutable MpTermRowInterner,
-    row: @[u8]
-) -> u32
-    reaches none {
-    transition interner.count > MP_MAX_ITEMS || interner.row_bytes_len > MP_MAX_BYTES || row.length > MP_MAX_BYTES {
-        true -> MP_NONE,
-        _ -> {
-            let hash: u64 = mp_fnv1a(row, 0u64, 14695981039346656037u64);
-            let bucket: u64 = hash & (MP_BUCKETS - 1u64);
-            let found: u8 = mp_probe_chain(interner, interner.buckets[bucket], hash, row, 0u64);
-            transition found != 0u8 {
-                true -> (found as u32) - 1u32,
-                _ -> {
-                    let row_index: u64 = interner.count;
-                    let start: u64 = interner.row_bytes_len;
-                    transition row_index < MP_MAX_ITEMS && start + row.length <= MP_MAX_BYTES {
-                        true -> {
-                            let end: u64 = start + row.length;
-                            mp_copy_bytes_slice(@mutable interner.row_bytes[start..end], row, 0u64);
-                            interner.row_bytes_len = end;
-                            interner.row_offsets[row_index + 1u64] = end as u16;
-                            interner.row_hashes[row_index] = hash;
-                            interner.previous[row_index] = interner.buckets[bucket];
-                            interner.buckets[bucket] = (row_index + 1u64) as u8;
-                            interner.count = row_index + 1u64;
                             row_index as u32
                         },
                         _ -> MP_NONE
@@ -721,17 +580,6 @@ public machine mp_validate_identity_table_slice(
                 _ -> mp_validate_id_tail(entries, scratch_sorted, 1u64, 0u64)
             }
         }
-    }
-}
-
-public machine mp_validate_identity_table(
-    entries: @[u64],
-    scratch: @mutable MpSlotScratch
-) -> u8
-    reaches none {
-    transition entries.length > MP_MAX_ITEMS {
-        true -> MP_ERR_IDENTITY_TABLE,
-        _ -> mp_validate_identity_table_slice(entries, @mutable scratch.u64_buf[..])
     }
 }
 
@@ -1450,42 +1298,6 @@ public machine mp_collect_and_bind_modules_slice(
                     }
                 }
             }
-        }
-    }
-}
-
-public machine mp_collect_and_bind_modules(
-    actual: @MpModuleModel,
-    expected: @MpModuleModel,
-    scratch: @mutable MpSlotScratch
-) -> u8
-    reaches none {
-    transition actual.identities_len > MP_MAX_ITEMS || actual.carriers_len > MP_MAX_ITEMS || actual.machines_len > 16u64 || actual.blocks_len > MP_MAX_ITEMS
-            || actual.ops_len > MP_MAX_ITEMS || expected.identities_len > MP_MAX_ITEMS || expected.carriers_len > MP_MAX_ITEMS || expected.machines_len > 16u64
-            || expected.blocks_len > MP_MAX_ITEMS || expected.ops_len > MP_MAX_ITEMS {
-        true -> MP_ERR_OVERFLOW,
-        _ -> {
-            let res: MpBindModulesResult = mp_collect_and_bind_modules_slice(
-                @actual.identities[..actual.identities_len],
-                @actual.carriers[..actual.carriers_len],
-                @actual.machines[..actual.machines_len],
-                @actual.blocks[..actual.blocks_len],
-                @actual.ops[..actual.ops_len],
-                @expected.identities[..expected.identities_len],
-                @expected.carriers[..expected.carriers_len],
-                @expected.machines[..expected.machines_len],
-                @expected.blocks[..expected.blocks_len],
-                @expected.ops[..expected.ops_len],
-                @mutable scratch.u32_buf[..],
-                @mutable scratch.u64_buf[..],
-                @mutable scratch.u64_buf2[..],
-                @mutable scratch.actual_slots[..],
-                @mutable scratch.expected_slots[..],
-                @mutable scratch.matched[..]
-            );
-            scratch.actual_len = res.actual_len;
-            scratch.expected_len = res.expected_len;
-            res.status
         }
     }
 }
