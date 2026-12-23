@@ -235,35 +235,7 @@ pub fn materialize_selected_fixed_occurrences(
             )
         };
     let updates: Vec<Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError>> =
-        if function_count > 1 && worker_budget::current_workers() > 1 {
-            use worker_budget::prelude::*;
-            let mut order: Vec<usize> = (0..function_count).collect();
-            order.sort_unstable_by(|&left, &right| {
-                let left_fn = &base_plan.functions[left];
-                let right_fn = &base_plan.functions[right];
-                let left_work = (left_fn.virtual_registers.len() as u64)
-                    .saturating_mul(left_fn.blocks.len().max(1) as u64);
-                let right_work = (right_fn.virtual_registers.len() as u64)
-                    .saturating_mul(right_fn.blocks.len().max(1) as u64);
-                (right_work, right_fn.blocks.len(), left).cmp(&(
-                    left_work,
-                    left_fn.blocks.len(),
-                    right,
-                ))
-            });
-            let mut indexed: Vec<(
-                usize,
-                Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError>,
-            )> = order
-                .into_par_iter()
-                .with_max_len(1)
-                .map(|idx| (idx, process_function(idx)))
-                .collect();
-            indexed.sort_unstable_by_key(|(idx, _)| *idx);
-            indexed.into_iter().map(|(_, res)| res).collect()
-        } else {
-            (0..function_count).map(process_function).collect()
-        };
+        (0..function_count).map(process_function).collect();
     let mut transformed = base_plan.clone();
     for (function_index, update) in updates.into_iter().enumerate() {
         if let Some(updated) = update? {
@@ -585,7 +557,10 @@ fn rewrite_function_with_counts(
         return Err(FixedOccurrencesError::SourceMismatch);
     }
     if !block_updates.is_empty() || !settlement_updates.is_empty() {
-        let mut updated = function.clone();
+        let mut updated = match registers {
+            Some(registers) => function.with_virtual_registers(registers),
+            None => function.clone(),
+        };
         for (ordinal, producer, copy) in copies.foreign_inputs {
             use selected_instructions::calls::normalized_foreign::ScalarArgumentTransport;
             let call = updated
@@ -597,9 +572,6 @@ fn rewrite_function_with_counts(
                     *argument = ScalarArgumentTransport::Register(copy);
                 }
             }
-        }
-        if let Some(regs) = registers {
-            updated.virtual_registers = regs;
         }
         for (settlement_idx, new_pos) in settlement_updates {
             updated.boundary_settlements[settlement_idx].instruction_index = new_pos;

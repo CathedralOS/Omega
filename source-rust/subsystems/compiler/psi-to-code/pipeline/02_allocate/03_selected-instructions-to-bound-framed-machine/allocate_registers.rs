@@ -401,9 +401,6 @@ fn allocate(
         .project_phase(OptimizationExecutionPhase::AllocationRecovery);
     let recovery =
         selected_allocation_recovery(&phase).map_err(RegisterAllocationError::RecoveryCatalog)?;
-    let prepared =
-        prepare_allocation_legality_for_recovery(facts, recovery.map(|entry| entry.availability()))
-            .map_err(RegisterAllocationError::Legality)?;
     let rule = recovery.map(|entry| entry.rule());
     let search = match rule {
         Some(
@@ -412,6 +409,22 @@ fn allocate(
         ) => search,
         None | Some(AllocationRecoveryRule::FixedViewCopies(_)) => Default::default(),
     };
+    // Only plain assignment goes straight to runtime recovery on pressure.
+    // Interprocedural allocation places a caller by what its callees use, so a
+    // function cannot be tested alone.
+    let recovers_on_pressure = match rule {
+        None | Some(AllocationRecoveryRule::RuntimeSearch(_)) => !search.ipra,
+        Some(
+            AllocationRecoveryRule::FixedViewCopies(_)
+            | AllocationRecoveryRule::PressureRematerialization { .. },
+        ) => false,
+    };
+    let prepared = prepare_allocation_legality_for_recovery(
+        facts,
+        recovery.map(|entry| entry.availability()),
+        |function| recovers_on_pressure && allocation::exceeds_registers(function),
+    )
+    .map_err(RegisterAllocationError::Legality)?;
     let retain_liveness = body.retains_stage_inputs();
     let staged = match prepared {
         PreparedAllocationLegality::Ready(legality) => match rule {

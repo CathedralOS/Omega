@@ -1093,6 +1093,24 @@ impl SelectedBlocks {
             .position(|entry| entry.lookup().instruction_bits.test(instruction.0))
     }
 
+    /// Same as `instruction_block`, looking in block `likely` first. Registers
+    /// mostly follow the order of their definitions, so a caller walking them
+    /// passes the block it found last instead of searching from the entry.
+    pub fn instruction_block_near(
+        &self,
+        likely: usize,
+        instruction: SelectedInstructionId,
+    ) -> Option<usize> {
+        if self
+            .0
+            .get(likely)
+            .is_some_and(|entry| entry.lookup().instruction_bits.test(instruction.0))
+        {
+            return Some(likely);
+        }
+        self.instruction_block(instruction)
+    }
+
     pub fn instruction_index_in_block(
         &self,
         block_index: usize,

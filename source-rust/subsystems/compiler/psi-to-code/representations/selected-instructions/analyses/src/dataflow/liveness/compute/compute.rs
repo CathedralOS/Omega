@@ -1,7 +1,6 @@
 // Anchor for backward liveness computation over `SelectedFunction`s.
 //
-// `compute_terminal_liveness` dispatches `compute_function` across a program (in parallel
-// via `worker_budget` when multiple workers and functions are present). Each function
+// `compute_terminal_liveness` runs `compute_function` sequentially across a program. Each function
 // first rejects unsupported operand constraints (`UseDef`, malformed ties, and incompatible
 // early-clobbers) and validates edge value transports, then solves backward block-level
 // liveness in `flow::FunctionFlow`. Full `compute_function` assigns dense `LivenessPosition`s
@@ -32,15 +31,9 @@ pub(crate) fn compute_terminal_liveness(
     let plan = selected.selected_plan();
     let rows = &plan.functions;
     let compute = |index| compute_function(index, &rows[index]).map(Arc::new);
-    let functions = if rows.len() > 1 && worker_budget::current_workers() > 1 {
-        use worker_budget::prelude::*;
-        let results: Vec<_> = (0..rows.len()).into_par_iter().map(compute).collect();
-        results.into_iter().collect::<Result<Vec<_>, _>>()?
-    } else {
-        (0..rows.len())
-            .map(compute)
-            .collect::<Result<Vec<_>, _>>()?
-    };
+    let functions = (0..rows.len())
+        .map(compute)
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(LivenessPlan {
         selected: selected.shared_selected_plan(),
         optimization_unit: selected.optimization_unit_identity(),

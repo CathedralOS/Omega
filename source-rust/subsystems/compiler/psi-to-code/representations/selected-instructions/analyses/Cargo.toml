@@ -6,7 +6,6 @@ version.workspace = true
 
 [dependencies]
 calling-conventions = { path = "../../../targets/calling-conventions" }
-worker-budget = { path = "../../../../foundation/worker-budget" }
 selected-analysis-facts = { path = "../published/facts" }
 operation-evidence = { path = "../../operation-evidence" }
 target-x86_64 = { path = "../../../targets/target-x86_64" }

@@ -64,6 +64,7 @@ pub(crate) fn analyze_allocation_legality_partial(
     constraints: &PreparedRegisterConstraintCatalog,
     reservations: &ValidatedRegisterReservationProfile,
     selected_keys: &TargetRegisterEnvironmentConstraintKeys,
+    needs_recovery: impl Fn(compute::AnalyzedFunction<'_>) -> bool + Sync,
 ) -> Result<
     Result<
         ValidatedAllocationLegality,
@@ -79,6 +80,7 @@ pub(crate) fn analyze_allocation_legality_partial(
         constraints,
         reservations,
         selected_keys,
+        needs_recovery,
     )? {
         Ok(plan) => Ok(Ok(validate::admit(plan, &[], &[])?)),
         Err(partial) => Ok(Err(partial)),
@@ -151,15 +153,9 @@ failed_display!(
 );
 
 impl ValidatedAllocationLegality {
-    /// Drop the underlying per-function legality rows in parallel when this
-    /// handle is the sole owner and multiple workers are available.
+    /// Drop the underlying allocation legality plan.
     pub fn parallel_drop(self) {
-        if worker_budget::current_workers() > 1
-            && let Ok(plan) = std::sync::Arc::try_unwrap(self.plan)
-        {
-            use worker_budget::prelude::*;
-            plan.functions.into_par_iter().for_each(drop);
-        }
+        drop(self);
     }
 
     pub fn shared_plan(&self) -> std::sync::Arc<AllocationLegalityPlan> {

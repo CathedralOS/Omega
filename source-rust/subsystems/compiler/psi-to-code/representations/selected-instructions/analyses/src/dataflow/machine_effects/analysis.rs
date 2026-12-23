@@ -5,6 +5,7 @@ use crate::analyze_pre_allocation_machine_effects;
 
 use register_environment::ValidatedTargetRegisterEnvironment;
 
+use super::MachineEffectDerivation;
 use super::MachineEffectStageError;
 use super::catalog::prepared_catalog;
 
@@ -21,6 +22,24 @@ pub(super) fn analyze<S: crate::SelectedProgramView>(
         environment.reservations(),
         &environment.allocation_constraint_keys(),
         &catalog,
+    )
+    .map_err(MachineEffectStageError::Analysis)
+}
+
+/// Check the roots `analyze` checks, then derive functions on request.
+pub(super) fn derive<'a, S: crate::SelectedProgramView>(
+    selected: &'a S,
+    environment: &'a ValidatedTargetRegisterEnvironment,
+    catalog: &'a selected_instructions::PreparedMachineEffectCatalog,
+) -> Result<MachineEffectDerivation<'a>, MachineEffectStageError> {
+    MachineEffectDerivation::new(
+        selected,
+        environment.identity(),
+        environment.physical(),
+        environment.constraints(),
+        environment.reservations(),
+        &environment.allocation_constraint_keys(),
+        catalog,
     )
     .map_err(MachineEffectStageError::Analysis)
 }

@@ -30,15 +30,7 @@ impl<'a> EvexVl<'a> {
             })
         };
         let needs_evex_scan = plan.target.architecture == Architecture::X86_64
-            && (deployment.contains(Avx512vl)
-                || if plan.functions.len() >= 2 && worker_budget::current_workers() > 1 {
-                    use worker_budget::prelude::*;
-                    (0..plan.functions.len())
-                        .into_par_iter()
-                        .any(|index| has_probe(&plan.functions[index]))
-                } else {
-                    plan.functions.iter().any(has_probe)
-                });
+            && (deployment.contains(Avx512vl) || plan.functions.iter().any(has_probe));
         if needs_evex_scan {
             let functions: Vec<_> = plan.functions.iter().collect();
             let vl = compute_x86_entry_feature(&functions, &plan.contracts, Avx512vl);

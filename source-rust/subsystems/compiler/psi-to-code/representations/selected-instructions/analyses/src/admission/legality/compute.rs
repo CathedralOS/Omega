@@ -4,6 +4,7 @@
 use crate::{AllocationLegalityError, ValidatedAllocatorAvailability, analyze_allocation_legality};
 
 use crate::StagedOptimizedLiveRanges;
+use crate::admission::allocation_legality::compute::AnalyzedFunction;
 
 use super::custody::custody_receipt;
 use super::{
@@ -38,10 +39,12 @@ pub(super) fn compute_allocation_legality(
 // Same legality derivation as `compute_allocation_legality`, but turns
 // `NoCandidateViews` into `PreparedAllocationLegality::NoCandidateViews` so a
 // caller can widen availability or run a recovery rewrite without losing
-// ownership of `ranges` and `availability`.
+// ownership of `ranges` and `availability`. A leading function that
+// `needs_recovery` names ends the derivation the same way.
 pub(super) fn compute_allocation_legality_for_recovery(
     ranges: StagedOptimizedLiveRanges,
     availability: ValidatedAllocatorAvailability,
+    needs_recovery: impl Fn(AnalyzedFunction<'_>) -> bool + Sync,
 ) -> Result<PreparedAllocationLegality, OptimizedAllocationLegalityCustodyError> {
     let environment = ranges.register_environment();
     match crate::admission::allocation_legality::analyze_allocation_legality_partial(
@@ -52,6 +55,7 @@ pub(super) fn compute_allocation_legality_for_recovery(
         environment.constraints(),
         environment.reservations(),
         &environment.allocation_constraint_keys(),
+        needs_recovery,
     ) {
         Ok(Ok(legality)) => {
             let custody = custody_receipt(ranges.custody(), availability.receipt().identity());

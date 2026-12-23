@@ -98,20 +98,11 @@ impl PartialLegalityRecoveryFacts {
         let count = next_plan.functions.len();
         let base_liveness_functions = &base_liveness.plan().functions;
         let base_range_functions = &base_ranges.plan().functions;
-        let (previous_evex, evex) =
-            if !cached_legality.is_empty() && count > 1 && worker_budget::current_workers() > 1 {
-                let (prev, next) = worker_budget::join(
-                    || allocation_legality::compute::EvexVl::new(prev_plan),
-                    || allocation_legality::compute::EvexVl::new(next_plan),
-                );
-                (Some(prev), next)
-            } else {
-                (
-                    (!cached_legality.is_empty())
-                        .then(|| allocation_legality::compute::EvexVl::new(prev_plan)),
-                    allocation_legality::compute::EvexVl::new(next_plan),
-                )
-            };
+        let (previous_evex, evex) = (
+            (!cached_legality.is_empty())
+                .then(|| allocation_legality::compute::EvexVl::new(prev_plan)),
+            allocation_legality::compute::EvexVl::new(next_plan),
+        );
         let analyze = |index: usize, scratch: &mut ReanalysisScratch| {
             let function = &next_plan.functions[index];
             let abi = next_plan.contracts.function_abi(function.machine);
@@ -207,40 +198,10 @@ impl PartialLegalityRecoveryFacts {
                 legality,
             ))
         };
-        let functions: Vec<_> = if count > 1 && worker_budget::current_workers() > 1 {
-            use worker_budget::prelude::*;
-            // Schedule largest virtual-register counts first (LPT) so heavy modified
-            // functions start immediately instead of forming a worker tail.
-            let mut order: Vec<usize> = (0..count).collect();
-            order.sort_unstable_by(|&left, &right| {
-                let left_fn = &next_plan.functions[left];
-                let right_fn = &next_plan.functions[right];
-                (
-                    right_fn.virtual_registers.len(),
-                    right_fn.blocks.len(),
-                    left,
-                )
-                    .cmp(&(
-                        left_fn.virtual_registers.len(),
-                        left_fn.blocks.len(),
-                        right,
-                    ))
-            });
-            let mut indexed: Vec<_> = order
-                .into_par_iter()
-                .with_max_len(1)
-                .map_init(ReanalysisScratch::default, |scratch, index| {
-                    (index, analyze(index, scratch))
-                })
-                .collect();
-            indexed.sort_unstable_by_key(|(index, _)| *index);
-            indexed.into_iter().map(|(_, result)| result).collect()
-        } else {
-            let mut scratch = ReanalysisScratch::default();
-            (0..count)
-                .map(|index| analyze(index, &mut scratch))
-                .collect()
-        };
+        let mut scratch = ReanalysisScratch::default();
+        let functions: Vec<_> = (0..count)
+            .map(|index| analyze(index, &mut scratch))
+            .collect();
         let mut liveness_functions = Vec::with_capacity(count);
         let mut liveness_materialized = Vec::with_capacity(count);
         let mut range_functions = Vec::with_capacity(count);
@@ -409,8 +370,7 @@ pub struct ReplacedRecoveryFacts {
 
 impl ReplacedRecoveryFacts {
     pub fn parallel_drop(self) {
-        use worker_budget::prelude::*;
-        self.functions.into_par_iter().for_each(drop);
+        drop(self);
     }
 }
 
@@ -515,17 +475,10 @@ impl UnsealedRecoveryFacts {
         let next_plan = selected.selected_plan();
         let count = next_plan.functions.len();
         let availability_unchanged = self.availability == availability.receipt().identity();
-        let (previous_evex, evex) = if count > 1 && worker_budget::current_workers() > 1 {
-            worker_budget::join(
-                || allocation_legality::compute::EvexVl::new(prev_plan),
-                || allocation_legality::compute::EvexVl::new(next_plan),
-            )
-        } else {
-            (
-                allocation_legality::compute::EvexVl::new(prev_plan),
-                allocation_legality::compute::EvexVl::new(next_plan),
-            )
-        };
+        let (previous_evex, evex) = (
+            allocation_legality::compute::EvexVl::new(prev_plan),
+            allocation_legality::compute::EvexVl::new(next_plan),
+        );
         let mut next = Self {
             selected: selected.shared_selected_plan(),
             availability: availability.receipt().identity(),
@@ -620,41 +573,7 @@ impl UnsealedRecoveryFacts {
                 legality_carried,
             ))
         };
-        let functions: Vec<_> = if count > 1 && worker_budget::current_workers() > 1 {
-            use worker_budget::prelude::*;
-            let mut order: Vec<usize> = (0..count).collect();
-            order.sort_unstable_by(|&left, &right| {
-                let left_fn = &next_plan.functions[left];
-                let right_fn = &next_plan.functions[right];
-                let left_work = (left_fn.virtual_registers.len() as u64)
-                    .saturating_mul(left_fn.blocks.len().max(1) as u64);
-                let right_work = (right_fn.virtual_registers.len() as u64)
-                    .saturating_mul(right_fn.blocks.len().max(1) as u64);
-                (
-                    right_work,
-                    right_fn.virtual_registers.len(),
-                    right_fn.blocks.len(),
-                    left,
-                )
-                    .cmp(&(
-                        left_work,
-                        left_fn.virtual_registers.len(),
-                        left_fn.blocks.len(),
-                        right,
-                    ))
-            });
-            let mut indexed: Vec<_> = order
-                .into_par_iter()
-                .with_max_len(1)
-                .map_init(ReanalysisScratch::default, |worker_scratch, index| {
-                    (index, analyze(index, worker_scratch))
-                })
-                .collect();
-            indexed.sort_unstable_by_key(|(index, _)| *index);
-            indexed.into_iter().map(|(_, result)| result).collect()
-        } else {
-            (0..count).map(|index| analyze(index, scratch)).collect()
-        };
+        let functions: Vec<_> = (0..count).map(|index| analyze(index, scratch)).collect();
         for result in functions {
             let (liveness, materialized, ranges, range_carried, legality, legality_carried) =
                 result?;
@@ -995,7 +914,7 @@ impl UnsealedRecoveryFacts {
         let next_plan = selected.selected_plan();
         let mut liveness_functions = self.liveness_functions;
         if materialize_liveness {
-            let mut unmaterialized: Vec<usize> = self
+            let unmaterialized: Vec<usize> = self
                 .liveness_materialized
                 .iter()
                 .enumerate()
@@ -1006,31 +925,7 @@ impl UnsealedRecoveryFacts {
                     liveness::compute::compute_function(index, &next_plan.functions[index])
                         .map(|live| (index, Arc::new(live)))
                 };
-                let computed: Vec<_> =
-                    if unmaterialized.len() > 1 && worker_budget::current_workers() > 1 {
-                        use worker_budget::prelude::*;
-                        unmaterialized.sort_unstable_by(|&left, &right| {
-                            let left_fn = &next_plan.functions[left];
-                            let right_fn = &next_plan.functions[right];
-                            (
-                                right_fn.virtual_registers.len(),
-                                right_fn.blocks.len(),
-                                left,
-                            )
-                                .cmp(&(
-                                    left_fn.virtual_registers.len(),
-                                    left_fn.blocks.len(),
-                                    right,
-                                ))
-                        });
-                        unmaterialized
-                            .into_par_iter()
-                            .with_max_len(1)
-                            .map(compute_one)
-                            .collect()
-                    } else {
-                        unmaterialized.into_iter().map(compute_one).collect()
-                    };
+                let computed: Vec<_> = unmaterialized.into_iter().map(compute_one).collect();
                 for result in computed {
                     let (index, live) =
                         result.map_err(|_| AllocationLegalityError::RootMismatch)?;
@@ -1059,29 +954,13 @@ impl UnsealedRecoveryFacts {
             allocator_availability: availability.receipt().identity(),
             functions: self.legality_functions,
         };
-        let (validated_ranges, validated_legality) =
-            if next_plan.functions.len() > 1 && worker_budget::current_workers() > 1 {
-                let (ranges, legality) = worker_budget::join(
-                    || live_ranges::validate::admit(range_plan, range_carried, anchor_range_counts),
-                    || {
-                        allocation_legality::validate::admit(
-                            legality_plan,
-                            legality_carried,
-                            anchor_legality_counts,
-                        )
-                    },
-                );
-                (ranges, legality?)
-            } else {
-                let ranges =
-                    live_ranges::validate::admit(range_plan, range_carried, anchor_range_counts);
-                let legality = allocation_legality::validate::admit(
-                    legality_plan,
-                    legality_carried,
-                    anchor_legality_counts,
-                )?;
-                (ranges, legality)
-            };
+        let validated_ranges =
+            live_ranges::validate::admit(range_plan, range_carried, anchor_range_counts);
+        let validated_legality = allocation_legality::validate::admit(
+            legality_plan,
+            legality_carried,
+            anchor_legality_counts,
+        )?;
         Ok((validated_liveness, validated_ranges, validated_legality))
     }
 }

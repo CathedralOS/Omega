@@ -9,24 +9,24 @@
 // one chosen physical instruction form, and its operand footprints still needed to
 // be projected onto concrete physical storage, read, and write units.
 //
-// Our stage (`stage_optimized_post_allocation_machine_plan`) executes in three
-// deterministic steps:
+// Our stage (`stage_optimized_post_allocation_machine_plan`) lowers functions in
+// parallel, each in one visit, and then seals the program:
 //
 //     AllocatedProgramFacts (including its register environment)
 //       |
-//       |  1. plan::compute_post_allocation_machine_plan (:UniqueApplicableChoice)
+//       |  plan::compute_post_allocation_machine_plan, for each function:
+//       |    1. derive its machine effects from the admitted catalog
+//       |    2. bind every operand to its home view's physical units and every
+//       |       instruction to its unique applicable baseline alternative
+//       |       (:UniqueApplicableChoice)
+//       |    3. rewrite instructions onto ISA-declared OptimizationSelected forms
+//       |       when their extra clobbered units are proved dead
+//       |       (:DeclaredFormLiveness)
+//       |    4. release the effects
 //       v
-//     Baseline PostAllocationMachinePlan
-//       |     (every operand bound to its home view's physical units;
-//       |      each instruction bound to its unique applicable baseline alternative)
+//     PostAllocationMachinePlan + PostAllocationMachineOptimizationRun
 //       |
-//       |  2. optimization::execute_post_allocation_machine_optimizations (:DeclaredFormLiveness)
-//       v
-//     Rewritten PostAllocationMachinePlan + PostAllocationMachineOptimizationRun
-//       |     (selected post-allocation rules rewrite instructions onto ISA-declared
-//       |      OptimizationSelected forms when extra clobbered units are proved dead)
-//       |
-//       |  3. ValidatedPostAllocationMachinePlan::new (:PostAllocationCustody)
+//       |  ValidatedPostAllocationMachinePlan::new (:PostAllocationCustody)
 //       v
 //     PostAllocationMachineOutput { program: MachineBody, replay: Option<RetainedPostAllocationMachine> }
 //
@@ -45,10 +45,10 @@
 // chosen by local operand aliasing alone because they are only sound when those
 // extra units are dead after the instruction.
 //
-// By constructing the complete physical unit footprint of every instruction first,
-// our post-allocation optimization phase (`:DeclaredFormLiveness`) can compute
-// exact physical-unit liveness directly over `PostAllocationMachinePlan` without
-// reaching back to virtual-register live ranges. Both baseline construction and
+// By constructing the complete physical unit footprint of a function first, our
+// post-allocation optimization phase (`:DeclaredFormLiveness`) can compute exact
+// physical-unit liveness directly over that function without reaching back to
+// virtual-register live ranges or reading any other function. Both baseline construction and
 // optimization-selected forms draw from the same ISA alternative table, keeping
 // target instruction definitions in one place.
 
@@ -101,10 +101,12 @@ macro_rules! borrowed_accessors {
 mod optimization;
 mod plan;
 
+use selected_instruction_analyses::{derive_machine_effects, prepared_machine_effect_catalog};
 use std::sync::Arc;
 
-use optimization::execute_post_allocation_machine_optimizations;
-use optimization::{PostAllocationMachineOptimizationError, PostAllocationMachineOptimizationRun};
+use optimization::{
+    DeclaredFormRules, PostAllocationMachineOptimizationError, PostAllocationMachineOptimizationRun,
+};
 use plan::{PlanSources, compute_post_allocation_machine_plan};
 use plan::{PostAllocationMachineError, ValidatedPostAllocationMachinePlan};
 
@@ -115,21 +117,33 @@ pub(crate) fn stage_optimized_post_allocation_machine_plan(
 ) -> Result<PostAllocationMachineOutput, OptimizedPostAllocationMachinePipelineError> {
     let allocation = allocated.facts();
     let environment = allocation.environment;
-    let mut machine = compute_post_allocation_machine_plan(&PlanSources {
-        allocation,
-        register_environment: environment.identity(),
-        physical: environment.physical(),
-        constraints: environment.constraints(),
-    })
-    .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
-    let optimization = execute_post_allocation_machine_optimizations(
-        &mut machine,
-        allocation.selected.plan,
-        allocation.effects,
+    let rules = DeclaredFormRules::resolve(
         allocation.publication.selections(),
-        allocation.publication.budget(),
+        allocation.selected.plan.target.architecture,
     )
     .map_err(OptimizedPostAllocationMachinePipelineError::Optimization)?;
+    let machine_effects = |error| {
+        OptimizedPostAllocationMachinePipelineError::PostAllocation(
+            PostAllocationMachineError::MachineEffects(error),
+        )
+    };
+    let catalog =
+        prepared_machine_effect_catalog(allocation.selected.plan.target, environment.constraints())
+            .map_err(machine_effects)?;
+    let selected = allocated.selected();
+    let effects =
+        derive_machine_effects(&selected, environment, &catalog).map_err(machine_effects)?;
+    let (machine, optimization) = compute_post_allocation_machine_plan(
+        &PlanSources {
+            allocation,
+            register_environment: environment.identity(),
+            physical: environment.physical(),
+            constraints: environment.constraints(),
+            effects: &effects,
+        },
+        &rules,
+        allocation.publication.budget(),
+    )?;
     let machine = ValidatedPostAllocationMachinePlan::new(machine);
     let mut current = post_allocation_machine::PostAllocationMachineProgram {
         contracts: Arc::clone(&allocation.selected.plan.contracts),

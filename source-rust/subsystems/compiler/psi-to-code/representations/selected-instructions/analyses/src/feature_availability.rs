@@ -842,12 +842,7 @@ pub fn compute_x86_entry_features<F: std::borrow::Borrow<SelectedFunction> + Syn
     };
 
     let caller_summaries: Vec<(X86FeatureSet, Vec<(usize, X86FeatureSet)>)> =
-        if function_count > 1 && worker_budget::current_workers() > 1 {
-            use worker_budget::prelude::*;
-            functions.par_iter().map(scan_caller).collect()
-        } else {
-            functions.iter().map(scan_caller).collect()
-        };
+        functions.iter().map(scan_caller).collect();
 
     let mut all_probes = X86FeatureSet::EMPTY;
     for &(probes, _) in &caller_summaries {
@@ -1030,15 +1025,7 @@ fn compute_entry_proof<F: std::borrow::Borrow<SelectedFunction> + Sync>(
     };
 
     let scanned: Vec<(bool, Vec<(usize, bool)>)> =
-        if function_count >= 2 && worker_budget::current_workers() > 1 {
-            use worker_budget::prelude::*;
-            function_refs
-                .par_iter()
-                .map(|func| scan_one(func))
-                .collect()
-        } else {
-            function_refs.iter().map(|func| scan_one(func)).collect()
-        };
+        function_refs.iter().map(|func| scan_one(func)).collect();
 
     let mut entry_instruction_proof = vec![false; function_count];
     let mut has_internal_caller = vec![false; function_count];

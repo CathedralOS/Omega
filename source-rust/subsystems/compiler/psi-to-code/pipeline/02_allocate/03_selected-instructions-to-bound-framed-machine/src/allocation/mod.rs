@@ -110,8 +110,8 @@ pub use rewrites::{
 pub use selected_input::ValidatedSelectedAnalysis;
 
 pub(crate) use assignment::recovery::{
-    assign_with_runtime_recovery, fixed_view_allocation, pressure_rematerialization_allocation,
-    recover_without_candidate_views,
+    assign_with_runtime_recovery, exceeds_registers, fixed_view_allocation,
+    pressure_rematerialization_allocation, recover_without_candidate_views,
 };
 
 pub(crate) use assignment::baseline::{
@@ -148,3 +148,13 @@ pub use preservation::{
 };
 
 pub use selected_instruction_analyses::{ValidatedAllocationLegality, ValidatedLiveRanges};
+
+/// Free tables nothing reads any more before running `work`, so single-core
+/// peak memory stays bounded.
+pub(crate) fn while_releasing<Output>(
+    release: impl FnOnce(),
+    work: impl FnOnce() -> Output,
+) -> Output {
+    release();
+    work()
+}

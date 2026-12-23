@@ -1289,8 +1289,9 @@ fn place_packed_with_scratch<K: PackedSelectionKey>(
             let new_degree = state.degrees[remaining] - 1;
             state.degrees[remaining] = new_degree;
             let old_mask = state.viable_masks[remaining];
-            let new_mask = old_mask & !view_conflict_masks[rev_mask as usize];
-            if new_mask != old_mask {
+            let conflict_mask = view_conflict_masks[rev_mask as usize];
+            if old_mask.intersects(conflict_mask) {
+                let new_mask = old_mask & !conflict_mask;
                 state.viable_masks[remaining] = new_mask;
                 let viable_count = new_mask.count_ones();
                 if viable_count == 0 {

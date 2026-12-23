@@ -3,6 +3,9 @@
 // rematerialization), each falling back to `runtime_spill` when register pressure remains.
 use crate::RegisterAllocationError;
 use crate::allocation::FixedViewCopyPolicy;
+use crate::allocation::home_assignment::compute::{
+    PlacementInputs, PlacementScratch, compute_function_with_avoided_views_and_scratch,
+};
 use crate::allocation::output::StagedAllocation;
 use crate::allocation::stage_optimized_active_resident_rematerialization_pressure;
 use crate::allocation::{
@@ -10,9 +13,11 @@ use crate::allocation::{
     probe_optimized_fixed_precolored_segment_homes, stage_optimized_fixed_precolored_segment_homes,
     stage_optimized_fixed_view_copies, stage_optimized_selected_reanalysis,
 };
+use crate::register_mask::RegisterMask;
 use register_homes::{RecoveryClassificationPolicy, SpillChoicePolicy};
 use selected_instruction_analyses::{
-    StagedOptimizedAllocationLegality, StagedOptimizedLiveRanges, ValidatedAllocatorAvailability,
+    AnalyzedFunction, StagedOptimizedAllocationLegality, StagedOptimizedLiveRanges,
+    ValidatedAllocatorAvailability,
 };
 
 pub(crate) fn recover_without_candidate_views(
@@ -32,6 +37,25 @@ pub(crate) fn recover_without_candidate_views(
         )
         .map_err(RegisterAllocationError::RuntimeSpill)?,
     ))
+}
+
+/// Whether plain placement leaves this function short of registers, which sends
+/// the program to `recover_without_candidate_views`.
+pub(crate) fn exceeds_registers(function: AnalyzedFunction<'_>) -> bool {
+    compute_function_with_avoided_views_and_scratch(
+        PlacementInputs {
+            function: 0,
+            legality: function.legality,
+            ranges: function.ranges,
+            selected: Some(function.selected),
+            physical: function.physical,
+            avoid_mask: RegisterMask::EMPTY,
+            avoid_views: &[],
+        },
+        None,
+        &mut PlacementScratch::default(),
+    )
+    .is_err_and(|error| error.admits_runtime_recovery())
 }
 
 /// Assign homes directly; spill and split at run time when pressure

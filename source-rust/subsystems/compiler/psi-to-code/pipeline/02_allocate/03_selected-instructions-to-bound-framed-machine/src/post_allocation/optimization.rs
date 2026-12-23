@@ -1,94 +1,155 @@
-// We run post-allocation machine optimizations over `PostAllocationMachinePlan`,
-// rewriting instructions onto ISA-declared `OptimizationSelected` forms when
-// their extra defined or clobbered physical register units are proved dead.
+// We run post-allocation machine optimizations over each function's physical
+// rows as soon as it is lowered, rewriting instructions onto ISA-declared
+// `OptimizationSelected` forms when their extra defined or clobbered physical
+// register units are proved dead.
 
 use optimization_core::{
     Optimization, OptimizationExecutionPhase, OptimizationSelectionIdentity,
     OptimizationSelections, OptimizationWorkBudget, OptimizationWorkUsage,
 };
-use post_allocation_machine::{
-    PostAllocationMachineFunction, PostAllocationMachineInstruction, PostAllocationMachinePlan,
-};
+use post_allocation_machine::{PostAllocationMachineFunction, PostAllocationMachineInstruction};
 use register_model::RegisterUnitId;
 use selected_instructions::{
     FunctionMachineEffects, MachineAlternative, MachineAlternativeApplicability,
-    MachineAlternativeKey, PreAllocationMachineEffectPlan, SelectedInstructionId,
-    SelectedInstructionKind, SelectedInstructionPlan, terminator_successors,
+    MachineAlternativeKey, SelectedFunction, SelectedInstructionId, SelectedInstructionKind,
+    terminator_successors,
 };
 use semantic_vocabulary::IntegerValue;
 use target::Architecture;
 
-pub(crate) fn execute_post_allocation_machine_optimizations(
-    plan: &mut PostAllocationMachinePlan,
-    selected: &SelectedInstructionPlan,
-    effects: &PreAllocationMachineEffectPlan,
-    selections: &OptimizationSelections,
-    budget: OptimizationWorkBudget,
-) -> Result<PostAllocationMachineOptimizationRun, PostAllocationMachineOptimizationError> {
-    let phase = OptimizationExecutionPhase::PostAllocationMachine;
-    let projection = selections.project_phase(phase);
-    let rules = projection.selections().as_slice();
-    let mut usage = OptimizationWorkUsage {
-        iterations: 1,
-        ..OptimizationWorkUsage::default()
-    };
-    let executions = if rules.is_empty() {
-        // Every budget axis is nonzero, so one zero-work iteration always fits;
-        // skip building the successor table and walking the plan.
-        Vec::new()
-    } else {
-        execute_rules(plan, selected, effects, rules, budget, &mut usage)?
-    };
-    Ok(PostAllocationMachineOptimizationRun {
-        complete_selection: projection.complete_selection(),
-        phase_selections: projection.selections().identity(),
-        executions,
-        usage,
-    })
+/// The build's selected rules, resolved once before any function is lowered.
+/// A rule reads and rewrites one function at a time, so each runs while that
+/// function's machine effects are still in hand.
+pub(crate) struct DeclaredFormRules {
+    complete_selection: OptimizationSelectionIdentity,
+    phase_selections: OptimizationSelectionIdentity,
+    executors: Box<[RuleExecutor]>, // In selection order.
 }
 
-fn execute_rules(
-    plan: &mut PostAllocationMachinePlan,
-    selected: &SelectedInstructionPlan,
-    effects: &PreAllocationMachineEffectPlan,
-    rules: &[Optimization],
-    budget: OptimizationWorkBudget,
-    usage: &mut OptimizationWorkUsage,
-) -> Result<Vec<PostAllocationMachineRuleExecution>, PostAllocationMachineOptimizationError> {
-    let phase = OptimizationExecutionPhase::PostAllocationMachine;
-    let successors = successor_table(selected)?;
-    let mut executions = Vec::with_capacity(rules.len());
-    for optimization in rules.iter().copied() {
-        let rule = executor(optimization)
-            .ok_or(PostAllocationMachineOptimizationError::NoExecutor { optimization })?;
-        if plan.target.architecture != rule.required_architecture {
-            return Err(PostAllocationMachineOptimizationError::TargetMismatch {
-                optimization,
-                required: rule.required_architecture,
-                actual: plan.target.architecture,
-            });
-        }
-        usage.rule_evaluations = usage.rule_evaluations.saturating_add(1);
-        let mut context = RuleContext {
-            plan,
-            effects,
-            successors: &successors,
-            usage,
-        };
-        executions.push((rule.run)(optimization, &mut context)?);
-    }
-    let extent = plan
-        .functions
-        .iter()
-        .flat_map(|function| function.blocks.iter())
-        .try_fold(0_u64, |count, block| {
-            count.checked_add(block.instructions.len() as u64)
+/// What every selected rule did to one function, in selection order.
+pub(crate) type FunctionRuleRun = (
+    Vec<PostAllocationMachineRuleExecution>,
+    OptimizationWorkUsage,
+);
+
+impl DeclaredFormRules {
+    pub(crate) fn resolve(
+        selections: &OptimizationSelections,
+        architecture: Architecture,
+    ) -> Result<Self, PostAllocationMachineOptimizationError> {
+        let projection =
+            selections.project_phase(OptimizationExecutionPhase::PostAllocationMachine);
+        let executors = projection
+            .selections()
+            .as_slice()
+            .iter()
+            .copied()
+            .map(|optimization| {
+                let rule = executor(optimization)
+                    .ok_or(PostAllocationMachineOptimizationError::NoExecutor { optimization })?;
+                if architecture != rule.required_architecture {
+                    return Err(PostAllocationMachineOptimizationError::TargetMismatch {
+                        optimization,
+                        required: rule.required_architecture,
+                        actual: architecture,
+                    });
+                }
+                Ok(rule)
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            complete_selection: projection.complete_selection(),
+            phase_selections: projection.selections().identity(),
+            executors,
         })
-        .ok_or(PostAllocationMachineOptimizationError::CountOverflow)?;
-    if !usage.within(budget.for_extent(extent)) {
-        return Err(PostAllocationMachineOptimizationError::BudgetExhausted { phase });
     }
-    Ok(executions)
+
+    /// Apply every selected rule to one freshly lowered function.
+    pub(crate) fn run(
+        &self,
+        function_index: usize,
+        selected: &SelectedFunction,
+        function: &mut PostAllocationMachineFunction,
+        effects: &FunctionMachineEffects,
+    ) -> Result<FunctionRuleRun, PostAllocationMachineOptimizationError> {
+        let mut usage = OptimizationWorkUsage::default();
+        if self.executors.is_empty() {
+            return Ok((Vec::new(), usage));
+        }
+        let successors = function_successors(function_index, selected)?;
+        let executions = self
+            .executors
+            .iter()
+            .map(|rule| {
+                rewrite_declared_forms(
+                    rule.optimization,
+                    function_index,
+                    function,
+                    effects,
+                    &successors,
+                    &mut usage,
+                    rule.admits,
+                )
+            })
+            .collect::<Result<_, _>>()?;
+        Ok((executions, usage))
+    }
+
+    /// Join the per-function runs, in roster order, and hold their total work
+    /// to the budget for the whole program.
+    pub(crate) fn finish(
+        &self,
+        functions: &[PostAllocationMachineFunction],
+        runs: Vec<FunctionRuleRun>,
+        budget: OptimizationWorkBudget,
+    ) -> Result<PostAllocationMachineOptimizationRun, PostAllocationMachineOptimizationError> {
+        let mut usage = OptimizationWorkUsage {
+            iterations: 1,
+            rule_evaluations: self.executors.len() as u64,
+            ..OptimizationWorkUsage::default()
+        };
+        let mut executions: Vec<_> = self
+            .executors
+            .iter()
+            .map(|rule| PostAllocationMachineRuleExecution {
+                optimization: rule.optimization,
+                candidates: 0,
+                actions: Vec::new(),
+            })
+            .collect();
+        for (function_executions, function_usage) in runs {
+            usage.candidates = usage.candidates.saturating_add(function_usage.candidates);
+            usage.validation_steps = usage
+                .validation_steps
+                .saturating_add(function_usage.validation_steps);
+            usage.commits = usage.commits.saturating_add(function_usage.commits);
+            for (total, execution) in executions.iter_mut().zip(function_executions) {
+                total.candidates = total.candidates.saturating_add(execution.candidates);
+                total.actions.extend(execution.actions);
+            }
+        }
+        // Every budget axis is nonzero, so an iteration with no rule always fits.
+        if !self.executors.is_empty() {
+            let extent = functions
+                .iter()
+                .flat_map(|function| function.blocks.iter())
+                .try_fold(0_u64, |count, block| {
+                    count.checked_add(block.instructions.len() as u64)
+                })
+                .ok_or(PostAllocationMachineOptimizationError::CountOverflow)?;
+            if !usage.within(budget.for_extent(extent)) {
+                return Err(PostAllocationMachineOptimizationError::BudgetExhausted {
+                    phase: OptimizationExecutionPhase::PostAllocationMachine,
+                });
+            }
+        }
+        Ok(PostAllocationMachineOptimizationRun {
+            complete_selection: self.complete_selection,
+            phase_selections: self.phase_selections,
+            executions,
+            usage,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -210,20 +271,10 @@ impl FunctionSuccessors {
     }
 }
 
-struct RuleContext<'a> {
-    plan: &'a mut PostAllocationMachinePlan,
-    effects: &'a PreAllocationMachineEffectPlan,
-    successors: &'a [FunctionSuccessors], // Flat CSR successor block indexes per function.
-    usage: &'a mut OptimizationWorkUsage,
-}
-
 struct RuleExecutor {
+    optimization: Optimization,
     required_architecture: Architecture,
-    run: fn(
-        Optimization,
-        &mut RuleContext<'_>,
-    )
-        -> Result<PostAllocationMachineRuleExecution, PostAllocationMachineOptimizationError>,
+    admits: fn(SelectedInstructionKind) -> bool, // Instructions the rule may rewrite.
 }
 
 fn executor(optimization: Optimization) -> Option<RuleExecutor> {
@@ -233,18 +284,12 @@ fn executor(optimization: Optimization) -> Option<RuleExecutor> {
     )]
     match optimization {
         Optimization::X86SelectXorZeroI64Materialization => Some(RuleExecutor {
+            optimization,
             required_architecture: Architecture::X86_64,
-            run: run_x86_select_xor_zero_i64_materialization,
+            admits: materializes_exact_zero,
         }),
         _ => None,
     }
-}
-
-fn run_x86_select_xor_zero_i64_materialization(
-    optimization: Optimization,
-    context: &mut RuleContext<'_>,
-) -> Result<PostAllocationMachineRuleExecution, PostAllocationMachineOptimizationError> {
-    select_declared_form(optimization, context, materializes_exact_zero)
 }
 
 fn materializes_exact_zero(kind: SelectedInstructionKind) -> bool {
@@ -261,155 +306,125 @@ fn materializes_exact_zero(kind: SelectedInstructionKind) -> bool {
     }
 }
 
-fn successor_table(
-    selected: &SelectedInstructionPlan,
-) -> Result<Vec<FunctionSuccessors>, PostAllocationMachineOptimizationError> {
-    selected
-        .functions
-        .iter()
-        .enumerate()
-        .map(|(function_index, function)| {
-            let mut offsets = Vec::with_capacity(function.blocks.len() + 1);
-            let mut targets = Vec::with_capacity(function.blocks.len() * 2);
-            for (block_index, block) in function.blocks.iter().enumerate() {
-                offsets.push(targets.len() as u32);
-                for successor in terminator_successors(&block.terminator) {
-                    let target = function.block_index(successor.block).ok_or(
-                        PostAllocationMachineOptimizationError::RosterMismatch {
-                            function: function_index,
-                            block: block_index,
-                        },
-                    )?;
-                    targets.push(target as u32);
-                }
-            }
-            offsets.push(targets.len() as u32);
-            Ok(FunctionSuccessors { offsets, targets })
-        })
-        .collect()
-}
-
-fn select_declared_form(
-    optimization: Optimization,
-    context: &mut RuleContext<'_>,
-    admits: fn(SelectedInstructionKind) -> bool,
-) -> Result<PostAllocationMachineRuleExecution, PostAllocationMachineOptimizationError> {
-    rewrite_declared_forms(
-        optimization,
-        &mut context.plan.functions,
-        &context.effects.functions,
-        context.successors,
-        context.usage,
-        admits,
-    )
+fn function_successors(
+    function_index: usize,
+    function: &SelectedFunction,
+) -> Result<FunctionSuccessors, PostAllocationMachineOptimizationError> {
+    let mut offsets = Vec::with_capacity(function.blocks.len() + 1);
+    let mut targets = Vec::with_capacity(function.blocks.len() * 2);
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        offsets.push(targets.len() as u32);
+        for successor in terminator_successors(&block.terminator) {
+            let target = function.block_index(successor.block).ok_or(
+                PostAllocationMachineOptimizationError::RosterMismatch {
+                    function: function_index,
+                    block: block_index,
+                },
+            )?;
+            targets.push(target as u32);
+        }
+    }
+    offsets.push(targets.len() as u32);
+    Ok(FunctionSuccessors { offsets, targets })
 }
 
 fn rewrite_declared_forms(
     optimization: Optimization,
-    functions: &mut [PostAllocationMachineFunction],
-    effect_functions: &[FunctionMachineEffects],
-    successor_table: &[FunctionSuccessors],
+    function_index: usize,
+    function: &mut PostAllocationMachineFunction,
+    effect_function: &FunctionMachineEffects,
+    successors: &FunctionSuccessors,
     usage: &mut OptimizationWorkUsage,
     admits: fn(SelectedInstructionKind) -> bool,
 ) -> Result<PostAllocationMachineRuleExecution, PostAllocationMachineOptimizationError> {
     let mut candidates = 0_u64;
     let mut actions = Vec::new();
-    for (function_index, function) in functions.iter_mut().enumerate() {
-        let effect_function = effect_functions
-            .get(function_index)
-            .filter(|effects| {
-                effects.machine == function.machine && effects.blocks.len() == function.blocks.len()
-            })
-            .ok_or(PostAllocationMachineOptimizationError::RosterMismatch {
+    if effect_function.machine != function.machine
+        || effect_function.blocks.len() != function.blocks.len()
+        || successors.len() != function.blocks.len()
+    {
+        return Err(PostAllocationMachineOptimizationError::RosterMismatch {
+            function: function_index,
+            block: 0,
+        });
+    }
+    let mut table: Option<(Vec<RegisterUnitId>, UnitLivenessTable)> = None;
+    let mut extra = Vec::new();
+    for block_index in 0..function.blocks.len() {
+        let effect_block = &effect_function.blocks[block_index];
+        if effect_block.block != function.blocks[block_index].block
+            || effect_block.instructions.len() != function.blocks[block_index].instructions.len()
+        {
+            return Err(PostAllocationMachineOptimizationError::RosterMismatch {
                 function: function_index,
-                block: 0,
-            })?;
-        let successors = successor_table
-            .get(function_index)
-            .filter(|successors| successors.len() == function.blocks.len())
-            .ok_or(PostAllocationMachineOptimizationError::RosterMismatch {
+                block: block_index,
+            });
+        }
+        let block_instruction_count = function.blocks[block_index].instructions.len();
+        for index in 0..block_instruction_count {
+            let effects = &effect_block.instructions[index];
+            if !admits(effects.kind) {
+                continue;
+            }
+            candidates = candidates.saturating_add(1);
+            usage.candidates = usage.candidates.saturating_add(1);
+            let form = declared_form(optimization, &effects.alternatives).ok_or(
+                PostAllocationMachineOptimizationError::MissingDeclaredForm {
+                    optimization,
+                    function: function_index,
+                    instruction: effects.instruction.0,
+                },
+            )?;
+            let instruction = &function.blocks[block_index].instructions[index];
+            if instruction.alternative.key == form.key {
+                continue;
+            }
+            fill_extra_units(instruction, form, &mut extra);
+            let (live, scanned) = if extra.is_empty() {
+                // No extra units are added, so liveness is immediately false
+                // without building or displacing a table for non-empty units.
+                (false, (block_instruction_count - index - 1) as u64)
+            } else {
+                // The added units depend on what the instruction already
+                // writes, so a table built for another candidate's units
+                // cannot answer for this one.
+                if table.as_ref().is_none_or(|(units, _)| *units != extra) {
+                    table = Some((
+                        extra.clone(),
+                        UnitLivenessTable::compute(function, successors, &extra),
+                    ));
+                }
+                table
+                    .as_ref()
+                    .map(|(_, table)| {
+                        table.live_after(function, successors, block_index, index, &extra)
+                    })
+                    .expect("the table was built for these units above")
+            };
+            usage.validation_steps = usage.validation_steps.saturating_add(scanned);
+            if live {
+                continue;
+            }
+            let instruction = &mut function.blocks[block_index].instructions[index];
+            let baseline_family = instruction.alternative.key.family;
+            actions.push(PostAllocationMachineAction {
                 function: function_index,
-                block: 0,
-            })?;
-        let mut table: Option<(Vec<RegisterUnitId>, UnitLivenessTable)> = None;
-        let mut extra = Vec::new();
-        for block_index in 0..function.blocks.len() {
-            let effect_block = &effect_function.blocks[block_index];
-            if effect_block.block != function.blocks[block_index].block
-                || effect_block.instructions.len()
-                    != function.blocks[block_index].instructions.len()
+                block: block_index,
+                instruction: instruction.instruction,
+                baseline: instruction.alternative.key,
+                selected: form.key,
+            });
+            apply_form(instruction, form);
+            // Adding clobbers alone can only shorten liveness, so the
+            // cached table stays conservatively sound unless the rewrite
+            // adds implicit uses or flips whether clobbers count as kills.
+            if !form.encoded.implicit_unit_uses.is_empty()
+                || may_preserve_clobbers_family(baseline_family)
+                    != may_preserve_clobbers_family(form.key.family)
             {
-                return Err(PostAllocationMachineOptimizationError::RosterMismatch {
-                    function: function_index,
-                    block: block_index,
-                });
+                table = None;
             }
-            let block_instruction_count = function.blocks[block_index].instructions.len();
-            for index in 0..block_instruction_count {
-                let effects = &effect_block.instructions[index];
-                if !admits(effects.kind) {
-                    continue;
-                }
-                candidates = candidates.saturating_add(1);
-                usage.candidates = usage.candidates.saturating_add(1);
-                let form = declared_form(optimization, &effects.alternatives).ok_or(
-                    PostAllocationMachineOptimizationError::MissingDeclaredForm {
-                        optimization,
-                        function: function_index,
-                        instruction: effects.instruction.0,
-                    },
-                )?;
-                let instruction = &function.blocks[block_index].instructions[index];
-                if instruction.alternative.key == form.key {
-                    continue;
-                }
-                fill_extra_units(instruction, form, &mut extra);
-                let (live, scanned) = if extra.is_empty() {
-                    // No extra units are added, so liveness is immediately false
-                    // without building or displacing a table for non-empty units.
-                    (false, (block_instruction_count - index - 1) as u64)
-                } else {
-                    // The added units depend on what the instruction already
-                    // writes, so a table built for another candidate's units
-                    // cannot answer for this one.
-                    if table.as_ref().is_none_or(|(units, _)| *units != extra) {
-                        table = Some((
-                            extra.clone(),
-                            UnitLivenessTable::compute(function, successors, &extra),
-                        ));
-                    }
-                    table
-                        .as_ref()
-                        .map(|(_, table)| {
-                            table.live_after(function, successors, block_index, index, &extra)
-                        })
-                        .expect("the table was built for these units above")
-                };
-                usage.validation_steps = usage.validation_steps.saturating_add(scanned);
-                if live {
-                    continue;
-                }
-                let instruction = &mut function.blocks[block_index].instructions[index];
-                let baseline_family = instruction.alternative.key.family;
-                actions.push(PostAllocationMachineAction {
-                    function: function_index,
-                    block: block_index,
-                    instruction: instruction.instruction,
-                    baseline: instruction.alternative.key,
-                    selected: form.key,
-                });
-                apply_form(instruction, form);
-                // Adding clobbers alone can only shorten liveness, so the
-                // cached table stays conservatively sound unless the rewrite
-                // adds implicit uses or flips whether clobbers count as kills.
-                if !form.encoded.implicit_unit_uses.is_empty()
-                    || may_preserve_clobbers_family(baseline_family)
-                        != may_preserve_clobbers_family(form.key.family)
-                {
-                    table = None;
-                }
-                usage.commits = usage.commits.saturating_add(1);
-            }
+            usage.commits = usage.commits.saturating_add(1);
         }
     }
     Ok(PostAllocationMachineRuleExecution {
@@ -945,18 +960,19 @@ mod tests {
         PostAllocationMachineFunction,
         OptimizationWorkUsage,
     ) {
-        let mut functions = vec![function];
+        let mut function = function;
         let mut usage = OptimizationWorkUsage::default();
         let successors = super::FunctionSuccessors::from_slices(successors);
         let result = rewrite_declared_forms(
             RULE,
-            &mut functions,
-            &[effect_function],
-            &[successors],
+            0,
+            &mut function,
+            &effect_function,
+            &successors,
             &mut usage,
             admits_zero,
         );
-        (result, functions.remove(0), usage)
+        (result, function, usage)
     }
 
     #[test]

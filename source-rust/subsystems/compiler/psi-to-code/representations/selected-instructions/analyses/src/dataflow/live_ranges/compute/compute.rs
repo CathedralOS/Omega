@@ -6,9 +6,8 @@
 // architectural-unit intervals (`architectural_units`), early-clobber and tied-operand
 // constraints (`constraints`), copy affinities and consecutive-register tuples
 // (`copy_affinities`), edge register transfers (`edge_transfers`), and the virtual
-// interference graph (`interference`). When `worker_budget` grants more than one worker
-// and at least two functions are present, we compute functions in parallel; otherwise we
-// stay sequential to avoid thread-pool overhead on single-function units.
+// interference graph (`interference`). Functions are computed sequentially to keep
+// single-core locality and zero thread-pool overhead.
 //
 // `from_flow` and `scalar` provide sibling fast paths that construct live ranges directly
 // from compact dataflow state without materializing full `FunctionLiveness` first.
@@ -59,15 +58,7 @@ pub(crate) fn compute_terminal_live_ranges(
         let abi = selected_plan.contracts.function_abi(function.machine);
         compute_function(index, function, live, abi).map(Arc::new)
     };
-    let functions = if worker_budget::current_workers() > 1 && count >= 2 {
-        use worker_budget::prelude::*;
-        (0..count)
-            .into_par_iter()
-            .map(compute_one)
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
-        (0..count).map(compute_one).collect::<Result<Vec<_>, _>>()?
-    };
+    let functions = (0..count).map(compute_one).collect::<Result<Vec<_>, _>>()?;
     Ok(LiveRangePlan {
         selected: selected.shared_selected_plan(),
         optimization_unit: selected.optimization_unit_identity(),

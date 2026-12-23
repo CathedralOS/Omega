@@ -133,49 +133,13 @@ pub fn stage_optimized_live_ranges_compact(
             std::sync::Arc::new(ranges),
         ))
     };
-    let computed: Vec<_> = if function_count > 1 && worker_budget::current_workers() > 1 {
-        use worker_budget::prelude::*;
-        let mut order: Vec<usize> = (0..function_count).collect();
-        order.sort_unstable_by(|&left, &right| {
-            let left_function = &plan.functions[left];
-            let right_function = &plan.functions[right];
-            (
-                right_function.virtual_registers.len(),
-                right_function.blocks.len(),
-                left,
-            )
-                .cmp(&(
-                    left_function.virtual_registers.len(),
-                    left_function.blocks.len(),
-                    right,
-                ))
-        });
-        let mut indexed: Vec<_> = order
-            .into_par_iter()
-            .with_max_len(1)
-            .map_init(
-                || {
-                    (
-                        crate::liveness::compute::FlowScratch::default(),
-                        crate::live_ranges::compute::FromFlowScratch::default(),
-                    )
-                },
-                |scratches, function_index| {
-                    (function_index, compute_one(scratches, function_index))
-                },
-            )
-            .collect();
-        indexed.sort_unstable_by_key(|(function_index, _)| *function_index);
-        indexed.into_iter().map(|(_, result)| result).collect()
-    } else {
-        let mut scratches = (
-            crate::liveness::compute::FlowScratch::default(),
-            crate::live_ranges::compute::FromFlowScratch::default(),
-        );
-        (0..function_count)
-            .map(|function_index| compute_one(&mut scratches, function_index))
-            .collect()
-    };
+    let mut scratches = (
+        crate::liveness::compute::FlowScratch::default(),
+        crate::live_ranges::compute::FromFlowScratch::default(),
+    );
+    let computed: Vec<_> = (0..function_count)
+        .map(|function_index| compute_one(&mut scratches, function_index))
+        .collect();
     let mut liveness_functions = Vec::with_capacity(function_count);
     let mut range_functions = Vec::with_capacity(function_count);
     for result in computed {
@@ -220,52 +184,13 @@ pub struct StagedOptimizedLiveRanges {
 }
 
 impl StagedOptimizedLiveRanges {
-    /// Drop retained live ranges and upstream liveness in parallel.
+    /// Drop retained live ranges and upstream liveness.
     pub fn parallel_drop(self) {
         let Self {
             liveness, ranges, ..
         } = self;
-        if worker_budget::current_workers() <= 1 {
-            drop(ranges);
-            drop(liveness);
-            return;
-        }
-        use worker_budget::prelude::*;
-        let range_functions = ranges.into_drop_functions();
-        let (selected, liveness) = liveness.into_parts();
-        let liveness_functions = liveness.into_drop_functions();
-        let selected_entries = std::sync::Arc::try_unwrap(selected.program.plan)
-            .ok()
-            .map(|mut plan| plan.functions.take_owned_entries());
-        worker_budget::join(
-            || {
-                worker_budget::join(
-                    || {
-                        if let Some(functions) = range_functions {
-                            functions.into_par_iter().for_each(drop);
-                        }
-                    },
-                    || {
-                        if let Some(functions) = liveness_functions {
-                            functions.into_par_iter().for_each(drop);
-                        }
-                    },
-                );
-            },
-            || {
-                worker_budget::join(
-                    || {
-                        if let Some(entries) = selected_entries {
-                            entries.into_par_iter().for_each(drop);
-                        }
-                    },
-                    || {
-                        drop(selected.register_environment);
-                        drop(selected.record);
-                    },
-                );
-            },
-        );
+        drop(ranges);
+        drop(liveness);
     }
 
     pub(crate) fn into_parts(self) -> (StagedOptimizedLiveness, ValidatedLiveRanges) {

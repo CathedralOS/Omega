@@ -257,13 +257,9 @@ pub fn plan_physical_stack_program_for_entry(
             foreign_calls,
         })
     };
-    let functions = {
-        use worker_budget::prelude::*;
-        (0..program.functions.len())
-            .into_par_iter()
-            .map(plan_function)
-            .collect::<Result<Vec<_>, &'static str>>()?
-    };
+    let functions = (0..program.functions.len())
+        .map(plan_function)
+        .collect::<Result<Vec<_>, &'static str>>()?;
     Ok(PhysicalStackProgram {
         psi: program.psi,
         target: program.target,

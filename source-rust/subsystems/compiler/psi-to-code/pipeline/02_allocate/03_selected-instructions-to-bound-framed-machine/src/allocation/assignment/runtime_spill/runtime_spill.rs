@@ -101,40 +101,11 @@ impl RuntimeSpillAllocation {
             homes,
             manifest,
         } = self;
-        if worker_budget::current_workers() <= 1 {
-            drop(manifest);
-            drop(homes);
-            drop(facts);
-            drop(last);
-            drop(source);
-            return;
-        }
-        worker_budget::join(
-            || {
-                worker_budget::join(|| drop(source), || last.rewrite.parallel_drop());
-            },
-            || {
-                worker_budget::join(
-                    || {
-                        worker_budget::join(
-                            || homes.parallel_drop(),
-                            || facts.legality.parallel_drop(),
-                        );
-                    },
-                    || {
-                        worker_budget::join(
-                            || {
-                                worker_budget::join(
-                                    || facts.ranges.parallel_drop(),
-                                    || facts.liveness.parallel_drop(),
-                                );
-                            },
-                            || drop(manifest),
-                        );
-                    },
-                );
-            },
-        );
+        drop(manifest);
+        drop(homes);
+        drop(facts);
+        drop(last);
+        drop(source);
     }
 }
 
@@ -176,11 +147,10 @@ pub(crate) struct ResolvedSpillSource<'source> {
 
 impl RuntimeSpillSource {
     /// Extract the lightweight metadata and anchor validation counts needed to
-    /// seal recovery, then immediately drop the dead pre-recovery IR and
-    /// analysis tables in parallel so peak memory stays bounded during recovery
-    /// and machine-effect admission.
-    pub(crate) fn into_released(self) -> ReleasedSpillSource {
-        let released = {
+    /// seal recovery. Nothing after this reads the pre-recovery IR or analysis
+    /// tables; the caller drops `self` while recovery starts.
+    pub(crate) fn released(&self) -> ReleasedSpillSource {
+        {
             let resolved = self.resolve();
             ReleasedSpillSource {
                 environment: resolved.environment.clone(),
@@ -193,9 +163,7 @@ impl RuntimeSpillSource {
                     .legality
                     .map(ValidatedAllocationLegality::anchor_counts),
             }
-        };
-        self.parallel_drop();
-        released
+        }
     }
 
     pub(crate) fn parallel_drop(self) {
@@ -376,25 +344,8 @@ impl RuntimeSpillStepRewrite {
         };
         let source_plan = source_plan.filter(|src| !Arc::ptr_eq(src, &transformed_plan));
         drop(self);
-        let drop_plan = |shared: Arc<SelectedInstructionPlan>| {
-            if let Some(mut plan) = Arc::into_inner(shared) {
-                if worker_budget::current_workers() > 1 {
-                    use worker_budget::prelude::*;
-                    plan.functions
-                        .take_owned_entries()
-                        .into_par_iter()
-                        .with_min_len(64)
-                        .for_each(drop);
-                } else {
-                    drop(plan);
-                }
-            }
-        };
-        if let Some(src) = source_plan {
-            worker_budget::join(|| drop_plan(src), || drop_plan(transformed_plan));
-        } else {
-            drop_plan(transformed_plan);
-        }
+        drop(source_plan);
+        drop(transformed_plan);
     }
 }
 

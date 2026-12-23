@@ -149,22 +149,12 @@ pub(crate) fn plan_target_frame_protocols(
         }
         Ok(plan)
     };
-    let functions = if worker_budget::current_workers() > 1 && frame.plan().functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        frame
-            .plan()
-            .functions
-            .par_iter()
-            .map(plan_one)
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
-        frame
-            .plan()
-            .functions
-            .iter()
-            .map(plan_one)
-            .collect::<Result<Vec<_>, _>>()?
-    };
+    let functions = frame
+        .plan()
+        .functions
+        .iter()
+        .map(plan_one)
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(PlannedTargetFrameProtocols::from_planner(
         crate::FrameRecipeOrigin(()),
         FrameProtocolInstructions {

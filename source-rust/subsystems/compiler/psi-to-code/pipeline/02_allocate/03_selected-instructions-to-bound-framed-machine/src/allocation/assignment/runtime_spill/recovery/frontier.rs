@@ -64,7 +64,7 @@ struct Certificate {
     simultaneous: Vec<Register>, // Joint hitting set covering multiple overlapping short cliques, if enabled.
 }
 
-fn failed(error: &RegisterHomeError) -> Option<Register> {
+pub(super) fn failed(error: &RegisterHomeError) -> Option<Register> {
     match error {
         RegisterHomeError::NoCompatibleHome {
             function: 0,
@@ -131,9 +131,9 @@ impl SharedSpillProgress {
         {
             self.stalled_rounds += 1;
         }
-        if self.stalled_rounds >= Self::MAX_STALLED_ROUNDS
-            || (previous == Some((failure, pending)) && exhausted())
-        {
+        // Rewrites never revisit a retired value, so a clique of them that
+        // outnumbers its registers is final the first time it appears.
+        if self.stalled_rounds >= Self::MAX_STALLED_ROUNDS || exhausted() {
             return true;
         }
         self.recorded_steps = recorded.len();

@@ -2333,7 +2333,6 @@ dependencies = [
  "target-vocabulary",
  "target-x86_64",
  "terminal-psi",
- "worker-budget",
 ]
 
 [[package]]

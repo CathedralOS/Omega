@@ -9,7 +9,8 @@ use register_homes::AllocatedProgram;
 use selected_instruction_analyses::SelectedProgramView;
 use selected_instruction_analyses::{
     MachineEffectStageError, OwnedSelectedProgram, SelectedOptimizationRecord, SelectedProgramRef,
-    ValidatedAllocationLegality, ValidatedLiveRanges, ValidatedLiveness, analyze_machine_effects,
+    ValidatedAllocationLegality, ValidatedLiveRanges, ValidatedLiveness, derive_machine_effects,
+    prepared_machine_effect_catalog,
 };
 use selected_instructions::PreAllocationMachineEffectPlan;
 
@@ -25,7 +26,7 @@ pub(crate) struct CurrentAllocation {
     homes: AssignedRegisterHomes,
     manifest: ValidatedPostAllocationOptimizationManifest,
     pub(super) environment: ValidatedTargetRegisterEnvironment,
-    pub(super) effects: Arc<PreAllocationMachineEffectPlan>, // Computed once at capture time over the post-recovery program.
+    pub(super) effects: Arc<PreAllocationMachineEffectPlan>, // Admitted roots only; machine lowering derives the rows per function.
     evidence: AllocationEvidence,
     selections: OptimizationSelections,
     budget: OptimizationWorkBudget,
@@ -51,64 +52,34 @@ impl CurrentAllocation {
             history,
             publication,
         } = self;
-        if worker_budget::current_workers() <= 1 {
-            drop(program);
-            drop(selected);
-            drop(effects);
-            drop(homes);
-            drop(legality);
-            drop(ranges);
-            drop(liveness);
-            drop(manifest);
-            drop(environment);
-            drop(evidence);
-
-            drop(history);
-            drop(publication);
-            return;
-        }
-        use worker_budget::prelude::*;
         drop(program);
         drop(selected);
-        worker_budget::join(
-            || {
-                worker_budget::join(
-                    || {
-                        if let Ok(plan) = Arc::try_unwrap(effects) {
-                            plan.functions.into_par_iter().for_each(drop);
-                        }
-                    },
-                    || {
-                        worker_budget::join(|| homes.parallel_drop(), || legality.parallel_drop());
-                    },
-                );
-            },
-            || {
-                worker_budget::join(
-                    || {
-                        worker_budget::join(|| ranges.parallel_drop(), || liveness.parallel_drop());
-                    },
-                    || {
-                        drop(manifest);
-                        drop(environment);
-                        drop(evidence);
-
-                        drop(history);
-                        drop(publication);
-                    },
-                );
-            },
-        );
+        drop(effects);
+        drop(homes);
+        drop(legality);
+        drop(ranges);
+        drop(liveness);
+        drop(manifest);
+        drop(environment);
+        drop(evidence);
+        drop(history);
+        drop(publication);
     }
 
-    // Freeze the borrowed `AllocationOutput` into owned state and compute
-    // pre-allocation machine effects once over the final post-recovery program
-    // so downstream machine lowering does not re-analyze the selected CFG.
+    // Freeze the borrowed `AllocationOutput` into owned state and admit the
+    // machine-effect catalog for the final post-recovery program. Machine
+    // lowering derives each function's effects as it lowers that function.
     pub(crate) fn capture(
         source: &AllocationOutput<'_>,
         publication: Arc<register_homes::AllocationPublicationFacts>,
     ) -> Result<Self, MachineEffectStageError> {
-        let effects = analyze_machine_effects(source.selected(), source.register_environment())?;
+        let environment = source.register_environment();
+        let catalog = prepared_machine_effect_catalog(
+            source.selected_plan().target,
+            environment.constraints(),
+        )?;
+        let effects =
+            derive_machine_effects(source.selected(), environment, &catalog)?.into_roots();
         let selected = OwnedSelectedProgram::retain(source.selected());
         Ok(Self {
             program: AllocatedProgram {
@@ -122,7 +93,7 @@ impl CurrentAllocation {
             homes: source.homes().clone(),
             manifest: source.post_allocation_manifest().clone(),
             environment: source.register_environment().clone(),
-            effects: effects.shared_plan(),
+            effects: Arc::new(effects),
             evidence: source.evidence().clone(),
             selections: source.selections().clone(),
             budget: source.budget_per_pass(),
