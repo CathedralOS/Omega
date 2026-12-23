@@ -117,7 +117,8 @@ pub struct PsiOptimizationUnit {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OptimizationFunctions {
     rows: Vec<PsiOptimizationFunction>, // Ordered by ascending `MachineId`.
-    digest: [u8; 32], // One-time digest of the source `AbstractFunction` slice; reused when recomputing unit identity.
+    row_digests: Box<[[u8; 32]]>, // Per-function canonical digests aligned with `rows` for incremental updates.
+    digest: [u8; 32], // Root digest over `row_digests`; reused when recomputing unit identity.
 }
 
 impl std::ops::Deref for OptimizationFunctions {
