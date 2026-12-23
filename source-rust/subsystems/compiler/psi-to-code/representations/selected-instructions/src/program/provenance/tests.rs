@@ -97,3 +97,50 @@ fn work_custody_checks_large_settlement_batches_without_false_positives() {
     });
     assert!(!large.work_settles_only_claimed_sites());
 }
+
+#[test]
+fn plain_and_inlined_storage_preserve_equality_and_size() {
+    use semantic_vocabulary::{MachineId, ObligationId};
+
+    let operation = OperationId::new(5).expect("operation id");
+    let machine = MachineId::new(7).expect("machine id");
+    let obligation = ObligationId::new(9).expect("obligation id");
+
+    assert_eq!(std::mem::size_of::<SelectedInstructionProvenance>(), 8);
+    assert!(
+        std::mem::size_of::<super::ProvenanceStorage>()
+            < std::mem::size_of::<super::InlinedProvenanceStorage>()
+    );
+
+    let plain =
+        SelectedInstructionProvenance::from_data(crate::SelectedInstructionProvenanceData {
+            operations: vec![operation],
+            ..Default::default()
+        });
+    assert_eq!(plain.inlined_machine(), None);
+    assert!(plain.inlined_call_chain().is_empty());
+    assert!(plain.inlined_obligations().is_empty());
+    assert!(!plain.has_any_obligations());
+
+    let mut promoted = plain.clone();
+    promoted.set_inlined_machine(machine);
+    assert_ne!(plain, promoted);
+    assert_eq!(promoted.inlined_machine(), Some(machine));
+    assert_eq!(promoted.operations.as_slice(), &[operation]);
+
+    promoted.push_inlined_obligation(machine, obligation);
+    assert!(promoted.has_any_obligations());
+    assert_eq!(promoted.inlined_obligations(), &[(machine, obligation)]);
+
+    let mut cleared =
+        SelectedInstructionProvenance::from_data(crate::SelectedInstructionProvenanceData {
+            work: vec![WorkSettlement {
+                site: PsiProvenance::Operation(operation),
+                units: 3,
+            }],
+            ..Default::default()
+        });
+    cleared.clear_work();
+    assert!(cleared.is_empty());
+    assert_eq!(cleared, SelectedInstructionProvenance::default());
+}

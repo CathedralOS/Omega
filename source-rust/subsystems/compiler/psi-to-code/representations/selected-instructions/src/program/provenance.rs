@@ -26,34 +26,134 @@ impl SelectedInstructionProvenanceData {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-struct ProvenanceStorage {
+struct InlinedProvenanceStorage {
     data: SelectedInstructionProvenanceData,
     inlined_machine: Option<MachineId>,
     inlined_call_chain: Vec<crate::InlinedCalleeRecord>,
     inlined_obligations: Vec<(MachineId, ObligationId)>,
 }
 
-impl ProvenanceStorage {
+impl InlinedProvenanceStorage {
     fn is_empty(&self) -> bool {
         self.data.is_empty()
             && self.inlined_machine.is_none()
             && self.inlined_call_chain.is_empty()
             && self.inlined_obligations.is_empty()
     }
+
+    fn has_inlined_metadata(&self) -> bool {
+        self.inlined_machine.is_some()
+            || !self.inlined_call_chain.is_empty()
+            || !self.inlined_obligations.is_empty()
+    }
 }
 
-static EMPTY_PROVENANCE: ProvenanceStorage = ProvenanceStorage {
-    data: SelectedInstructionProvenanceData {
+/// Split common non-inlined provenance from rare inlined metadata so the
+/// ordinary `Arc` payload avoids carrying 56 bytes of empty inline fields.
+#[derive(Debug, Clone)]
+enum ProvenanceStorage {
+    Plain(SelectedInstructionProvenanceData),
+    Inlined(Box<InlinedProvenanceStorage>),
+}
+
+impl ProvenanceStorage {
+    #[inline]
+    fn as_data(&self) -> &SelectedInstructionProvenanceData {
+        match self {
+            Self::Plain(data) => data,
+            Self::Inlined(storage) => &storage.data,
+        }
+    }
+
+    #[inline]
+    fn data_mut(&mut self) -> &mut SelectedInstructionProvenanceData {
+        match self {
+            Self::Plain(data) => data,
+            Self::Inlined(storage) => &mut storage.data,
+        }
+    }
+
+    #[inline]
+    fn into_data(self) -> SelectedInstructionProvenanceData {
+        match self {
+            Self::Plain(data) => data,
+            Self::Inlined(storage) => storage.data,
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Plain(data) => data.is_empty(),
+            Self::Inlined(storage) => storage.is_empty(),
+        }
+    }
+
+    #[inline]
+    fn inlined_machine(&self) -> Option<MachineId> {
+        match self {
+            Self::Plain(_) => None,
+            Self::Inlined(storage) => storage.inlined_machine,
+        }
+    }
+
+    #[inline]
+    fn inlined_call_chain(&self) -> &[crate::InlinedCalleeRecord] {
+        match self {
+            Self::Plain(_) => &[],
+            Self::Inlined(storage) => &storage.inlined_call_chain,
+        }
+    }
+
+    #[inline]
+    fn inlined_obligations(&self) -> &[(MachineId, ObligationId)] {
+        match self {
+            Self::Plain(_) => &[],
+            Self::Inlined(storage) => &storage.inlined_obligations,
+        }
+    }
+
+    fn ensure_inlined(&mut self) -> &mut InlinedProvenanceStorage {
+        if let Self::Plain(data) = self {
+            let moved = std::mem::take(data);
+            *self = Self::Inlined(Box::new(InlinedProvenanceStorage {
+                data: moved,
+                inlined_machine: None,
+                inlined_call_chain: Vec::new(),
+                inlined_obligations: Vec::new(),
+            }));
+        }
+        match self {
+            Self::Inlined(storage) => storage,
+            Self::Plain(_) => unreachable!("promoted above"),
+        }
+    }
+}
+
+impl PartialEq for ProvenanceStorage {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Plain(left), Self::Plain(right)) => left == right,
+            (Self::Inlined(left), Self::Inlined(right)) => left == right,
+            (Self::Plain(plain), Self::Inlined(inlined))
+            | (Self::Inlined(inlined), Self::Plain(plain)) => {
+                !inlined.has_inlined_metadata() && plain == &inlined.data
+            }
+        }
+    }
+}
+
+impl Eq for ProvenanceStorage {}
+
+static EMPTY_PROVENANCE_DATA: SelectedInstructionProvenanceData =
+    SelectedInstructionProvenanceData {
         operations: Vec::new(),
         values: Vec::new(),
         edges: Vec::new(),
         obligations: Vec::new(),
         work: Vec::new(),
-    },
-    inlined_machine: None,
-    inlined_call_chain: Vec::new(),
-    inlined_obligations: Vec::new(),
-};
+    };
 
 /// Shared copy-on-write provenance payload (8 bytes inline, zero allocation when
 /// empty, refcount-only clone across instruction copies and machine-effect rows).
@@ -70,37 +170,30 @@ impl SelectedInstructionProvenance {
             Self { inner: None }
         } else {
             Self {
-                inner: Some(Arc::new(ProvenanceStorage {
-                    data,
-                    inlined_machine: None,
-                    inlined_call_chain: Vec::new(),
-                    inlined_obligations: Vec::new(),
-                })),
+                inner: Some(Arc::new(ProvenanceStorage::Plain(data))),
             }
         }
     }
 
     #[inline]
-    fn as_storage(&self) -> &ProvenanceStorage {
-        self.inner.as_deref().unwrap_or(&EMPTY_PROVENANCE)
-    }
-
-    #[inline]
     fn storage_mut(&mut self) -> &mut ProvenanceStorage {
-        Arc::make_mut(
-            self.inner
-                .get_or_insert_with(|| Arc::new(ProvenanceStorage::default())),
-        )
+        Arc::make_mut(self.inner.get_or_insert_with(|| {
+            Arc::new(ProvenanceStorage::Plain(
+                SelectedInstructionProvenanceData::default(),
+            ))
+        }))
     }
 
     #[inline]
     pub fn as_data(&self) -> &SelectedInstructionProvenanceData {
-        &self.as_storage().data
+        self.inner
+            .as_deref()
+            .map_or(&EMPTY_PROVENANCE_DATA, ProvenanceStorage::as_data)
     }
 
     pub fn into_data(self) -> SelectedInstructionProvenanceData {
         self.inner
-            .map(|storage| Arc::unwrap_or_clone(storage).data)
+            .map(|storage| Arc::unwrap_or_clone(storage).into_data())
             .unwrap_or_default()
     }
 
@@ -112,41 +205,49 @@ impl SelectedInstructionProvenance {
 
     #[inline]
     pub fn inlined_machine(&self) -> Option<MachineId> {
-        self.as_storage().inlined_machine
+        self.inner
+            .as_deref()
+            .and_then(ProvenanceStorage::inlined_machine)
     }
 
     pub fn set_inlined_machine(&mut self, machine: MachineId) {
-        self.storage_mut().inlined_machine = Some(machine);
+        self.storage_mut().ensure_inlined().inlined_machine = Some(machine);
     }
 
     #[inline]
     pub fn inlined_call_chain(&self) -> &[crate::InlinedCalleeRecord] {
-        &self.as_storage().inlined_call_chain
+        self.inner
+            .as_deref()
+            .map_or(&[], ProvenanceStorage::inlined_call_chain)
     }
 
     pub fn set_inlined_call_chain(&mut self, chain: Vec<crate::InlinedCalleeRecord>) {
         if chain.is_empty() {
             if let Some(inner) = self.inner.as_mut()
-                && !inner.inlined_call_chain.is_empty()
+                && !inner.inlined_call_chain().is_empty()
             {
                 let storage = Arc::make_mut(inner);
-                storage.inlined_call_chain.clear();
-                if storage.is_empty() {
-                    self.inner = None;
+                if let ProvenanceStorage::Inlined(inlined) = storage {
+                    inlined.inlined_call_chain.clear();
+                    if inlined.is_empty() {
+                        self.inner = None;
+                    }
                 }
             }
             return;
         }
-        self.storage_mut().inlined_call_chain = chain;
+        self.storage_mut().ensure_inlined().inlined_call_chain = chain;
     }
 
     #[inline]
     pub fn inlined_obligations(&self) -> &[(MachineId, ObligationId)] {
-        &self.as_storage().inlined_obligations
+        self.inner
+            .as_deref()
+            .map_or(&[], ProvenanceStorage::inlined_obligations)
     }
 
     pub fn push_inlined_obligation(&mut self, machine: MachineId, obligation: ObligationId) {
-        let storage = self.storage_mut();
+        let storage = self.storage_mut().ensure_inlined();
         let entry = (machine, obligation);
         if !storage.inlined_obligations.contains(&entry) {
             storage.inlined_obligations.push(entry);
@@ -161,7 +262,7 @@ impl SelectedInstructionProvenance {
         if iter.peek().is_none() {
             return;
         }
-        let storage = self.storage_mut();
+        let storage = self.storage_mut().ensure_inlined();
         for entry in iter {
             if !storage.inlined_obligations.contains(&entry) {
                 storage.inlined_obligations.push(entry);
@@ -171,16 +272,20 @@ impl SelectedInstructionProvenance {
 
     #[inline]
     pub fn has_any_obligations(&self) -> bool {
-        let storage = self.as_storage();
-        !storage.data.obligations.is_empty() || !storage.inlined_obligations.is_empty()
+        self.inner.as_deref().is_some_and(|storage| match storage {
+            ProvenanceStorage::Plain(data) => !data.obligations.is_empty(),
+            ProvenanceStorage::Inlined(inlined) => {
+                !inlined.data.obligations.is_empty() || !inlined.inlined_obligations.is_empty()
+            }
+        })
     }
 
     pub fn clear_work(&mut self) {
         if let Some(inner) = self.inner.as_mut()
-            && !inner.data.work.is_empty()
+            && !inner.as_data().work.is_empty()
         {
             let storage = Arc::make_mut(inner);
-            storage.data.work.clear();
+            storage.data_mut().work.clear();
             if storage.is_empty() {
                 self.inner = None;
             }
@@ -243,7 +348,7 @@ impl Deref for SelectedInstructionProvenance {
 impl DerefMut for SelectedInstructionProvenance {
     #[inline]
     fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.storage_mut().data
+        self.storage_mut().data_mut()
     }
 }
 
@@ -253,7 +358,8 @@ impl PartialEq for SelectedInstructionProvenance {
         match (&self.inner, &other.inner) {
             (None, None) => true,
             (Some(left), Some(right)) if Arc::ptr_eq(left, right) => true,
-            _ => self.as_storage() == other.as_storage(),
+            (Some(left), Some(right)) => left == right,
+            (None, Some(storage)) | (Some(storage), None) => storage.is_empty(),
         }
     }
 }
@@ -262,14 +368,13 @@ impl Eq for SelectedInstructionProvenance {}
 
 impl std::fmt::Debug for SelectedInstructionProvenance {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let storage = self.as_storage();
-        if storage.inlined_machine.is_none()
-            && storage.inlined_call_chain.is_empty()
-            && storage.inlined_obligations.is_empty()
-        {
-            std::fmt::Debug::fmt(&storage.data, f)
-        } else {
-            std::fmt::Debug::fmt(storage, f)
+        match self.inner.as_deref() {
+            None => std::fmt::Debug::fmt(&EMPTY_PROVENANCE_DATA, f),
+            Some(ProvenanceStorage::Plain(data)) => std::fmt::Debug::fmt(data, f),
+            Some(ProvenanceStorage::Inlined(inlined)) if !inlined.has_inlined_metadata() => {
+                std::fmt::Debug::fmt(&inlined.data, f)
+            }
+            Some(ProvenanceStorage::Inlined(inlined)) => std::fmt::Debug::fmt(inlined, f),
         }
     }
 }
