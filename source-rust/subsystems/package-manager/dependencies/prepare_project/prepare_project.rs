@@ -770,7 +770,10 @@ fn discover_local_source_request(
     );
     queue.push_back(entry_relative_text.clone());
 
-    if entry_relative_text != "build.omg" && project_root.join("build.omg").is_file() {
+    let mut reader =
+        build_consent::source_acquisition::capture::reads::LocalDiscoveryReader::new(project_root);
+
+    if entry_relative_text != "build.omg" && reader.is_regular_file("build.omg") {
         insert_selected(
             &mut selected,
             b"build.omg",
@@ -779,7 +782,7 @@ fn discover_local_source_request(
         queue.push_back("build.omg".to_owned());
     }
 
-    if entry_relative_text != "main.omg" && project_root.join("main.omg").is_file() {
+    if entry_relative_text != "main.omg" && reader.is_regular_file("main.omg") {
         insert_selected(
             &mut selected,
             b"main.omg",
@@ -791,62 +794,79 @@ fn discover_local_source_request(
     let mut is_workspace = false;
     let mut token_scratch = source_syntax::tokens::TokenScratch::default();
     let mut local_imports = Vec::new();
-    while let Some(relative_path) = queue.pop_front() {
-        let owned_text;
-        let text: &str = if relative_path == entry_relative_text
-            && let Some(override_text) = entry_override
-        {
-            override_text
-        } else {
-            let full_path = project_root.join(&relative_path);
-            let Ok(content) =
-                build_consent::source_acquisition::capture::reads::discovery_text(&full_path)
-            else {
+    while !queue.is_empty() {
+        let wave: Vec<String> = queue.drain(..).collect();
+        let mut to_read_positions: Vec<usize> = Vec::new();
+        let mut to_read_paths: Vec<String> = Vec::new();
+        for (index, relative_path) in wave.iter().enumerate() {
+            if *relative_path == entry_relative_text && entry_override.is_some() {
                 continue;
-            };
-            owned_text = content;
-            &owned_text
-        };
-        if relative_path == entry_relative_text && text.contains("BuildProduct::Workspace") {
-            is_workspace = true;
-            break;
+            }
+            to_read_positions.push(index);
+            to_read_paths.push(relative_path.clone());
         }
-        if source_syntax::scan_local_use_imports_reusing(
-            text,
-            &mut token_scratch,
-            &mut local_imports,
-        ) {
-            for import_path in local_imports.drain(..) {
-                if source_snapshot_path_is_canonical(import_path.as_bytes(), false)
-                    && insert_selected(
-                        &mut selected,
-                        import_path.as_bytes(),
-                        SourceCaptureObligation::Optional,
-                    )
-                {
-                    queue.push_back(import_path);
-                }
+        let mut wave_contents: Vec<Option<std::sync::Arc<str>>> = vec![None; wave.len()];
+        if !to_read_paths.is_empty() {
+            let read_results = reader.read_wave(&to_read_paths);
+            for (position, content) in to_read_positions.into_iter().zip(read_results) {
+                wave_contents[position] = content;
             }
         }
-        // Also pick up quoted relative `.omg` paths referenced in build entries
-        // (e.g. `BuildProduct::InterpretedBuild { entry: "configure.omg" }`).
-        for segment in text.split('"').skip(1).step_by(2) {
-            if segment.ends_with(".omg")
-                && source_snapshot_path_is_canonical(segment.as_bytes(), false)
-                && let Err(insert_position) = lookup_selected(&selected, segment.as_bytes())
-                && project_root.join(segment).is_file()
+        for (relative_path, content) in wave.into_iter().zip(wave_contents) {
+            let text: &str = if relative_path == entry_relative_text
+                && let Some(override_text) = entry_override
             {
-                let entry = (
-                    segment.as_bytes().to_vec(),
-                    SourceCaptureObligation::Optional,
-                );
-                if insert_position == selected.len() {
-                    selected.push(entry);
-                } else {
-                    selected.insert(insert_position, entry);
-                }
-                queue.push_back(segment.to_owned());
+                override_text
+            } else {
+                let Some(ref owned) = content else {
+                    continue;
+                };
+                owned.as_ref()
+            };
+            if relative_path == entry_relative_text && text.contains("BuildProduct::Workspace") {
+                is_workspace = true;
+                break;
             }
+            if source_syntax::scan_local_use_imports_reusing(
+                text,
+                &mut token_scratch,
+                &mut local_imports,
+            ) {
+                for import_path in local_imports.drain(..) {
+                    if source_snapshot_path_is_canonical(import_path.as_bytes(), false)
+                        && insert_selected(
+                            &mut selected,
+                            import_path.as_bytes(),
+                            SourceCaptureObligation::Optional,
+                        )
+                    {
+                        queue.push_back(import_path);
+                    }
+                }
+            }
+            // Also pick up quoted relative `.omg` paths referenced in build entries
+            // (e.g. `BuildProduct::InterpretedBuild { entry: "configure.omg" }`).
+            for segment in text.split('"').skip(1).step_by(2) {
+                if segment.ends_with(".omg")
+                    && source_snapshot_path_is_canonical(segment.as_bytes(), false)
+                    && let Err(insert_position) = lookup_selected(&selected, segment.as_bytes())
+                    && reader.is_regular_file(segment)
+                {
+                    let entry = (
+                        segment.as_bytes().to_vec(),
+                        SourceCaptureObligation::Optional,
+                    );
+                    if insert_position == selected.len() {
+                        selected.push(entry);
+                    } else {
+                        selected.insert(insert_position, entry);
+                    }
+                    queue.push_back(segment.to_owned());
+                }
+            }
+        }
+        if is_workspace {
+            break;
         }
     }
 

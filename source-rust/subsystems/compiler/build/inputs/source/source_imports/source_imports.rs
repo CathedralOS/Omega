@@ -85,6 +85,7 @@ pub(crate) fn discover_imports(
 ) -> Result<Vec<(PathBuf, DependencyScope)>, Vec<Diagnostic>> {
     storage.capture_imported_build_library(parsed)?;
     let core_files = storage.core_files.as_deref();
+    let build_library_files = storage.build_library_files.as_deref();
     let default_root = storage.default_package_root.as_path();
     let contracts = &storage.installed_roots;
     let filesystem = &storage.filesystem;
@@ -98,7 +99,9 @@ pub(crate) fn discover_imports(
             default_root
         };
         for import in &unit.imports {
-            let file = FileImport::from(unit, import).with_core_files(core_files);
+            let file = FileImport::from(unit, import)
+                .with_core_files(core_files)
+                .with_build_library_files(build_library_files);
             let root = contracts.root_for(&unit.path).unwrap_or(source_root);
             match file.standalone(Some(root), None, filesystem)? {
                 FileSelection::Selected(resolved) => {
@@ -123,6 +126,7 @@ pub(crate) fn discover_package_imports(
 ) -> Result<(Vec<(PathBuf, DependencyScope)>, Vec<PendingPackageImport>), Vec<Diagnostic>> {
     storage.capture_imported_build_library(parsed)?;
     let core_files = storage.core_files.as_deref();
+    let build_library_files = storage.build_library_files.as_deref();
     let retained = &mut storage.resolved_imports;
     let contract_custody = &storage.installed_roots;
     let filesystem = &storage.filesystem;
@@ -133,7 +137,9 @@ pub(crate) fn discover_package_imports(
         let purpose = source_import_scope(packages, parsed_source.scope, &parsed_source.path);
         let contract_root = contract_custody.root_for(&parsed_source.path);
         for import in &parsed_source.imports {
-            let file = FileImport::from(parsed_source, import).with_core_files(core_files);
+            let file = FileImport::from(parsed_source, import)
+                .with_core_files(core_files)
+                .with_build_library_files(build_library_files);
             match file.reconciled(packages, requester, purpose, contract_root, filesystem)? {
                 FileSelection::Selected(resolved) => {
                     imports.push((resolved.path.clone(), parsed_source.scope));

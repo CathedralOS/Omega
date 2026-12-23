@@ -12,6 +12,7 @@ pub(crate) fn load_source_files(
     frontier: Vec<(PathBuf, DependencyScope)>,
     filesystem: &SourceFileSystem,
     core_files: Option<&super::source_imports::CoreFiles>,
+    build_library_files: Option<&super::source_imports::CoreFiles>,
     timings: &mut CompileTimings,
 ) -> Result<Vec<SourceContents>, Vec<Diagnostic>> {
     let file_count = frontier.len() as u64;
@@ -20,16 +21,21 @@ pub(crate) fn load_source_files(
         || {
             use worker_budget::prelude::*;
             let read_one = |(path, scope): (PathBuf, DependencyScope)| {
-                let source = match core_files {
-                    Some(files) => files.read(&path, filesystem),
-                    None => filesystem.read_to_string(&path),
-                }
-                .map_err(|error| {
-                    vec![
-                        Diagnostic::error(format!("failed to read {}: {error}", path.display()))
+                let source = core_files
+                    .and_then(|files| files.read_direct(&path, filesystem))
+                    .or_else(|| {
+                        build_library_files.and_then(|files| files.read_direct(&path, filesystem))
+                    })
+                    .unwrap_or_else(|| filesystem.read_to_string(&path))
+                    .map_err(|error| {
+                        vec![
+                            Diagnostic::error(format!(
+                                "failed to read {}: {error}",
+                                path.display()
+                            ))
                             .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-                    ]
-                })?;
+                        ]
+                    })?;
                 Ok(SourceContents {
                     path,
                     source,
@@ -107,6 +113,7 @@ mod tests {
             ],
             &SourceFileSystem::new(),
             None,
+            None,
             &mut timings,
         )
         .unwrap();
@@ -125,6 +132,7 @@ mod tests {
         let errors = load_source_files(
             vec![(unreadable.clone(), DependencyScope::Product)],
             &SourceFileSystem::new(),
+            None,
             None,
             &mut timings,
         )

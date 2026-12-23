@@ -68,10 +68,24 @@ impl CoreFiles {
         index: &SharedCoreFiles,
         capture: &crate::CapturedLocalSource,
     ) -> Arc<Self> {
-        Arc::clone(
-            index
-                .get_or_init(|| Arc::new(Self::new(capture.canonical_live_root(), capture.tree()))),
-        )
+        Arc::clone(index.get_or_init(|| {
+            Arc::new(Self::new_with_origin(
+                capture.canonical_live_root(),
+                capture.tree(),
+                None,
+            ))
+        }))
+    }
+
+    pub(crate) fn shared_with_origin(
+        index: &SharedCoreFiles,
+        root: &Path,
+        tree: &Arc<CapturedSourceTree>,
+        origin: source_admission::SourceOrigin,
+    ) -> Option<Arc<Self>> {
+        let files = index.get_or_init(|| Arc::new(Self::new_with_origin(root, tree, Some(origin))));
+        (files.root.as_os_str() == root.as_os_str() && Arc::ptr_eq(&files.tree, tree))
+            .then(|| Arc::clone(files))
     }
 
     // Recheck the receiving filesystem after joins. A substituted tree or
@@ -81,7 +95,16 @@ impl CoreFiles {
             if root.as_os_str() == self.root.as_os_str() && Arc::ptr_eq(&tree, &self.tree))
     }
 
+    #[cfg(test)]
     fn new(root: &Path, tree: &Arc<CapturedSourceTree>) -> Self {
+        Self::new_with_origin(root, tree, None)
+    }
+
+    fn new_with_origin(
+        root: &Path,
+        tree: &Arc<CapturedSourceTree>,
+        fixed_origin: Option<source_admission::SourceOrigin>,
+    ) -> Self {
         // CapturedSourceTree requires every direct entry's parents to be
         // explicit directories. Links and alternate spellings still go
         // through captured_file, including all its escape checks.
@@ -100,7 +123,8 @@ impl CoreFiles {
             let name = name.replace(std::path::MAIN_SEPARATOR, "/");
             let path = root.join(&name);
             if path.strip_prefix(root).ok() == Some(relative) {
-                let origin = super::super::frontier::core_source_origin(root, &path);
+                let origin = fixed_origin
+                    .unwrap_or_else(|| super::super::frontier::core_source_origin(root, &path));
                 files.push(CoreFile {
                     name,
                     path,
@@ -364,19 +388,31 @@ impl CoreFiles {
 
     // The first read still goes through the mounted filesystem. Only successful
     // reads of direct files in this immutable, exclusive mount can be shared.
+    pub(crate) fn read_direct(
+        &self,
+        path: &Path,
+        filesystem: &SourceFileSystem,
+    ) -> Option<std::io::Result<Arc<str>>> {
+        let file = self.direct_file(path)?;
+        if let Some(text) = file.text.get() {
+            return Some(Ok(Arc::clone(text)));
+        }
+        match filesystem.read_to_string(path) {
+            Ok(text) => Some(Ok(Arc::clone(file.text.get_or_init(|| text)))),
+            Err(error) => Some(Err(error)),
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn read(
         &self,
         path: &Path,
         filesystem: &SourceFileSystem,
     ) -> std::io::Result<Arc<str>> {
-        let Some(file) = self.direct_file(path) else {
-            return filesystem.read_to_string(path);
-        };
-        if let Some(text) = file.text.get() {
-            return Ok(Arc::clone(text));
+        match self.read_direct(path, filesystem) {
+            Some(result) => result,
+            None => filesystem.read_to_string(path),
         }
-        let text = filesystem.read_to_string(path)?;
-        Ok(Arc::clone(file.text.get_or_init(|| text)))
     }
 }
 

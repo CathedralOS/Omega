@@ -162,7 +162,7 @@ pub(super) fn append_build_prelude(
         for (unit_position, direct_imports) in &retained.imports {
             let importer_source_id = unit_source_ids[*unit_position];
             for direct in direct_imports {
-                let target_path = core.file_path(direct.target).to_path_buf();
+                let target_path = core.file_path(direct.target);
                 storage
                     .resolved_imports
                     .push(ResolvedSourceImport::core_file(
@@ -171,12 +171,19 @@ pub(super) fn append_build_prelude(
                         direct.ordinal,
                         direct.authored_path.clone(),
                         direct.alias.clone(),
-                        target_path.clone(),
+                        target_path.to_path_buf(),
                     ));
-                discovered.push((target_path, source_provenance::DependencyScope::Build));
+                if !imports.contains(target_path, source_provenance::DependencyScope::Build) {
+                    discovered.push((
+                        target_path.to_path_buf(),
+                        source_provenance::DependencyScope::Build,
+                    ));
+                }
             }
         }
-        imports.enqueue(discovered)?;
+        if !discovered.is_empty() {
+            imports.enqueue(discovered)?;
+        }
     } else {
         let (parsed, retained_units) =
             parse_admitted_with_retained(storage, units.into_iter().collect(), timings, catalogue)?;
@@ -203,6 +210,12 @@ pub(super) fn append_build_prelude(
     }
     // Build's directly available vocabulary includes real code namespaces.
     // Bind their admitted source identities directly to the Build stage.
+    let build_file_count = storage
+        .sources
+        .selected_files()
+        .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Build)
+        .count();
+    bindings.reserve(build_file_count.saturating_mul(namespaces.len()));
     for file in storage
         .sources
         .selected_files()

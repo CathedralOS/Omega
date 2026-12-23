@@ -16,6 +16,27 @@ pub(super) fn path_hash(path: &Path) -> u64 {
     hasher.finish()
 }
 
+/// True when `bytes` has a single canonical spelling under `std::path::Path::eq`,
+/// so raw byte hashing and equality are exact. Includes Windows verbatim disk
+/// paths (`\\?\C:\...`) without empty segments, where `Path::components` keeps
+/// `/` and `.` literal rather than normalizing them.
+#[inline]
+pub(super) fn has_unique_path_spelling(bytes: &[u8]) -> bool {
+    if crate::package::is_indexable_path(bytes) {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        if let Some(drive) = bytes.strip_prefix(br"\\?\") {
+            return matches!(drive, [b'A'..=b'Z', b':', b'\\', ..])
+                && drive[3..]
+                    .split(|&byte| byte == b'\\')
+                    .all(|segment| !segment.is_empty());
+        }
+    }
+    false
+}
+
 #[inline]
 pub(super) fn hash_clean_path(bytes: &[u8]) -> u64 {
     const MIX: u64 = 0x517c_c1b7_2722_0a95;
@@ -97,7 +118,7 @@ impl ImportQueue {
 
     fn register(&mut self, path: Cow<'_, Path>, scope: DependencyScope, supplied: bool) {
         let path_bytes = path.as_os_str().as_encoded_bytes();
-        if !self.non_clean_paths && !crate::package::is_indexable_path(path_bytes) {
+        if !self.non_clean_paths && !has_unique_path_spelling(path_bytes) {
             self.switch_to_component_hashing();
         }
         let hash = if !self.non_clean_paths {
@@ -136,7 +157,7 @@ impl ImportQueue {
     pub fn contains(&self, path: &Path, scope: DependencyScope) -> bool {
         let path_bytes = path.as_os_str().as_encoded_bytes();
         if !self.non_clean_paths {
-            if crate::package::is_indexable_path(path_bytes) {
+            if has_unique_path_spelling(path_bytes) {
                 let hash = hash_clean_path(path_bytes);
                 let start = self.by_path.partition_point(|&(key, _)| key < hash);
                 for &(key, index) in &self.by_path[start..] {
@@ -254,5 +275,28 @@ mod tests {
         assert!(imports.contains(&clean, Build));
         assert!(imports.contains(&alternate, Build));
         assert!(!imports.contains(&clean, Product));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_verbatim_disk_paths_have_unique_spelling_and_reject_empty_segments() {
+        let verbatim_slash = Path::new(r"\\?\C:\work\core\hardware/assembly.omg");
+        let verbatim_backslash = Path::new(r"\\?\C:\work\core\hardware\assembly.omg");
+        let verbatim_empty = Path::new(r"\\?\C:\work\\core\assembly.omg");
+        assert!(has_unique_path_spelling(
+            verbatim_slash.as_os_str().as_encoded_bytes()
+        ));
+        assert!(has_unique_path_spelling(
+            verbatim_backslash.as_os_str().as_encoded_bytes()
+        ));
+        assert!(!has_unique_path_spelling(
+            verbatim_empty.as_os_str().as_encoded_bytes()
+        ));
+        // Windows verbatim prefixes treat `/` literally, so distinct byte spellings are distinct Paths.
+        assert_ne!(verbatim_slash, verbatim_backslash);
+        let mut imports = ImportQueue::default();
+        imports.mark_loaded(verbatim_slash, Build);
+        assert!(imports.contains(verbatim_slash, Build));
+        assert!(!imports.contains(verbatim_backslash, Build));
     }
 }

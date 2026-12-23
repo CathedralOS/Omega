@@ -343,18 +343,33 @@ fn split_parent_and_normal_file_name(path: &Path) -> io::Result<(&Path, &OsStr)>
 pub fn discovery_text(path: &Path) -> io::Result<Arc<str>> {
     let (parent, file_name) = split_parent_and_normal_file_name(path)?;
     let parent_dir = CapabilityDir::open_ambient_dir(parent, ambient_authority())?;
-    let link_meta = parent_dir.symlink_metadata(file_name)?;
-    if link_meta.is_symlink() || !link_meta.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "source discovery requires a regular non-symlink file",
-        ));
-    }
-    if link_meta.len() > SOURCE_BYTE_ABSOLUTE_LIMIT {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "source discovery file exceeds maximum byte limit",
-        ));
+    discovery_text_in_dir(&parent_dir, file_name, path)
+}
+
+pub fn discovery_text_in_dir(
+    parent_dir: &CapabilityDir,
+    file_name: &OsStr,
+    display_path: &Path,
+) -> io::Result<Arc<str>> {
+    // On Unix, probe `symlink_metadata` before opening so FIFOs and device
+    // nodes are rejected without ever issuing `openat`. On Windows, opening
+    // with `FollowSymlinks::No` (`FILE_FLAG_OPEN_REPARSE_POINT`) inspects the
+    // handle metadata directly and avoids a redundant `CreateFileW` round-trip.
+    #[cfg(not(windows))]
+    {
+        let link_meta = parent_dir.symlink_metadata(file_name)?;
+        if link_meta.is_symlink() || !link_meta.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "source discovery requires a regular non-symlink file",
+            ));
+        }
+        if link_meta.len() > SOURCE_BYTE_ABSOLUTE_LIMIT {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "source discovery file exceeds maximum byte limit",
+            ));
+        }
     }
     let mut open_options = CapabilityOpenOptions::new();
     open_options
@@ -363,7 +378,7 @@ pub fn discovery_text(path: &Path) -> io::Result<Arc<str>> {
         .nonblock(true);
     let capability_file = parent_dir.open_with(file_name, &open_options)?;
     let before = capability_file.metadata()?;
-    if !before.is_file() {
+    if before.is_symlink() || !before.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "source discovery target changed to a non-regular file",
@@ -377,7 +392,7 @@ pub fn discovery_text(path: &Path) -> io::Result<Arc<str>> {
     }
     let reads = current();
     if let Some(reads) = &reads
-        && let Some(text) = reads.lookup(path, &before)
+        && let Some(text) = reads.lookup(display_path, &before)
     {
         return Ok(text);
     }
@@ -409,11 +424,163 @@ pub fn discovery_text(path: &Path) -> io::Result<Arc<str>> {
     if let Some(reads) = reads
         && before.len() == text.len() as u64
         && let Ok(after) = Metadata::from_file(&file)
-        && require_unchanged_entry(&before, &after, path).is_ok()
+        && require_unchanged_entry(&before, &after, display_path).is_ok()
     {
-        reads.retain(path, &before, &text);
+        reads.retain(display_path, &before, &text);
     }
     Ok(text)
+}
+
+/// Reuses no-follow capability handles rooted at a project directory while
+/// reading BFS discovery waves, retaining verified observations in `SourceReads`.
+pub struct LocalDiscoveryReader {
+    root: PathBuf,
+    root_dir: Option<Arc<CapabilityDir>>,
+    subdirs: Vec<(String, Option<Arc<CapabilityDir>>)>, // Sorted by slash-separated relative dir path.
+}
+
+impl LocalDiscoveryReader {
+    pub fn new(root: &Path) -> Self {
+        let root_dir = CapabilityDir::open_ambient_dir(root, ambient_authority())
+            .ok()
+            .map(Arc::new);
+        Self {
+            root: root.to_path_buf(),
+            root_dir,
+            subdirs: Vec::new(),
+        }
+    }
+
+    fn open_subdir(&mut self, relative_dir: &str) -> Option<Arc<CapabilityDir>> {
+        if relative_dir.is_empty() {
+            return self.root_dir.as_ref().map(Arc::clone);
+        }
+        if let Ok(slot) = self
+            .subdirs
+            .binary_search_by(|(existing, _)| existing.as_str().cmp(relative_dir))
+        {
+            return self.subdirs[slot].1.as_ref().map(Arc::clone);
+        }
+        let (parent_rel, leaf) = match relative_dir.rsplit_once('/') {
+            Some((parent, leaf)) => (parent, leaf),
+            None => ("", relative_dir),
+        };
+        let opened = self
+            .open_subdir(parent_rel)
+            .and_then(|parent| parent.open_dir_nofollow(leaf).ok())
+            .map(Arc::new);
+        if self.subdirs.len() < 256 {
+            let insert_at = self
+                .subdirs
+                .binary_search_by(|(existing, _)| existing.as_str().cmp(relative_dir))
+                .unwrap_or_else(|index| index);
+            self.subdirs
+                .insert(insert_at, (relative_dir.to_owned(), opened.clone()));
+        }
+        opened
+    }
+
+    pub fn is_regular_file(&mut self, relative_path: &str) -> bool {
+        if self.root_dir.is_none() {
+            return self.root.join(relative_path).is_file();
+        }
+        let (parent_rel, leaf) = match relative_path.rsplit_once('/') {
+            Some((parent, leaf)) => (parent, leaf),
+            None => ("", relative_path),
+        };
+        let Some(parent_dir) = self.open_subdir(parent_rel) else {
+            return false;
+        };
+        parent_dir
+            .symlink_metadata(leaf)
+            .is_ok_and(|metadata| !metadata.is_symlink() && metadata.is_file())
+    }
+
+    pub fn read_wave(&mut self, relative_paths: &[String]) -> Vec<Option<Arc<str>>> {
+        let mut requests: Vec<(Option<Arc<CapabilityDir>>, String, PathBuf)> =
+            Vec::with_capacity(relative_paths.len());
+        for relative_path in relative_paths {
+            let (parent_rel, leaf) = match relative_path.rsplit_once('/') {
+                Some((parent, leaf)) => (parent, leaf),
+                None => ("", relative_path.as_str()),
+            };
+            let parent_dir = if self.root_dir.is_some() {
+                self.open_subdir(parent_rel)
+            } else {
+                None
+            };
+            requests.push((parent_dir, leaf.to_owned(), self.root.join(relative_path)));
+        }
+
+        let read_one =
+            |(parent_dir, leaf, display_path): &(Option<Arc<CapabilityDir>>, String, PathBuf)| {
+                match parent_dir {
+                    Some(dir) => discovery_text_in_dir(dir, OsStr::new(leaf), display_path).ok(),
+                    None => None,
+                }
+            };
+
+        if self.root_dir.is_none() {
+            return requests
+                .iter()
+                .map(|(_, _, display_path)| discovery_text(display_path).ok())
+                .collect();
+        }
+
+        #[cfg(windows)]
+        const MAX_DISCOVERY_WORKERS: usize = 4;
+        #[cfg(not(windows))]
+        const MAX_DISCOVERY_WORKERS: usize = 8;
+
+        let workers = if requests.len() < 4 || worker_budget::on_budget_worker() {
+            1
+        } else {
+            std::thread::available_parallelism()
+                .map(usize::from)
+                .unwrap_or(1)
+                .clamp(1, MAX_DISCOVERY_WORKERS)
+                .min(requests.len())
+        };
+
+        if workers <= 1 {
+            return requests.iter().map(read_one).collect();
+        }
+
+        let scope_handle = current_scope();
+        let next_index = AtomicUsize::new(0);
+        let mut results: Vec<Option<Arc<str>>> = vec![None; requests.len()];
+        let result_slots: Vec<std::sync::Mutex<Option<Arc<str>>>> = (0..requests.len())
+            .map(|_| std::sync::Mutex::new(None))
+            .collect();
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                let worker_scope = scope_handle.clone();
+                let requests_ref = &requests;
+                let next_ref = &next_index;
+                let slots_ref = &result_slots;
+                scope.spawn(move || {
+                    let run = || loop {
+                        let index = next_ref.fetch_add(1, Ordering::Relaxed);
+                        if index >= requests_ref.len() {
+                            break;
+                        }
+                        if let Some(text) = read_one(&requests_ref[index]) {
+                            *slots_ref[index].lock().expect("discovery slot poisoned") = Some(text);
+                        }
+                    };
+                    if let Some(active) = worker_scope {
+                        active.enter(run);
+                    } else {
+                        run();
+                    }
+                });
+            }
+        });
+        for (slot, mutex) in results.iter_mut().zip(result_slots) {
+            *slot = mutex.into_inner().expect("discovery slot poisoned");
+        }
+        results
+    }
 }
 
 #[cfg(test)]
@@ -535,6 +702,52 @@ mod tests {
                 crate::source_acquisition::digest_encoder::content_identity(content.as_bytes());
             assert_eq!(first_digest.as_bytes(), expected);
             assert_eq!(second_digest.as_bytes(), expected);
+        });
+    }
+
+    #[test]
+    fn local_discovery_reader_reads_parallel_waves_reuses_dirs_and_rejects_directories() {
+        use super::{LocalDiscoveryReader, with_source_reads};
+        let temp = TemporaryDirectory::create("discovery-reader", false).unwrap();
+        let nested = temp.path().join("sub");
+        std::fs::create_dir(&nested).unwrap();
+        for index in 0..6 {
+            std::fs::write(
+                nested.join(format!("unit_{index}.omg")),
+                format!(
+                    "public machine m_{index}() {{}}
+"
+                ),
+            )
+            .unwrap();
+        }
+        let paths: Vec<String> = (0..6)
+            .map(|index| format!("sub/unit_{index}.omg"))
+            .collect();
+        with_source_reads(|| {
+            let mut reader = LocalDiscoveryReader::new(temp.path());
+            assert!(reader.is_regular_file("sub/unit_0.omg"));
+            assert!(!reader.is_regular_file("sub"));
+            let first = reader.read_wave(&paths);
+            assert_eq!(first.len(), 6);
+            for (index, item) in first.iter().enumerate() {
+                assert_eq!(
+                    item.as_deref(),
+                    Some(
+                        format!(
+                            "public machine m_{index}() {{}}
+"
+                        )
+                        .as_str()
+                    )
+                );
+            }
+            let second = reader.read_wave(&paths);
+            for (left, right) in first.iter().zip(&second) {
+                assert!(Arc::ptr_eq(left.as_ref().unwrap(), right.as_ref().unwrap()));
+            }
+            let dir_attempt = reader.read_wave(&["sub".to_owned()]);
+            assert!(dir_attempt[0].is_none());
         });
     }
 }

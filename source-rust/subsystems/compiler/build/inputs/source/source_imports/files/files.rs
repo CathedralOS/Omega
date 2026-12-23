@@ -45,6 +45,7 @@ pub(super) struct FileImport<'a> {
     import: &'a SourceImport,
     source: &'a ParsedSourceSummary,
     core_files: Option<&'a core_files::CoreFiles>,
+    build_library_files: Option<&'a core_files::CoreFiles>,
 }
 
 pub(super) enum FileSelection {
@@ -62,11 +63,20 @@ impl<'a> FileImport<'a> {
             import,
             source,
             core_files: None,
+            build_library_files: None,
         }
     }
 
     pub(super) fn with_core_files(mut self, files: Option<&'a core_files::CoreFiles>) -> Self {
         self.core_files = files;
+        self
+    }
+
+    pub(super) fn with_build_library_files(
+        mut self,
+        files: Option<&'a core_files::CoreFiles>,
+    ) -> Self {
+        self.build_library_files = files;
         self
     }
 
@@ -104,7 +114,10 @@ impl<'a> FileImport<'a> {
         let selected = match self
             .core_files
             .and_then(|files| files.resolve(root, relative))
-        {
+            .or_else(|| {
+                self.build_library_files
+                    .and_then(|files| files.resolve(root, relative))
+            }) {
             Some(path) => Some(path),
             None => captured_file(root, Path::new(relative), filesystem)?,
         };

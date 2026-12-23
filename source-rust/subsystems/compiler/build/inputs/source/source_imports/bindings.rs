@@ -2,7 +2,7 @@
 
 use super::ReconciledPackageImportRequest;
 use super::SourceStorage;
-use super::import_queue::{hash_clean_path, path_hash};
+use super::import_queue::{has_unique_path_spelling, hash_clean_path, path_hash};
 use crate::PackageCompilationInputs;
 use diagnostics::Diagnostic;
 use source_compiler::SourceImport;
@@ -282,11 +282,11 @@ pub(crate) fn retain_import_bindings(
         imports.sort_by_key(|import| (import.occurrence.source.0, import.occurrence.ordinal));
     }
     let can_index_by_bytes = selected_files.iter().all(|file| {
-        crate::package::is_indexable_path(file.path.as_os_str().as_encoded_bytes())
+        has_unique_path_spelling(file.path.as_os_str().as_encoded_bytes())
             || source_admission::source_identity::is_build_prelude_path(&file.path)
-    }) && imports.iter().all(|import| {
-        crate::package::is_indexable_path(import.path.as_os_str().as_encoded_bytes())
-    });
+    }) && imports
+        .iter()
+        .all(|import| has_unique_path_spelling(import.path.as_os_str().as_encoded_bytes()));
     let target_index = if can_index_by_bytes {
         SelectedSourceIndex::ByBytes(CleanSourceTable::build(&selected_files))
     } else {
@@ -432,7 +432,7 @@ impl CleanSourceTable {
         let mut buckets = vec![(0u32, 0u32); capacity];
         for (index, file) in selected_files.iter().enumerate() {
             let bytes = file.path.as_os_str().as_encoded_bytes();
-            if !crate::package::is_indexable_path(bytes) {
+            if !has_unique_path_spelling(bytes) {
                 continue;
             }
             let hash_low = hash_scoped_path_bytes(bytes, file.dependency_scope);
