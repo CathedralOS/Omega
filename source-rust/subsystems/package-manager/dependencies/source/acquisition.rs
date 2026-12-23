@@ -437,7 +437,7 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
         }
     }
 
-    fn find_source(
+    pub(super) fn find_source(
         &self,
         lineage: &SourceLineage,
         navigation: &super::PackageSourceNavigation,
@@ -587,10 +587,32 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
                 if self.sources.len() >= PackageSourceClosureLimits::default().max_packages {
                     return Err("acquired Build sources exceed the package resolution limit".into());
                 }
-                if insert_at == self.sources.len() {
+                let prior_len = self.sources.len();
+                let had_root_index =
+                    self.source_indices_by_root.len() == prior_len && prior_len > 0;
+                if insert_at == prior_len {
                     self.sources.push(acquired.clone());
                 } else {
                     self.sources.insert(insert_at, acquired.clone());
+                }
+                if had_root_index {
+                    if insert_at < prior_len {
+                        for slot in &mut self.source_indices_by_root {
+                            if (*slot as usize) >= insert_at {
+                                *slot += 1;
+                            }
+                        }
+                    }
+                    let sources = &self.sources;
+                    let target_root = &sources[insert_at].root_request;
+                    let pos = self.source_indices_by_root.partition_point(|&slot| {
+                        compare_root_request(&sources[slot as usize].root_request, target_root)
+                            == std::cmp::Ordering::Less
+                    });
+                    self.source_indices_by_root.push(insert_at as u32);
+                    if pos < prior_len {
+                        self.source_indices_by_root[pos..].rotate_right(1);
+                    }
                 }
                 Ok(acquired)
             }

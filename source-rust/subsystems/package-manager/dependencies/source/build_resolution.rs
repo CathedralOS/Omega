@@ -324,12 +324,17 @@ impl ResolvedBuildSources {
         root: PackageKeyIdentity,
         result: &mut project_build::build_execution::BuildSourceResult<'_>,
     ) -> Result<PackageCompilationInputs, String> {
-        let custody = self
-            .closure
-            .custodies()
-            .iter()
-            .find(|custody| custody.key().identity() == root)
-            .ok_or("Build does not belong to this resolved source graph")?;
+        let custody = if self.closure.graph().root().identity() == root {
+            self.closure
+                .custody(self.closure.graph().root())
+                .ok_or("Build does not belong to this resolved source graph")?
+        } else {
+            self.closure
+                .custodies()
+                .iter()
+                .find(|custody| custody.key().identity() == root)
+                .ok_or("Build does not belong to this resolved source graph")?
+        };
         let requests =
             crate::declarations::dependencies::read::DependencyProjections::from_executed_requests(
                 result.source_requests(),
@@ -362,12 +367,17 @@ impl ResolvedBuildSources {
         &self,
         root: PackageKeyIdentity,
     ) -> Result<PackageCompilationInputs, String> {
-        let custody = self
-            .closure
-            .custodies()
-            .iter()
-            .find(|custody| custody.key().identity() == root)
-            .ok_or("requested package does not belong to the resolved Build source graph")?;
+        let custody = if self.closure.graph().root().identity() == root {
+            self.closure
+                .custody(self.closure.graph().root())
+                .ok_or("requested package does not belong to the resolved Build source graph")?
+        } else {
+            self.closure
+                .custodies()
+                .iter()
+                .find(|custody| custody.key().identity() == root)
+                .ok_or("requested package does not belong to the resolved Build source graph")?
+        };
         self.compilation_inputs_for_key(custody.key())
     }
 

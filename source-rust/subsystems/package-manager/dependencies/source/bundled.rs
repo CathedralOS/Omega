@@ -20,6 +20,7 @@ pub(super) struct BundledPackages {
     capture: CapturedLocalSource,
     library: SourceContentDigest,
     directories: Vec<(PackageName, SourceRelativePath)>, // Sorted by `PackageName` for binary search in `lookup_catalog_name`.
+    directories_by_path: Box<[u32]>, // Indices into `directories`, sorted by `SourceRelativePath::as_str()`.
 }
 
 impl BundledPackages {
@@ -32,10 +33,20 @@ impl BundledPackages {
             .read_to_string(Path::new(toolchain_library::PACKAGE_CATALOG))
             .map_err(|error| format!("cannot read installed package catalog: {error}"))?;
         let directories = parse_bundled_catalog(&text)?;
+        let mut directories_by_path: Vec<u32> = (0..directories.len())
+            .map(|index| u32::try_from(index).expect("bundled catalog count fits u32"))
+            .collect();
+        directories_by_path.sort_unstable_by(|&left, &right| {
+            directories[left as usize]
+                .1
+                .as_str()
+                .cmp(directories[right as usize].1.as_str())
+        });
         Ok(Self {
             capture,
             library,
             directories,
+            directories_by_path: directories_by_path.into_boxed_slice(),
         })
     }
 
@@ -49,10 +60,19 @@ impl BundledPackages {
             return Err("relative package request belongs to a different installed library".into());
         }
         let path = super::workspace_path::normalize_member_path(Some(base.as_str()), location)?;
-        self.directories
-            .iter()
-            .find(|(_, value)| value.as_str() == path.as_str())
-            .map(|(name, _)| name.clone())
+        self.directories_by_path
+            .binary_search_by(|&index| {
+                self.directories[index as usize]
+                    .1
+                    .as_str()
+                    .cmp(path.as_str())
+            })
+            .ok()
+            .map(|pos| {
+                self.directories[self.directories_by_path[pos] as usize]
+                    .0
+                    .clone()
+            })
             .ok_or_else(|| {
                 format!(
                     "the installed library does not supply a package at {}",
@@ -128,13 +148,20 @@ impl BuildSourceAcquisitions<'_> {
             library: catalog.library.clone(),
             directory: directory.clone(),
         };
-        if let Some(retained) = self
-            .sources
-            .iter()
-            .find(|candidate| candidate.lineage == lineage)
-        {
+        if let Some(retained) = self.find_source(&lineage, &PackageSourceNavigation::Root) {
             let mut acquired = retained.clone();
-            acquired.check_bundled_limits(limits)?;
+            let bounded = limits.compiler_bounded();
+            if matches!(
+                retained.resolution,
+                ImmutableSourceResolution::Bundled { .. }
+            ) && retained.limits.max_bytes <= bounded.max_bytes
+                && retained.limits.max_entries <= bounded.max_entries
+                && retained.limits.max_depth <= bounded.max_depth
+            {
+                acquired.limits = bounded;
+            } else {
+                acquired.check_bundled_limits(limits)?;
+            }
             return Ok(acquired);
         }
         let limits = limits.compiler_bounded();
