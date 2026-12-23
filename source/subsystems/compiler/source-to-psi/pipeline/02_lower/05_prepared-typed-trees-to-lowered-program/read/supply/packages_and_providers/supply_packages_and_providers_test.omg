@@ -407,19 +407,43 @@ public machine test_provider_method_bodies_and_selection()
     receipts[1u64] = r2;
 
     // Generic conformance method bodies sorted by closed header symbol.
-    let res: |pm|::MethodBodiesResult = |pm|::conformance_method_bodies(true, false, |pm|::zero_sym(), false, req_sym, sup_sym, @receipts[..], 2u64);
+    mutable out_headers: [|pkg|::SymbolKey; 8];
+    mutable out_bodies: [|pkg|::SymbolKey; 8];
+    let res: |pm|::MethodBodiesSliceResult = |pm|::conformance_method_bodies_into(
+        true,
+        false,
+        |pm|::zero_sym(),
+        false,
+        req_sym,
+        sup_sym,
+        @receipts[..],
+        2u64,
+        @mutable out_headers[..],
+        @mutable out_bodies[..]
+    );
     assert_true(res.status == |pm|::pm_ok());
     assert_true(res.recorded_generic_template);
     assert_true(res.count == 2u64);
-    assert_true(|pkg|::sym_key_eq(res.headers[0u64], closed_b));
-    assert_true(|pkg|::sym_key_eq(res.bodies[0u64], inst_b));
-    assert_true(|pkg|::sym_key_eq(res.headers[1u64], closed_a));
-    assert_true(|pkg|::sym_key_eq(res.bodies[1u64], inst_a));
+    assert_true(|pkg|::sym_key_eq(out_headers[0u64], closed_b));
+    assert_true(|pkg|::sym_key_eq(out_bodies[0u64], inst_b));
+    assert_true(|pkg|::sym_key_eq(out_headers[1u64], closed_a));
+    assert_true(|pkg|::sym_key_eq(out_bodies[1u64], inst_a));
 
     // Duplicate closed header rejected.
     mutable dup_receipts: [|pm|::SpecializationReceipt; 8] = receipts;
     dup_receipts[1u64].closed_req_symbol = closed_a;
-    let dup_res: |pm|::MethodBodiesResult = |pm|::conformance_method_bodies(true, false, |pm|::zero_sym(), false, req_sym, sup_sym, @dup_receipts[..], 2u64);
+    let dup_res: |pm|::MethodBodiesSliceResult = |pm|::conformance_method_bodies_into(
+        true,
+        false,
+        |pm|::zero_sym(),
+        false,
+        req_sym,
+        sup_sym,
+        @dup_receipts[..],
+        2u64,
+        @mutable out_headers[..],
+        @mutable out_bodies[..]
+    );
     assert_true(dup_res.status == |pm|::err_duplicate_method_body());
 
     // selected_member_instance picks exact closed instance or falls back to member.
@@ -506,8 +530,12 @@ public machine test_method_parameter_contracts_and_callbacks()
 }
 
 machine insert_req_entries_loop(
-    table: @mutable |pkg|::RequirementTable,
-    visited: @mutable |pkg|::VisitedHandleSet,
+    req_state: @mutable |pkg|::RequirementTableSliceState,
+    req_entries: @mutable [|pkg|::RequirementTableEntry],
+    req_slots: @mutable [u32],
+    vis_state: @mutable |pkg|::VisitedHandleSliceState,
+    vis_entries: @mutable [|pkg|::SymbolKey],
+    vis_slots: @mutable [u32],
     step: u64,
     limit: u64
 )
@@ -518,18 +546,22 @@ machine insert_req_entries_loop(
         false -> {},
         true -> {
             let key: |pkg|::SymbolKey = |pkg|::sym_key(step as u32, ((step % 3u64) + 1u64) as u32);
-            assert_true(|pkg|::requirement_table_insert_unique(table, key, step + 100u64, step * 10u64));
-            assert_true(!|pkg|::requirement_table_insert_unique(table, key, step + 200u64, step * 10u64 + 1u64));
-            assert_true(|pkg|::visited_handle_set_insert(visited, key));
-            assert_true(!|pkg|::visited_handle_set_insert(visited, key));
-            insert_req_entries_loop(table, visited, step + 1u64, limit)
+            assert_true(|pkg|::requirement_table_insert_unique_slices(req_state, req_entries, req_slots, key, step + 100u64, step * 10u64) == |pkg|::REQ_SLICE_OK);
+            assert_true(|pkg|::requirement_table_insert_unique_slices(req_state, req_entries, req_slots, key, step + 200u64, step * 10u64 + 1u64) == |pkg|::REQ_SLICE_DUPLICATE);
+            assert_true(|pkg|::visited_handle_set_insert_slices(vis_state, vis_entries, vis_slots, key) == |pkg|::REQ_SLICE_OK);
+            assert_true(|pkg|::visited_handle_set_insert_slices(vis_state, vis_entries, vis_slots, key) == |pkg|::REQ_SLICE_DUPLICATE);
+            insert_req_entries_loop(req_state, req_entries, req_slots, vis_state, vis_entries, vis_slots, step + 1u64, limit)
         }
     }
 }
 
 machine verify_req_take_loop(
-    table: @mutable |pkg|::RequirementTable,
-    visited: @mutable |pkg|::VisitedHandleSet,
+    req_state: @|pkg|::RequirementTableSliceState,
+    req_entries: @mutable [|pkg|::RequirementTableEntry],
+    req_slots: @[u32],
+    vis_state: @mutable |pkg|::VisitedHandleSliceState,
+    vis_entries: @mutable [|pkg|::SymbolKey],
+    vis_slots: @mutable [u32],
     step: u64,
     limit: u64
 )
@@ -540,12 +572,12 @@ machine verify_req_take_loop(
         false -> {},
         true -> {
             let key: |pkg|::SymbolKey = |pkg|::sym_key(step as u32, ((step % 3u64) + 1u64) as u32);
-            let taken: |pkg|::RequirementTakeResult = |pkg|::requirement_table_take(table, key);
+            let taken: |pkg|::RequirementTakeResult = |pkg|::requirement_table_take_slices(req_state, req_entries, req_slots, key);
             assert_true(taken.found && taken.owner_trait_id == step + 100u64 && taken.signature_id == step * 10u64);
-            let second_take: |pkg|::RequirementTakeResult = |pkg|::requirement_table_take(table, key);
+            let second_take: |pkg|::RequirementTakeResult = |pkg|::requirement_table_take_slices(req_state, req_entries, req_slots, key);
             assert_true(!second_take.found);
-            assert_true(!|pkg|::visited_handle_set_insert(visited, key));
-            verify_req_take_loop(table, visited, step + 1u64, limit)
+            assert_true(|pkg|::visited_handle_set_insert_slices(vis_state, vis_entries, vis_slots, key) == |pkg|::REQ_SLICE_DUPLICATE);
+            verify_req_take_loop(req_state, req_entries, req_slots, vis_state, vis_entries, vis_slots, step + 1u64, limit)
         }
     }
 }
@@ -553,13 +585,40 @@ machine verify_req_take_loop(
 public machine test_requirement_table_and_visited_handle_set_rehash()
     satisfies Stage05SupplyPackagesAndProvidersTests::run
     crashes? Trap {
-    mutable requirements: |pkg|::RequirementTable = |pkg|::requirement_table_empty();
-    mutable visited: |pkg|::VisitedHandleSet = |pkg|::visited_handle_set_empty();
-    insert_req_entries_loop(@mutable requirements, @mutable visited, 0u64, 32u64);
-    assert_true(requirements.entry_count == 32u64 && requirements.use_slots);
-    assert_true(visited.entry_count == 32u64 && visited.use_slots);
-    verify_req_take_loop(@mutable requirements, @mutable visited, 0u64, 32u64);
-    let missing: |pkg|::RequirementTakeResult = |pkg|::requirement_table_take(@mutable requirements, |pkg|::sym_key(99u32, 1u32));
+    mutable req_state: |pkg|::RequirementTableSliceState = |pkg|::requirement_table_slice_empty();
+    mutable req_entries: [|pkg|::RequirementTableEntry; 64] = zero_value::<[|pkg|::RequirementTableEntry; 64]>();
+    mutable req_slots: [u32; 128] = zero_value::<[u32; 128]>();
+    mutable vis_state: |pkg|::VisitedHandleSliceState = |pkg|::visited_handle_slice_empty();
+    mutable vis_entries: [|pkg|::SymbolKey; 64] = zero_value::<[|pkg|::SymbolKey; 64]>();
+    mutable vis_slots: [u32; 128] = zero_value::<[u32; 128]>();
+    insert_req_entries_loop(
+        @mutable req_state,
+        @mutable req_entries[..],
+        @mutable req_slots[..],
+        @mutable vis_state,
+        @mutable vis_entries[..],
+        @mutable vis_slots[..],
+        0u64,
+        32u64
+    );
+    assert_true(req_state.entry_count == 32u64 && req_state.use_slots);
+    assert_true(vis_state.entry_count == 32u64 && vis_state.use_slots);
+    verify_req_take_loop(
+        @req_state,
+        @mutable req_entries[..],
+        @req_slots[..],
+        @mutable vis_state,
+        @mutable vis_entries[..],
+        @mutable vis_slots[..],
+        0u64,
+        32u64
+    );
+    let missing: |pkg|::RequirementTakeResult = |pkg|::requirement_table_take_slices(
+        @req_state,
+        @mutable req_entries[..],
+        @req_slots[..],
+        |pkg|::sym_key(99u32, 1u32)
+    );
     assert_true(!missing.found);
 }
 
@@ -681,10 +740,6 @@ public machine test_unbounded_conformance_method_bodies_heapsort_and_capacity()
         @mutable out_bodies[0u64..10u64]
     );
     assert_true(res_small.status == |entrypoints|::err_method_bodies_capacity() && res_small.count == 0u64);
-
-    // Legacy 8-slot wrapper also fails closed on >8 receipts instead of dropping them.
-    let res_legacy_ov: |pm|::MethodBodiesResult = |pm|::conformance_method_bodies(true, false, zero, false, required, supplied, @receipts[..], 20u64);
-    assert_true(res_legacy_ov.status == |entrypoints|::err_method_bodies_capacity() && res_legacy_ov.count == 0u64);
 
     // Negative twin: duplicate header at receipt 19 (> legacy 8-entry cap) is caught.
     receipts[19u64].closed_req_symbol = receipts[0u64].closed_req_symbol;

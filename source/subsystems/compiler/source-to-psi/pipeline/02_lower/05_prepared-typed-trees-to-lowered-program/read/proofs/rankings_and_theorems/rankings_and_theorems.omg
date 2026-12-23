@@ -82,20 +82,6 @@ public machine resolve_stored_theorem_into(
     |thm|::resolve_stored_theorem_into(bindings, exprs, fields, root_symbol, member_atom, visited, member_stack, seen_exprs)
 }
 
-public machine resolve_stored_theorem(
-    bindings: @[|thm|::StoredBinding],
-    exprs: @[|thm|::StoredExpr],
-    fields: @[|thm|::StoredField],
-    root_symbol: u64,
-    member_atom: u64,
-    visited: @mutable [u64],
-    member_stack: @mutable [u64]
-) -> |thm|::TheoremSourceResult
-    requires visited.length > 0u64
-    requires member_stack.length > 0u64 {
-    |thm|::resolve_stored_theorem(bindings, exprs, fields, root_symbol, member_atom, visited, member_stack)
-}
-
 public machine validate_sum_shape(
     records: @[|thm|::FlatRecordDesc],
     fields: @[|thm|::FlatFieldDesc],
@@ -152,37 +138,6 @@ public machine flatten_record_subject_into(
         w_acc,
         work,
         state
-    )
-}
-
-public machine flatten_record_subject(
-    records: @[|thm|::FlatRecordDesc],
-    fields: @[|thm|::FlatFieldDesc],
-    invariants: @[u64],
-    root_rec_idx: u64,
-    frame_rec: @mutable [u64],
-    frame_next_field: @mutable [u64],
-    frame_inv_done: @mutable [bool8],
-    prefix: @mutable [u64],
-    path_arena: @mutable [u64],
-    out_leaves: @mutable [|thm|::FlattenedLeaf],
-    out_invariants: @mutable [|thm|::FlattenedInvariant]
-) -> |thm|::FlattenRecordResult
-    requires frame_rec.length > 0u64
-    requires frame_rec.length == frame_next_field.length
-    requires frame_rec.length == frame_inv_done.length {
-    |thm|::flatten_record_subject(
-        records,
-        fields,
-        invariants,
-        root_rec_idx,
-        frame_rec,
-        frame_next_field,
-        frame_inv_done,
-        prefix,
-        path_arena,
-        out_leaves,
-        out_invariants
     )
 }
 

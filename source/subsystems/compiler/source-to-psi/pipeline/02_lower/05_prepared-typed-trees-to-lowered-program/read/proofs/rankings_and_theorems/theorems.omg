@@ -577,31 +577,6 @@ public machine resolve_stored_theorem_into(
     }
 }
 
-public machine resolve_stored_theorem(
-    bindings: @[StoredBinding],
-    exprs: @[StoredExpr],
-    fields: @[StoredField],
-    root_symbol: u64,
-    member_atom: u64,
-    visited: @mutable [u64],
-    member_stack: @mutable [u64]
-) -> TheoremSourceResult
-    requires visited.length > 0u64
-    requires member_stack.length > 0u64 {
-    mutable seen_exprs: [bool8; 128];
-    let init_vis: u64 = match visited.length <= 1024u64 {
-        true -> visited.length,
-        false -> 1024u64
-    };
-    let init_exprs: u64 = match exprs.length <= 128u64 {
-        true -> exprs.length,
-        false -> 128u64
-    };
-    zero_seen_exprs_loop(@mutable seen_exprs[..], init_exprs, 0u64);
-    member_stack[0u64] = member_atom;
-    resolve_stored_loop(bindings, exprs, fields, true, root_symbol, visited, 0u64, member_stack, 1u64, @mutable seen_exprs[..], init_vis, init_exprs)
-}
-
 // Validate a sum subject shape: no invariants/erased payloads, every payload
 // field is either a plain scalar or the sum itself.
 machine validate_sum_fields_loop(
@@ -1310,47 +1285,6 @@ public machine flatten_record_subject_into(
             }
         }
     }
-}
-
-public machine flatten_record_subject(
-    records: @[FlatRecordDesc],
-    fields: @[FlatFieldDesc],
-    invariants: @[u64],
-    root_rec_idx: u64,
-    frame_rec: @mutable [u64],
-    frame_next_field: @mutable [u64],
-    frame_inv_done: @mutable [bool8],
-    prefix: @mutable [u64],
-    path_arena: @mutable [u64],
-    out_leaves: @mutable [FlattenedLeaf],
-    out_invariants: @mutable [FlattenedInvariant]
-) -> FlattenRecordResult
-    requires frame_rec.length > 0u64
-    requires frame_rec.length == frame_next_field.length
-    requires frame_rec.length == frame_inv_done.length {
-    mutable w_rec: [u64; 64];
-    mutable w_off: [u64; 64];
-    mutable w_acc: [u64; 64];
-    mutable work: [u64; 64];
-    mutable state: [u64; 64];
-    flatten_record_subject_into(
-        records,
-        fields,
-        invariants,
-        root_rec_idx,
-        frame_rec,
-        frame_next_field,
-        frame_inv_done,
-        prefix,
-        path_arena,
-        out_leaves,
-        out_invariants,
-        @mutable w_rec[..],
-        @mutable w_off[..],
-        @mutable w_acc[..],
-        @mutable work[..],
-        @mutable state [..]
-    )
 }
 
 // Peels dependent evidence arrows `(x: T) -> P(x) -> codomain` by handle index
