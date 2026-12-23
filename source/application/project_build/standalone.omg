@@ -412,7 +412,7 @@ machine evaluate_owner(
                                         bytes: bytes,
                                         entries: inventory,
                                         plan: @planning.validated,
-                                        candidates: candidates
+                                        candidates: @$candidates
                                     },
                                     target,
                                     @mutable chain,
