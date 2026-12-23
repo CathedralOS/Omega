@@ -72,7 +72,7 @@ machine seed_prelude_data(
     match symbol > 0 && (symbol as u64) <= |rside|::MAX_SYMBOLS {
         true -> {
             let slot: u64 = (symbol - 1) as u64;
-            |rside|::mark_cold(resolved, |rside|::COLD_BUILD_PRELUDE_DATA, slot);
+            |rside|::mark_cold(resolved, |rside|::COLD_BUILD_PRELUDE_DATA | |rside|::COLD_DATA_LIFETIME_COUNT | |rside|::COLD_GENERIC_BINDERS, slot);
             resolved.build_prelude_data[slot] = true;
             resolved.data_lifetime_count[slot] = lifetime_count;
             resolved.generic_binders[slot] = |rside|::GenericBinders { lifetimes: lifetime_count, plain_types: true, bounded: false };

@@ -371,6 +371,7 @@ machine index_helpers(
                             // Calls in the selected plan determine which bodies ship.
                             match owner > |symbols|::ROOT_SYMBOL && id > 0 && id as u64 <= table.call_demanded.length {
                                 true -> {
+                                    |symbols|::mark_cold(table, |symbols|::COLD_CALL_DEMANDED, (id - 1) as u64);
                                     table.call_demanded[(id - 1) as u64] = !declaration.boundary && !declaration.bodyless;
                                 },
                                 false -> {}

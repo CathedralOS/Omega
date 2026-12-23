@@ -143,6 +143,7 @@ public machine index(
                 },
                 _ -> |symbols|::ImplementationHead { .. }
             };
+            |symbols|::mark_cold(resolved, |symbols|::COLD_IMPLEMENTATION_HEADS, id - 1);
             resolved.implementation_heads[id - 1] = row;
         }
     }
@@ -246,6 +247,7 @@ machine retain_trait(
     let id: u64 = declaration as u64;
     match id > 0 && id <= resolved.implementation_heads.length {
         true -> {
+            |symbols|::mark_cold(resolved, |symbols|::COLD_IMPLEMENTATION_HEADS, id - 1);
             resolved.implementation_heads[id - 1].selected_trait = required;
         },
         false -> {}

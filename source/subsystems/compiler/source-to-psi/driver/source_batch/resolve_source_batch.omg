@@ -82,6 +82,7 @@ machine defer_machine(
 ) {
     transition (!declaration.bodyless || declaration.boundary) && sym > 0 && (sym as u64) <= |rside|::MAX_SYMBOLS {
         true -> {
+            |rside|::mark_cold(resolved, |rside|::COLD_MACHINE_BODIES | |rside|::COLD_CALL_DEMANDED, (sym - 1) as u64);
             resolved.machine_bodies[(sym - 1) as u64] = |rside|::MachineBody::Deferred;
             resolved.call_demanded[(sym - 1) as u64] = !declaration.boundary;
         },
@@ -109,6 +110,7 @@ machine resume_machine(
         true -> {
             // Mark before descending so a recursive reference cannot requeue it.
             resolved.outstanding_bodies = resolved.outstanding_bodies - 1;
+            |rside|::mark_cold(resolved, |rside|::COLD_MACHINE_BODIES, (sym - 1) as u64);
             resolved.machine_bodies[(sym - 1) as u64] = |rside|::MachineBody::Complete;
             |stage02_resolve|::resolve_machine_body(
                 source,
@@ -549,6 +551,7 @@ machine resolve_roots(
                         // parameters. Keep them indexed for duplicate and name
                         // checks. No executable pass accepts a query page.
                         member_query && headers_only && !toolchain && !declaration.boundary && !declaration.bodyless && declaration.path.count == 1 && declaration.satisfies_clause.arena_index == 0 && declaration.file_qualifier.kind == |syntax_ids|::IDENT_KIND_MISSING && sym > 0 && body_slot < |rside|::MAX_SYMBOLS -> {
+                            |rside|::mark_cold(resolved, |rside|::COLD_MACHINE_BODIES, body_slot);
                             resolved.machine_bodies[body_slot] = |rside|::MachineBody::Deferred;
                         },
                         |rside|::body_deferred(resolved, sym) -> {},
@@ -867,6 +870,7 @@ machine index_vocabulary(
             let id: u64 = symbol as u64;
             match id > 0 && id <= resolved.core_vocabulary.length && name.source_span.source_id == source_id && start < end && end <= source.length {
                 true -> {
+                    |rside|::mark_cold(resolved, |rside|::COLD_CORE_VOCABULARY, id - 1);
                     resolved.core_vocabulary[id - 1] = |primitives|::index(@mutable resolved.primitives, file, @source[start..end], symbol);
                     match file == |core_files|::BF_CORE_LAYOUT && id <= resolved.layout_types.length {
                         true -> {
