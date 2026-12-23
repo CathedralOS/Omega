@@ -60,13 +60,10 @@ pub(super) fn check_affine(
     // goes on with the next machine, and the first such refusal becomes the
     // verdict with the rest beside it.
     let mut unsupported = Unsupported::default();
-    let affected_by_cfg_change = pass_one_reuse.map(|reuse| {
-        crate::discharge::compute_affected_by_cfg_change(
-            &elaboration.module,
-            &elaboration.tables,
-            &reuse.changed_cfg_or_non_scalar,
-        )
-    });
+    // `reference_ends` and `plain_affine` inspect each machine's own body and
+    // declared callee contracts, not callee CFG bodies; optimization can only
+    // remove unreachable calls, so Pass 1's accepted affine plan stays sound
+    // without transitive `affected_by_cfg_change` invalidation.
     let has_prelude_hits = prelude_plan.is_some_and(|plan| plan.has_any_hits());
     let unverified_machines: Option<Vec<MachineId>> = if has_prelude_hits
         || pass_one_reuse.is_some()
@@ -84,12 +81,10 @@ pub(super) fn check_affine(
                     {
                         return false;
                     }
-                    if let (Some(reuse), Some(affected)) =
-                        (pass_one_reuse, affected_by_cfg_change.as_deref())
+                    if let Some(reuse) = pass_one_reuse
                         && (reuse.changed_machines.get(*slot).copied() == Some(false)
                             || (reuse.changed_cfg_or_non_scalar.get(*slot).copied() == Some(false)
                                 && reuse.has_runtime_index.get(*slot).copied() == Some(false)))
-                        && affected.get(*slot).copied() == Some(false)
                         && reuse
                             .affine_entries
                             .get(*slot)
@@ -166,7 +161,6 @@ pub(super) fn check_affine(
         &reference_ends,
         pass_one_reuse,
         prelude_plan,
-        affected_by_cfg_change.as_deref(),
         monitor,
     );
     for (machine, planned) in plans {
@@ -304,7 +298,6 @@ fn plan_affine_machines(
     reference_ends: &arena::IdTable<MachineId, terminal_semantics::reference_ends::Candidates>,
     pass_one_reuse: Option<&crate::PassOneMachineReuse>,
     prelude_plan: Option<&crate::publication::prelude_reuse::PreludeClosurePlan>,
-    affected_by_cfg_change: Option<&[bool]>,
     monitor: &crate::reports::slow_check::SlowCheckMonitor,
 ) -> Vec<(
     MachineId,
@@ -323,14 +316,12 @@ fn plan_affine_machines(
             });
         }
         let candidates = reference_ends.get(machine);
-        if let (Some(reuse), Some(affected), Some(cands)) =
-            (pass_one_reuse, affected_by_cfg_change, candidates)
+        if let (Some(reuse), Some(cands)) = (pass_one_reuse, candidates)
             && cands.is_empty()
             && let Ok(slot) = usize::try_from(machine.get() - 1)
             && (reuse.changed_machines.get(slot).copied() == Some(false)
                 || (reuse.changed_cfg_or_non_scalar.get(slot).copied() == Some(false)
                     && reuse.has_runtime_index.get(slot).copied() == Some(false)))
-            && affected.get(slot).copied() == Some(false)
             && let Some(cell) = reuse.affine_entries.get(slot)
             && let Ok(mut guard) = cell.lock()
             && let Some(entry) = guard.take()
