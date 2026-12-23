@@ -22,7 +22,7 @@ data Flow {
     tail: u64;
 }
 
-machine reads(
+public machine reads(
     inst: |ir|::SelectedInstructionEntry
 ) -> bool8 {
     inst.reads_flags || inst.opcode == |ir|::SEL_OP_MAT_BOOL || inst.opcode == |ir|::SEL_OP_CSEL

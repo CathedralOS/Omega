@@ -604,9 +604,10 @@ public machine test_byte_views_read_write_length_predicate_and_equal()
     let r1: |bev|::BevVregResult = |bev|::emit_byte_sequence_read(@mutable st, @mutable insts[..], @mutable fps[..], rs1, @no_roots[..]);
     assert_true(r1.status == |bev|::BEV_OK && r1.zero_offset_folded);
     assert_true(st.inst_len == 4u64 && insts[3u64].kind == |bev|::BIK_LOAD8_INDEXED && insts[3u64].op1 == 11u32);
-    assert_true(st.fp_len == 2u64 && fps[1u64].role == |bev|::BFP_READ_BYTE_SEQUENCE && fps[1u64].byte_offset == 8u32);
+    assert_true(st.fp_len == 2u64 && fps[1u64].role == |bev|::BFP_READ_BYTE_SEQUENCE && fps[1u64].byte_offset == 8u32 && fps[1u64].inst_index == 3u64);
 
     // 3. ByteSequenceRead (u64, active view, dynamic index): ExactAddI64 + ByteViewAddress + Load64 = insts 4..6.
+    //    Footprints must attach to Load64 (inst 6), not ByteViewAddress (inst 5).
     let rs8: |bev|::ByteSequenceReadSpec = |bev|::ByteSequenceReadSpec {
         place: 2u64,
         has_result: true,
@@ -631,7 +632,47 @@ public machine test_byte_views_read_write_length_predicate_and_equal()
     };
     let r8: |bev|::BevVregResult = |bev|::emit_byte_sequence_read(@mutable st, @mutable insts[..], @mutable fps[..], rs8, @roots[..]);
     assert_true(r8.status == |bev|::BEV_OK && !r8.zero_offset_folded);
-    assert_true(st.inst_len == 7u64 && insts[4u64].kind == |bev|::BIK_EXACT_ADD_I64 && insts[6u64].kind == |bev|::BIK_LOAD64);
+    assert_true(st.inst_len == 7u64 && insts[4u64].kind == |bev|::BIK_EXACT_ADD_I64 && insts[5u64].kind == |bev|::BIK_BYTE_VIEW_ADDRESS && insts[6u64].kind == |bev|::BIK_LOAD64);
+    assert_true(st.fp_len == 3u64 && fps[2u64].role == |bev|::BFP_READ_BYTE_SPAN && fps[2u64].inst_index == 6u64);
+
+    // 3b. ByteSequenceRead (u32, non-empty path): ByteViewAddress + Load32 -> footprint attaches to Load32.
+    mutable st32: |bev|::BevEmitState = |bev|::BevEmitState {
+        arch: |vlw|::ARCH_X86_64,
+        keys: default_bev_keys(),
+        next_vreg: 100u32,
+        inst_len: 0u64,
+        fp_len: 0u64,
+        slot_len: 0u64,
+        ptr_len: 0u64,
+        pending_alias_count: 0u64
+    };
+    mutable insts32: [|bev|::BevEmittedInst; 8];
+    mutable fps32: [|bev|::BevEmittedFootprint; 4];
+    let rs4: |bev|::ByteSequenceReadSpec = |bev|::ByteSequenceReadSpec {
+        place: 2u64,
+        has_result: true,
+        path_is_empty: false,
+        runtime_indices_match: true,
+        index_is_u64: true,
+        result_is_unsigned_int: true,
+        result_bits: 32u64,
+        has_active_view: false,
+        active_view: view,
+        direct_backing_vreg: 0u32,
+        projected_backing_vreg: 10u32,
+        has_index_vreg: true,
+        index_vreg: 11u32,
+        has_folded_imm: false,
+        folded_imm: 0u64,
+        is_owner_layout_place: false,
+        index_value: 200u64,
+        length_value: 201u64,
+        obligation: 202u64,
+        accepted_fact: 203u64
+    };
+    let r4: |bev|::BevVregResult = |bev|::emit_byte_sequence_read(@mutable st32, @mutable insts32[..], @mutable fps32[..], rs4, @no_roots[..]);
+    assert_true(r4.status == |bev|::BEV_OK && st32.inst_len == 2u64 && insts32[0u64].kind == |bev|::BIK_BYTE_VIEW_ADDRESS && insts32[1u64].kind == |bev|::BIK_LOAD32);
+    assert_true(st32.fp_len == 1u64 && fps32[0u64].role == |bev|::BFP_READ_BYTE_SEQUENCE && fps32[0u64].byte_count == 4u32 && fps32[0u64].inst_index == 1u64);
 
     // 4. ByteSequenceLength: bounded const (inst 7), active alias (0 insts), active copy (inst 8), primitive read (inst 9).
     let l_const: |bev|::ByteSequenceLengthSpec = |bev|::ByteSequenceLengthSpec {

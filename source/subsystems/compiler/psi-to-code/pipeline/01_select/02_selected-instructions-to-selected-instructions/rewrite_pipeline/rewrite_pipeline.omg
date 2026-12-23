@@ -88,6 +88,11 @@ data ConstantTrackTable {
     is_dirty: [bool8; MAX_REWRITE_VREGS];
     has_any_copy_alias: bool8;
     has_any_imm_or_rr_def: bool8;
+    has_pending_commuted_cmp: bool8;
+    pending_commuted_cmp_cursor: u64;
+    pending_commuted_cmp_rhs: u64;
+    pending_commuted_cmp_imm: u64;
+    pending_commuted_cmp_is_zero: bool8;
 }
 
 machine mark_dirty_vreg(
@@ -1644,6 +1649,7 @@ machine clear_constant_track(
     constants.has_live_mat_bool = false;
     constants.has_any_copy_alias = false;
     constants.has_any_imm_or_rr_def = false;
+    constants.has_pending_commuted_cmp = false;
     let dirty_limit: u64 = match constants.dirty_count <= MAX_REWRITE_VREGS {
         true -> constants.dirty_count,
         false -> MAX_REWRITE_VREGS
@@ -1848,6 +1854,101 @@ machine invert_csel_cond_kind(
         10u8 -> 11u8, // ILE -> IGT
         11u8 -> 10u8, // IGT -> ILE
         _ -> cond
+    }
+}
+
+machine fold_or_record_cmp_rr_at(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    cursor: u64,
+    constants: @mutable ConstantTrackTable,
+    simplify_scalar: bool8,
+    is_x64_arch: bool8
+)
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    let cur_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+    let rhs_vreg: u64 = cur_inst.source_right_vreg;
+    let lhs_vreg: u64 = cur_inst.source_left_vreg;
+    match simplify_scalar && cur_inst.opcode == |selected_ir|::SEL_OP_CMP_RR && cur_inst.auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN {
+        true ->
+            match rhs_vreg < MAX_REWRITE_VREGS && constants.known[rhs_vreg] {
+                true -> {
+                    let cmp_imm: u64 = constants.values[rhs_vreg];
+                    match cmp_imm == 0u64 {
+                        true -> {
+                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_CMP_ZERO;
+                            program.instructions[cursor].source_right_vreg = 0u64;
+                            program.instructions[cursor].immediate_value = 0u64;
+                            program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                        },
+                        false -> {
+                            let cmp_fits: bool8 = match is_x64_arch {
+                                true -> imm_fits_x64_signed32(cmp_imm),
+                                false -> imm_fits_arm64_add_sub_cmp(cmp_imm)
+                            };
+                            match cmp_fits {
+                                true -> {
+                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_CMP_RI;
+                                    program.instructions[cursor].source_right_vreg = 0u64;
+                                    program.instructions[cursor].immediate_value = cmp_imm;
+                                    program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                                },
+                                false -> {}
+                            };
+                        }
+                    };
+                },
+                false -> {
+                    constants.has_pending_commuted_cmp = false;
+                    match |flags|::scalar_compare(cur_inst) && lhs_vreg != rhs_vreg && lhs_vreg < MAX_REWRITE_VREGS && constants.known[lhs_vreg] {
+                        true -> {
+                            let lhs_imm: u64 = constants.values[lhs_vreg];
+                            let lhs_fits: bool8 = lhs_imm == 0u64 || match is_x64_arch {
+                                true -> imm_fits_x64_signed32(lhs_imm),
+                                false -> |scalar_imm|::admits_arm64_unsigned_cmp_imm(lhs_imm)
+                            };
+                            match lhs_fits {
+                                true -> {
+                                    constants.has_pending_commuted_cmp = true;
+                                    constants.pending_commuted_cmp_cursor = cursor;
+                                    constants.pending_commuted_cmp_rhs = rhs_vreg;
+                                    constants.pending_commuted_cmp_imm = lhs_imm;
+                                    constants.pending_commuted_cmp_is_zero = lhs_imm == 0u64;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                }
+            },
+        false -> {}
+    }
+}
+
+machine update_pending_commuted_cmp_at(
+    final_inst: |selected_ir|::SelectedInstructionEntry,
+    cursor: u64,
+    constants: @mutable ConstantTrackTable
+) {
+    match constants.has_pending_commuted_cmp {
+        true ->
+            match cursor == constants.pending_commuted_cmp_cursor {
+                true ->
+                    match final_inst.opcode != |selected_ir|::SEL_OP_CMP_RR || final_inst.auxiliary_kind != |selected_ir|::SEL_CMP_RR_PLAIN || !|flags|::scalar_compare(final_inst) {
+                        true -> {
+                            constants.has_pending_commuted_cmp = false;
+                        },
+                        false -> {}
+                    },
+                false ->
+                    match |flags|::clobbers(final_inst) || |flags|::reads(final_inst) {
+                        true -> {
+                            constants.has_pending_commuted_cmp = false;
+                        },
+                        false -> {}
+                    }
+            },
+        false -> {}
     }
 }
 
@@ -3052,42 +3153,9 @@ machine rewrite_block_instructions_loop(
                     //     and equality predicates), then fold RR ALU and CMP_RR with an encodable constant
                     //     operand into RI / CMP_ZERO forms.
                     cancel_double_not_cmp_rr_at(program, cursor, constants, simplify_scalar);
-                    let cur_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
                     let is_x64_arch: bool8 = program.target_arch == |selected_ir|::SEL_ARCH_X86_64;
-                    match simplify_scalar && cur_inst.opcode == |selected_ir|::SEL_OP_CMP_RR && cur_inst.auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN
-                            && cur_inst.source_right_vreg < MAX_REWRITE_VREGS {
-                        true ->
-                            match constants.known[cur_inst.source_right_vreg] {
-                                true -> {
-                                    let cmp_imm: u64 = constants.values[cur_inst.source_right_vreg];
-                                    match cmp_imm == 0u64 {
-                                        true -> {
-                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_CMP_ZERO;
-                                            program.instructions[cursor].source_right_vreg = 0u64;
-                                            program.instructions[cursor].immediate_value = 0u64;
-                                            program.immediate_folds = saturating_inc_u64(program.immediate_folds);
-                                        },
-                                        false -> {
-                                            let cmp_fits: bool8 = match is_x64_arch {
-                                                true -> imm_fits_x64_signed32(cmp_imm),
-                                                false -> imm_fits_arm64_add_sub_cmp(cmp_imm)
-                                            };
-                                            match cmp_fits {
-                                                true -> {
-                                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_CMP_RI;
-                                                    program.instructions[cursor].source_right_vreg = 0u64;
-                                                    program.instructions[cursor].immediate_value = cmp_imm;
-                                                    program.immediate_folds = saturating_inc_u64(program.immediate_folds);
-                                                },
-                                                false -> {}
-                                            };
-                                        }
-                                    };
-                                },
-                                false -> {}
-                            },
-                        false -> {}
-                    };
+                    fold_or_record_cmp_rr_at(program, cursor, constants, simplify_scalar, is_x64_arch);
+                    let cur_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
                     let is_wrap_add_sub: bool8 = (cur_inst.opcode == |selected_ir|::SEL_OP_ADD_RR || cur_inst.opcode == |selected_ir|::SEL_OP_SUB_RR)
                         && cur_inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING;
                     let is_bitwise_rr: bool8 = cur_inst.opcode == |selected_ir|::SEL_OP_AND_RR || cur_inst.opcode == |selected_ir|::SEL_OP_OR_RR
@@ -3628,6 +3696,7 @@ machine rewrite_block_instructions_loop(
                                 },
                                 _ -> {}
                             };
+                            update_pending_commuted_cmp_at(final_inst, cursor, constants);
                             rewrite_block_instructions_loop(program, addr_arch, cursor + 1u64, block_end, constants)
                         }
                     }
@@ -3735,6 +3804,100 @@ machine try_fuse_trailing_cmp_mat_bool_branch(
     }
 }
 
+machine block_may_read_incoming_flags_loop(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    cursor: u64,
+    end_pos: u64,
+    term_kind: u8
+) -> bool8
+    requires cursor <= end_pos && end_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by end_pos - cursor {
+    transition cursor < end_pos {
+        false ->
+            !(term_kind == |selected_ir|::SEL_TERM_RETURN_VALUE || term_kind == |selected_ir|::SEL_TERM_RETURN_UNIT || term_kind == |selected_ir|::SEL_TERM_CRASH),
+        true -> {
+            let inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+            transition |flags|::reads(inst) {
+                true -> true,
+                false -> {
+                    transition |flags|::clobbers(inst) {
+                        true -> false,
+                        false -> block_may_read_incoming_flags_loop(program, cursor + 1u64, end_pos, term_kind)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine block_may_read_incoming_flags(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    target_block: u64
+) -> bool8 {
+    transition target_block < program.block_count && target_block < |selected_ir|::MAX_SELECTED_BLOCKS {
+        false -> true,
+        true -> {
+            let b: |selected_ir|::SelectedBlockEntry = program.blocks[target_block];
+            transition b.instructions_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && b.instructions_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - b.instructions_start {
+                false -> true,
+                true ->
+                    block_may_read_incoming_flags_loop(
+                        program,
+                        b.instructions_start,
+                        b.instructions_start + b.instructions_len,
+                        program.terminators[target_block].terminator_kind
+                    )
+            }
+        }
+    }
+}
+
+machine try_apply_pending_commuted_compare(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    block_cursor: u64,
+    start_pos: u64,
+    inst_len: u64,
+    constants: @ConstantTrackTable
+)
+    requires block_cursor < |selected_ir|::MAX_SELECTED_BLOCKS
+        && start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && inst_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos {
+    let cmp_cursor: u64 = constants.pending_commuted_cmp_cursor;
+    let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[block_cursor];
+    let swapped_branch: u64 = |scalar_imm|::commute_unsigned_or_eq_branch(term.branch_condition_kind);
+    transition constants.has_pending_commuted_cmp && constants.rules.scalar && cmp_cursor >= start_pos && cmp_cursor < start_pos + inst_len && term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH
+            && swapped_branch != 0u64 {
+        true -> {
+            transition !block_may_read_incoming_flags(program, term.taken_target_block) && !block_may_read_incoming_flags(
+                    program,
+                    term.fallthrough_target_block
+                ) {
+                true -> {
+                    match constants.pending_commuted_cmp_is_zero {
+                        true -> {
+                            program.instructions[cmp_cursor].opcode = |selected_ir|::SEL_OP_CMP_ZERO;
+                            program.instructions[cmp_cursor].source_left_vreg = constants.pending_commuted_cmp_rhs;
+                            program.instructions[cmp_cursor].source_right_vreg = 0u64;
+                            program.instructions[cmp_cursor].immediate_value = 0u64;
+                        },
+                        false -> {
+                            program.instructions[cmp_cursor].opcode = |selected_ir|::SEL_OP_CMP_RI;
+                            program.instructions[cmp_cursor].source_left_vreg = constants.pending_commuted_cmp_rhs;
+                            program.instructions[cmp_cursor].source_right_vreg = 0u64;
+                            program.instructions[cmp_cursor].immediate_value = constants.pending_commuted_cmp_imm;
+                        }
+                    };
+                    program.terminators[block_cursor].branch_condition_kind = swapped_branch;
+                    program.terminators[block_cursor].inverted_condition_code = |conditions|::encoding(|conditions|::from_branch(swapped_branch)).inverse;
+                    program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
 machine rewrite_blocks_loop(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     addr_arch: u8,
@@ -3759,6 +3922,7 @@ machine rewrite_blocks_loop(
                     match block_status != |selected_ir|::REWRITE_OK {
                         true -> block_status,
                         false -> {
+                            try_apply_pending_commuted_compare(program, block_cursor, start_pos, inst_len, constants);
                             let unknown: [bool8; 0] = [];
                             let new_end: u64 = compact_block(program, start_pos, start_pos, start_pos + inst_len, @unknown[..]);
                             match new_end >= start_pos {
