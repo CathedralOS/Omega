@@ -267,10 +267,11 @@ fn preserve_call_memberships_indexed<'input>(
                 });
                 let targets = analysis.payload_targets(identity, position, &query)?;
                 descriptors::payload_memberships(types, domains, targets, |root| {
-                    descriptors::completed_payload_contract(
+                    descriptors::completed_payload_contract_with(
                         types,
                         domains,
                         graph,
+                        analysis,
                         identity,
                         position,
                         root,

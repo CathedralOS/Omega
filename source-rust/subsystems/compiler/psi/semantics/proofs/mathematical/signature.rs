@@ -304,17 +304,22 @@ fn insert_sorted<T>(entries: &mut Vec<(u32, T)>, index: u32, value: T) {
         if index == first {
             entries[0].1 = value;
         } else {
-            entries.insert(0, (index, value));
+            entries.push((index, value));
+            entries.rotate_right(1);
         }
         return;
     }
     if last_slot <= 1 {
-        entries.insert(1, (index, value));
+        entries.push((index, value));
+        entries[1..].rotate_right(1);
         return;
     }
     match entries[1..last_slot].binary_search_by_key(&index, |&(key, _)| key) {
         Ok(slot) => entries[1 + slot].1 = value,
-        Err(slot) => entries.insert(1 + slot, (index, value)),
+        Err(slot) => {
+            entries.push((index, value));
+            entries[1 + slot..].rotate_right(1);
+        }
     }
 }
 

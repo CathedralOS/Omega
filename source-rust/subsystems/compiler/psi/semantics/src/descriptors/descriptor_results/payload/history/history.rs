@@ -583,16 +583,17 @@ enum PayloadMembershipCut {
     NormalCompletion,
 }
 
-pub(crate) fn completed_payload_contract(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn completed_payload_contract_with(
     types: &[StructuralTypeDeclaration],
     domains: &[terminal_psi::StructuralDomainDeclaration],
     graph: &[DescriptorMachine],
+    analysis: &mut DescriptorAnalysis<'_>,
     identity: MachineId,
     position: DescriptorPosition,
     root: PlaceId,
     source: &impl Fn(PlaceId) -> Option<PayloadMembershipContract>,
 ) -> Result<PayloadMembershipContract, &'static str> {
-    let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(types, graph);
     let descriptor = descriptor_machine(graph, identity);
     let incoming = descriptor.and_then(|machine| incoming_flow(&machine.flow));
     payload_contract_at_cut(
@@ -600,7 +601,7 @@ pub(crate) fn completed_payload_contract(
         domains,
         descriptor,
         incoming.as_ref(),
-        &mut analysis,
+        analysis,
         position,
         root,
         source,

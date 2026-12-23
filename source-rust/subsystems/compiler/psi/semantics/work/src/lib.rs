@@ -285,18 +285,21 @@ impl WorkAttributionMap {
             if id == first {
                 return false;
             }
-            entries.insert(0, (id, row));
+            entries.push((id, row));
+            entries.rotate_right(1);
             return true;
         }
         let last_index = entries.len() - 1;
         if last_index <= 1 {
-            entries.insert(1, (id, row));
+            entries.push((id, row));
+            entries[1..].rotate_right(1);
             return true;
         }
         match entries[1..last_index].binary_search_by_key(&id, |(candidate, _)| *candidate) {
             Ok(_) => false,
             Err(offset) => {
-                entries.insert(1 + offset, (id, row));
+                entries.push((id, row));
+                entries[1 + offset..].rotate_right(1);
                 true
             }
         }
@@ -884,16 +887,14 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
                 payment
                     .pay(units)
                     .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
-                entries.insert(
-                    slot,
-                    (
-                        id,
-                        WorkAttribution {
-                            executions: 1,
-                            units,
-                        },
-                    ),
-                );
+                entries.push((
+                    id,
+                    WorkAttribution {
+                        executions: 1,
+                        units,
+                    },
+                ));
+                entries[slot..].rotate_right(1);
                 *populated += 1;
             }
         }

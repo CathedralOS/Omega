@@ -51,7 +51,7 @@ mod prepared_owner;
 pub(crate) use payload_entry::prove as prove_payload_predicate;
 #[path = "payload/history/history.rs"]
 pub(crate) mod payload_history;
-pub(crate) use payload_history::completed_payload_contract;
+pub(crate) use payload_history::completed_payload_contract_with;
 #[path = "payload/predicates.rs"]
 pub(crate) mod payload_predicates;
 #[path = "payload/reachability.rs"]
