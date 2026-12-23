@@ -1135,8 +1135,14 @@ machine scan_reverse(
             let op: u8 = program.instructions[idx].opcode;
             let destination: u64 = program.instructions[idx].destination_vreg;
             let high: u64 = program.instructions[idx].high_result_vreg;
-            let low_bit: u64 = domain_bit(state, destination, word);
-            let high_bit: u64 = domain_bit(state, high, word);
+            let low_bit: u64 = match destination == 0u64 {
+                true -> 0u64,
+                false -> domain_bit(state, destination, word)
+            };
+            let high_bit: u64 = match high == 0u64 {
+                true -> 0u64,
+                false -> domain_bit(state, high, word)
+            };
             let written: u64 = low_bit | high_bit;
             let through: u64 = live & (~written);
             let call: bool8 = op == |selected_ir|::SEL_OP_CALL_DIRECT || op == |selected_ir|::SEL_OP_CALL_EXTERNAL;
@@ -1154,9 +1160,17 @@ machine scan_reverse(
             };
             let left_v: u64 = program.instructions[idx].source_left_vreg;
             let right_v: u64 = program.instructions[idx].source_right_vreg;
-            let reads: u64 = arguments | domain_bit(state, left_v, word) | domain_bit(state, right_v, word);
-            let word_pair: bool8 = program.target_arch == |selected_ir|::SEL_ARCH_X86_64 && |machine_forms|::word_division(op);
-            match emit && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA && (word_pair || op == |selected_ir|::SEL_OP_TRAPPING_INTEGER || op == |selected_ir|::SEL_OP_SATURATING_INTEGER) {
+            let left_bit: u64 = match left_v == 0u64 {
+                true -> 0u64,
+                false -> domain_bit(state, left_v, word)
+            };
+            let right_bit: u64 = match right_v == 0u64 {
+                true -> 0u64,
+                false -> domain_bit(state, right_v, word)
+            };
+            let reads: u64 = arguments | left_bit | right_bit;
+            match emit && (op == |selected_ir|::SEL_OP_TRAPPING_INTEGER || op == |selected_ir|::SEL_OP_SATURATING_INTEGER || (program.target_arch == |selected_ir|::SEL_ARCH_X86_64
+                    && |machine_forms|::word_division(op))) {
                 true -> {
                     let layout: |machine_forms|::IntegerRegisters = |machine_forms|::integer_registers(
                         program.target_arch,

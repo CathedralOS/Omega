@@ -18,53 +18,12 @@ public const MAX_IDENT_LEN: u64 = 1048576u64;
 // Precomputed SHA-256 of the constant 12-byte empty requirements blob:
 // `\xfa\xde\x0c\x01\0\0\0\x0c\0\0\0\0`.
 public const EMPTY_REQUIREMENTS_SHA256: [u8; 32] = [
-    0x98u8,
-    0x79u8,
-    0x20u8,
-    0x90u8,
-    0x4eu8,
-    0xabu8,
-    0x65u8,
-    0x0eu8,
-    0x75u8,
-    0x78u8,
-    0x8cu8,
-    0x05u8,
-    0x4au8,
-    0xa0u8,
-    0xb0u8,
-    0x52u8,
-    0x4eu8,
-    0x6au8,
-    0x80u8,
-    0xbfu8,
-    0xc7u8,
-    0x1au8,
-    0xa3u8,
-    0x2du8,
-    0xf8u8,
-    0xd2u8,
-    0x37u8,
-    0xa6u8,
-    0x17u8,
-    0x43u8,
-    0xf9u8,
-    0x86u8
+    0x98u8, 0x79u8, 0x20u8, 0x90u8, 0x4eu8, 0xabu8, 0x65u8, 0x0eu8, 0x75u8, 0x78u8, 0x8cu8, 0x05u8, 0x4au8, 0xa0u8, 0xb0u8, 0x52u8, 0x4eu8, 0x6au8, 0x80u8,
+    0xbfu8, 0xc7u8, 0x1au8, 0xa3u8, 0x2du8, 0xf8u8, 0xd2u8, 0x37u8, 0xa6u8, 0x17u8, 0x43u8, 0xf9u8, 0x86u8
 ];
 
 public const REQUIREMENTS_BLOB: [u8; 12] = [
-    0xfau8,
-    0xdeu8,
-    0x0cu8,
-    0x01u8,
-    0u8,
-    0u8,
-    0u8,
-    0x0cu8,
-    0u8,
-    0u8,
-    0u8,
-    0u8
+    0xfau8, 0xdeu8, 0x0cu8, 0x01u8, 0u8, 0u8, 0u8, 0x0cu8, 0u8, 0u8, 0u8, 0u8
 ];
 
 public const EMPTY_ENTITLEMENTS_BLOB: [u8; 8] = [0xfau8, 0xdeu8, 0x0bu8, 0x01u8, 0u8, 0u8, 0u8, 0x08u8];
@@ -72,75 +31,15 @@ public const EMPTY_ENTITLEMENTS_BLOB: [u8; 8] = [0xfau8, 0xdeu8, 0x0bu8, 0x01u8,
 // Exact SHA-256 of 4096 zero bytes (x86_64 Mach-O page):
 // ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7.
 public const ZERO_4K_PAGE_SHA256: [u8; 32] = [
-    0xadu8,
-    0x7fu8,
-    0xacu8,
-    0xb2u8,
-    0x58u8,
-    0x6fu8,
-    0xc6u8,
-    0xe9u8,
-    0x66u8,
-    0xc0u8,
-    0x04u8,
-    0xd7u8,
-    0xd1u8,
-    0xd1u8,
-    0x6bu8,
-    0x02u8,
-    0x4fu8,
-    0x58u8,
-    0x05u8,
-    0xffu8,
-    0x7cu8,
-    0xb4u8,
-    0x7cu8,
-    0x7au8,
-    0x85u8,
-    0xdau8,
-    0xbdu8,
-    0x8bu8,
-    0x48u8,
-    0x89u8,
-    0x2cu8,
-    0xa7u8
+    0xadu8, 0x7fu8, 0xacu8, 0xb2u8, 0x58u8, 0x6fu8, 0xc6u8, 0xe9u8, 0x66u8, 0xc0u8, 0x04u8, 0xd7u8, 0xd1u8, 0xd1u8, 0x6bu8, 0x02u8, 0x4fu8, 0x58u8, 0x05u8,
+    0xffu8, 0x7cu8, 0xb4u8, 0x7cu8, 0x7au8, 0x85u8, 0xdau8, 0xbdu8, 0x8bu8, 0x48u8, 0x89u8, 0x2cu8, 0xa7u8
 ];
 
 // Exact SHA-256 of 16384 zero bytes (AArch64 Mach-O page):
 // 4fe7b59af6de3b665b67788cc2f99892ab827efae3a467342b3bb4e3bc8e5bfe.
 public const ZERO_16K_PAGE_SHA256: [u8; 32] = [
-    0x4fu8,
-    0xe7u8,
-    0xb5u8,
-    0x9au8,
-    0xf6u8,
-    0xdeu8,
-    0x3bu8,
-    0x66u8,
-    0x5bu8,
-    0x67u8,
-    0x78u8,
-    0x8cu8,
-    0xc2u8,
-    0xf9u8,
-    0x98u8,
-    0x92u8,
-    0xabu8,
-    0x82u8,
-    0x7eu8,
-    0xfau8,
-    0xe3u8,
-    0xa4u8,
-    0x67u8,
-    0x34u8,
-    0x2bu8,
-    0x3bu8,
-    0xb4u8,
-    0xe3u8,
-    0xbcu8,
-    0x8eu8,
-    0x5bu8,
-    0xfeu8
+    0x4fu8, 0xe7u8, 0xb5u8, 0x9au8, 0xf6u8, 0xdeu8, 0x3bu8, 0x66u8, 0x5bu8, 0x67u8, 0x78u8, 0x8cu8, 0xc2u8, 0xf9u8, 0x98u8, 0x92u8, 0xabu8, 0x82u8, 0x7eu8,
+    0xfau8, 0xe3u8, 0xa4u8, 0x67u8, 0x34u8, 0x2bu8, 0x3bu8, 0xb4u8, 0xe3u8, 0xbcu8, 0x8eu8, 0x5bu8, 0xfeu8
 ];
 
 public data CodeSignatureLayout [copy] {
@@ -783,70 +682,11 @@ public machine parse_code_signature_identifier(
 
 // FIPS 180-4 section 4.2.2.
 const PAGE_ROUND_CONSTANTS: [u32; 64] = [
-    1116352408,
-    1899447441,
-    3049323471,
-    3921009573,
-    961987163,
-    1508970993,
-    2453635748,
-    2870763221,
-    3624381080,
-    310598401,
-    607225278,
-    1426881987,
-    1925078388,
-    2162078206,
-    2614888103,
-    3248222580,
-    3835390401,
-    4022224774,
-    264347078,
-    604807628,
-    770255983,
-    1249150122,
-    1555081692,
-    1996064986,
-    2554220882,
-    2821834349,
-    2952996808,
-    3210313671,
-    3336571891,
-    3584528711,
-    113926993,
-    338241895,
-    666307205,
-    773529912,
-    1294757372,
-    1396182291,
-    1695183700,
-    1986661051,
-    2177026350,
-    2456956037,
-    2730485921,
-    2820302411,
-    3259730800,
-    3345764771,
-    3516065817,
-    3600352804,
-    4094571909,
-    275423344,
-    430227734,
-    506948616,
-    659060556,
-    883997877,
-    958139571,
-    1322822218,
-    1537002063,
-    1747873779,
-    1955562222,
-    2024104815,
-    2227730452,
-    2361852424,
-    2428436474,
-    2756734187,
-    3204031479,
-    3329325298
+    1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388,
+    2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349,
+    2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350,
+    2456956037, 2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616, 659060556, 883997877,
+    958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298
 ];
 
 // A full code page ends on a block boundary. Its padding takes exactly one
@@ -917,12 +757,14 @@ machine hash_full_page(
     )
         requires block.length == 64u64 && index <= 16u64
         terminates by 16u64 - index {
-        transition index < 16u64 {
+        transition index <= 12u64 {
             true -> {
-                let offset: u64 = index * 4u64;
-                let word: u32 = ((block[offset] as u32) << 24) | ((block[offset + 1] as u32) << 16) | ((block[offset + 2] as u32) << 8) | (block[offset + 3] as u32);
-                state.w[index] = word as + |numeric_policy|::Wrapping;
-                load(state, block, index + 1)
+                let o0: u64 = index * 4u64;
+                state.w[index] = (((block[o0] as u32) << 24) | ((block[o0 + 1] as u32) << 16) | ((block[o0 + 2] as u32) << 8) | (block[o0 + 3] as u32)) as + |numeric_policy|::Wrapping;
+                state.w[index + 1] = (((block[o0 + 4] as u32) << 24) | ((block[o0 + 5] as u32) << 16) | ((block[o0 + 6] as u32) << 8) | (block[o0 + 7] as u32)) as + |numeric_policy|::Wrapping;
+                state.w[index + 2] = (((block[o0 + 8] as u32) << 24) | ((block[o0 + 9] as u32) << 16) | ((block[o0 + 10] as u32) << 8) | (block[o0 + 11] as u32)) as + |numeric_policy|::Wrapping;
+                state.w[index + 3] = (((block[o0 + 12] as u32) << 24) | ((block[o0 + 13] as u32) << 16) | ((block[o0 + 14] as u32) << 8) | (block[o0 + 15] as u32)) as + |numeric_policy|::Wrapping;
+                load(state, block, index + 4)
             },
             _ -> {}
         }
@@ -934,14 +776,21 @@ machine hash_full_page(
     )
         requires index >= 16u64 && index <= 64u64
         terminates by 64u64 - index {
-        transition index < 64u64 {
+        transition index <= 60u64 {
             true -> {
-                let early: u32 in |numeric_policy|::Wrapping = state.w[index - 15];
-                let late: u32 in |numeric_policy|::Wrapping = state.w[index - 2];
-                let lower: u32 in |numeric_policy|::Wrapping = ((early >> 7) | (early << 25)) ^ ((early >> 18) | (early << 14)) ^ (early >> 3);
-                let upper: u32 in |numeric_policy|::Wrapping = ((late >> 17) | (late << 15)) ^ ((late >> 19) | (late << 13)) ^ (late >> 10);
-                state.w[index] = state.w[index - 16] + lower + state.w[index - 7] + upper;
-                expand(state, index + 1)
+                let e0: u32 in |numeric_policy|::Wrapping = state.w[index - 15];
+                let l0: u32 in |numeric_policy|::Wrapping = state.w[index - 2];
+                state.w[index] = state.w[index - 16] + (((e0 >> 7) | (e0 << 25)) ^ ((e0 >> 18) | (e0 << 14)) ^ (e0 >> 3)) + state.w[index - 7] + (((l0 >> 17) | (l0 << 15)) ^ ((l0 >> 19) | (l0 << 13)) ^ (l0 >> 10));
+                let e1: u32 in |numeric_policy|::Wrapping = state.w[index - 14];
+                let l1: u32 in |numeric_policy|::Wrapping = state.w[index - 1];
+                state.w[index + 1] = state.w[index - 15] + (((e1 >> 7) | (e1 << 25)) ^ ((e1 >> 18) | (e1 << 14)) ^ (e1 >> 3)) + state.w[index - 6] + (((l1 >> 17) | (l1 << 15)) ^ ((l1 >> 19) | (l1 << 13)) ^ (l1 >> 10));
+                let e2: u32 in |numeric_policy|::Wrapping = state.w[index - 13];
+                let l2: u32 in |numeric_policy|::Wrapping = state.w[index];
+                state.w[index + 2] = state.w[index - 14] + (((e2 >> 7) | (e2 << 25)) ^ ((e2 >> 18) | (e2 << 14)) ^ (e2 >> 3)) + state.w[index - 5] + (((l2 >> 17) | (l2 << 15)) ^ ((l2 >> 19) | (l2 << 13)) ^ (l2 >> 10));
+                let e3: u32 in |numeric_policy|::Wrapping = state.w[index - 12];
+                let l3: u32 in |numeric_policy|::Wrapping = state.w[index + 1];
+                state.w[index + 3] = state.w[index - 13] + (((e3 >> 7) | (e3 << 25)) ^ ((e3 >> 18) | (e3 << 14)) ^ (e3 >> 3)) + state.w[index - 4] + (((l3 >> 17) | (l3 << 15)) ^ ((l3 >> 19) | (l3 << 13)) ^ (l3 >> 10));
+                expand(state, index + 4)
             },
             _ -> {}
         }
@@ -973,60 +822,103 @@ machine compress_page_block(
     empty: bool8
 ) {
     let initial: [u32 in |numeric_policy|::Wrapping; 8] = state.h;
-    rounds(state, @PAGE_ROUND_CONSTANTS, empty, 0, initial[0], initial[1], initial[2], initial[3], initial[4], initial[5], initial[6], initial[7])
+    match empty {
+        true -> rounds_zero(state, @PAGE_ROUND_CONSTANTS, 0u64, initial[0], initial[1], initial[2], initial[3], initial[4], initial[5], initial[6], initial[7]),
+        false -> rounds_data(state, @PAGE_ROUND_CONSTANTS, 0u64, initial[0], initial[1], initial[2], initial[3], initial[4], initial[5], initial[6], initial[7])
+    }
 
-    machine rounds(
+    machine rounds_data(
         state: @mutable |sha|::Sha256,
         constants: @[u32; 64],
-        empty: bool8,
         index: u64,
-        leader: u32 in |numeric_policy|::Wrapping,
-        second: u32 in |numeric_policy|::Wrapping,
-        third: u32 in |numeric_policy|::Wrapping,
-        fourth: u32 in |numeric_policy|::Wrapping,
-        choice: u32 in |numeric_policy|::Wrapping,
-        sixth: u32 in |numeric_policy|::Wrapping,
-        seventh: u32 in |numeric_policy|::Wrapping,
-        last: u32 in |numeric_policy|::Wrapping
+        a: u32 in |numeric_policy|::Wrapping,
+        b: u32 in |numeric_policy|::Wrapping,
+        c: u32 in |numeric_policy|::Wrapping,
+        d: u32 in |numeric_policy|::Wrapping,
+        e: u32 in |numeric_policy|::Wrapping,
+        f: u32 in |numeric_policy|::Wrapping,
+        g: u32 in |numeric_policy|::Wrapping,
+        h: u32 in |numeric_policy|::Wrapping
     )
         requires index <= 64u64
         terminates by 64u64 - index {
-        transition index < 64u64 {
+        transition index <= 60u64 {
             true -> {
-                let message: u32 in |numeric_policy|::Wrapping = match empty {
-                    true -> 0u32 as + |numeric_policy|::Wrapping,
-                    false -> state.w[index]
-                };
-                let constant: u32 in |numeric_policy|::Wrapping = constants[index] as + |numeric_policy|::Wrapping;
-                let choice_sum: u32 in |numeric_policy|::Wrapping = ((choice >> 6) | (choice << 26)) ^ ((choice >> 11) | (choice << 21)) ^ ((choice >> 25) | (choice << 7));
-                let selected: u32 in |numeric_policy|::Wrapping = seventh ^ (choice & (sixth ^ seventh));
-                let contribution: u32 in |numeric_policy|::Wrapping = last + choice_sum + selected + constant + message;
-                let leader_sum: u32 in |numeric_policy|::Wrapping = ((leader >> 2) | (leader << 30)) ^ ((leader >> 13) | (leader << 19)) ^ ((leader >> 22) | (leader << 10));
-                let majority: u32 in |numeric_policy|::Wrapping = (leader & second) ^ (third & (leader ^ second));
-                rounds(
-                    state,
-                    constants,
-                    empty,
-                    index + 1,
-                    contribution + leader_sum + majority,
-                    leader,
-                    second,
-                    third,
-                    fourth + contribution,
-                    choice,
-                    sixth,
-                    seventh
-                )
+                let t1_0: u32 in |numeric_policy|::Wrapping = h + (((e >> 6) | (e << 26)) ^ ((e >> 11) | (e << 21)) ^ ((e >> 25) | (e << 7))) + (g ^ (e & (f ^ g))) + (constants[index] as + |numeric_policy|::Wrapping) + state.w[index];
+                let na0: u32 in |numeric_policy|::Wrapping = t1_0 + (((a >> 2) | (a << 30)) ^ ((a >> 13) | (a << 19)) ^ ((a >> 22) | (a << 10))) + ((a & b) ^ (c & (a ^ b)));
+                let ne0: u32 in |numeric_policy|::Wrapping = d + t1_0;
+
+                let t1_1: u32 in |numeric_policy|::Wrapping = g + (((ne0 >> 6) | (ne0 << 26)) ^ ((ne0 >> 11) | (ne0 << 21)) ^ ((ne0 >> 25) | (ne0 << 7))) + (f ^ (ne0 & (e ^ f))) + (constants[index + 1u64] as + |numeric_policy|::Wrapping) + state.w[index + 1u64];
+                let na1: u32 in |numeric_policy|::Wrapping = t1_1 + (((na0 >> 2) | (na0 << 30)) ^ ((na0 >> 13) | (na0 << 19)) ^ ((na0 >> 22) | (na0 << 10))) + ((na0 & a) ^ (b & (na0 ^ a)));
+                let ne1: u32 in |numeric_policy|::Wrapping = c + t1_1;
+
+                let t1_2: u32 in |numeric_policy|::Wrapping = f + (((ne1 >> 6) | (ne1 << 26)) ^ ((ne1 >> 11) | (ne1 << 21)) ^ ((ne1 >> 25) | (ne1 << 7))) + (e ^ (ne1 & (ne0 ^ e))) + (constants[index + 2u64] as + |numeric_policy|::Wrapping) + state.w[index + 2u64];
+                let na2: u32 in |numeric_policy|::Wrapping = t1_2 + (((na1 >> 2) | (na1 << 30)) ^ ((na1 >> 13) | (na1 << 19)) ^ ((na1 >> 22) | (na1 << 10))) + ((na1 & na0) ^ (a & (na1 ^ na0)));
+                let ne2: u32 in |numeric_policy|::Wrapping = b + t1_2;
+
+                let t1_3: u32 in |numeric_policy|::Wrapping = e + (((ne2 >> 6) | (ne2 << 26)) ^ ((ne2 >> 11) | (ne2 << 21)) ^ ((ne2 >> 25) | (ne2 << 7))) + (ne0 ^ (ne2 & (ne1 ^ ne0))) + (constants[index + 3u64] as + |numeric_policy|::Wrapping) + state.w[index + 3u64];
+                let na3: u32 in |numeric_policy|::Wrapping = t1_3 + (((na2 >> 2) | (na2 << 30)) ^ ((na2 >> 13) | (na2 << 19)) ^ ((na2 >> 22) | (na2 << 10))) + ((na2 & na1) ^ (na0 & (na2 ^ na1)));
+                let ne3: u32 in |numeric_policy|::Wrapping = a + t1_3;
+
+                rounds_data(state, constants, index + 4u64, na3, na2, na1, na0, ne3, ne2, ne1, ne0)
             },
             _ -> {
-                state.h[0] = state.h[0] + leader;
-                state.h[1] = state.h[1] + second;
-                state.h[2] = state.h[2] + third;
-                state.h[3] = state.h[3] + fourth;
-                state.h[4] = state.h[4] + choice;
-                state.h[5] = state.h[5] + sixth;
-                state.h[6] = state.h[6] + seventh;
-                state.h[7] = state.h[7] + last;
+                state.h[0] = state.h[0] + a;
+                state.h[1] = state.h[1] + b;
+                state.h[2] = state.h[2] + c;
+                state.h[3] = state.h[3] + d;
+                state.h[4] = state.h[4] + e;
+                state.h[5] = state.h[5] + f;
+                state.h[6] = state.h[6] + g;
+                state.h[7] = state.h[7] + h;
+            }
+        }
+    }
+
+    machine rounds_zero(
+        state: @mutable |sha|::Sha256,
+        constants: @[u32; 64],
+        index: u64,
+        a: u32 in |numeric_policy|::Wrapping,
+        b: u32 in |numeric_policy|::Wrapping,
+        c: u32 in |numeric_policy|::Wrapping,
+        d: u32 in |numeric_policy|::Wrapping,
+        e: u32 in |numeric_policy|::Wrapping,
+        f: u32 in |numeric_policy|::Wrapping,
+        g: u32 in |numeric_policy|::Wrapping,
+        h: u32 in |numeric_policy|::Wrapping
+    )
+        requires index <= 64u64
+        terminates by 64u64 - index {
+        transition index <= 60u64 {
+            true -> {
+                let t1_0: u32 in |numeric_policy|::Wrapping = h + (((e >> 6) | (e << 26)) ^ ((e >> 11) | (e << 21)) ^ ((e >> 25) | (e << 7))) + (g ^ (e & (f ^ g))) + (constants[index] as + |numeric_policy|::Wrapping);
+                let na0: u32 in |numeric_policy|::Wrapping = t1_0 + (((a >> 2) | (a << 30)) ^ ((a >> 13) | (a << 19)) ^ ((a >> 22) | (a << 10))) + ((a & b) ^ (c & (a ^ b)));
+                let ne0: u32 in |numeric_policy|::Wrapping = d + t1_0;
+
+                let t1_1: u32 in |numeric_policy|::Wrapping = g + (((ne0 >> 6) | (ne0 << 26)) ^ ((ne0 >> 11) | (ne0 << 21)) ^ ((ne0 >> 25) | (ne0 << 7))) + (f ^ (ne0 & (e ^ f))) + (constants[index + 1u64] as + |numeric_policy|::Wrapping);
+                let na1: u32 in |numeric_policy|::Wrapping = t1_1 + (((na0 >> 2) | (na0 << 30)) ^ ((na0 >> 13) | (na0 << 19)) ^ ((na0 >> 22) | (na0 << 10))) + ((na0 & a) ^ (b & (na0 ^ a)));
+                let ne1: u32 in |numeric_policy|::Wrapping = c + t1_1;
+
+                let t1_2: u32 in |numeric_policy|::Wrapping = f + (((ne1 >> 6) | (ne1 << 26)) ^ ((ne1 >> 11) | (ne1 << 21)) ^ ((ne1 >> 25) | (ne1 << 7))) + (e ^ (ne1 & (ne0 ^ e))) + (constants[index + 2u64] as + |numeric_policy|::Wrapping);
+                let na2: u32 in |numeric_policy|::Wrapping = t1_2 + (((na1 >> 2) | (na1 << 30)) ^ ((na1 >> 13) | (na1 << 19)) ^ ((na1 >> 22) | (na1 << 10))) + ((na1 & na0) ^ (a & (na1 ^ na0)));
+                let ne2: u32 in |numeric_policy|::Wrapping = b + t1_2;
+
+                let t1_3: u32 in |numeric_policy|::Wrapping = e + (((ne2 >> 6) | (ne2 << 26)) ^ ((ne2 >> 11) | (ne2 << 21)) ^ ((ne2 >> 25) | (ne2 << 7))) + (ne0 ^ (ne2 & (ne1 ^ ne0))) + (constants[index + 3u64] as + |numeric_policy|::Wrapping);
+                let na3: u32 in |numeric_policy|::Wrapping = t1_3 + (((na2 >> 2) | (na2 << 30)) ^ ((na2 >> 13) | (na2 << 19)) ^ ((na2 >> 22) | (na2 << 10))) + ((na2 & na1) ^ (na0 & (na2 ^ na1)));
+                let ne3: u32 in |numeric_policy|::Wrapping = a + t1_3;
+
+                rounds_zero(state, constants, index + 4u64, na3, na2, na1, na0, ne3, ne2, ne1, ne0)
+            },
+            _ -> {
+                state.h[0] = state.h[0] + a;
+                state.h[1] = state.h[1] + b;
+                state.h[2] = state.h[2] + c;
+                state.h[3] = state.h[3] + d;
+                state.h[4] = state.h[4] + e;
+                state.h[5] = state.h[5] + f;
+                state.h[6] = state.h[6] + g;
+                state.h[7] = state.h[7] + h;
             }
         }
     }
