@@ -509,7 +509,7 @@ public machine test_trapping_conversion_preserves_the_input_carrier(
         require_ok(x86.admitted && x86.image_byte_length > 0);
         let inst: |selected_ir|::SelectedInstructionEntry = bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[1];
         require_ok(inst.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER && inst.trapping.psi_operation == 2);
-        require_ok(inst.source_left_vreg != 0 && inst.source_right_vreg == 0);
+        require_ok((inst.source_left_vreg as u64) != 0 && (inst.source_right_vreg as u64) == 0);
         require_ok(inst.trapping.form.operation == expected && inst.trapping.form.carrier == carrier && inst.trapping.operand_carrier == operand);
         let arm: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
             @bufs.psiart_bytes[..length],

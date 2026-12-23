@@ -429,7 +429,7 @@ public machine test_positive_scalar_arithmetic_and_bitwise_for_x86_64_and_aarch6
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_ZEXT_U8);
     let sum: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[2];
     require_ok(sum.opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && sum.auxiliary_kind == 1 && sum.shift_amount == 3);
-    require_ok(sum.source_left_vreg == 6 && sum.source_right_vreg == 0 && sum.destination_vreg == 7);
+    require_ok((sum.source_left_vreg as u64) == 6 && (sum.source_right_vreg as u64) == 0 && (sum.destination_vreg as u64) == 7);
 
     seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
     let arm_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
@@ -527,7 +527,7 @@ public machine test_positive_aarch64_shifted_alu_and_logical_imm_vs_x86_64(
     require_ok(bufs.selected_program.blocks[0].instructions_len == 2);
     let lea: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[0];
     require_ok(lea.opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && lea.auxiliary_kind == 1 && lea.shift_amount == 3);
-    require_ok(lea.source_left_vreg == 1 && lea.source_right_vreg == 0 && lea.destination_vreg == 3);
+    require_ok((lea.source_left_vreg as u64) == 1 && (lea.source_right_vreg as u64) == 0 && (lea.destination_vreg as u64) == 3);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_AND_RI && !bufs.selected_program.instructions[1].logical_imm_encoded);
 
     // A scale of sixteen cannot be encoded by LEA.

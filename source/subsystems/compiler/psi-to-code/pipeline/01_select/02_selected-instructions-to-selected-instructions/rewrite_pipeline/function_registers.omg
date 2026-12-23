@@ -91,8 +91,8 @@ public machine for_function(
             true -> {
                 let inst: @|selected_ir|::SelectedInstructionEntry = @prog.instructions[cursor];
                 let next_acc: u64 = max_u64(
-                    max_u64(acc, max_u64(inst.destination_vreg, inst.high_result_vreg)),
-                    max_u64(inst.source_left_vreg, inst.source_right_vreg)
+                    max_u64(acc, max_u64((inst.destination_vreg as u64), (inst.high_result_vreg as u64))),
+                    max_u64((inst.source_left_vreg as u64), (inst.source_right_vreg as u64))
                 );
                 let span: |selected_ir|::CallArgumentSpan = inst.arguments;
                 transition {

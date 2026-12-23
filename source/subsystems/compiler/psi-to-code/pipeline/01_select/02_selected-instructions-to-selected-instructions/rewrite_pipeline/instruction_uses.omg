@@ -80,7 +80,7 @@ public machine removable(
 machine removable_row(
     inst: @|selected_ir|::SelectedInstructionEntry
 ) -> bool8 {
-    opcode_is_pure_dce_candidate(inst.opcode) && !inst.writes_flags && inst.destination_vreg < REGISTERS
+    opcode_is_pure_dce_candidate(inst.opcode) && !inst.writes_flags && (inst.destination_vreg as u64) < REGISTERS
 }
 
 machine reset_used(
@@ -155,11 +155,11 @@ machine mark_inputs(
     inst: @|selected_ir|::SelectedInstructionEntry
 ) {
     match opcode_reads_left_operand(inst.opcode) {
-        true -> mark(trace, inst.source_left_vreg),
+        true -> mark(trace, (inst.source_left_vreg as u64)),
         false -> {}
     };
     match opcode_reads_right_operand(inst.opcode) {
-        true -> mark(trace, inst.source_right_vreg),
+        true -> mark(trace, (inst.source_right_vreg as u64)),
         false -> {}
     }
 }
@@ -192,7 +192,7 @@ machine index_instructions(
         false -> {},
         true -> {
             let inst: @|selected_ir|::SelectedInstructionEntry = @program.instructions[cursor];
-            let dst: u64 = inst.destination_vreg;
+            let dst: u64 = (inst.destination_vreg as u64);
             let row: u64 = trace.count;
             match {
                 !removable_row(inst) -> {
@@ -217,12 +217,12 @@ machine index_instructions(
                     let reads_r: bool8 = opcode_reads_right_operand(op);
                     let left_op: u16 = match {
                         !reads_l -> REGISTERS as u16,
-                        inst.source_left_vreg < REGISTERS -> inst.source_left_vreg as u16,
+                        (inst.source_left_vreg as u64) < REGISTERS -> inst.source_left_vreg as u16,
                         _ -> (REGISTERS + 1) as u16
                     };
                     let right_op: u16 = match {
                         !reads_r -> REGISTERS as u16,
-                        inst.source_right_vreg < REGISTERS -> inst.source_right_vreg as u16,
+                        (inst.source_right_vreg as u64) < REGISTERS -> inst.source_right_vreg as u16,
                         _ -> (REGISTERS + 1) as u16
                     };
                     trace.definitions[row] = Definition {

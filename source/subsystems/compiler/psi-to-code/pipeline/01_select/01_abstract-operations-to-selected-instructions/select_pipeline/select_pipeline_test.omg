@@ -198,15 +198,15 @@ public machine test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64(
     require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instruction_count == 3u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHL_RI);
-    require_ok(bufs.selected_program.instructions[0u64].destination_vreg == 2u64);
-    require_ok(bufs.selected_program.instructions[2u64].source_right_vreg == 2u64);
+    require_ok((bufs.selected_program.instructions[0u64].destination_vreg as u64) == 2u64);
+    require_ok((bufs.selected_program.instructions[2u64].source_right_vreg as u64) == 2u64);
 
     // With the second use removed, the add can fold the shift again.
     bufs.abstract_program.operations[2u64].right_value_id = 1u64;
     require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instruction_count == 2u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR);
-    require_ok(bufs.selected_program.instructions[1u64].source_right_vreg == 1u64);
+    require_ok((bufs.selected_program.instructions[1u64].source_right_vreg as u64) == 1u64);
 
     // Move the multiply to a successor. Its input must survive the jump.
     bufs.abstract_program.block_count = 2;
@@ -229,7 +229,7 @@ public machine test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64(
     require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.blocks[0].instructions_len == 2);
     require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_SHL_RI);
-    require_ok(bufs.selected_program.instructions[2].source_right_vreg == 2);
+    require_ok((bufs.selected_program.instructions[2].source_right_vreg as u64) == 2);
     bufs.abstract_program.operations[2].right_value_id = 1;
     require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.blocks[0].instructions_len == 1);
@@ -427,9 +427,9 @@ public machine test_field_selection_preserves_addresses_and_checks_both_store_op
     require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     let store: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[0];
     let load: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[1];
-    require_ok(store.opcode == |selected_ir|::SEL_OP_STORE_MEM && store.source_left_vreg == 1 && store.source_right_vreg == 2);
+    require_ok(store.opcode == |selected_ir|::SEL_OP_STORE_MEM && (store.source_left_vreg as u64) == 1 && (store.source_right_vreg as u64) == 2);
     require_ok(store.memory_offset == 257 && store.memory_width_bytes == 3 && !store.memory_offset_folded);
-    require_ok(load.opcode == |selected_ir|::SEL_OP_LOAD_MEM && load.source_left_vreg == 1 && load.destination_vreg == 3);
+    require_ok(load.opcode == |selected_ir|::SEL_OP_LOAD_MEM && (load.source_left_vreg as u64) == 1 && (load.destination_vreg as u64) == 3);
     require_ok(load.memory_offset == 48 && load.memory_width_bytes == 8 && load.memory_offset_folded && load.memory_direct_offset_required);
     // The load defines register 3 only after the store.
     bufs.abstract_program.operations[0].right_value_id = 3;
@@ -579,12 +579,12 @@ public machine test_select_saturating_arithmetic_and_signed_div(
     require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[3].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER && bufs.selected_program.instructions[3].saturating.carrier == |arithmetic|::SAT_U64);
     require_ok(bufs.selected_program.instructions[5].immediate_value == 16777215);
-    require_ok(bufs.selected_program.instructions[11].opcode == |selected_ir|::SEL_OP_XOR_RR && bufs.selected_program.instructions[11].destination_vreg == 3);
+    require_ok(bufs.selected_program.instructions[11].opcode == |selected_ir|::SEL_OP_XOR_RR && (bufs.selected_program.instructions[11].destination_vreg as u64) == 3);
     bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::integer_type(7, true);
     require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[3].saturating.carrier == |arithmetic|::SAT_I64);
     require_ok(bufs.selected_program.instructions[5].immediate_value == 18446744073709551552u64 && bufs.selected_program.instructions[12].immediate_value == 63);
-    require_ok(bufs.selected_program.instructions[18].opcode == |selected_ir|::SEL_OP_XOR_RR && bufs.selected_program.instructions[18].destination_vreg == 3);
+    require_ok(bufs.selected_program.instructions[18].opcode == |selected_ir|::SEL_OP_XOR_RR && (bufs.selected_program.instructions[18].destination_vreg as u64) == 3);
     bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
     require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 
@@ -957,7 +957,7 @@ public machine test_select_min_max_to_cmp_and_csel(
     require_ok(bufs.selected_program.instructions[2].opcode == |selected_ir|::SEL_OP_ALPHA_MIN_MAX && bufs.selected_program.instructions[2].auxiliary_kind == 9);
     require_ok(bufs.selected_program.instructions[3].opcode == |selected_ir|::SEL_OP_ALPHA_MIN_MAX && bufs.selected_program.instructions[3].auxiliary_kind == 11);
     require_ok(!bufs.selected_program.instructions[3].reads_flags && !bufs.selected_program.instructions[3].writes_flags);
-    require_ok(bufs.selected_program.instructions[3].source_left_vreg == 4 && bufs.selected_program.instructions[3].source_right_vreg == 1);
+    require_ok((bufs.selected_program.instructions[3].source_left_vreg as u64) == 4 && (bufs.selected_program.instructions[3].source_right_vreg as u64) == 1);
 }
 
 public machine test_fused_inclusive_comparison_keeps_rewritten_operands(
@@ -1013,7 +1013,7 @@ public machine test_fused_inclusive_comparison_keeps_rewritten_operands(
         crashes? Trap {
         require_ok(program.branch_fusions == 1 && program.instruction_count == 1);
         require_ok(program.instructions[0].opcode == |selected_ir|::SEL_OP_CMP_RR);
-        require_ok(program.instructions[0].source_left_vreg == lhs && program.instructions[0].source_right_vreg == rhs);
+        require_ok((program.instructions[0].source_left_vreg as u64) == lhs && (program.instructions[0].source_right_vreg as u64) == rhs);
         require_ok(program.terminators[0].terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH && program.terminators[0].branch_condition_kind == condition);
         require_ok(program.terminators[0].taken_target_block == 2 && program.terminators[0].fallthrough_target_block == 3)
     }
@@ -1073,7 +1073,7 @@ public machine test_branch_keeps_cross_block_boolean(
     };
     require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.blocks[0].instructions_len == 2);
-    require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_MAT_BOOL && bufs.selected_program.instructions[1].destination_vreg == 2);
+    require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_MAT_BOOL && (bufs.selected_program.instructions[1].destination_vreg as u64) == 2);
     require_ok(bufs.selected_program.terminators[0].terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH);
     bufs.abstract_program.operations[1].right_value_id = 0;
     bufs.abstract_program.terminators[1].value_id = 2;
@@ -1092,7 +1092,7 @@ machine verify_fused_add(
     require_ok(program.admitted && program.instruction_count == 1u64 && program.shifted_alu_fusions == 1u64);
     let instruction: |selected_ir|::SelectedInstructionEntry = program.instructions[0u64];
     require_ok(instruction.opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && instruction.auxiliary_kind == 1u8);
-    require_ok(instruction.source_left_vreg == 1u64 && instruction.source_right_vreg == 0u64 && instruction.destination_vreg == 3u64);
+    require_ok((instruction.source_left_vreg as u64) == 1u64 && (instruction.source_right_vreg as u64) == 0u64 && (instruction.destination_vreg as u64) == 3u64);
     require_ok(instruction.shift_amount == encoding);
 }
 
@@ -1159,9 +1159,9 @@ public machine test_branch_transfers_preserve_parallel_bindings(
     require_ok(bufs.selected_program.terminators[0].taken_target_block == bufs.selected_program.blocks[1].block_id);
     require_ok(bufs.selected_program.terminators[0].fallthrough_target_block == bufs.selected_program.blocks[2].block_id);
     require_ok(bufs.selected_program.terminators[1].taken_target_block == 2 && bufs.selected_program.terminators[2].taken_target_block == 3);
-    require_ok(bufs.selected_program.instructions[0].source_left_vreg == 2 && bufs.selected_program.instructions[0].destination_vreg == 8);
-    require_ok(bufs.selected_program.instructions[2].source_left_vreg == 8 && bufs.selected_program.instructions[3].source_left_vreg == 8);
-    require_ok(bufs.selected_program.instructions[6].source_left_vreg == 9 && bufs.selected_program.instructions[6].destination_vreg == 6);
+    require_ok((bufs.selected_program.instructions[0].source_left_vreg as u64) == 2 && (bufs.selected_program.instructions[0].destination_vreg as u64) == 8);
+    require_ok((bufs.selected_program.instructions[2].source_left_vreg as u64) == 8 && (bufs.selected_program.instructions[3].source_left_vreg as u64) == 8);
+    require_ok((bufs.selected_program.instructions[6].source_left_vreg as u64) == 9 && (bufs.selected_program.instructions[6].destination_vreg as u64) == 6);
     // A gap in the ID range is not a definition.
     bufs.abstract_program.bindings.rows[5] = pair(8, 9);
     bufs.abstract_program.terminators[2].value_id = 9;
@@ -1210,13 +1210,13 @@ public machine test_mixed_comparison_normalizes_and_checks_the_sign(
     require_ok(bufs.selected_program.instruction_count == 9);
     require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_SEXT_I8);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_ZEXT_U16);
-    require_ok(bufs.selected_program.instructions[3].source_left_vreg == bufs.selected_program.instructions[2].destination_vreg);
-    require_ok(bufs.selected_program.instructions[3].source_right_vreg == bufs.selected_program.instructions[0].destination_vreg);
-    require_ok(bufs.selected_program.instructions[8].destination_vreg == 3);
+    require_ok((bufs.selected_program.instructions[3].source_left_vreg as u64) == (bufs.selected_program.instructions[2].destination_vreg as u64));
+    require_ok((bufs.selected_program.instructions[3].source_right_vreg as u64) == (bufs.selected_program.instructions[0].destination_vreg as u64));
+    require_ok((bufs.selected_program.instructions[8].destination_vreg as u64) == 3);
     bufs.abstract_program.operations[0].comparison.predicate = |abstract_ir|::COMPARE_EQUAL;
     bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
     require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
-    require_ok(bufs.selected_program.instructions[3].source_left_vreg == bufs.selected_program.instructions[0].destination_vreg);
+    require_ok((bufs.selected_program.instructions[3].source_left_vreg as u64) == (bufs.selected_program.instructions[0].destination_vreg as u64));
     bufs.abstract_program.operations[0].comparison.left_type = |abstract_ir|::SCALAR_TYPE_BOOL;
     require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_INVALID_COMPARE);
 }
@@ -1234,11 +1234,11 @@ public machine test_narrow_shift_and_add_use_selection_scratch(
     bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
     require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instruction_count == 5);
-    require_ok(bufs.selected_program.instructions[0].immediate_value == 7 && bufs.selected_program.instructions[0].destination_vreg >= 4);
+    require_ok(bufs.selected_program.instructions[0].immediate_value == 7 && (bufs.selected_program.instructions[0].destination_vreg as u64) >= 4);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_SHL_RR);
-    require_ok(bufs.selected_program.instructions[1].source_right_vreg == bufs.selected_program.instructions[0].destination_vreg);
-    require_ok(bufs.selected_program.instructions[2].opcode == |selected_ir|::SEL_OP_ZEXT_U8 && bufs.selected_program.instructions[2].destination_vreg == 2);
-    require_ok(bufs.selected_program.instructions[4].opcode == |selected_ir|::SEL_OP_ZEXT_U8 && bufs.selected_program.instructions[4].destination_vreg == 3);
+    require_ok((bufs.selected_program.instructions[1].source_right_vreg as u64) == (bufs.selected_program.instructions[0].destination_vreg as u64));
+    require_ok(bufs.selected_program.instructions[2].opcode == |selected_ir|::SEL_OP_ZEXT_U8 && (bufs.selected_program.instructions[2].destination_vreg as u64) == 2);
+    require_ok(bufs.selected_program.instructions[4].opcode == |selected_ir|::SEL_OP_ZEXT_U8 && (bufs.selected_program.instructions[4].destination_vreg as u64) == 3);
     bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
     bufs.abstract_program.functions[0].signature.result_scalar_type = |abstract_ir|::SCALAR_TYPE_I8;
     bufs.abstract_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I8;
@@ -1247,13 +1247,13 @@ public machine test_narrow_shift_and_add_use_selection_scratch(
     require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_SEXT_I8);
     require_ok(bufs.selected_program.instructions[2].opcode == |selected_ir|::SEL_OP_SHR_S_RR);
-    require_ok(bufs.selected_program.instructions[2].source_left_vreg == bufs.selected_program.instructions[1].destination_vreg);
+    require_ok((bufs.selected_program.instructions[2].source_left_vreg as u64) == (bufs.selected_program.instructions[1].destination_vreg as u64));
     bufs.abstract_program.facts.count = 1;
     bufs.abstract_program.facts.rows[0] = operation_fact(1, 17);
     bufs.abstract_program.operations[0].shift = |integer|::shift_policy_exact(17);
     require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_SEXT_I8);
-    require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_SHR_S_RR && bufs.selected_program.instructions[1].source_right_vreg == 1);
+    require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_SHR_S_RR && (bufs.selected_program.instructions[1].source_right_vreg as u64) == 1);
 }
 
 public machine test_alpha_selects_trapping_integer_forms_without_flags(
@@ -1461,16 +1461,16 @@ public machine test_record_result_places_signed_and_padded_fields_in_one_registe
     let out: @mutable |selected_ir|::SelectedInstructionProgram = @mutable bufs.selected_program;
     let value: u64 = |record|::pack_word(@fields, @regs[..], out, false, 4);
     require_ok(value == 10 && out.instruction_count == 7);
-    require_ok(out.instructions[0].opcode == |selected_ir|::SEL_OP_ZEXT_U8 && out.instructions[0].source_left_vreg == 3);
+    require_ok(out.instructions[0].opcode == |selected_ir|::SEL_OP_ZEXT_U8 && (out.instructions[0].source_left_vreg as u64) == 3);
     require_ok(out.instructions[2].opcode == |selected_ir|::SEL_OP_SHL_RI && out.instructions[2].shift_amount == 8);
     require_ok(out.instructions[5].opcode == |selected_ir|::SEL_OP_SHL_RI && out.instructions[5].shift_amount == 32);
     require_ok(out.instructions[6].opcode == |selected_ir|::SEL_OP_OR_RR);
     require_ok(|record|::unpack(@fields, out, value, 5));
     require_ok(out.instruction_count == 12);
-    require_ok(out.instructions[7].opcode == |selected_ir|::SEL_OP_SEXT_I8 && out.instructions[7].destination_vreg == 5);
+    require_ok(out.instructions[7].opcode == |selected_ir|::SEL_OP_SEXT_I8 && (out.instructions[7].destination_vreg as u64) == 5);
     require_ok(out.instructions[8].opcode == |selected_ir|::SEL_OP_SHR_U_RI && out.instructions[8].shift_amount == 8);
-    require_ok(out.instructions[9].word_extension.bits == 1 && out.instructions[9].destination_vreg == 6);
-    require_ok(out.instructions[10].shift_amount == 32 && out.instructions[11].destination_vreg == 7);
+    require_ok(out.instructions[9].word_extension.bits == 1 && (out.instructions[9].destination_vreg as u64) == 6);
+    require_ok(out.instructions[10].shift_amount == 32 && (out.instructions[11].destination_vreg as u64) == 7);
     require_ok(!|record|::unpack(@fields, out, value, 9));
     require_ok(|record|::pack_word(@fields, @regs[..2], out, false, 4) == |selected_ir|::MAX_SELECTED_VREGS);
     let large: [u8; 2] = [|abstract_ir|::SCALAR_TYPE_U8, |abstract_ir|::SCALAR_TYPE_U64];
@@ -1480,7 +1480,7 @@ public machine test_record_result_places_signed_and_padded_fields_in_one_registe
     require_ok(!|record|::unpack(@pair, out, |selected_ir|::MAX_SELECTED_VREGS - 1, 5));
     let projection: u64 = out.instruction_count +| 1;
     require_ok(|record|::unpack(@pair, out, 20, 5));
-    require_ok(projection < out.instructions.length && out.instructions[projection].source_left_vreg == 21);
+    require_ok(projection < out.instructions.length && (out.instructions[projection].source_left_vreg as u64) == 21);
     let in_memory: [u8; 3] = [
         |abstract_ir|::SCALAR_TYPE_U8,
         |abstract_ir|::SCALAR_TYPE_U64,
@@ -1527,9 +1527,9 @@ public machine test_select_pipeline_entrypoints(
     // saturation: valid narrow u8 saturating add vs invalid 64-bit width fails closed
     mutable inst: |selected_ir|::SelectedInstructionEntry;
     inst.opcode = |selected_ir|::SEL_OP_ADD_RR;
-    inst.source_left_vreg = 1u64;
-    inst.source_right_vreg = 2u64;
-    inst.destination_vreg = 3u64;
+    inst.source_left_vreg = 1u16;
+    inst.source_right_vreg = 2u16;
+    inst.destination_vreg = 3u16;
     require_ok(|stage01|::clamp_saturating_word(@mutable bufs.selected_program, inst, |abstract_ir|::SCALAR_TYPE_U8, 4u64));
     require_ok(!|stage01|::clamp_saturating_word(@mutable bufs.selected_program, inst, |abstract_ir|::SCALAR_TYPE_U64, 4u64));
 }

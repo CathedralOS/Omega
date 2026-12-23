@@ -58,18 +58,12 @@ public data Analysis {
     // Positions of the function's plain comparisons. The count keeps rising
     // past the table, which means the query has to be solved.
     compare_count: u64;
+    any_match: bool8;
     compares: [u64; LISTED];
 }
 
 // Entry registers and the absent-register sentinel cannot have a unique
 // in-function producer.
-machine defined_before(
-    state: @Analysis,
-    reg: u64
-) -> bool8 {
-    reg <= state.parameters || (reg < REGISTERS && state.definitions[reg].epoch == state.epoch)
-}
-
 machine index_rows(
     state: @mutable Analysis,
     rows: @[|ir|::SelectedInstructionEntry],
@@ -83,9 +77,10 @@ machine index_rows(
         false -> {},
         true -> {
             let inst: @|ir|::SelectedInstructionEntry = @rows[i];
-            let dst: u64 = inst.destination_vreg;
-            let upper: u64 = inst.high_result_vreg;
-            match is_plain_compare(inst) {
+            let op: u8 = inst.opcode;
+            let epoch: u32 = state.epoch;
+            match op < 64u8 && ((PLAIN_COMPARE_MASK >>(op as u64)) & 1u64) != 0u64 && inst.auxiliary_kind == |ir|::SEL_CMP_RR_PLAIN && inst.shift_amount == 0
+                    && |flags|::row_is_scalar_compare(inst) {
                 true -> {
                     let listed: u64 = state.compare_count;
                     match listed < LISTED {
@@ -101,20 +96,29 @@ machine index_rows(
             match track_defs {
                 false -> {},
                 true -> {
-                    match dst < REGISTERS && |uses|::writes_destination(inst.opcode) {
+                    let dst: u64 = (inst.destination_vreg as u64);
+                    let upper: u64 = (inst.high_result_vreg as u64);
+                    match dst < REGISTERS && |uses|::writes_destination(op) {
                         true -> {
-                            let single: bool8 = inst.opcode == |ir|::SEL_OP_MOV_IMM64 && !defined_before(state, dst);
-                            state.definitions[dst].epoch = state.epoch;
-                            state.definitions[dst].literal = single;
-                            state.definitions[dst].bits = inst.immediate_value;
+                            match op == |ir|::SEL_OP_MOV_IMM64 {
+                                true -> {
+                                    let single: bool8 = dst > state.parameters && state.definitions[dst].epoch != epoch;
+                                    state.definitions[dst].epoch = epoch;
+                                    state.definitions[dst].literal = single;
+                                    state.definitions[dst].bits = inst.immediate_value;
+                                },
+                                false -> {
+                                    state.definitions[dst].epoch = epoch;
+                                    state.definitions[dst].literal = false;
+                                }
+                            };
                         },
                         false -> {}
                     };
                     match upper > 0 && upper < REGISTERS {
                         true -> {
-                            state.definitions[upper].epoch = state.epoch;
+                            state.definitions[upper].epoch = epoch;
                             state.definitions[upper].literal = false;
-                            state.definitions[upper].bits = 0;
                         },
                         false -> {}
                     };
@@ -142,7 +146,7 @@ machine comparison(
     position: u64
 ) -> Condition {
     let right: Operand = match inst.opcode {
-        |ir|::SEL_OP_CMP_RR -> operand(state, inst.source_right_vreg),
+        |ir|::SEL_OP_CMP_RR -> operand(state, (inst.source_right_vreg as u64)),
         |ir|::SEL_OP_CMP_RI -> Operand { literal: true, value: inst.immediate_value },
         _ -> Operand { literal: true, value: 0 }
     };
@@ -151,15 +155,19 @@ machine comparison(
         block: block,
         position: position,
         opcode: inst.opcode,
-        left: operand(state, inst.source_left_vreg),
+        left: operand(state, (inst.source_left_vreg as u64)),
         right: right
     }
 }
 
+const PLAIN_COMPARE_MASK: u64 = (1u64 << (|ir|::SEL_OP_CMP_RR as u64)) | (1u64 << (|ir|::SEL_OP_CMP_RI as u64)) | (1u64 << (|ir|::SEL_OP_CMP_ZERO as u64));
+
 machine is_plain_compare(
     inst: @|ir|::SelectedInstructionEntry
 ) -> bool8 {
-    inst.auxiliary_kind == |ir|::SEL_CMP_RR_PLAIN && inst.shift_amount == 0 && |flags|::row_is_scalar_compare(inst)
+    let op: u8 = inst.opcode;
+    op < 64u8 && ((PLAIN_COMPARE_MASK >>(op as u64)) & 1u64) != 0u64 && inst.auxiliary_kind == |ir|::SEL_CMP_RR_PLAIN && inst.shift_amount == 0
+        && |flags|::row_is_scalar_compare(inst)
 }
 
 // Following flags through the blocks pays only when some comparison can answer
@@ -281,7 +289,7 @@ machine depends_on(
 // Carries the comparison in `facts` across one block. Rows that neither
 // compare nor end a known comparison leave it untouched.
 machine transfer(
-    state: @Analysis,
+    state: @mutable Analysis,
     rows: @mutable [|ir|::SelectedInstructionEntry],
     i: u64,
     block: u64,
@@ -297,9 +305,16 @@ machine transfer(
             match is_plain_compare(inst) {
                 true -> {
                     let candidate: Condition = comparison(state, inst, block, i);
-                    match publish && agree(facts, @candidate, state.query) {
+                    match agree(facts, @candidate, state.query) {
                         true -> {
-                            rows[i].opcode = |ir|::SEL_OP_NOP;
+                            match publish {
+                                true -> {
+                                    rows[i].opcode = |ir|::SEL_OP_NOP;
+                                },
+                                false -> {
+                                    state.any_match = true;
+                                }
+                            };
                         },
                         false -> {}
                     };
@@ -318,8 +333,8 @@ machine ends_comparison(
     facts: @Condition,
     inst: @|ir|::SelectedInstructionEntry
 ) -> bool8 {
-    |flags|::row_clobbers(inst) || (|uses|::writes_destination(inst.opcode) && depends_on(facts, inst.destination_vreg)) || (inst.high_result_vreg != 0
-        && depends_on(facts, inst.high_result_vreg))
+    |flags|::row_clobbers(inst) || (|uses|::writes_destination(inst.opcode) && depends_on(facts, (inst.destination_vreg as u64))) || ((inst.high_result_vreg as u64) != 0
+        && depends_on(facts, (inst.high_result_vreg as u64)))
 }
 
 machine offer(
@@ -431,6 +446,21 @@ machine visit_blocks(
     }
 }
 
+machine clear_incoming(
+    incoming: @mutable [ConstantFlags],
+    i: u64
+) -> bool8
+    requires i <= incoming.length && incoming.length <= BLOCKS
+    terminates by incoming.length - i {
+    transition i < incoming.length {
+        false -> true,
+        true -> {
+            incoming[i].known = false;
+            clear_incoming(incoming, i + 1)
+        }
+    }
+}
+
 machine save_incoming(
     state: @Analysis,
     incoming: @mutable [ConstantFlags],
@@ -485,6 +515,7 @@ public machine analyze(
     state.tail = 0;
     state.parameters = parameters;
     state.compare_count = 0;
+    state.any_match = false;
     let epoch: u32 = state.epoch;
     transition {
         epoch == 4294967295u32 -> false,
@@ -492,10 +523,11 @@ public machine analyze(
         !begin(program, start, spans.length, state, epoch) -> false,
         !can_answer(state, @program.instructions[..]) ->
             // No block has been reached yet, so every incoming fact is unknown.
-            !(query in Query::Reaching) || (incoming.length <= BLOCKS && save_incoming(state, incoming, 0)),
+            !(query in Query::Reaching) || (incoming.length <= BLOCKS && clear_incoming(incoming, 0)),
         !offer(state, entry, spans.length, @Condition { .. }) -> false,
         !solve(program, start, spans, targets, state, 0) -> false,
         (query in Query::Reaching) && incoming.length <= BLOCKS -> save_incoming(state, incoming, 0),
+        !state.any_match -> true,
         _ -> visit_blocks(program, start, spans.length, state, 0, true)
     }
 }

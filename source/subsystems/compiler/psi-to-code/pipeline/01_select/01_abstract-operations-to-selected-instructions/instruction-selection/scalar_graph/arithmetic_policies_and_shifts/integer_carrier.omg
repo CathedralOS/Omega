@@ -24,14 +24,15 @@ public machine transfer(
     result: u64,
     ty: u8,
     register_class: u8
-) -> |selected|::SelectedInstructionEntry {
+) -> |selected|::SelectedInstructionEntry
+    requires source < |selected|::MAX_SELECTED_VREGS && result < |selected|::MAX_SELECTED_VREGS {
     let bits: u16 = |ir|::integer_bits(ty);
     let signed: bool8 = |ir|::signed_integer(ty);
     mutable inst: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
         opcode: |selected|::SEL_OP_COPY_I64,
         register_class: register_class,
-        destination_vreg: result,
-        source_left_vreg: source,
+        destination_vreg: result as u16,
+        source_left_vreg: source as u16,
         ..
     };
     transition bits > 0 && bits < 64 {
@@ -50,7 +51,10 @@ machine extend(
     result: u64,
     ty: u8
 ) -> bool8 {
-    append(program, transfer(source, result, ty, |selected|::SEL_REG_CLASS_GPR64))
+    source < |selected|::MAX_SELECTED_VREGS && result < |selected|::MAX_SELECTED_VREGS && append(
+        program,
+        transfer(source, result, ty, |selected|::SEL_REG_CLASS_GPR64)
+    )
 }
 
 // The scratch interval starts beyond every value in the function.
@@ -86,8 +90,8 @@ public machine normalized_result(
         temp >= |selected|::MAX_SELECTED_VREGS -> false,
         _ -> {
             mutable raw: |selected|::SelectedInstructionEntry = instruction;
-            raw.destination_vreg = temp;
-            append(program, raw) && extend(program, temp, instruction.destination_vreg, ty)
+            raw.destination_vreg = (temp) as u16;
+            append(program, raw) && extend(program, temp, (instruction.destination_vreg as u64), ty)
         }
     }
 }
@@ -97,7 +101,7 @@ public machine append(
     instruction: |selected|::SelectedInstructionEntry
 ) -> bool8 {
     let at: u64 = program.instruction_count;
-    let dst: u64 = instruction.destination_vreg;
+    let dst: u64 = (instruction.destination_vreg as u64);
     transition at < program.instructions.length && dst < |selected|::MAX_SELECTED_VREGS {
         false -> false,
         true -> {

@@ -76,17 +76,17 @@ machine build_two_param_add_and_call(
     selected.instructions[0] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_ADD_RR,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 3u64,
-        source_left_vreg: 1u64,
-        source_right_vreg: 2u64,
+        destination_vreg: 3u16,
+        source_left_vreg: 1u16,
+        source_right_vreg: 2u16,
         ..
     };
     selected.instructions[1] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 4u64,
-        source_left_vreg: 3u64,
-        source_right_vreg: 0u64,
+        destination_vreg: 4u16,
+        source_left_vreg: 3u16,
+        source_right_vreg: 0u16,
         call_target_id: 2u64,
         arguments: |selected_ir|::CallArgumentSpan { start: 0, count: 1 },
         ..
@@ -106,7 +106,7 @@ public machine test_call_binds_repeated_arguments_and_refuses_undefined_last(
     satisfies AllocatePipelineTests::run
     crashes? Trap {
     build_two_param_add_and_call(|selected_ir|::SEL_ARCH_AARCH64, @mutable bufs.selected);
-    bufs.selected.instructions[1].source_left_vreg = 0;
+    bufs.selected.instructions[1].source_left_vreg = 0u16;
     bufs.selected.instructions[1].arguments = |selected_ir|::CallArgumentSpan { start: 1, count: 8 };
     bufs.selected.arguments.count = 9;
     bufs.selected.arguments.vregs[1] = 3;
@@ -175,14 +175,14 @@ public machine test_frame_homes_keep_their_full_extents(
     bufs.selected.instructions[0] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_FRAME_ADDRESS,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 3,
+        destination_vreg: 3u16,
         local_storage_bytes: 8193,
         ..
     };
     bufs.selected.instructions[1] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_FRAME_ADDRESS,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 4,
+        destination_vreg: 4u16,
         local_storage_bytes: 16,
         ..
     };
@@ -239,8 +239,8 @@ public machine test_allocate_branch_with_crash_terminator(
     bufs.selected.instructions[0] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_ADD_RI,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 2u64,
-        source_left_vreg: 1u64,
+        destination_vreg: 2u16,
+        source_left_vreg: 1u16,
         immediate_value: 1u64,
         ..
     };
@@ -299,7 +299,7 @@ public machine test_allocate_refuses_unadmitted_abi_mismatch_and_undefined_vreg(
     require_ok(s2 == |bound_ir|::ALLOC_REFUSAL_UNSUPPORTED_ABI && !bufs.bound.admitted);
 
     // 3. Undefined operand vreg fails closed.
-    bufs.selected.instructions[0].source_right_vreg = 55u64;
+    bufs.selected.instructions[0].source_right_vreg = 55u16;
     let s3: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
     require_ok(s3 == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG && !bufs.bound.admitted);
 }
@@ -311,19 +311,19 @@ public machine test_copy_coalescing_respects_live_input(
     crashes? Trap {
     build_two_param_add_and_call(|selected_ir|::SEL_ARCH_X86_64, @mutable bufs.selected);
     bufs.selected.instructions[0].opcode = |selected_ir|::SEL_OP_COPY_I64;
-    bufs.selected.instructions[0].source_right_vreg = 0u64;
+    bufs.selected.instructions[0].source_right_vreg = 0u16;
     bufs.selected.instructions[1] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_ADD_RR,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 4u64,
-        source_left_vreg: 3u64,
-        source_right_vreg: 2u64,
+        destination_vreg: 4u16,
+        source_left_vreg: 3u16,
+        source_right_vreg: 2u16,
         ..
     };
     let dying: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
     require_ok(dying == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bound.instructions[0].destination_preg == 7u8 && bufs.bound.instructions[1].source_left_preg == 7u8);
-    bufs.selected.instructions[1].source_right_vreg = 1u64;
+    bufs.selected.instructions[1].source_right_vreg = 1u16;
     let live: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
     require_ok(live == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bound.instructions[1].source_right_preg == 7u8 && bufs.bound.instructions[1].source_left_preg != 7u8);
@@ -387,8 +387,8 @@ public machine test_copy_chain_exceeds_exact_search_capacity(
                 selected.instructions[index] = |selected_ir|::SelectedInstructionEntry {
                     opcode: |selected_ir|::SEL_OP_COPY_I64,
                     register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                    destination_vreg: index + 2u64,
-                    source_left_vreg: index + 1u64,
+                    destination_vreg: (index + 2u64) as u16,
+                    source_left_vreg: (index + 1u64) as u16,
                     ..
                 };
                 chain(selected, index + 1u64)
@@ -408,15 +408,15 @@ public machine test_unpinned_volatile_result_uses_return_register(
     bufs.selected.instructions[0] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_MOV_IMM64,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 1u64,
+        destination_vreg: 1u16,
         ..
     };
     bufs.selected.instructions[1] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_ADD_RR,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 2u64,
-        source_left_vreg: 1u64,
-        source_right_vreg: 1u64,
+        destination_vreg: 2u16,
+        source_left_vreg: 1u16,
+        source_right_vreg: 1u16,
         ..
     };
     bufs.selected.terminators[0].condition_vreg = 2u64;
@@ -463,7 +463,7 @@ public machine test_backedge_call_preserves_the_loop_input(
         ..
     };
     bufs.selected.arguments.vregs[0] = 3u64;
-    bufs.selected.instructions[1].source_left_vreg = 0u64;
+    bufs.selected.instructions[1].source_left_vreg = 0u16;
     let loop_status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
     require_ok(loop_status == |bound_ir|::ALLOC_OK && bufs.bound.functions[0].callee_saved_count == 1u64);
     require_ok(bufs.bound.arguments.rows[0].preg == bufs.bound.instructions[0].destination_preg);
@@ -576,9 +576,9 @@ public machine test_reverse_layout_keeps_add_operands_distinct(
     bufs.selected.instructions[1] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_ADD_RR,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 4u64,
-        source_left_vreg: 3u64,
-        source_right_vreg: 1u64,
+        destination_vreg: 4u16,
+        source_left_vreg: 3u16,
+        source_right_vreg: 1u16,
         ..
     };
     let status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
@@ -642,22 +642,22 @@ public machine test_disjoint_call_crossings_share_one_saved_register(
                     opcode: |selected_ir|::SEL_OP_MOV_IMM64,
                     register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
                     immediate_value: start + 1u64,
-                    destination_vreg: start + 1u64,
+                    destination_vreg: (start + 1u64) as u16,
                     ..
                 };
                 program.instructions[start + 1u64] = |selected_ir|::SelectedInstructionEntry {
                     opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
                     register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
                     call_target_id: 2u64,
-                    destination_vreg: start + 2u64,
+                    destination_vreg: (start + 2u64) as u16,
                     ..
                 };
                 program.instructions[start + 2u64] = |selected_ir|::SelectedInstructionEntry {
                     opcode: |selected_ir|::SEL_OP_ADD_RR,
                     register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                    source_left_vreg: start + 1u64,
-                    source_right_vreg: start + 2u64,
-                    destination_vreg: start + 3u64,
+                    source_left_vreg: (start + 1u64) as u16,
+                    source_right_vreg: (start + 2u64) as u16,
+                    destination_vreg: (start + 3u64) as u16,
                     ..
                 };
                 fill_calls(program, start + 3u64)
@@ -676,8 +676,8 @@ public machine test_third_liveness_word_and_call_result(
     bufs.selected.instruction_count = 128u64;
     bufs.selected.vreg_count = 130u64;
     bufs.selected.instructions[127] = bufs.selected.instructions[1];
-    bufs.selected.instructions[127].destination_vreg = 130u64;
-    bufs.selected.instructions[127].source_left_vreg = 129u64;
+    bufs.selected.instructions[127].destination_vreg = 130u16;
+    bufs.selected.instructions[127].source_left_vreg = 129u16;
     bufs.selected.arguments.vregs[0] = 129u64;
     fill(@mutable bufs.selected, 0u64);
     bufs.selected.terminators[0].condition_vreg = 129u64;
@@ -700,7 +700,7 @@ public machine test_third_liveness_word_and_call_result(
                 program.instructions[index] = |selected_ir|::SelectedInstructionEntry {
                     opcode: |selected_ir|::SEL_OP_MOV_IMM64,
                     register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                    destination_vreg: index + 3u64,
+                    destination_vreg: (index + 3u64) as u16,
                     ..
                 };
                 fill(program, index + 1u64)
@@ -724,7 +724,7 @@ public machine test_parameter_pressure_spills_distinct_incoming_values(
         opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
         call_target_id: 2u64,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 9u64,
+        destination_vreg: 9u16,
         ..
     };
     accumulate(@mutable bufs.selected, 1u64);
@@ -759,9 +759,9 @@ public machine test_parameter_pressure_spills_distinct_incoming_values(
                 program.instructions[index] = |selected_ir|::SelectedInstructionEntry {
                     opcode: |selected_ir|::SEL_OP_ADD_RR,
                     register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                    source_left_vreg: index + 8u64,
-                    source_right_vreg: index,
-                    destination_vreg: index + 9u64,
+                    source_left_vreg: (index + 8u64) as u16,
+                    source_right_vreg: (index) as u16,
+                    destination_vreg: (index + 9u64) as u16,
                     ..
                 };
                 accumulate(program, index + 1u64)
@@ -790,8 +790,8 @@ public machine test_packed_field_keeps_its_pointer_and_value_out_of_the_byte_scr
         bufs.selected.instructions[0] = |selected_ir|::SelectedInstructionEntry {
             opcode: |selected_ir|::SEL_OP_STORE_MEM,
             register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-            source_left_vreg: 1,
-            source_right_vreg: 2,
+            source_left_vreg: 1u16,
+            source_right_vreg: 2u16,
             memory_width_bytes: 7,
             memory_offset: 3,
             ..
@@ -799,8 +799,8 @@ public machine test_packed_field_keeps_its_pointer_and_value_out_of_the_byte_scr
         bufs.selected.instructions[1] = |selected_ir|::SelectedInstructionEntry {
             opcode: |selected_ir|::SEL_OP_LOAD_MEM,
             register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-            source_left_vreg: 1,
-            destination_vreg: 3,
+            source_left_vreg: 1u16,
+            destination_vreg: 3u16,
             memory_width_bytes: 7,
             memory_offset: 3,
             ..
@@ -838,9 +838,9 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
     bufs.selected.instructions[1] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_ADD_RR,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 4,
-        source_left_vreg: 3,
-        source_right_vreg: 2,
+        destination_vreg: 4u16,
+        source_left_vreg: 3u16,
+        source_right_vreg: 2u16,
         ..
     };
     let live: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_MICROSOFT_X64, @mutable bufs.bound);
@@ -873,7 +873,7 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
         operation: |arithmetic|::SAT_OP_REMAINDER,
         carrier: |arithmetic|::SAT_U64
     };
-    bufs.selected.instructions[1].source_right_vreg = 1;
+    bufs.selected.instructions[1].source_right_vreg = 1u16;
     let dead: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_MICROSOFT_X64, @mutable bufs.bound);
     require_ok(dead == |bound_ir|::ALLOC_OK && bufs.bound.functions[0].parameter_move_mask == 0);
     require_ok(bufs.bound.instructions[0].source_right_preg == 2 && bufs.bound.instructions[1].source_right_preg == 1);
@@ -891,8 +891,8 @@ public machine test_allocate_preserves_integer_word_extension(
     bufs.selected.instructions[0] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_EXTEND_INTEGER_WORD,
         word_extension: |arithmetic|::IntegerWordExtension { bits: 33, signed: true },
-        destination_vreg: 3,
-        source_left_vreg: 1,
+        destination_vreg: 3u16,
+        source_left_vreg: 1u16,
         ..
     };
     let status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
@@ -960,7 +960,7 @@ public machine test_private_call_forwards_extended_registers_and_packed_stack_ar
     bufs.selected.instructions[0] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 18,
+        destination_vreg: 18u16,
         call_target_id: 2,
         arguments: |selected_ir|::CallArgumentSpan { start: 1, count: 17 },
         ..
@@ -1014,7 +1014,7 @@ public machine test_alpha_direct_call_places_overflow_arguments_on_stack(
     bufs.selected.instructions[0] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 11,
+        destination_vreg: 11u16,
         call_target_id: 2,
         arguments: |selected_ir|::CallArgumentSpan { start: 1, count: 10 },
         ..
@@ -1058,7 +1058,7 @@ public machine test_call_result_words_interfere_and_reach_return(
     crashes? Trap {
     build_two_param_add_and_call(|selected_ir|::SEL_ARCH_AARCH64, @mutable bufs.selected);
     bufs.selected.vreg_count = 6;
-    bufs.selected.instructions[1].high_result_vreg = 5;
+    bufs.selected.instructions[1].high_result_vreg = 5u16;
     bufs.selected.terminators[0].high_result_vreg = 5;
     let valid: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
     require_ok(valid == |bound_ir|::ALLOC_OK);
@@ -1067,7 +1067,7 @@ public machine test_call_result_words_interfere_and_reach_return(
     require_ok(call.high_result.present && term.high_result.present);
     require_ok(call.high_result.preg != call.destination_preg);
     require_ok(term.condition_preg == call.destination_preg && term.high_result.preg == call.high_result.preg);
-    bufs.selected.instructions[1].high_result_vreg = 4;
+    bufs.selected.instructions[1].high_result_vreg = 4u16;
     bufs.selected.terminators[0].high_result_vreg = 4;
     require_ok(|allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound) != |bound_ir|::ALLOC_OK);
 }
@@ -1080,7 +1080,7 @@ public machine test_function_boundaries_retire_parameters_and_sparse_results(
     build_two_param_add_and_call(|selected_ir|::SEL_ARCH_AARCH64, @mutable bufs.selected);
     let last: u64 = |selected_ir|::MAX_SELECTED_VREGS - 1;
     bufs.selected.vreg_count = last;
-    bufs.selected.instructions[1].high_result_vreg = last;
+    bufs.selected.instructions[1].high_result_vreg = (last) as u16;
     bufs.selected.terminators[0].high_result_vreg = last;
 
     // The second function redefines the upper result as its only value.
@@ -1098,7 +1098,7 @@ public machine test_function_boundaries_retire_parameters_and_sparse_results(
     bufs.selected.instructions[2] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_MOV_IMM64,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: last,
+        destination_vreg: (last) as u16,
         immediate_value: 42,
         ..
     };
@@ -1116,7 +1116,7 @@ public machine test_function_boundaries_retire_parameters_and_sparse_results(
     let parameter: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
     require_ok(parameter == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG && !bufs.bound.admitted && bufs.bound.refusal_site == 1);
     bufs.selected.terminators[1].condition_vreg = last;
-    bufs.selected.instructions[2].destination_vreg = 1;
+    bufs.selected.instructions[2].destination_vreg = 1u16;
     let upper: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
     require_ok(upper == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG && !bufs.bound.admitted && bufs.bound.refusal_site == 1);
 }
@@ -1141,8 +1141,8 @@ public machine test_indirect_result_reserves_storage_and_shifts_only_x86_argumen
     require_ok(arm == |bound_ir|::ALLOC_OK && bufs.bound.functions[0].frame_size_bytes >= 40);
     require_ok(bufs.bound.instructions[0].source_left_preg == 0 && bufs.bound.arguments.rows[0].target.register == 0);
     bufs.selected.instructions[0].opcode = |selected_ir|::SEL_OP_RESULT_POINTER;
-    bufs.selected.instructions[0].source_left_vreg = 0;
-    bufs.selected.instructions[0].source_right_vreg = 0;
+    bufs.selected.instructions[0].source_left_vreg = 0u16;
+    bufs.selected.instructions[0].source_right_vreg = 0u16;
     let capture: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
     require_ok(capture == |bound_ir|::ALLOC_OK && bufs.bound.instructions[0].source_left_preg == 8);
     bufs.selected.functions[0].indirect_result = false;
@@ -1182,15 +1182,15 @@ public machine test_alpha_leaf_return_register_stays_in_allocatable_pool(
     bufs.selected.instructions[0] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_MOV_IMM64,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 1u64,
+        destination_vreg: 1u16,
         immediate_value: 22u64,
         ..
     };
     bufs.selected.instructions[1] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_ZEXT_U8,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 2u64,
-        source_left_vreg: 1u64,
+        destination_vreg: 2u16,
+        source_left_vreg: 1u16,
         ..
     };
     bufs.selected.terminators[0] = |selected_ir|::SelectedTerminatorEntry {
@@ -1256,7 +1256,7 @@ public machine test_nonzero_base_batched_blocks_and_duplicate_block_refusal(
     bufs.selected.instructions[0] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_MOV_IMM64,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 1u64,
+        destination_vreg: 1u16,
         immediate_value: 99u64,
         ..
     };
@@ -1379,7 +1379,7 @@ public machine test_reused_state_matches_fresh_state_after_success_and_refusal(
     // Registers 3 and 4 had homes in the completed batch, but not in this one.
     bufs.selected.instruction_count = 1;
     bufs.selected.blocks[0].instructions_len = 1;
-    bufs.selected.instructions[0].destination_vreg = 5;
+    bufs.selected.instructions[0].destination_vreg = 5u16;
     require_ok(|allocator|::allocate_with_state(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable reused, @mutable state) == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG);
     require_ok(!reused.admitted);
 
@@ -1428,7 +1428,7 @@ machine build_rolling_sums(
                         |selected_ir|::SelectedInstructionEntry {
                             opcode: |selected_ir|::SEL_OP_MOV_IMM64,
                             register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                            destination_vreg: index + 1,
+                            destination_vreg: (index + 1) as u16,
                             immediate_value: index,
                             ..
                         },
@@ -1436,9 +1436,9 @@ machine build_rolling_sums(
                         |selected_ir|::SelectedInstructionEntry {
                             opcode: |selected_ir|::SEL_OP_ADD_RR,
                             register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                            destination_vreg: index + 1,
-                            source_left_vreg: (index - window) + 1,
-                            source_right_vreg: index,
+                            destination_vreg: (index + 1) as u16,
+                            source_left_vreg: ((index - window) + 1) as u16,
+                            source_right_vreg: (index) as u16,
                             ..
                         }
                 };
