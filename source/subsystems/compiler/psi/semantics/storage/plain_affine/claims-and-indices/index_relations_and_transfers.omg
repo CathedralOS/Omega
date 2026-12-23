@@ -47,29 +47,9 @@ public data BoundsCounts [copy] {
     ne_len: u64;
 }
 
-public data BoundsTable [copy] {
-    eq_len: u64;
-    eqs: [AtomPair; 16];
-    weak_len: u64;
-    weak: [AtomPair; 16];
-    strict_len: u64;
-    strict: [AtomPair; 16];
-    ne_len: u64;
-    ne: [AtomPair; 16];
-}
-
 public machine empty_bounds_counts(
 ) -> BoundsCounts {
     zero_value::<BoundsCounts>()
-}
-
-public machine empty_bounds(
-) -> BoundsTable
-    ensures result.eq_len <= 16u64
-    ensures result.weak_len <= 16u64
-    ensures result.strict_len <= 16u64
-    ensures result.ne_len <= 16u64 {
-    zero_value::<BoundsTable>()
 }
 
 machine min_u64(
@@ -114,24 +94,6 @@ public machine bounds_has_pair_slice(
         true -> pair_slice_contains_loop(pairs, len, x, y, 0u64),
         false -> false
     }
-}
-
-public machine bounds_has_weak(
-    b: BoundsTable,
-    x: Atom,
-    y: Atom
-) -> bool8
-    requires b.weak_len <= 16u64 {
-    pair_slice_contains_loop(@b.weak[..], b.weak_len, x, y, 0u64)
-}
-
-public machine bounds_has_strict(
-    b: BoundsTable,
-    x: Atom,
-    y: Atom
-) -> bool8
-    requires b.strict_len <= 16u64 {
-    pair_slice_contains_loop(@b.strict[..], b.strict_len, x, y, 0u64)
 }
 
 machine find_eq_next_loop(
@@ -186,14 +148,6 @@ public machine representative_slice(
     }
 }
 
-public machine representative(
-    b: BoundsTable,
-    a: Atom
-) -> Atom
-    requires b.eq_len <= 16u64 {
-    representative_slice_loop(@b.eqs[..], b.eq_len, a, b.eq_len)
-}
-
 public machine add_equal_into(
     eqs: @mutable [AtomPair],
     counts: @mutable BoundsCounts,
@@ -222,40 +176,6 @@ public machine add_equal_into(
                     }
             }
         }
-    }
-}
-
-public machine add_equal(
-    b: BoundsTable,
-    x: Atom,
-    y: Atom
-) -> BoundsTable
-    requires b.eq_len <= 16u64
-    requires b.weak_len <= 16u64
-    requires b.strict_len <= 16u64
-    requires b.ne_len <= 16u64
-    ensures result.eq_len <= 16u64
-    ensures result.weak_len <= 16u64
-    ensures result.strict_len <= 16u64
-    ensures result.ne_len <= 16u64 {
-    mutable next_eqs: [AtomPair; 16] = b.eqs;
-    mutable counts: BoundsCounts = BoundsCounts {
-        eq_len: b.eq_len,
-        weak_len: b.weak_len,
-        strict_len: b.strict_len,
-        ne_len: b.ne_len
-    };
-    _ = add_equal_into(@mutable next_eqs[..], @mutable counts, x, y);
-    let final_eq_len: u64 = min_u64(counts.eq_len, 16u64);
-    BoundsTable {
-        eq_len: final_eq_len,
-        eqs: next_eqs,
-        weak_len: b.weak_len,
-        weak: b.weak,
-        strict_len: b.strict_len,
-        strict: b.strict,
-        ne_len: b.ne_len,
-        ne: b.ne
     }
 }
 
@@ -290,40 +210,6 @@ public machine add_weak_into(
                             }
                     }
             }
-    }
-}
-
-public machine add_weak(
-    b: BoundsTable,
-    x: Atom,
-    y: Atom
-) -> BoundsTable
-    requires b.eq_len <= 16u64
-    requires b.weak_len <= 16u64
-    requires b.strict_len <= 16u64
-    requires b.ne_len <= 16u64
-    ensures result.eq_len <= 16u64
-    ensures result.weak_len <= 16u64
-    ensures result.strict_len <= 16u64
-    ensures result.ne_len <= 16u64 {
-    mutable next_eqs: [AtomPair; 16] = b.eqs;
-    mutable next_weak: [AtomPair; 16] = b.weak;
-    mutable counts: BoundsCounts = BoundsCounts {
-        eq_len: b.eq_len,
-        weak_len: b.weak_len,
-        strict_len: b.strict_len,
-        ne_len: b.ne_len
-    };
-    _ = add_weak_into(@mutable next_eqs[..], @mutable next_weak[..], @mutable counts, x, y);
-    BoundsTable {
-        eq_len: min_u64(counts.eq_len, 16u64),
-        eqs: next_eqs,
-        weak_len: min_u64(counts.weak_len, 16u64),
-        weak: next_weak,
-        strict_len: b.strict_len,
-        strict: b.strict,
-        ne_len: b.ne_len,
-        ne: b.ne
     }
 }
 
@@ -370,42 +256,6 @@ public machine add_strict_into(
     let pn: PairPushResult = push_pair_into(ne, counts.ne_len, x, y);
     counts.ne_len = pn.new_len;
     ok_w && ps.ok && pn.ok
-}
-
-public machine add_strict(
-    b: BoundsTable,
-    x: Atom,
-    y: Atom
-) -> BoundsTable
-    requires b.eq_len <= 16u64
-    requires b.weak_len <= 16u64
-    requires b.strict_len <= 16u64
-    requires b.ne_len <= 16u64
-    ensures result.eq_len <= 16u64
-    ensures result.weak_len <= 16u64
-    ensures result.strict_len <= 16u64
-    ensures result.ne_len <= 16u64 {
-    mutable next_eqs: [AtomPair; 16] = b.eqs;
-    mutable next_weak: [AtomPair; 16] = b.weak;
-    mutable next_strict: [AtomPair; 16] = b.strict;
-    mutable next_ne: [AtomPair; 16] = b.ne;
-    mutable counts: BoundsCounts = BoundsCounts {
-        eq_len: b.eq_len,
-        weak_len: b.weak_len,
-        strict_len: b.strict_len,
-        ne_len: b.ne_len
-    };
-    _ = add_strict_into(@mutable next_eqs[..], @mutable next_weak[..], @mutable next_strict[..], @mutable next_ne[..], @mutable counts, x, y);
-    BoundsTable {
-        eq_len: min_u64(counts.eq_len, 16u64),
-        eqs: next_eqs,
-        weak_len: min_u64(counts.weak_len, 16u64),
-        weak: next_weak,
-        strict_len: min_u64(counts.strict_len, 16u64),
-        strict: next_strict,
-        ne_len: min_u64(counts.ne_len, 16u64),
-        ne: next_ne
-    }
 }
 
 // --- CSR order closure (1:1 port of `IndexBounds::close` from `index_relations.rs`) ---
@@ -1901,69 +1751,6 @@ public machine close_bounds_into(
     }
 }
 
-// Mirrors `IndexBounds::close`: early-exit fast paths + up to 16 CSR fixpoint
-// rounds closing weak transitivity, weak-cycle antisymmetry, and strict/weak transitivity.
-public machine close_bounds(
-    b: BoundsTable
-) -> BoundsTable
-    requires b.eq_len <= 16u64
-    requires b.weak_len <= 16u64
-    requires b.strict_len <= 16u64
-    requires b.ne_len <= 16u64
-    ensures result.eq_len <= 16u64
-    ensures result.weak_len <= 16u64
-    ensures result.strict_len <= 16u64
-    ensures result.ne_len <= 16u64 {
-    mutable eqs: [AtomPair; 16] = b.eqs;
-    mutable weak: [AtomPair; 16] = b.weak;
-    mutable strict: [AtomPair; 16] = b.strict;
-    mutable ne: [AtomPair; 16] = b.ne;
-    mutable counts: BoundsCounts = BoundsCounts {
-        eq_len: b.eq_len,
-        weak_len: b.weak_len,
-        strict_len: b.strict_len,
-        ne_len: b.ne_len
-    };
-    mutable unique_atoms: [Atom; 64] = zero_value::<[Atom; 64]>();
-    mutable weak_pairs: [TermPair; 16] = zero_value::<[TermPair; 16]>();
-    mutable strict_pairs: [TermPair; 16] = zero_value::<[TermPair; 16]>();
-    mutable weak_out_offsets: [u64; 65] = zero_value::<[u64; 65]>();
-    mutable weak_in_offsets: [u64; 65] = zero_value::<[u64; 65]>();
-    mutable weak_in_sources: [u32; 16] = zero_value::<[u32; 16]>();
-    mutable weak_in_cursor: [u64; 64] = zero_value::<[u64; 64]>();
-    mutable strict_out_offsets: [u64; 65] = zero_value::<[u64; 65]>();
-    mutable pending_weak: [TermPair; 16] = zero_value::<[TermPair; 16]>();
-    mutable pending_strict: [TermPair; 16] = zero_value::<[TermPair; 16]>();
-    _ = close_bounds_into(
-        @mutable eqs[..],
-        @mutable weak[..],
-        @mutable strict[..],
-        @mutable ne[..],
-        @mutable counts,
-        @mutable unique_atoms[..],
-        @mutable weak_pairs[..],
-        @mutable strict_pairs[..],
-        @mutable weak_out_offsets[..],
-        @mutable weak_in_offsets[..],
-        @mutable weak_in_sources[..],
-        @mutable weak_in_cursor[..],
-        @mutable strict_out_offsets[..],
-        @mutable pending_weak[..],
-        @mutable pending_strict[..],
-        16u64
-    );
-    BoundsTable {
-        eq_len: min_u64(counts.eq_len, 16u64),
-        eqs: eqs,
-        weak_len: min_u64(counts.weak_len, 16u64),
-        weak: weak,
-        strict_len: min_u64(counts.strict_len, 16u64),
-        strict: strict,
-        ne_len: min_u64(counts.ne_len, 16u64),
-        ne: ne
-    }
-}
-
 machine ne_matches_slice_loop(
     eqs: @[AtomPair],
     eq_len: u64,
@@ -2021,25 +1808,6 @@ public machine compare_atoms_slice(
             }
         }
     }
-}
-
-// Relation codes: 0 = Equal, 1 = NotEqual, 2 = Unknown
-public machine compare_atoms(
-    b: BoundsTable,
-    x: Atom,
-    y: Atom
-) -> u64
-    requires b.eq_len <= 16u64
-    requires b.weak_len <= 16u64
-    requires b.strict_len <= 16u64
-    requires b.ne_len <= 16u64 {
-    let counts: BoundsCounts = BoundsCounts {
-        eq_len: b.eq_len,
-        weak_len: b.weak_len,
-        strict_len: b.strict_len,
-        ne_len: b.ne_len
-    };
-    compare_atoms_slice(@b.eqs[..], @b.ne[..], counts, x, y)
 }
 
 // --- transferred_inputs.rs ---

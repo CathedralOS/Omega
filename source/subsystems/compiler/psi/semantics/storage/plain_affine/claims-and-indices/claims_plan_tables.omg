@@ -13,13 +13,7 @@ public const SITE_EXTERNAL_COMPLETION: u8 = 2u8;
 public const SITE_CLEANUP: u8 = 3u8;
 
 public const PLAN_INLINE_LIMIT: u64 = 16u64;
-public const PLAN_MAX_SITES: u64 = 32u64;
-public const PLAN_SLOT_COUNT: u64 = 64u64;
 const PLAN_EMPTY_SLOT: u64 = 18446744073709551615u64;
-public const ROSTER_DENSE_WORDS: u64 = 8u64;
-public const ROSTER_DENSE_MAX_ID: u64 = 512u64;
-public const ROSTER_SPARSE_SLOTS: u64 = 64u64;
-public const ROSTER_MAX_SPARSE: u64 = 48u64;
 public const U64_MAX_VAL: u64 = 18446744073709551615u64;
 
 public const ROSTER_OK: u8 = 0u8;
@@ -52,25 +46,6 @@ public data PlanTableSliceState [copy] {
 }
 
 public data AssignedClaimRosterSliceState [copy] {
-    sparse_len: u64;
-    len: u64;
-    next_id: u64;
-}
-
-public data ClaimsPlanSiteTables [copy] {
-    frontiers: [FrontierRow; 32];
-    frontier_len: u64;
-    frontier_using_open_slots: bool8;
-    frontier_slots: [u64; 64];
-    unreachable: [InvocationSiteKey; 32];
-    unreachable_len: u64;
-    unreachable_using_open_slots: bool8;
-    unreachable_slots: [u64; 64];
-}
-
-public data AssignedClaimRoster [copy] {
-    dense_words: [u64; 8];
-    sparse_slots: [u64; 64];
     sparse_len: u64;
     len: u64;
     next_id: u64;
@@ -175,16 +150,6 @@ machine place_plan_slot_slice(
                 }
             }
     }
-}
-
-public machine plan_reset(
-    plan: @mutable ClaimsPlanSiteTables
-)
-    reaches none {
-    plan.frontier_len = 0u64;
-    plan.frontier_using_open_slots = false;
-    plan.unreachable_len = 0u64;
-    plan.unreachable_using_open_slots = false;
 }
 
 machine frontier_rebuild_slots_slice(
@@ -351,24 +316,6 @@ public machine plan_record_frontier_slice(
     }
 }
 
-// Mirrors Rust `ClaimsPlan::record_frontier`: inline-16-to-open-addressed insert/overwrite.
-public machine plan_record_frontier(
-    plan: @mutable ClaimsPlanSiteTables,
-    site: InvocationSiteKey,
-    claim_count: u64,
-    first_claim_id: u64
-) -> bool8
-    reaches none {
-    mutable state: PlanTableSliceState = PlanTableSliceState {
-        len: plan.frontier_len,
-        using_open_slots: plan.frontier_using_open_slots
-    };
-    let ok: bool8 = plan_record_frontier_slice(@mutable state, @mutable plan.frontiers[..], @mutable plan.frontier_slots[..], site, claim_count, first_claim_id);
-    plan.frontier_len = state.len;
-    plan.frontier_using_open_slots = state.using_open_slots;
-    ok
-}
-
 // Caller-owned slice variant of `plan_call_frontier`.
 public machine plan_call_frontier_slice(
     state: PlanTableSliceState,
@@ -395,19 +342,6 @@ public machine plan_call_frontier_slice(
             }
         }
     }
-}
-
-// Mirrors Rust `ClaimsPlan::call_frontier`: inline-16-to-open-addressed lookup.
-public machine plan_call_frontier(
-    plan: @ClaimsPlanSiteTables,
-    site: InvocationSiteKey
-) -> FrontierHit
-    reaches none {
-    let state: PlanTableSliceState = PlanTableSliceState {
-        len: plan.frontier_len,
-        using_open_slots: plan.frontier_using_open_slots
-    };
-    plan_call_frontier_slice(state, @plan.frontiers[..], @plan.frontier_slots[..], site)
 }
 
 machine unreachable_rebuild_slots_slice(
@@ -506,19 +440,6 @@ public machine plan_call_is_unreachable_slice(
     }
 }
 
-// Mirrors Rust `ClaimsPlan::call_is_unreachable`: inline-16-to-open-addressed membership query.
-public machine plan_call_is_unreachable(
-    plan: @ClaimsPlanSiteTables,
-    site: InvocationSiteKey
-) -> bool8
-    reaches none {
-    let state: PlanTableSliceState = PlanTableSliceState {
-        len: plan.unreachable_len,
-        using_open_slots: plan.unreachable_using_open_slots
-    };
-    plan_call_is_unreachable_slice(state, @plan.unreachable[..], @plan.unreachable_slots[..], site)
-}
-
 // Caller-owned slice variant of `plan_mark_unreachable`.
 public machine plan_mark_unreachable_slice(
     state: @mutable PlanTableSliceState,
@@ -570,22 +491,6 @@ public machine plan_mark_unreachable_slice(
     }
 }
 
-// Mirrors Rust `ClaimsPlan::mark_unreachable`: inline-16-to-open-addressed unique insertion.
-public machine plan_mark_unreachable(
-    plan: @mutable ClaimsPlanSiteTables,
-    site: InvocationSiteKey
-) -> bool8
-    reaches none {
-    mutable state: PlanTableSliceState = PlanTableSliceState {
-        len: plan.unreachable_len,
-        using_open_slots: plan.unreachable_using_open_slots
-    };
-    let ok: bool8 = plan_mark_unreachable_slice(@mutable state, @mutable plan.unreachable[..], @mutable plan.unreachable_slots[..], site);
-    plan.unreachable_len = state.len;
-    plan.unreachable_using_open_slots = state.using_open_slots;
-    ok
-}
-
 machine roster_clear_dense(
     words: @mutable [u64],
     word_index: u64
@@ -630,17 +535,6 @@ public machine roster_reset_slice(
     state.sparse_len = 0u64;
     state.len = 0u64;
     state.next_id = 1u64;
-}
-
-public machine roster_reset(
-    roster: @mutable AssignedClaimRoster
-)
-    reaches none {
-    mutable state: AssignedClaimRosterSliceState = AssignedClaimRosterSliceState { sparse_len: 0u64, len: 0u64, next_id: 1u64 };
-    roster_reset_slice(@mutable state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..]);
-    roster.sparse_len = state.sparse_len;
-    roster.len = state.len;
-    roster.next_id = state.next_id;
 }
 
 machine roster_sparse_hash(
@@ -712,14 +606,6 @@ public machine roster_contains_slice(
             }
         }
     }
-}
-
-public machine roster_contains(
-    roster: @AssignedClaimRoster,
-    id: u64
-) -> bool8
-    reaches none {
-    roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], id)
 }
 
 // Caller-owned slice variant of `roster_check_and_insert` supporting arbitrary
@@ -815,25 +701,6 @@ public machine roster_check_and_insert_slice(
     }
 }
 
-// Mirrors Rust `ClaimsChecker::new_indexed` (`SeenClaimIds` + checked `next_id` high-water):
-// O(1) dense packed-u64 bitset for IDs `1..=512`, O(1) open-addressed sparse slots above 512.
-public machine roster_check_and_insert(
-    roster: @mutable AssignedClaimRoster,
-    id: u64
-) -> u8
-    reaches none {
-    mutable state: AssignedClaimRosterSliceState = AssignedClaimRosterSliceState {
-        sparse_len: roster.sparse_len,
-        len: roster.len,
-        next_id: roster.next_id
-    };
-    let status: u8 = roster_check_and_insert_slice(@mutable state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], ROSTER_MAX_SPARSE, id);
-    roster.sparse_len = state.sparse_len;
-    roster.len = state.len;
-    roster.next_id = state.next_id;
-    status
-}
-
 public data SiteRowsSummary [copy] {
     site: InvocationSiteKey;
     row_count: u64;
@@ -846,23 +713,6 @@ public data SiteRowsHit [copy] {
     row_count: u64;
     first_claim_id: u64;
     first_arg_index: u32;
-}
-
-// Flat inline-16-to-open-addressed invocation-site table mirroring
-// `ClaimsPlan::call_transfers` and `ClaimsPlan::completion_receipts`.
-public data ClaimsPlanSiteRows [copy] {
-    rows: [SiteRowsSummary; 32];
-    len: u64;
-    using_open_slots: bool8;
-    slots: [u64; 64];
-}
-
-public machine site_rows_reset(
-    table: @mutable ClaimsPlanSiteRows
-)
-    reaches none {
-    table.len = 0u64;
-    table.using_open_slots = false;
 }
 
 machine site_rows_rebuild_slots_slice(
@@ -1027,22 +877,6 @@ public machine site_rows_record_slice(
     }
 }
 
-// Mirrors Rust `ClaimsPlan::record_call_transfers` / `record_completion_receipts`.
-public machine site_rows_record(
-    table: @mutable ClaimsPlanSiteRows,
-    site: InvocationSiteKey,
-    row_count: u64,
-    first_claim_id: u64,
-    first_arg_index: u32
-) -> bool8
-    reaches none {
-    mutable state: PlanTableSliceState = PlanTableSliceState { len: table.len, using_open_slots: table.using_open_slots };
-    let ok: bool8 = site_rows_record_slice(@mutable state, @mutable table.rows[..], @mutable table.slots[..], site, row_count, first_claim_id, first_arg_index);
-    table.len = state.len;
-    table.using_open_slots = state.using_open_slots;
-    ok
-}
-
 // Caller-owned slice variant of `site_rows_at`.
 public machine site_rows_at_slice(
     state: PlanTableSliceState,
@@ -1082,16 +916,6 @@ public machine site_rows_at_slice(
     }
 }
 
-// Mirrors Rust `ClaimsPlan::call_transfers_at` / `completion_receipts_at`.
-public machine site_rows_at(
-    table: @ClaimsPlanSiteRows,
-    site: InvocationSiteKey
-) -> SiteRowsHit
-    reaches none {
-    let state: PlanTableSliceState = PlanTableSliceState { len: table.len, using_open_slots: table.using_open_slots };
-    site_rows_at_slice(state, @table.rows[..], @table.slots[..], site)
-}
-
 public data ReleasedClaimHit [copy] {
     found: bool8;
     claim_id: u64;
@@ -1114,21 +938,6 @@ public machine released_claim_record_slice(
     site_rows_record_slice(state, rows, slots, site, 1u64, claim_id, 0u32)
 }
 
-// Mirrors Rust `ClaimsPlan::record_released_claim` reusing `SiteTable<ClaimId>`.
-public machine released_claim_record(
-    table: @mutable ClaimsPlanSiteRows,
-    operation_id: u64,
-    claim_id: u64
-) -> bool8
-    reaches none {
-    let site: InvocationSiteKey = InvocationSiteKey {
-        kind: SITE_OPERATION,
-        primary: operation_id,
-        action_ordinal: 0u32
-    };
-    site_rows_record(table, site, 1u64, claim_id, 0u32)
-}
-
 // Caller-owned slice variant of `released_claim_at`.
 public machine released_claim_at_slice(
     state: PlanTableSliceState,
@@ -1143,20 +952,5 @@ public machine released_claim_at_slice(
         action_ordinal: 0u32
     };
     let hit: SiteRowsHit = site_rows_at_slice(state, rows, slots, site);
-    ReleasedClaimHit { found: hit.found, claim_id: hit.first_claim_id }
-}
-
-// Mirrors Rust `ClaimsPlan::released_claim_at`.
-public machine released_claim_at(
-    table: @ClaimsPlanSiteRows,
-    operation_id: u64
-) -> ReleasedClaimHit
-    reaches none {
-    let site: InvocationSiteKey = InvocationSiteKey {
-        kind: SITE_OPERATION,
-        primary: operation_id,
-        action_ordinal: 0u32
-    };
-    let hit: SiteRowsHit = site_rows_at(table, site);
     ReleasedClaimHit { found: hit.found, claim_id: hit.first_claim_id }
 }

@@ -68,6 +68,176 @@ public machine test_claims_bindings_and_transport_state()
     assert_true(take_ok.ok && take_ok.taken_count == 1u64);
 }
 
+data TestBoundsTable [copy] {
+    counts: |irt|::BoundsCounts;
+    eqs: [|irt|::AtomPair; 16];
+    weak: [|irt|::AtomPair; 16];
+    strict: [|irt|::AtomPair; 16];
+    ne: [|irt|::AtomPair; 16];
+}
+
+data TestClaimsPlanSiteTables [copy] {
+    frontier_state: |cpt|::PlanTableSliceState;
+    frontiers: [|cpt|::FrontierRow; 32];
+    frontier_slots: [u64; 64];
+    unreachable_state: |cpt|::PlanTableSliceState;
+    unreachable: [|cpt|::InvocationSiteKey; 32];
+    unreachable_slots: [u64; 64];
+}
+
+data TestAssignedClaimRoster [copy] {
+    state: |cpt|::AssignedClaimRosterSliceState;
+    dense_words: [u64; 8];
+    sparse_slots: [u64; 64];
+}
+
+data TestClaimsPlanSiteRows [copy] {
+    state: |cpt|::PlanTableSliceState;
+    rows: [|cpt|::SiteRowsSummary; 32];
+    slots: [u64; 64];
+}
+
+machine test_empty_bounds(
+) -> TestBoundsTable {
+    zero_value::<TestBoundsTable>()
+}
+
+machine test_add_equal(
+    b: @mutable TestBoundsTable,
+    x: |irt|::Atom,
+    y: |irt|::Atom
+)
+    crashes? Trap {
+    assert_true(|irt|::add_equal_into(@mutable b.eqs[..], @mutable b.counts, x, y));
+}
+
+machine test_add_weak(
+    b: @mutable TestBoundsTable,
+    x: |irt|::Atom,
+    y: |irt|::Atom
+)
+    crashes? Trap {
+    assert_true(|irt|::add_weak_into(@mutable b.eqs[..], @mutable b.weak[..], @mutable b.counts, x, y));
+}
+
+machine test_add_strict(
+    b: @mutable TestBoundsTable,
+    x: |irt|::Atom,
+    y: |irt|::Atom
+)
+    crashes? Trap {
+    assert_true(|irt|::add_strict_into(@mutable b.eqs[..], @mutable b.weak[..], @mutable b.strict[..], @mutable b.ne[..], @mutable b.counts, x, y));
+}
+
+machine test_close_bounds(
+    b: @mutable TestBoundsTable
+)
+    crashes? Trap {
+    mutable unique_atoms: [|irt|::Atom; 64] = zero_value::<[|irt|::Atom; 64]>();
+    mutable weak_pairs: [|irt|::TermPair; 16] = zero_value::<[|irt|::TermPair; 16]>();
+    mutable strict_pairs: [|irt|::TermPair; 16] = zero_value::<[|irt|::TermPair; 16]>();
+    mutable weak_out_offsets: [u64; 65] = zero_value::<[u64; 65]>();
+    mutable weak_in_offsets: [u64; 65] = zero_value::<[u64; 65]>();
+    mutable weak_in_sources: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable weak_in_cursor: [u64; 64] = zero_value::<[u64; 64]>();
+    mutable strict_out_offsets: [u64; 65] = zero_value::<[u64; 65]>();
+    mutable pending_weak: [|irt|::TermPair; 16] = zero_value::<[|irt|::TermPair; 16]>();
+    mutable pending_strict: [|irt|::TermPair; 16] = zero_value::<[|irt|::TermPair; 16]>();
+    assert_true(|irt|::close_bounds_into(
+        @mutable b.eqs[..],
+        @mutable b.weak[..],
+        @mutable b.strict[..],
+        @mutable b.ne[..],
+        @mutable b.counts,
+        @mutable unique_atoms[..],
+        @mutable weak_pairs[..],
+        @mutable strict_pairs[..],
+        @mutable weak_out_offsets[..],
+        @mutable weak_in_offsets[..],
+        @mutable weak_in_sources[..],
+        @mutable weak_in_cursor[..],
+        @mutable strict_out_offsets[..],
+        @mutable pending_weak[..],
+        @mutable pending_strict[..],
+        16u64
+    ));
+}
+
+machine test_compare_atoms(
+    b: @TestBoundsTable,
+    x: |irt|::Atom,
+    y: |irt|::Atom
+) -> u64 {
+    |irt|::compare_atoms_slice(@b.eqs[..], @b.ne[..], b.counts, x, y)
+}
+
+machine test_plan_reset(
+    plan: @mutable TestClaimsPlanSiteTables
+) {
+    plan.frontier_state = |cpt|::PlanTableSliceState { len: 0u64, using_open_slots: false };
+    plan.unreachable_state = |cpt|::PlanTableSliceState { len: 0u64, using_open_slots: false };
+}
+
+machine test_plan_record_frontier(
+    plan: @mutable TestClaimsPlanSiteTables,
+    site: |cpt|::InvocationSiteKey,
+    claim_count: u64,
+    first_claim_id: u64
+) -> bool8 {
+    |cpt|::plan_record_frontier_slice(
+        @mutable plan.frontier_state,
+        @mutable plan.frontiers[..],
+        @mutable plan.frontier_slots[..],
+        site,
+        claim_count,
+        first_claim_id
+    )
+}
+
+machine test_plan_call_frontier(
+    plan: @TestClaimsPlanSiteTables,
+    site: |cpt|::InvocationSiteKey
+) -> |cpt|::FrontierHit {
+    |cpt|::plan_call_frontier_slice(plan.frontier_state, @plan.frontiers[..], @plan.frontier_slots[..], site)
+}
+
+machine test_plan_call_is_unreachable(
+    plan: @TestClaimsPlanSiteTables,
+    site: |cpt|::InvocationSiteKey
+) -> bool8 {
+    |cpt|::plan_call_is_unreachable_slice(plan.unreachable_state, @plan.unreachable[..], @plan.unreachable_slots[..], site)
+}
+
+machine test_plan_mark_unreachable(
+    plan: @mutable TestClaimsPlanSiteTables,
+    site: |cpt|::InvocationSiteKey
+) -> bool8 {
+    |cpt|::plan_mark_unreachable_slice(@mutable plan.unreachable_state, @mutable plan.unreachable[..], @mutable plan.unreachable_slots[..], site)
+}
+
+machine test_site_rows_reset(
+    table: @mutable TestClaimsPlanSiteRows
+) {
+    table.state = |cpt|::PlanTableSliceState { len: 0u64, using_open_slots: false };
+}
+
+machine test_site_rows_record(
+    table: @mutable TestClaimsPlanSiteRows,
+    site: |cpt|::InvocationSiteKey,
+    row_count: u64,
+    first_claim_id: u64,
+    first_arg_index: u32
+) -> bool8 {
+    |cpt|::site_rows_record_slice(@mutable table.state, @mutable table.rows[..], @mutable table.slots[..], site, row_count, first_claim_id, first_arg_index)
+}
+
+machine test_site_rows_at(
+    table: @TestClaimsPlanSiteRows,
+    site: |cpt|::InvocationSiteKey
+) -> |cpt|::SiteRowsHit {
+    |cpt|::site_rows_at_slice(table.state, @table.rows[..], @table.slots[..], site)
+}
+
 public machine test_index_bounds_closure_and_comparison()
     satisfies PlainAffineClaimsAndIndicesTests::run
     crashes? Trap {
@@ -78,23 +248,25 @@ public machine test_index_bounds_closure_and_comparison()
     let lit7: |irt|::Atom = |irt|::Atom { is_literal: true, val: 7u64 };
 
     // Empty bounds fast path: distinct variables are Unknown (2), distinct literals are NotEqual (1).
-    let b0: |irt|::BoundsTable = |irt|::close_bounds(|irt|::empty_bounds());
-    assert_true(|irt|::compare_atoms(b0, x, y) == 2u64);
-    assert_true(|irt|::compare_atoms(b0, lit5, lit7) == 1u64);
+    mutable b: TestBoundsTable = test_empty_bounds();
+    test_close_bounds(@mutable b);
+    assert_true(test_compare_atoms(@b, x, y) == 2u64);
+    assert_true(test_compare_atoms(@b, lit5, lit7) == 1u64);
 
     // Antisymmetry (x <= y && y <= x => x == y) + literal collapse (y == 5 => x == 5).
-    let b1: |irt|::BoundsTable = |irt|::add_weak(b0, x, y);
-    let b2: |irt|::BoundsTable = |irt|::add_weak(b1, y, x);
-    let b3: |irt|::BoundsTable = |irt|::add_equal(b2, y, lit5);
-    assert_true(|irt|::compare_atoms(b3, x, y) == 0u64);
-    assert_true(|irt|::compare_atoms(b3, x, lit5) == 0u64);
-    assert_true(|irt|::compare_atoms(b3, x, lit7) == 1u64);
+    test_add_weak(@mutable b, x, y);
+    test_add_weak(@mutable b, y, x);
+    test_add_equal(@mutable b, y, lit5);
+    assert_true(test_compare_atoms(@b, x, y) == 0u64);
+    assert_true(test_compare_atoms(@b, x, lit5) == 0u64);
+    assert_true(test_compare_atoms(@b, x, lit7) == 1u64);
 
-    // Strict transitivity: x < y && y <= z => x != z after close_bounds.
-    let s1: |irt|::BoundsTable = |irt|::add_strict(b0, x, y);
-    let s2: |irt|::BoundsTable = |irt|::add_weak(s1, y, z);
-    let s3: |irt|::BoundsTable = |irt|::close_bounds(s2);
-    assert_true(|irt|::compare_atoms(s3, x, z) == 1u64);
+    // Strict transitivity: x < y && y <= z => x != z after close_bounds_into.
+    mutable s: TestBoundsTable = test_empty_bounds();
+    test_add_strict(@mutable s, x, y);
+    test_add_weak(@mutable s, y, z);
+    test_close_bounds(@mutable s);
+    assert_true(test_compare_atoms(@s, x, z) == 1u64);
 }
 
 public machine test_transferred_input_second_move_detection()
@@ -156,8 +328,8 @@ public machine test_transferred_input_second_move_detection()
 public machine test_claims_plan_sorted_tables_and_assigned_roster()
     satisfies PlainAffineClaimsAndIndicesTests::run
     crashes? Trap {
-    mutable plan: |cpt|::ClaimsPlanSiteTables;
-    |cpt|::plan_reset(@mutable plan);
+    mutable plan: TestClaimsPlanSiteTables;
+    test_plan_reset(@mutable plan);
 
     let s_op10: |cpt|::InvocationSiteKey = |cpt|::InvocationSiteKey {
         kind: |cpt|::SITE_OPERATION,
@@ -186,83 +358,97 @@ public machine test_claims_plan_sorted_tables_and_assigned_roster()
     };
 
     // Negative twin: empty tables return miss / false.
-    assert_true(!|cpt|::plan_call_frontier(@plan, s_op10).found);
-    assert_true(!|cpt|::plan_call_is_unreachable(@plan, s_op10));
+    assert_true(!test_plan_call_frontier(@plan, s_op10).found);
+    assert_true(!test_plan_call_is_unreachable(@plan, s_op10));
 
     // Out-of-order frontier inserts maintain sorted site order and allow overwrite.
-    assert_true(|cpt|::plan_record_frontier(@mutable plan, s_clean1, 3u64, 11u64));
-    assert_true(|cpt|::plan_record_frontier(@mutable plan, s_op10, 1u64, 5u64));
-    assert_true(|cpt|::plan_record_frontier(@mutable plan, s_op2, 2u64, 7u64));
-    assert_true(|cpt|::plan_record_frontier(@mutable plan, s_clean0, 4u64, 13u64));
-    assert_true(plan.frontier_len == 4u64);
+    assert_true(test_plan_record_frontier(@mutable plan, s_clean1, 3u64, 11u64));
+    assert_true(test_plan_record_frontier(@mutable plan, s_op10, 1u64, 5u64));
+    assert_true(test_plan_record_frontier(@mutable plan, s_op2, 2u64, 7u64));
+    assert_true(test_plan_record_frontier(@mutable plan, s_clean0, 4u64, 13u64));
+    assert_true(plan.frontier_state.len == 4u64);
 
     // Overwrite existing site without duplicating row.
-    assert_true(|cpt|::plan_record_frontier(@mutable plan, s_op10, 6u64, 15u64));
-    assert_true(plan.frontier_len == 4u64);
+    assert_true(test_plan_record_frontier(@mutable plan, s_op10, 6u64, 15u64));
+    assert_true(plan.frontier_state.len == 4u64);
 
-    let h_op10: |cpt|::FrontierHit = |cpt|::plan_call_frontier(@plan, s_op10);
+    let h_op10: |cpt|::FrontierHit = test_plan_call_frontier(@plan, s_op10);
     assert_true(h_op10.found && h_op10.claim_count == 6u64 && h_op10.first_claim_id == 15u64);
-    let h_clean0: |cpt|::FrontierHit = |cpt|::plan_call_frontier(@plan, s_clean0);
+    let h_clean0: |cpt|::FrontierHit = test_plan_call_frontier(@plan, s_clean0);
     assert_true(h_clean0.found && h_clean0.claim_count == 4u64 && h_clean0.first_claim_id == 13u64);
     // Negative twin: unrecorded site misses.
-    assert_true(!|cpt|::plan_call_frontier(@plan, s_missing).found);
+    assert_true(!test_plan_call_frontier(@plan, s_missing).found);
 
     // Unreachable sites: out-of-order insert + idempotent duplicate insert + absent check.
-    assert_true(|cpt|::plan_mark_unreachable(@mutable plan, s_clean1));
-    assert_true(|cpt|::plan_mark_unreachable(@mutable plan, s_op2));
-    assert_true(|cpt|::plan_mark_unreachable(@mutable plan, s_op2));
-    assert_true(plan.unreachable_len == 2u64);
-    assert_true(|cpt|::plan_call_is_unreachable(@plan, s_op2));
-    assert_true(|cpt|::plan_call_is_unreachable(@plan, s_clean1));
-    assert_true(!|cpt|::plan_call_is_unreachable(@plan, s_missing));
+    assert_true(test_plan_mark_unreachable(@mutable plan, s_clean1));
+    assert_true(test_plan_mark_unreachable(@mutable plan, s_op2));
+    assert_true(test_plan_mark_unreachable(@mutable plan, s_op2));
+    assert_true(plan.unreachable_state.len == 2u64);
+    assert_true(test_plan_call_is_unreachable(@plan, s_op2));
+    assert_true(test_plan_call_is_unreachable(@plan, s_clean1));
+    assert_true(!test_plan_call_is_unreachable(@plan, s_missing));
 
     // Assigned claim ID roster: O(1) dense bitset + sparse open table, next_id high-water, duplicate/overflow refusal.
-    mutable roster: |cpt|::AssignedClaimRoster;
-    |cpt|::roster_reset(@mutable roster);
-    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 9u64) == |cpt|::ROSTER_OK);
-    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 3u64) == |cpt|::ROSTER_OK);
-    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 5u64) == |cpt|::ROSTER_OK);
-    assert_true(roster.len == 3u64 && roster.next_id == 10u64);
-    assert_true(|cpt|::roster_contains(@roster, 3u64));
-    assert_true(|cpt|::roster_contains(@roster, 5u64));
-    assert_true(|cpt|::roster_contains(@roster, 9u64));
-    assert_true(!|cpt|::roster_contains(@roster, 4u64));
+    mutable roster: TestAssignedClaimRoster;
+    |cpt|::roster_reset_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..]);
+    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 9u64) == |cpt|::ROSTER_OK);
+    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 3u64) == |cpt|::ROSTER_OK);
+    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 5u64) == |cpt|::ROSTER_OK);
+    assert_true(roster.state.len == 3u64 && roster.state.next_id == 10u64);
+    assert_true(|cpt|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 3u64));
+    assert_true(|cpt|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 5u64));
+    assert_true(|cpt|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 9u64));
+    assert_true(!|cpt|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 4u64));
 
     // Dense word boundary (64, 65, 512) and sparse open-table overflow (513, 100_000).
-    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 64u64) == |cpt|::ROSTER_OK);
-    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 65u64) == |cpt|::ROSTER_OK);
-    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 512u64) == |cpt|::ROSTER_OK);
-    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 513u64) == |cpt|::ROSTER_OK);
-    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 100000u64) == |cpt|::ROSTER_OK);
-    assert_true(|cpt|::roster_contains(@roster, 64u64) && |cpt|::roster_contains(@roster, 65u64));
-    assert_true(|cpt|::roster_contains(@roster, 512u64) && |cpt|::roster_contains(@roster, 513u64));
-    assert_true(|cpt|::roster_contains(@roster, 100000u64));
-    assert_true(!|cpt|::roster_contains(@roster, 100001u64));
-    assert_true(roster.len == 8u64 && roster.next_id == 100001u64);
+    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 64u64) == |cpt|::ROSTER_OK);
+    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 65u64) == |cpt|::ROSTER_OK);
+    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 512u64) == |cpt|::ROSTER_OK);
+    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 513u64) == |cpt|::ROSTER_OK);
+    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 100000u64) == |cpt|::ROSTER_OK);
+    assert_true(|cpt|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 64u64) && |cpt|::roster_contains_slice(
+        @roster.dense_words[..],
+        @roster.sparse_slots[..],
+        65u64
+    ));
+    assert_true(|cpt|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 512u64) && |cpt|::roster_contains_slice(
+        @roster.dense_words[..],
+        @roster.sparse_slots[..],
+        513u64
+    ));
+    assert_true(|cpt|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 100000u64));
+    assert_true(!|cpt|::roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], 100001u64));
+    assert_true(roster.state.len == 8u64 && roster.state.next_id == 100001u64);
 
     // Negative twins: dense/sparse duplicate ID, zero ID, and u64::MAX overflow all fail closed.
-    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 5u64) == |cpt|::ROSTER_ERR_DUPLICATE);
-    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 100000u64) == |cpt|::ROSTER_ERR_DUPLICATE);
-    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 0u64) == |cpt|::ROSTER_ERR_ZERO);
-    assert_true(|cpt|::roster_check_and_insert(@mutable roster, |cpt|::U64_MAX_VAL) == |cpt|::ROSTER_ERR_OVERFLOW);
-    assert_true(roster.len == 8u64 && roster.next_id == 100001u64);
+    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 5u64) == |cpt|::ROSTER_ERR_DUPLICATE);
+    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 100000u64) == |cpt|::ROSTER_ERR_DUPLICATE);
+    assert_true(|cpt|::roster_check_and_insert_slice(@mutable roster.state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], 48u64, 0u64) == |cpt|::ROSTER_ERR_ZERO);
+    assert_true(|cpt|::roster_check_and_insert_slice(
+        @mutable roster.state,
+        @mutable roster.dense_words[..],
+        @mutable roster.sparse_slots[..],
+        48u64,
+        |cpt|::U64_MAX_VAL
+    ) == |cpt|::ROSTER_ERR_OVERFLOW);
+    assert_true(roster.state.len == 8u64 && roster.state.next_id == 100001u64);
 
     // Call transfers & completion receipts flat sorted site tables:
     // ascending tail-push fast path, out-of-order insert, overwrite, and miss.
-    mutable transfers: |cpt|::ClaimsPlanSiteRows;
-    |cpt|::site_rows_reset(@mutable transfers);
-    assert_true(|cpt|::site_rows_record(@mutable transfers, s_op2, 1u64, 10u64, 0u32));
-    assert_true(|cpt|::site_rows_record(@mutable transfers, s_clean1, 2u64, 20u64, 1u32));
-    assert_true(|cpt|::site_rows_record(@mutable transfers, s_op10, 3u64, 30u64, 2u32));
-    assert_true(transfers.len == 3u64);
-    assert_true(|cpt|::site_rows_record(@mutable transfers, s_op2, 4u64, 40u64, 3u32));
-    assert_true(transfers.len == 3u64);
-    let th2: |cpt|::SiteRowsHit = |cpt|::site_rows_at(@transfers, s_op2);
+    mutable transfers: TestClaimsPlanSiteRows;
+    test_site_rows_reset(@mutable transfers);
+    assert_true(test_site_rows_record(@mutable transfers, s_op2, 1u64, 10u64, 0u32));
+    assert_true(test_site_rows_record(@mutable transfers, s_clean1, 2u64, 20u64, 1u32));
+    assert_true(test_site_rows_record(@mutable transfers, s_op10, 3u64, 30u64, 2u32));
+    assert_true(transfers.state.len == 3u64);
+    assert_true(test_site_rows_record(@mutable transfers, s_op2, 4u64, 40u64, 3u32));
+    assert_true(transfers.state.len == 3u64);
+    let th2: |cpt|::SiteRowsHit = test_site_rows_at(@transfers, s_op2);
     assert_true(th2.found && th2.row_count == 4u64 && th2.first_claim_id == 40u64 && th2.first_arg_index == 3u32);
-    let th10: |cpt|::SiteRowsHit = |cpt|::site_rows_at(@transfers, s_op10);
+    let th10: |cpt|::SiteRowsHit = test_site_rows_at(@transfers, s_op10);
     assert_true(th10.found && th10.row_count == 3u64 && th10.first_claim_id == 30u64 && th10.first_arg_index == 2u32);
     // Negative twin: absent site misses cleanly.
-    assert_true(!|cpt|::site_rows_at(@transfers, s_missing).found);
+    assert_true(!test_site_rows_at(@transfers, s_missing).found);
 }
 
 public machine test_fast_binding_validation_and_sorted_vacancy_windows()
@@ -423,44 +609,45 @@ public machine test_close_bounds_csr_multihop_transitivity_and_weak_cycle()
     let v5: |irt|::Atom = |irt|::Atom { is_literal: false, val: 5u64 };
     let v6: |irt|::Atom = |irt|::Atom { is_literal: false, val: 6u64 };
 
-    let b0: |irt|::BoundsTable = |irt|::empty_bounds();
-    let b1: |irt|::BoundsTable = |irt|::add_weak(b0, v1, v2);
-    let b2: |irt|::BoundsTable = |irt|::add_weak(b1, v2, v3);
-    let b3: |irt|::BoundsTable = |irt|::add_strict(b2, v3, v4);
-    let b4: |irt|::BoundsTable = |irt|::add_weak(b3, v4, v5);
-    let b5: |irt|::BoundsTable = |irt|::add_weak(b4, v5, v6);
-    let closed: |irt|::BoundsTable = |irt|::close_bounds(b5);
+    mutable closed: TestBoundsTable = test_empty_bounds();
+    test_add_weak(@mutable closed, v1, v2);
+    test_add_weak(@mutable closed, v2, v3);
+    test_add_strict(@mutable closed, v3, v4);
+    test_add_weak(@mutable closed, v4, v5);
+    test_add_weak(@mutable closed, v5, v6);
+    test_close_bounds(@mutable closed);
 
     // Multi-hop weak-before-strict and strict-before-weak both yield NotEqual (1).
-    assert_true(|irt|::compare_atoms(closed, v1, v6) == 1u64);
-    assert_true(|irt|::compare_atoms(closed, v1, v4) == 1u64);
-    assert_true(|irt|::compare_atoms(closed, v2, v5) == 1u64);
-    assert_true(|irt|::compare_atoms(closed, v3, v6) == 1u64);
-    assert_true(|irt|::bounds_has_strict(closed, v1, v6));
-    assert_true(|irt|::bounds_has_weak(closed, v1, v3));
-    assert_true(|irt|::bounds_has_weak(closed, v4, v6));
+    assert_true(test_compare_atoms(@closed, v1, v6) == 1u64);
+    assert_true(test_compare_atoms(@closed, v1, v4) == 1u64);
+    assert_true(test_compare_atoms(@closed, v2, v5) == 1u64);
+    assert_true(test_compare_atoms(@closed, v3, v6) == 1u64);
+    assert_true(|irt|::bounds_has_pair_slice(@closed.strict[..], closed.counts.strict_len, v1, v6));
+    assert_true(|irt|::bounds_has_pair_slice(@closed.weak[..], closed.counts.weak_len, v1, v3));
+    assert_true(|irt|::bounds_has_pair_slice(@closed.weak[..], closed.counts.weak_len, v4, v6));
 
     // Weak-only pairs remain Unknown (2) for inequality.
-    assert_true(|irt|::compare_atoms(closed, v1, v3) == 2u64);
-    assert_true(|irt|::compare_atoms(closed, v4, v6) == 2u64);
+    assert_true(test_compare_atoms(@closed, v1, v3) == 2u64);
+    assert_true(test_compare_atoms(@closed, v4, v6) == 2u64);
 
     // Multi-hop weak cycle collapses equalities via antisymmetry: v10 <= v11 <= v12 <= v10.
     let v10: |irt|::Atom = |irt|::Atom { is_literal: false, val: 10u64 };
     let v11: |irt|::Atom = |irt|::Atom { is_literal: false, val: 11u64 };
     let v12: |irt|::Atom = |irt|::Atom { is_literal: false, val: 12u64 };
-    let c1: |irt|::BoundsTable = |irt|::add_weak(b0, v10, v11);
-    let c2: |irt|::BoundsTable = |irt|::add_weak(c1, v11, v12);
-    let c3: |irt|::BoundsTable = |irt|::add_weak(c2, v12, v10);
-    let cycle_closed: |irt|::BoundsTable = |irt|::close_bounds(c3);
+    mutable cycle_closed: TestBoundsTable = test_empty_bounds();
+    test_add_weak(@mutable cycle_closed, v10, v11);
+    test_add_weak(@mutable cycle_closed, v11, v12);
+    test_add_weak(@mutable cycle_closed, v12, v10);
+    test_close_bounds(@mutable cycle_closed);
 
-    assert_true(|irt|::compare_atoms(cycle_closed, v10, v11) == 0u64);
-    assert_true(|irt|::compare_atoms(cycle_closed, v10, v12) == 0u64);
-    assert_true(|irt|::compare_atoms(cycle_closed, v11, v12) == 0u64);
+    assert_true(test_compare_atoms(@cycle_closed, v10, v11) == 0u64);
+    assert_true(test_compare_atoms(@cycle_closed, v10, v12) == 0u64);
+    assert_true(test_compare_atoms(@cycle_closed, v11, v12) == 0u64);
 }
 
 machine insert_claims_sites_reverse_step(
-    plan: @mutable |cpt|::ClaimsPlanSiteTables,
-    transfers: @mutable |cpt|::ClaimsPlanSiteRows,
+    plan: @mutable TestClaimsPlanSiteTables,
+    transfers: @mutable TestClaimsPlanSiteRows,
     remaining: u64
 )
     requires remaining <= 24u64
@@ -474,17 +661,17 @@ machine insert_claims_sites_reverse_step(
                 primary: remaining,
                 action_ordinal: 0u32
             };
-            assert_true(|cpt|::plan_record_frontier(plan, site, remaining, remaining * 10u64));
-            assert_true(|cpt|::plan_mark_unreachable(plan, site));
-            assert_true(|cpt|::site_rows_record(transfers, site, remaining, remaining * 10u64, remaining as u32));
+            assert_true(test_plan_record_frontier(plan, site, remaining, remaining * 10u64));
+            assert_true(test_plan_mark_unreachable(plan, site));
+            assert_true(test_site_rows_record(transfers, site, remaining, remaining * 10u64, remaining as u32));
             insert_claims_sites_reverse_step(plan, transfers, remaining - 1u64)
         }
     }
 }
 
 machine verify_claims_sites_step(
-    plan: @|cpt|::ClaimsPlanSiteTables,
-    transfers: @|cpt|::ClaimsPlanSiteRows,
+    plan: @TestClaimsPlanSiteTables,
+    transfers: @TestClaimsPlanSiteRows,
     site_id: u64,
     limit: u64
 )
@@ -500,10 +687,10 @@ machine verify_claims_sites_step(
                 primary: site_id,
                 action_ordinal: 0u32
             };
-            let hit: |cpt|::FrontierHit = |cpt|::plan_call_frontier(plan, site);
+            let hit: |cpt|::FrontierHit = test_plan_call_frontier(plan, site);
             assert_true(hit.found && hit.claim_count == site_id && hit.first_claim_id == site_id * 10u64);
-            assert_true(|cpt|::plan_call_is_unreachable(plan, site));
-            let row_hit: |cpt|::SiteRowsHit = |cpt|::site_rows_at(transfers, site);
+            assert_true(test_plan_call_is_unreachable(plan, site));
+            let row_hit: |cpt|::SiteRowsHit = test_site_rows_at(transfers, site);
             assert_true(row_hit.found && row_hit.row_count == site_id && row_hit.first_arg_index == site_id as u32);
             verify_claims_sites_step(plan, transfers, site_id + 1u64, limit)
         }
@@ -513,15 +700,15 @@ machine verify_claims_sites_step(
 public machine test_claims_plan_site_tables_open_promotion()
     satisfies PlainAffineClaimsAndIndicesTests::run
     crashes? Trap {
-    mutable plan: |cpt|::ClaimsPlanSiteTables;
-    mutable transfers: |cpt|::ClaimsPlanSiteRows;
-    |cpt|::plan_reset(@mutable plan);
-    |cpt|::site_rows_reset(@mutable transfers);
+    mutable plan: TestClaimsPlanSiteTables;
+    mutable transfers: TestClaimsPlanSiteRows;
+    test_plan_reset(@mutable plan);
+    test_site_rows_reset(@mutable transfers);
 
     insert_claims_sites_reverse_step(@mutable plan, @mutable transfers, 24u64);
-    assert_true(plan.frontier_len == 24u64 && plan.frontier_using_open_slots);
-    assert_true(plan.unreachable_len == 24u64 && plan.unreachable_using_open_slots);
-    assert_true(transfers.len == 24u64 && transfers.using_open_slots);
+    assert_true(plan.frontier_state.len == 24u64 && plan.frontier_state.using_open_slots);
+    assert_true(plan.unreachable_state.len == 24u64 && plan.unreachable_state.using_open_slots);
+    assert_true(transfers.state.len == 24u64 && transfers.state.using_open_slots);
     verify_claims_sites_step(@plan, @transfers, 1u64, 24u64);
 
     let absent: |cpt|::InvocationSiteKey = |cpt|::InvocationSiteKey {
@@ -529,9 +716,9 @@ public machine test_claims_plan_site_tables_open_promotion()
         primary: 99u64,
         action_ordinal: 0u32
     };
-    assert_true(!|cpt|::plan_call_frontier(@plan, absent).found);
-    assert_true(!|cpt|::plan_call_is_unreachable(@plan, absent));
-    assert_true(!|cpt|::site_rows_at(@transfers, absent).found);
+    assert_true(!test_plan_call_frontier(@plan, absent).found);
+    assert_true(!test_plan_call_is_unreachable(@plan, absent));
+    assert_true(!test_site_rows_at(@transfers, absent).found);
 }
 
 machine fill_value_index_map_loop(
@@ -597,7 +784,7 @@ public machine test_index_relations_value_and_atom_rep_tables()
 }
 
 machine fill_released_claims_loop(
-    table: @mutable |cpt|::ClaimsPlanSiteRows,
+    table: @mutable TestClaimsPlanSiteRows,
     step: u64,
     limit: u64
 )
@@ -608,14 +795,20 @@ machine fill_released_claims_loop(
         true -> {},
         false -> {
             let operation_id: u64 = 32u64 - step;
-            assert_true(|cpt|::released_claim_record(table, operation_id, operation_id * 10u64));
+            assert_true(|cpt|::released_claim_record_slice(
+                @mutable table.state,
+                @mutable table.rows[..],
+                @mutable table.slots[..],
+                operation_id,
+                operation_id * 10u64
+            ));
             fill_released_claims_loop(table, step + 1u64, limit)
         }
     }
 }
 
 machine verify_released_claims_loop(
-    table: @|cpt|::ClaimsPlanSiteRows,
+    table: @TestClaimsPlanSiteRows,
     step: u64,
     limit: u64
 )
@@ -626,7 +819,7 @@ machine verify_released_claims_loop(
         true -> {},
         false -> {
             let operation_id: u64 = step + 1u64;
-            let hit: |cpt|::ReleasedClaimHit = |cpt|::released_claim_at(table, operation_id);
+            let hit: |cpt|::ReleasedClaimHit = |cpt|::released_claim_at_slice(table.state, @table.rows[..], @table.slots[..], operation_id);
             assert_true(hit.found && hit.claim_id == operation_id * 10u64);
             verify_released_claims_loop(table, step + 1u64, limit)
         }
@@ -636,15 +829,15 @@ machine verify_released_claims_loop(
 public machine test_claims_plan_released_claims_rehash()
     satisfies PlainAffineClaimsAndIndicesTests::run
     crashes? Trap {
-    mutable released: |cpt|::ClaimsPlanSiteRows = zero_value::<|cpt|::ClaimsPlanSiteRows>();
-    |cpt|::site_rows_reset(@mutable released);
+    mutable released: TestClaimsPlanSiteRows = zero_value::<TestClaimsPlanSiteRows>();
+    test_site_rows_reset(@mutable released);
     fill_released_claims_loop(@mutable released, 0u64, 24u64);
-    assert_true(released.using_open_slots && released.len == 24u64);
+    assert_true(released.state.using_open_slots && released.state.len == 24u64);
     verify_released_claims_loop(@released, 8u64, 32u64);
-    assert_true(|cpt|::released_claim_record(@mutable released, 20u64, 777u64));
-    let overwritten: |cpt|::ReleasedClaimHit = |cpt|::released_claim_at(@released, 20u64);
+    assert_true(|cpt|::released_claim_record_slice(@mutable released.state, @mutable released.rows[..], @mutable released.slots[..], 20u64, 777u64));
+    let overwritten: |cpt|::ReleasedClaimHit = |cpt|::released_claim_at_slice(released.state, @released.rows[..], @released.slots[..], 20u64);
     assert_true(overwritten.found && overwritten.claim_id == 777u64);
-    assert_true(!|cpt|::released_claim_at(@released, 999u64).found);
+    assert_true(!|cpt|::released_claim_at_slice(released.state, @released.rows[..], @released.slots[..], 999u64).found);
 }
 
 public machine test_atom_pair_open_set_promotes_past_inline_limit()
