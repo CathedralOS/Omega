@@ -13,7 +13,8 @@ data Block [copy] {
     passes_input: bool8;
 }
 
-data Flow {
+// Recycled across functions. seed and link overwrite every row they later read.
+public data Flow {
     blocks: [Block; BLOCKS];
     // Successor slots are numbered 2 * source + arm. One-based reverse
     // links point to strictly earlier slots, including on self edges.
@@ -268,15 +269,15 @@ public machine remove_dead(
     program: @mutable |ir|::SelectedInstructionProgram,
     start: u64,
     spans: @[|reachability|::BlockSuccessorSpan],
-    targets: @[u32]
+    targets: @[u32],
+    flow: @mutable Flow
 ) -> bool8
     requires start <= BLOCKS && spans.length <= BLOCKS - start && spans.length <= BLOCKS {
-    mutable flow: Flow;
     flow.tail = 0;
     transition {
-        !seed(program, start, spans.length, 0, @mutable flow) -> false,
-        !reverse_edges(@mutable flow, spans, targets, 0) -> false,
-        !solve(@mutable flow, 0) -> false,
+        !seed(program, start, spans.length, 0, flow) -> false,
+        !reverse_edges(flow, spans, targets, 0) -> false,
+        !solve(flow, 0) -> false,
         _ -> sweep_blocks(program, start, @flow.blocks[..spans.length], 0)
     }
 }

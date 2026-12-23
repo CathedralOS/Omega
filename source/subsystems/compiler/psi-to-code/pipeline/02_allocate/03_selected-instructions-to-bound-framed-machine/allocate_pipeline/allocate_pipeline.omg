@@ -37,7 +37,18 @@ data SelectedDomains {
     copies: [|exact|::SolverEdge; 1024];
 }
 
+// Scratch for one liveness word, recycled for every word and function.
+// The solver initializes the rows named by the current graph.
+data LivenessScratch {
+    predecessors: [u32; |selected_ir|::MAX_SELECTED_BLOCKS + 1];
+    cursors: [u32; |selected_ir|::MAX_SELECTED_BLOCKS];
+    sources: [u32; MAX_FLOW_EDGES];
+    pending: [bool8; |selected_ir|::MAX_SELECTED_BLOCKS];
+    stack: [u32; |selected_ir|::MAX_SELECTED_BLOCKS];
+}
+
 data VregAllocationState {
+    liveness: LivenessScratch;
     incoming: |frame_proto|::ScalarInputs;
     outgoing: |frame_proto|::ScalarInputs;
     problem: SelectedDomains;
@@ -1251,6 +1262,7 @@ machine solve_words(
 // for the entry check and the reverse interference scan.
 machine solve_liveness(
     graph: @mutable ControlFlow,
+    scratch: @mutable LivenessScratch,
     count: u64
 ) -> bool8 {
     let shape: |flow|::FlowShape = |flow|::FlowShape {
@@ -1261,11 +1273,6 @@ machine solve_liveness(
     };
     let substitutions: [|flow|::EdgeSubPair; 0] = [];
     let valid: [u64; 1] = [18446744073709551615u64];
-    mutable predecessors: [u32; |selected_ir|::MAX_SELECTED_BLOCKS + 1];
-    mutable cursors: [u32; |selected_ir|::MAX_SELECTED_BLOCKS];
-    mutable sources: [u32; MAX_FLOW_EDGES];
-    mutable pending: [bool8; |selected_ir|::MAX_SELECTED_BLOCKS];
-    mutable stack: [u32; |selected_ir|::MAX_SELECTED_BLOCKS];
     mutable parameters: [u64; 1];
     |flow|::compute_liveness_flow(
         shape,
@@ -1276,11 +1283,11 @@ machine solve_liveness(
         @graph.sub_offsets[..],
         @substitutions[..],
         @valid[..],
-        @mutable predecessors[..],
-        @mutable cursors[..],
-        @mutable sources[..],
-        @mutable pending[..],
-        @mutable stack[..],
+        @mutable scratch.predecessors[..],
+        @mutable scratch.cursors[..],
+        @mutable scratch.sources[..],
+        @mutable scratch.pending[..],
+        @mutable scratch.stack[..],
         @mutable graph.exits[..],
         @mutable parameters[..],
         @mutable graph.entries[..]
@@ -1308,15 +1315,8 @@ machine solve_word(
         ) {
         false -> false,
         true -> {
-            solve_liveness(@mutable state.graph, count) && (state.graph.entries[entry] & (~state.graph.parameters.words[word])) == 0u64 && scan_blocks(
-                program,
-                state,
-                start,
-                count,
-                word,
-                0u64,
-                true
-            )
+            solve_liveness(@mutable state.graph, @mutable state.liveness, count) && (state.graph.entries[entry] & (~state.graph.parameters.words[word])) == 0u64
+                && scan_blocks(program, state, start, count, word, 0u64, true)
         }
     }
 }

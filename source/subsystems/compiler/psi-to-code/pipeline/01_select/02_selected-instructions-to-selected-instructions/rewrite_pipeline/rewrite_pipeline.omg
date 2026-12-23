@@ -87,7 +87,6 @@ data ConstantTrackTable {
     dirty_count: u64;
     is_dirty: [bool8; MAX_REWRITE_VREGS];
     has_any_copy_alias: bool8;
-    has_any_imm_or_rr_def: bool8;
     has_pending_commuted_cmp: bool8;
     pending_commuted_cmp_cursor: u64;
     pending_commuted_cmp_rhs: u64;
@@ -139,54 +138,33 @@ data ImmReassocResult [copy] {
     shift: u8;
 }
 
-machine invalidate_imm_defs_for_vreg(
-    constants: @mutable ConstantTrackTable,
-    written_vreg: u64
-) {
-    transition constants.has_any_imm_or_rr_def {
-        false -> {},
-        true -> {
-            let dirty_limit: u64 = match constants.dirty_count <= MAX_REWRITE_VREGS {
-                true -> constants.dirty_count,
-                false -> MAX_REWRITE_VREGS
-            };
-            invalidate_loop(constants, written_vreg, 0u64, dirty_limit)
-        }
-    }
+// Every definition carries its position in the block, so a fact about one
+// register names the values its sources held at that position. The fact lapses
+// once a source has a later definition, without visiting the facts it feeds.
+machine source_unchanged(
+    constants: @ConstantTrackTable,
+    source: u64,
+    result_vreg: u64
+) -> bool8 {
+    source < MAX_REWRITE_VREGS && result_vreg < MAX_REWRITE_VREGS && constants.block_values.defined[source] <= constants.block_values.defined[result_vreg]
+}
 
-    machine invalidate_loop(
-        table: @mutable ConstantTrackTable,
-        target_vreg: u64,
-        dirty_cursor: u64,
-        dirty_limit: u64
+machine imm_def_live(
+    constants: @ConstantTrackTable,
+    vreg: u64
+) -> bool8 {
+    vreg < MAX_REWRITE_VREGS && constants.has_imm_def[vreg] && source_unchanged(constants, constants.imm_def_src[vreg], vreg)
+}
+
+machine rr_def_live(
+    constants: @ConstantTrackTable,
+    vreg: u64
+) -> bool8 {
+    vreg < MAX_REWRITE_VREGS && constants.has_rr_def[vreg] && source_unchanged(constants, constants.rr_def_lhs[vreg], vreg) && source_unchanged(
+        constants,
+        constants.rr_def_rhs[vreg],
+        vreg
     )
-        requires dirty_cursor <= dirty_limit && dirty_limit <= MAX_REWRITE_VREGS
-        terminates by dirty_limit - dirty_cursor {
-        transition dirty_cursor < dirty_limit {
-            false -> {},
-            true -> {
-                let vreg_index: u64 = table.dirty_vregs[dirty_cursor];
-                match vreg_index < MAX_REWRITE_VREGS {
-                    true -> {
-                        match table.has_imm_def[vreg_index] && (vreg_index == target_vreg || table.imm_def_src[vreg_index] == target_vreg) {
-                            true -> {
-                                table.has_imm_def[vreg_index] = false;
-                            },
-                            false -> {}
-                        };
-                        match table.has_rr_def[vreg_index] && (vreg_index == target_vreg || table.rr_def_lhs[vreg_index] == target_vreg || table.rr_def_rhs[vreg_index] == target_vreg) {
-                            true -> {
-                                table.has_rr_def[vreg_index] = false;
-                            },
-                            false -> {}
-                        };
-                    },
-                    false -> {}
-                };
-                invalidate_loop(table, target_vreg, dirty_cursor + 1u64, dirty_limit)
-            }
-        }
-    }
 }
 
 data RrCancelResult [copy] {
@@ -215,8 +193,8 @@ machine try_cancel_rr_chain(
         false -> {
             let lhs: u64 = inst.source_left_vreg;
             let rhs: u64 = inst.source_right_vreg;
-            let lhs_rr: bool8 = lhs < MAX_REWRITE_VREGS && constants.has_rr_def[lhs];
-            let rhs_rr: bool8 = rhs < MAX_REWRITE_VREGS && constants.has_rr_def[rhs];
+            let lhs_rr: bool8 = lhs < MAX_REWRITE_VREGS && rr_def_live(constants, lhs);
+            let rhs_rr: bool8 = rhs < MAX_REWRITE_VREGS && rr_def_live(constants, rhs);
             let l_op: u8 = match lhs_rr {
                 true -> constants.rr_def_opcode[lhs],
                 false -> 0u8
@@ -473,7 +451,7 @@ machine rewrite_immediate(
     let count: u8 = inst.shift_amount;
     let signed: bool8 = inst.opcode == |selected_ir|::SEL_OP_SHR_S_RI;
     transition {
-        mid >= MAX_REWRITE_VREGS || !constants.has_imm_def[mid] || inst.writes_flags -> false,
+        mid >= MAX_REWRITE_VREGS || !imm_def_live(constants, mid) || inst.writes_flags -> false,
         (signed || inst.opcode == |selected_ir|::SEL_OP_SHR_U_RI) && count > 0 && count < 64 && constants.imm_def_opcode[mid] == |selected_ir|::SEL_OP_SHL_RI && constants.imm_def_shift[mid] == count -> {
             let bits: u8 = 64 - count;
             |selected_ir|::set_extension(inst, bits, signed);
@@ -513,7 +491,7 @@ machine try_reassociate_imm_chain(
         shift: 0u8
     };
     let mid: u64 = inst.source_left_vreg;
-    transition mid < MAX_REWRITE_VREGS && constants.has_imm_def[mid] && !inst.writes_flags {
+    transition mid < MAX_REWRITE_VREGS && imm_def_live(constants, mid) && !inst.writes_flags {
         false -> no_match,
         true -> {
             let op1: u8 = constants.imm_def_opcode[mid];
@@ -1114,7 +1092,7 @@ machine resolve_copy_alias(
     constants: @ConstantTrackTable,
     vreg: u64
 ) -> u64 {
-    match vreg < MAX_REWRITE_VREGS && constants.has_copy_of[vreg] {
+    match vreg < MAX_REWRITE_VREGS && constants.has_copy_of[vreg] && source_unchanged(constants, constants.copy_of[vreg], vreg) {
         true -> constants.copy_of[vreg],
         false -> vreg
     }
@@ -1126,50 +1104,16 @@ machine invalidate_definition(
     cursor: u64
 )
     requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-    invalidate_copy_aliases_of(constants, written);
-    invalidate_imm_defs_for_vreg(constants, written);
+    match written < MAX_REWRITE_VREGS {
+        true -> {
+            constants.has_copy_of[written] = false;
+            constants.has_imm_def[written] = false;
+            constants.has_rr_def[written] = false;
+        },
+        false -> {}
+    };
     mark_dirty_vreg(constants, written);
     |values|::define(@mutable constants.block_values, written, cursor + 1)
-}
-
-machine invalidate_copy_aliases_of(
-    constants: @mutable ConstantTrackTable,
-    written_vreg: u64
-) {
-    transition constants.has_any_copy_alias {
-        false -> {},
-        true -> {
-            let dirty_limit: u64 = match constants.dirty_count <= MAX_REWRITE_VREGS {
-                true -> constants.dirty_count,
-                false -> MAX_REWRITE_VREGS
-            };
-            invalidate_loop(constants, written_vreg, 0u64, dirty_limit)
-        }
-    }
-
-    machine invalidate_loop(
-        table: @mutable ConstantTrackTable,
-        target_vreg: u64,
-        dirty_cursor: u64,
-        dirty_limit: u64
-    )
-        requires dirty_cursor <= dirty_limit && dirty_limit <= MAX_REWRITE_VREGS
-        terminates by dirty_limit - dirty_cursor {
-        transition dirty_cursor < dirty_limit {
-            false -> {},
-            true -> {
-                let slot_index: u64 = table.dirty_vregs[dirty_cursor];
-                match slot_index < MAX_REWRITE_VREGS && (slot_index == target_vreg || (table.has_copy_of[slot_index] && table.copy_of[slot_index] == target_vreg)) {
-                    true -> {
-                        table.has_copy_of[slot_index] = false;
-                        table.copy_of[slot_index] = 0u64;
-                    },
-                    false -> {}
-                };
-                invalidate_loop(table, target_vreg, dirty_cursor + 1u64, dirty_limit)
-            }
-        }
-    }
 }
 
 machine record_rewrite_refusal(
@@ -1633,9 +1577,9 @@ machine try_fold_constant_or_self_cancel_flag_free(
             ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
         inst.source_left_vreg == inst.source_right_vreg && (op == |selected_ir|::SEL_OP_AND_RR || op == |selected_ir|::SEL_OP_OR_RR) ->
             ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
-        op == |selected_ir|::SEL_OP_AND_RR && ((inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_right_vreg] && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_right_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_right_vreg] == inst.source_left_vreg) || (inst.source_left_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_left_vreg] && constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_left_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_left_vreg] == inst.source_right_vreg)) ->
+        op == |selected_ir|::SEL_OP_AND_RR && ((inst.source_right_vreg < MAX_REWRITE_VREGS && imm_def_live(constants, inst.source_right_vreg) && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_right_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_right_vreg] == inst.source_left_vreg) || (inst.source_left_vreg < MAX_REWRITE_VREGS && imm_def_live(constants, inst.source_left_vreg) && constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_left_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_left_vreg] == inst.source_right_vreg)) ->
             ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
-        (op == |selected_ir|::SEL_OP_OR_RR || op == |selected_ir|::SEL_OP_XOR_RR || (op == |selected_ir|::SEL_OP_ADD_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING)) && ((inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_right_vreg] && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_right_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_right_vreg] == inst.source_left_vreg) || (inst.source_left_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_left_vreg] && constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_left_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_left_vreg] == inst.source_right_vreg)) ->
+        (op == |selected_ir|::SEL_OP_OR_RR || op == |selected_ir|::SEL_OP_XOR_RR || (op == |selected_ir|::SEL_OP_ADD_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING)) && ((inst.source_right_vreg < MAX_REWRITE_VREGS && imm_def_live(constants, inst.source_right_vreg) && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_right_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_right_vreg] == inst.source_left_vreg) || (inst.source_left_vreg < MAX_REWRITE_VREGS && imm_def_live(constants, inst.source_left_vreg) && constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_left_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_left_vreg] == inst.source_right_vreg)) ->
             ConstantFoldOutcome { kind: 1u8, value: ALL_ONES_U64, copy_src: 0u64 },
         _ -> none_res
     }
@@ -1648,7 +1592,6 @@ machine clear_constant_track(
 
     constants.has_live_mat_bool = false;
     constants.has_any_copy_alias = false;
-    constants.has_any_imm_or_rr_def = false;
     constants.has_pending_commuted_cmp = false;
     let dirty_limit: u64 = match constants.dirty_count <= MAX_REWRITE_VREGS {
         true -> constants.dirty_count,
@@ -1965,8 +1908,8 @@ machine cancel_double_not_cmp_rr_at(
     match simplify_scalar && cand.opcode == |selected_ir|::SEL_OP_CMP_RR && cand.auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN && lhs_vreg < MAX_REWRITE_VREGS
             && rhs_vreg < MAX_REWRITE_VREGS {
         true -> {
-            let lhs_not: bool8 = constants.has_imm_def[lhs_vreg] && constants.imm_def_opcode[lhs_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[lhs_vreg] == ALL_ONES_U64;
-            let rhs_not: bool8 = constants.has_imm_def[rhs_vreg] && constants.imm_def_opcode[rhs_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[rhs_vreg] == ALL_ONES_U64;
+            let lhs_not: bool8 = imm_def_live(constants, lhs_vreg) && constants.imm_def_opcode[lhs_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[lhs_vreg] == ALL_ONES_U64;
+            let rhs_not: bool8 = imm_def_live(constants, rhs_vreg) && constants.imm_def_opcode[rhs_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[rhs_vreg] == ALL_ONES_U64;
             match lhs_not && rhs_not {
                 true -> {
                     program.instructions[cursor].source_left_vreg = constants.imm_def_src[rhs_vreg];
@@ -1984,7 +1927,7 @@ machine classify_csel_arm_variant(
     arm_vreg: u64,
     constants: @ConstantTrackTable
 ) -> u8 {
-    match arm_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[arm_vreg] {
+    match arm_vreg < MAX_REWRITE_VREGS && imm_def_live(constants, arm_vreg) {
         false -> |selected_ir|::SEL_CSEL_PLAIN,
         true -> {
             let def_opc: u8 = constants.imm_def_opcode[arm_vreg];
@@ -2020,7 +1963,7 @@ machine classify_arm64_ext_option(
     constants: @ConstantTrackTable
 ) -> u8 {
     // Returns 1..=7 as (option + 1) where option in {0=UXTB, 1=UXTH, 2=UXTW, 4=SXTB, 5=SXTH, 6=SXTW}; 0 = none.
-    match vreg < MAX_REWRITE_VREGS && constants.has_imm_def[vreg] {
+    match vreg < MAX_REWRITE_VREGS && imm_def_live(constants, vreg) {
         false -> 0u8,
         true ->
             match constants.imm_def_opcode[vreg] {
@@ -2182,7 +2125,7 @@ machine fuse_aarch64_cmp_rr_at(
     let cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
     let rhs_vreg: u64 = cand.source_right_vreg;
     match cand.opcode == |selected_ir|::SEL_OP_CMP_RR && cand.auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN && rhs_vreg < MAX_REWRITE_VREGS
-            && constants.has_imm_def[rhs_vreg] {
+            && imm_def_live(constants, rhs_vreg) {
         false -> {},
         true -> {
             let rhs_shift_tag: u8 = match constants.imm_def_opcode[rhs_vreg] {
@@ -2234,7 +2177,7 @@ machine classify_arm64_logical_shift_tag(
     vreg: u64,
     constants: @ConstantTrackTable
 ) -> u8 {
-    match vreg < MAX_REWRITE_VREGS && constants.has_imm_def[vreg] {
+    match vreg < MAX_REWRITE_VREGS && imm_def_live(constants, vreg) {
         false -> 0u8,
         true ->
             match constants.imm_def_opcode[vreg] {
@@ -2297,9 +2240,9 @@ machine fuse_aarch64_test_rr_at(
             let rhs_vreg: u64 = cand.source_right_vreg;
             let rhs_sh: u8 = classify_arm64_logical_shift_tag(rhs_vreg, constants);
             let lhs_sh: u8 = classify_arm64_logical_shift_tag(lhs_vreg, constants);
-            let rhs_is_not: bool8 = rhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[rhs_vreg] && constants.imm_def_opcode[rhs_vreg] == |selected_ir|::SEL_OP_XOR_RI
+            let rhs_is_not: bool8 = rhs_vreg < MAX_REWRITE_VREGS && imm_def_live(constants, rhs_vreg) && constants.imm_def_opcode[rhs_vreg] == |selected_ir|::SEL_OP_XOR_RI
                 && constants.imm_def_imm[rhs_vreg] == ALL_ONES_U64;
-            let lhs_is_not: bool8 = lhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[lhs_vreg] && constants.imm_def_opcode[lhs_vreg] == |selected_ir|::SEL_OP_XOR_RI
+            let lhs_is_not: bool8 = lhs_vreg < MAX_REWRITE_VREGS && imm_def_live(constants, lhs_vreg) && constants.imm_def_opcode[lhs_vreg] == |selected_ir|::SEL_OP_XOR_RI
                 && constants.imm_def_imm[lhs_vreg] == ALL_ONES_U64;
             match {
                 rhs_sh != 0u8 && rhs_vreg < MAX_REWRITE_VREGS -> {
@@ -2436,7 +2379,7 @@ machine rewrite_memory(
     };
     let base: u64 = inst.source_left_vreg;
     let offset: u64 = inst.memory_offset as u64;
-    match constants.rules.addresses && base < MAX_REWRITE_VREGS && constants.has_imm_def[base] {
+    match constants.rules.addresses && base < MAX_REWRITE_VREGS && imm_def_live(constants, base) {
         true -> {
             let op: u8 = constants.imm_def_opcode[base];
             let imm: u64 = constants.imm_def_imm[base];
@@ -2513,7 +2456,7 @@ machine fold_shift_count(
         },
         arch != |selected_ir|::SEL_ARCH_AARCH64 && arch != |selected_ir|::SEL_ARCH_X86_64 -> false,
         inst.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || inst.auxiliary_kind != |selected_ir|::SEL_ARITH_WRAPPING -> false,
-        !constants.has_imm_def[count] || constants.imm_def_imm[count] != 63 || constants.imm_def_src[count] >= MAX_REWRITE_VREGS -> false,
+        !imm_def_live(constants, count) || constants.imm_def_imm[count] != 63 || constants.imm_def_src[count] >= MAX_REWRITE_VREGS -> false,
         constants.imm_def_opcode[count] == |selected_ir|::SEL_OP_AND_RI || constants.imm_def_opcode[count] == |selected_ir|::SEL_OP_AND_MASK -> {
             inst.source_right_vreg = constants.imm_def_src[count];
             true
@@ -2887,7 +2830,7 @@ machine rewrite_block_instructions_loop(
                                             program.instructions[cursor].immediate_value = ALL_ONES_U64;
                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                         },
-                                        inst.opcode == |selected_ir|::SEL_OP_ADD_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_right_vreg] && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_NEG -> {
+                                        inst.opcode == |selected_ir|::SEL_OP_ADD_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.source_right_vreg < MAX_REWRITE_VREGS && imm_def_live(constants, inst.source_right_vreg) && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_NEG -> {
                                             let neg_src: u64 = constants.imm_def_src[inst.source_right_vreg];
                                             match neg_src == inst.source_left_vreg {
                                                 true -> {
@@ -2903,7 +2846,7 @@ machine rewrite_block_instructions_loop(
                                             };
                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                         },
-                                        inst.opcode == |selected_ir|::SEL_OP_ADD_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.source_left_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_left_vreg] && constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_NEG -> {
+                                        inst.opcode == |selected_ir|::SEL_OP_ADD_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.source_left_vreg < MAX_REWRITE_VREGS && imm_def_live(constants, inst.source_left_vreg) && constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_NEG -> {
                                             let neg_src: u64 = constants.imm_def_src[inst.source_left_vreg];
                                             match neg_src == inst.source_right_vreg {
                                                 true -> {
@@ -2920,19 +2863,19 @@ machine rewrite_block_instructions_loop(
                                             };
                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                         },
-                                        inst.opcode == |selected_ir|::SEL_OP_SUB_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && !inst.writes_flags && inst.source_left_vreg < MAX_REWRITE_VREGS && inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_left_vreg] && constants.has_imm_def[inst.source_right_vreg] && ((constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_NEG && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_NEG) || (constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_left_vreg] == ALL_ONES_U64 && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_right_vreg] == ALL_ONES_U64)) -> {
+                                        inst.opcode == |selected_ir|::SEL_OP_SUB_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && !inst.writes_flags && inst.source_left_vreg < MAX_REWRITE_VREGS && inst.source_right_vreg < MAX_REWRITE_VREGS && imm_def_live(constants, inst.source_left_vreg) && imm_def_live(constants, inst.source_right_vreg) && ((constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_NEG && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_NEG) || (constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_left_vreg] == ALL_ONES_U64 && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_right_vreg] == ALL_ONES_U64)) -> {
                                             // `(-a) - (-b) == b - a` and `(~a) - (~b) == b - a` (exact in two's-complement wrapping arithmetic).
                                             program.instructions[cursor].source_left_vreg = constants.imm_def_src[inst.source_right_vreg];
                                             program.instructions[cursor].source_right_vreg = constants.imm_def_src[inst.source_left_vreg];
                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                         },
-                                        inst.opcode == |selected_ir|::SEL_OP_XOR_RR && !inst.writes_flags && inst.source_left_vreg < MAX_REWRITE_VREGS && inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_left_vreg] && constants.has_imm_def[inst.source_right_vreg] && constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_left_vreg] == ALL_ONES_U64 && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_right_vreg] == ALL_ONES_U64 -> {
+                                        inst.opcode == |selected_ir|::SEL_OP_XOR_RR && !inst.writes_flags && inst.source_left_vreg < MAX_REWRITE_VREGS && inst.source_right_vreg < MAX_REWRITE_VREGS && imm_def_live(constants, inst.source_left_vreg) && imm_def_live(constants, inst.source_right_vreg) && constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_left_vreg] == ALL_ONES_U64 && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_right_vreg] == ALL_ONES_U64 -> {
                                             // `(~a) ^ (~b) == a ^ b` (cancels both bitwise inversions).
                                             program.instructions[cursor].source_left_vreg = constants.imm_def_src[inst.source_left_vreg];
                                             program.instructions[cursor].source_right_vreg = constants.imm_def_src[inst.source_right_vreg];
                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                         },
-                                        inst.opcode == |selected_ir|::SEL_OP_SUB_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_right_vreg] && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_NEG -> {
+                                        inst.opcode == |selected_ir|::SEL_OP_SUB_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.source_right_vreg < MAX_REWRITE_VREGS && imm_def_live(constants, inst.source_right_vreg) && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_NEG -> {
                                             program.instructions[cursor].opcode = |selected_ir|::SEL_OP_ADD_RR;
                                             program.instructions[cursor].source_right_vreg = constants.imm_def_src[inst.source_right_vreg];
                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
@@ -2962,19 +2905,19 @@ machine rewrite_block_instructions_loop(
                                     program.instructions[cursor].source_right_vreg = 0u64;
                                     program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                 },
-                                mul_lhs < MAX_REWRITE_VREGS && mul_rhs < MAX_REWRITE_VREGS && constants.has_imm_def[mul_lhs] && constants.imm_def_opcode[mul_lhs] == |selected_ir|::SEL_OP_NEG && constants.has_imm_def[mul_rhs] && constants.imm_def_opcode[mul_rhs] == |selected_ir|::SEL_OP_NEG -> {
+                                mul_lhs < MAX_REWRITE_VREGS && mul_rhs < MAX_REWRITE_VREGS && imm_def_live(constants, mul_lhs) && constants.imm_def_opcode[mul_lhs] == |selected_ir|::SEL_OP_NEG && imm_def_live(constants, mul_rhs) && constants.imm_def_opcode[mul_rhs] == |selected_ir|::SEL_OP_NEG -> {
                                     // `(-a) * (-b) == a * b` (cancels both negations).
                                     program.instructions[cursor].source_left_vreg = constants.imm_def_src[mul_lhs];
                                     program.instructions[cursor].source_right_vreg = constants.imm_def_src[mul_rhs];
                                     program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                 },
-                                program.target_arch == |selected_ir|::SEL_ARCH_AARCH64 && mul_lhs < MAX_REWRITE_VREGS && constants.has_imm_def[mul_lhs] && constants.imm_def_opcode[mul_lhs] == |selected_ir|::SEL_OP_NEG -> {
+                                program.target_arch == |selected_ir|::SEL_ARCH_AARCH64 && mul_lhs < MAX_REWRITE_VREGS && imm_def_live(constants, mul_lhs) && constants.imm_def_opcode[mul_lhs] == |selected_ir|::SEL_OP_NEG -> {
                                     // AArch64: `(-a) * b -> MNEG(a, b)` (single 4-byte MSUB Xd, Xn, Xm, XZR).
                                     program.instructions[cursor].opcode = |selected_ir|::SEL_OP_MNEG;
                                     program.instructions[cursor].source_left_vreg = constants.imm_def_src[mul_lhs];
                                     program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                 },
-                                program.target_arch == |selected_ir|::SEL_ARCH_AARCH64 && mul_rhs < MAX_REWRITE_VREGS && constants.has_imm_def[mul_rhs] && constants.imm_def_opcode[mul_rhs] == |selected_ir|::SEL_OP_NEG -> {
+                                program.target_arch == |selected_ir|::SEL_ARCH_AARCH64 && mul_rhs < MAX_REWRITE_VREGS && imm_def_live(constants, mul_rhs) && constants.imm_def_opcode[mul_rhs] == |selected_ir|::SEL_OP_NEG -> {
                                     // AArch64: `a * (-b) -> MNEG(a, b)` (single 4-byte MSUB Xd, Xn, Xm, XZR).
                                     program.instructions[cursor].opcode = |selected_ir|::SEL_OP_MNEG;
                                     program.instructions[cursor].source_right_vreg = constants.imm_def_src[mul_rhs];
@@ -3076,7 +3019,7 @@ machine rewrite_block_instructions_loop(
                         true -> {
                             let rot_lhs: u64 = self_add_cand.source_left_vreg;
                             let rot_rhs: u64 = self_add_cand.source_right_vreg;
-                            match constants.has_imm_def[rot_lhs] && constants.has_imm_def[rot_rhs] && constants.imm_def_src[rot_lhs] == constants.imm_def_src[rot_rhs] {
+                            match imm_def_live(constants, rot_lhs) && imm_def_live(constants, rot_rhs) && constants.imm_def_src[rot_lhs] == constants.imm_def_src[rot_rhs] {
                                 true -> {
                                     let l_opc: u8 = constants.imm_def_opcode[rot_lhs];
                                     let r_opc: u8 = constants.imm_def_opcode[rot_rhs];
@@ -3363,7 +3306,7 @@ machine rewrite_block_instructions_loop(
                                 true -> {
                                     let rhs_vreg: u64 = shift_alu_cand.source_right_vreg;
                                     let lhs_vreg: u64 = shift_alu_cand.source_left_vreg;
-                                    let rhs_shift_tag: u8 = match rhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[rhs_vreg] {
+                                    let rhs_shift_tag: u8 = match rhs_vreg < MAX_REWRITE_VREGS && imm_def_live(constants, rhs_vreg) {
                                         true ->
                                             match constants.imm_def_opcode[rhs_vreg] {
                                                 |selected_ir|::SEL_OP_SHL_RI -> 1u8,
@@ -3378,7 +3321,7 @@ machine rewrite_block_instructions_loop(
                                             },
                                         false -> 0u8
                                     };
-                                    let lhs_shift_tag: u8 = match alu_aux != 2u8 && lhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[lhs_vreg] {
+                                    let lhs_shift_tag: u8 = match alu_aux != 2u8 && lhs_vreg < MAX_REWRITE_VREGS && imm_def_live(constants, lhs_vreg) {
                                         true ->
                                             match constants.imm_def_opcode[lhs_vreg] {
                                                 |selected_ir|::SEL_OP_SHL_RI -> 1u8,
@@ -3400,10 +3343,10 @@ machine rewrite_block_instructions_loop(
                                         lhs_shift_tag != 0u8 && lhs_vreg < MAX_REWRITE_VREGS -> {
                                             fuse_aarch64_shifted_alu_arm(program, cursor, constants, rhs_vreg, lhs_vreg, alu_aux, lhs_shift_tag);
                                         },
-                                        alu_aux >= 3u8 && alu_aux <= 5u8 && rhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[rhs_vreg] && constants.imm_def_opcode[rhs_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[rhs_vreg] == ALL_ONES_U64 -> {
+                                        alu_aux >= 3u8 && alu_aux <= 5u8 && rhs_vreg < MAX_REWRITE_VREGS && imm_def_live(constants, rhs_vreg) && constants.imm_def_opcode[rhs_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[rhs_vreg] == ALL_ONES_U64 -> {
                                             // Fuse AArch64 `a & ~b` / `a | ~b` / `a ^ ~b` (and shifted `~(y <<|>>|ror k)`) -> `BIC`/`ORN`/`EON`.
                                             let inner_rhs: u64 = constants.imm_def_src[rhs_vreg];
-                                            let inner_tag: u8 = match inner_rhs < MAX_REWRITE_VREGS && constants.has_imm_def[inner_rhs] {
+                                            let inner_tag: u8 = match inner_rhs < MAX_REWRITE_VREGS && imm_def_live(constants, inner_rhs) {
                                                 true ->
                                                     match constants.imm_def_opcode[inner_rhs] {
                                                         |selected_ir|::SEL_OP_SHL_RI -> 1u8,
@@ -3429,9 +3372,9 @@ machine rewrite_block_instructions_loop(
                                             };
                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                         },
-                                        alu_aux >= 3u8 && alu_aux <= 5u8 && lhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[lhs_vreg] && constants.imm_def_opcode[lhs_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[lhs_vreg] == ALL_ONES_U64 -> {
+                                        alu_aux >= 3u8 && alu_aux <= 5u8 && lhs_vreg < MAX_REWRITE_VREGS && imm_def_live(constants, lhs_vreg) && constants.imm_def_opcode[lhs_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[lhs_vreg] == ALL_ONES_U64 -> {
                                             let inner_lhs: u64 = constants.imm_def_src[lhs_vreg];
-                                            let inner_tag: u8 = match inner_lhs < MAX_REWRITE_VREGS && constants.has_imm_def[inner_lhs] {
+                                            let inner_tag: u8 = match inner_lhs < MAX_REWRITE_VREGS && imm_def_live(constants, inner_lhs) {
                                                 true ->
                                                     match constants.imm_def_opcode[inner_lhs] {
                                                         |selected_ir|::SEL_OP_SHL_RI -> 1u8,
@@ -3476,9 +3419,9 @@ machine rewrite_block_instructions_loop(
                                 true -> {
                                     let lea_lhs: u64 = x64_lea_cand.source_left_vreg;
                                     let lea_rhs: u64 = x64_lea_cand.source_right_vreg;
-                                    let rhs_is_scale: bool8 = lea_rhs < MAX_REWRITE_VREGS && constants.has_imm_def[lea_rhs] && constants.imm_def_opcode[lea_rhs] == |selected_ir|::SEL_OP_SHL_RI
+                                    let rhs_is_scale: bool8 = lea_rhs < MAX_REWRITE_VREGS && imm_def_live(constants, lea_rhs) && constants.imm_def_opcode[lea_rhs] == |selected_ir|::SEL_OP_SHL_RI
                                         && constants.imm_def_shift[lea_rhs] >= 1u8 && constants.imm_def_shift[lea_rhs] <= 3u8;
-                                    let lhs_is_scale: bool8 = lea_lhs < MAX_REWRITE_VREGS && constants.has_imm_def[lea_lhs] && constants.imm_def_opcode[lea_lhs] == |selected_ir|::SEL_OP_SHL_RI
+                                    let lhs_is_scale: bool8 = lea_lhs < MAX_REWRITE_VREGS && imm_def_live(constants, lea_lhs) && constants.imm_def_opcode[lea_lhs] == |selected_ir|::SEL_OP_SHL_RI
                                         && constants.imm_def_shift[lea_lhs] >= 1u8 && constants.imm_def_shift[lea_lhs] <= 3u8;
                                     match {
                                         rhs_is_scale && lea_rhs < MAX_REWRITE_VREGS -> {
@@ -3550,9 +3493,6 @@ machine rewrite_block_instructions_loop(
                                             constants.known[high] = false;
                                             constants.clean_bits[high] = 64;
                                             constants.signed_bits[high] = 64;
-                                            constants.has_copy_of[high] = false;
-                                            constants.has_imm_def[high] = false;
-                                            constants.has_rr_def[high] = false;
                                         },
                                         false -> {}
                                     };
@@ -3560,7 +3500,6 @@ machine rewrite_block_instructions_loop(
                                             && final_inst.destination_vreg != final_inst.source_left_vreg {
                                         true -> {
                                             mark_dirty_vreg(constants, final_inst.destination_vreg);
-                                            constants.has_any_imm_or_rr_def = true;
                                             constants.has_imm_def[final_inst.destination_vreg] = true;
                                             constants.imm_def_opcode[final_inst.destination_vreg] = final_inst.opcode;
                                             constants.imm_def_src[final_inst.destination_vreg] = final_inst.source_left_vreg;
@@ -3574,7 +3513,6 @@ machine rewrite_block_instructions_loop(
                                             && final_inst.destination_vreg != final_inst.source_right_vreg {
                                         true -> {
                                             mark_dirty_vreg(constants, final_inst.destination_vreg);
-                                            constants.has_any_imm_or_rr_def = true;
                                             constants.has_rr_def[final_inst.destination_vreg] = true;
                                             constants.rr_def_opcode[final_inst.destination_vreg] = final_inst.opcode;
                                             constants.rr_def_lhs[final_inst.destination_vreg] = final_inst.source_left_vreg;
@@ -3898,6 +3836,40 @@ machine try_apply_pending_commuted_compare(
     }
 }
 
+// A branch on one masked bit tests that bit directly. Every other
+// conditional branch records the encoding of its inverted condition.
+machine finish_conditional_branch(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    block_index: u64,
+    term: |selected_ir|::SelectedTerminatorEntry,
+    constants: @ConstantTrackTable
+)
+    requires block_index < |selected_ir|::MAX_SELECTED_BLOCKS {
+    let condition: u64 = term.condition_vreg;
+    let tests_zero: bool8 = term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH && (term.branch_condition_kind == 2u64 || term.branch_condition_kind == 3u64);
+    let bit_index: u8 = match tests_zero && condition < MAX_REWRITE_VREGS && imm_def_live(constants, condition) && (constants.imm_def_opcode[condition] == |selected_ir|::SEL_OP_AND_RI
+            || constants.imm_def_opcode[condition] == |selected_ir|::SEL_OP_AND_MASK) && constants.imm_def_imm[condition] != 0u64 {
+        true -> power_of_two_shift(constants.imm_def_imm[condition]),
+        false -> 64u8
+    };
+    match bit_index < 64u8 && condition < MAX_REWRITE_VREGS {
+        true -> {
+            let want_nonzero: u64 = match term.branch_condition_kind == 2u64 {
+                true -> 64u64,
+                false -> 0u64
+            };
+            program.terminators[block_index].terminator_kind = |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
+            program.terminators[block_index].condition_vreg = constants.imm_def_src[condition];
+            program.terminators[block_index].branch_condition_kind = want_nonzero | (bit_index as u64);
+            program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+        },
+        false -> {
+            let selected_condition: u8 = |conditions|::from_branch(term.branch_condition_kind);
+            program.terminators[block_index].inverted_condition_code = |conditions|::encoding(selected_condition).inverse;
+        }
+    }
+}
+
 machine rewrite_blocks_loop(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     addr_arch: u8,
@@ -4027,40 +3999,9 @@ machine rewrite_blocks_loop(
                                             program.immediate_folds = saturating_inc_u64(program.immediate_folds);
                                         },
                                         constants.rules.scalar && is_cond_branch -> {
-                                            let fused_branch: bool8 = try_fuse_trailing_cmp_mat_bool_branch(program, block_cursor, start_pos);
-                                            match fused_branch {
+                                            match try_fuse_trailing_cmp_mat_bool_branch(program, block_cursor, start_pos) {
                                                 true -> {},
-                                                false -> {
-                                                    let can_fuse_tbz: bool8 = term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH && (term.branch_condition_kind == 2u64
-                                                        || term.branch_condition_kind == 3u64) && term.condition_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[term.condition_vreg]
-                                                        && (constants.imm_def_opcode[term.condition_vreg] == |selected_ir|::SEL_OP_AND_RI || constants.imm_def_opcode[term.condition_vreg] == |selected_ir|::SEL_OP_AND_MASK);
-                                                    match can_fuse_tbz && term.condition_vreg < MAX_REWRITE_VREGS {
-                                                        true -> {
-                                                            let mask_val: u64 = constants.imm_def_imm[term.condition_vreg];
-                                                            let bit_idx: u8 = power_of_two_shift(mask_val);
-                                                            match mask_val != 0u64 && bit_idx < 64u8 {
-                                                                true -> {
-                                                                    let want_nz: u64 = match term.branch_condition_kind == 2u64 {
-                                                                        true -> 64u64,
-                                                                        false -> 0u64
-                                                                    };
-                                                                    program.terminators[block_cursor].terminator_kind = |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
-                                                                    program.terminators[block_cursor].condition_vreg = constants.imm_def_src[term.condition_vreg];
-                                                                    program.terminators[block_cursor].branch_condition_kind = want_nz | (bit_idx as u64);
-                                                                    program.immediate_folds = saturating_inc_u64(program.immediate_folds);
-                                                                },
-                                                                false -> {
-                                                                    let ccmp_cond: u8 = |conditions|::from_branch(term.branch_condition_kind);
-                                                                    program.terminators[block_cursor].inverted_condition_code = |conditions|::encoding(ccmp_cond).inverse;
-                                                                }
-                                                            };
-                                                        },
-                                                        false -> {
-                                                            let ccmp_cond: u8 = |conditions|::from_branch(term.branch_condition_kind);
-                                                            program.terminators[block_cursor].inverted_condition_code = |conditions|::encoding(ccmp_cond).inverse;
-                                                        }
-                                                    };
-                                                }
+                                                false -> finish_conditional_branch(program, block_cursor, term, constants)
                                             };
                                         },
                                         _ -> {}
@@ -4111,12 +4052,12 @@ machine eliminate_in_range(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     first: u64,
     limit: u64,
-    live: @mutable |operands|::LiveValues
+    uses: @mutable |operands|::Uses
 )
     requires first <= limit && limit <= |selected_ir|::MAX_SELECTED_BLOCKS {
-    match |operands|::trace_uses(program, first, limit, live) {
+    match |operands|::trace_uses(program, first, limit, uses) {
         false -> {},
-        true -> compact_range(program, first, limit, @live.used[..])
+        true -> compact_range(program, first, limit, @uses.used[..])
     }
 }
 
@@ -4486,6 +4427,9 @@ machine collect_successors(
             let local: u64 = cursor - start;
             let offset: u64 = local * 2;
             graph.spans[local] = |reachability|::BlockSuccessorSpan { successor_start: offset as u32, successor_count: count };
+            // An absent arm must not retain an edge of the previous function.
+            graph.targets[offset] = 0;
+            graph.targets[offset + 1] = 0;
             transition {
                 count > 2 -> false,
                 count > 0 && !add_target(program, graph, start, end, term.taken_target_block, offset) -> false,
@@ -4515,6 +4459,18 @@ machine collect_successors(
     }
 }
 
+// Function-local tables, recycled for every function and pass in the batch.
+// Each analysis initializes only the rows its function owns.
+data FunctionWorkspace {
+    graph: Successors;
+    reachable: [bool8; |selected_ir|::MAX_SELECTED_BLOCKS];
+    worklist: [u32; |selected_ir|::MAX_SELECTED_BLOCKS];
+    routes: [|jumps|::Route; |selected_ir|::MAX_SELECTED_BLOCKS];
+    comparisons: |available|::Analysis;
+    flags: |flags|::Flow;
+    uses: |operands|::Uses;
+}
+
 machine rewrite_function(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     block_start: u64,
@@ -4522,7 +4478,8 @@ machine rewrite_function(
     entry_block_id: u64,
     parameters: u64,
     pass: FunctionPass,
-    constants: @mutable ConstantTrackTable
+    constants: @mutable ConstantTrackTable,
+    work: @mutable FunctionWorkspace
 ) -> bool8
     requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS {
     let rules: RewriteRules = constants.rules;
@@ -4532,9 +4489,6 @@ machine rewrite_function(
     };
     let count: u64 = block_end - block_start;
     let entry: u64 = find_block_slot_by_id(program, block_start, block_end, entry_block_id);
-    mutable graph: Successors;
-    mutable reachable: [bool8; |selected_ir|::MAX_SELECTED_BLOCKS];
-    mutable worklist: [u32; |selected_ir|::MAX_SELECTED_BLOCKS];
     let cleanup: bool8 = pass in FunctionPass::Cleanup;
     let compare: bool8 = cleanup && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA;
     let arch: u8 = to_addr_arch(program.target_arch);
@@ -4546,13 +4500,14 @@ machine rewrite_function(
     };
     transition {
         entry < block_start || entry >= block_end -> false,
-        (!local || reaching) && !collect_successors(program, @mutable graph, block_start, block_end, block_start) -> false,
-        reaching && !|available|::analyze(program, block_start, entry - block_start, parameters, @graph.spans[..count], @graph.targets[..count * 2], |available|::Query::Reaching, @mutable constants.incoming[block_start..block_end]) ->
+        (!local || reaching) && !collect_successors(program, @mutable work.graph, block_start, block_end, block_start) -> false,
+        reaching && !|available|::analyze(program, block_start, entry - block_start, parameters, @work.graph.spans[..count], @work.graph.targets[..count * 2], |available|::Query::Reaching, @mutable constants.incoming[block_start..block_end], @mutable work.comparisons) ->
             false,
         local -> rewrite_blocks_loop(program, arch, block_start, block_end, constants) == |selected_ir|::REWRITE_OK,
-        compare && rules.repeated_compares && !|available|::analyze(program, block_start, entry - block_start, parameters, @graph.spans[..count], @graph.targets[..count * 2], query, @mutable constants.incoming[0..0]) ->
+        compare && rules.repeated_compares && !|available|::analyze(program, block_start, entry - block_start, parameters, @work.graph.spans[..count], @work.graph.targets[..count * 2], query, @mutable constants.incoming[0..0], @mutable work.comparisons) ->
             false,
-        compare && rules.dead_compares && !|flags|::remove_dead(program, block_start, @graph.spans[..count], @graph.targets[..count * 2]) -> false,
+        compare && rules.dead_compares && !|flags|::remove_dead(program, block_start, @work.graph.spans[..count], @work.graph.targets[..count * 2], @mutable work.flags) ->
+            false,
         cleanup && !rules.scalar -> {
             let unknown: [bool8; 0] = [];
             compact_range(program, block_start, block_end, @unknown[..]);
@@ -4560,33 +4515,31 @@ machine rewrite_function(
         },
         _ -> {
             let live: u64 = |reachability|::mark_reachable_blocks(
-                @graph.spans[..count],
-                @graph.targets[..count * 2],
+                @work.graph.spans[..count],
+                @work.graph.targets[..count * 2],
                 entry - block_start,
-                @mutable reachable[..count],
-                @mutable worklist[..count]
+                @mutable work.reachable[..count],
+                @mutable work.worklist[..count]
             );
             transition live > 0 && live <= count {
                 false -> false,
                 true -> {
-                    clear_unreachable_loop(program, block_start, block_end, block_start, @reachable[..]);
+                    clear_unreachable_loop(program, block_start, block_end, block_start, @work.reachable[..]);
                     transition cleanup {
                         false -> true,
                         true -> {
-                            mutable values: |operands|::LiveValues;
-                            eliminate_in_range(program, block_start, block_end, @mutable values);
+                            eliminate_in_range(program, block_start, block_end, @mutable work.uses);
                             fuse_trailing_and_branches_in_range(program, block_start, block_start, block_end);
-                            mutable routes: [|jumps|::Route; |selected_ir|::MAX_SELECTED_BLOCKS];
                             transition |jumps|::resolve(
                                     @program.blocks[block_start..block_end],
                                     @program.terminators[block_start..block_end],
                                     entry_block_id,
-                                    @graph.targets[..count * 2],
-                                    @mutable routes[..count],
-                                    @mutable worklist[..count]
+                                    @work.graph.targets[..count * 2],
+                                    @mutable work.routes[..count],
+                                    @mutable work.worklist[..count]
                                 ) {
                                 false -> false,
-                                true -> thread_edges(program, block_start, block_end, @graph.targets[..count * 2], @routes[..count], block_start)
+                                true -> thread_edges(program, block_start, block_end, @work.graph.targets[..count * 2], @work.routes[..count], block_start)
                             }
                         }
                     }
@@ -5363,7 +5316,8 @@ machine rewrite_functions(
     index: u64,
     limit: u64,
     pass: FunctionPass,
-    constants: @mutable ConstantTrackTable
+    constants: @mutable ConstantTrackTable,
+    work: @mutable FunctionWorkspace
 ) -> bool8
     requires index <= limit && limit <= |selected_ir|::MAX_SELECTED_FUNCTIONS
     terminates by limit - index {
@@ -5377,10 +5331,10 @@ machine rewrite_functions(
                 false -> false,
                 true -> {
                     let end: u64 = start + len;
-                    let ok: bool8 = rewrite_function(program, start, end, row.entry_block_id, row.parameter_count, pass, constants);
+                    let ok: bool8 = rewrite_function(program, start, end, row.entry_block_id, row.parameter_count, pass, constants, work);
                     transition ok {
                         false -> false,
-                        true -> rewrite_functions(program, index + 1, limit, pass, constants)
+                        true -> rewrite_functions(program, index + 1, limit, pass, constants, work)
                     }
                 }
             }
@@ -5467,21 +5421,22 @@ public machine rewrite_selected_instructions(
         !local && !cleanup -> finish_rewrite(program),
         _ -> {
             mutable constants: ConstantTrackTable;
+            mutable work: FunctionWorkspace;
             constants.rules = rules;
             match local {
                 true -> init_constant_track(@mutable constants),
                 false -> {}
             };
             transition {
-                local && !rewrite_functions(program, 0, functions, FunctionPass::Local, @mutable constants) ->
+                local && !rewrite_functions(program, 0, functions, FunctionPass::Local, @mutable constants, @mutable work) ->
                     match program.admitted {
                         false -> program.refusal_code,
                         true -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks)
                     },
-                cleanup && !rewrite_functions(program, 0, functions, FunctionPass::Cleanup, @mutable constants) ->
+                cleanup && !rewrite_functions(program, 0, functions, FunctionPass::Cleanup, @mutable constants, @mutable work) ->
                     record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks),
                 pack_instructions(program) != |selected_ir|::REWRITE_OK -> program.refusal_code,
-                rules.scalar && !rewrite_functions(program, 0, functions, FunctionPass::ReturnBranches, @mutable constants) ->
+                rules.scalar && !rewrite_functions(program, 0, functions, FunctionPass::ReturnBranches, @mutable constants, @mutable work) ->
                     record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks),
                 _ -> finish_rewrite(program)
             }

@@ -37,14 +37,18 @@ data Condition [copy] {
     right: Operand;
 }
 
+// A row belongs to the current function only when its epoch matches.
 data Definition [copy] {
-    seen: bool8;
+    epoch: u64;
     literal: bool8;
     bits: u64;
 }
 
-data Analysis {
+// Recycled across functions. Start from zeroed storage and use analyze alone.
+public data Analysis {
     query: Query;
+    epoch: u64;
+    parameters: u64;
     definitions: [Definition; REGISTERS];
     reached: [bool8; BLOCKS];
     input: [Condition; BLOCKS];
@@ -52,22 +56,13 @@ data Analysis {
     tail: u64;
 }
 
-machine reset(
-    state: @mutable Analysis,
-    parameters: u64,
-    i: u64
-)
-    requires i <= REGISTERS
-    terminates by REGISTERS - i {
-    transition i < REGISTERS {
-        false -> {},
-        true -> {
-            // Entry registers and the absent-register sentinel cannot have
-            // a unique in-function producer.
-            state.definitions[i] = Definition { seen: i <= parameters, .. };
-            reset(state, parameters, i + 1)
-        }
-    }
+// Entry registers and the absent-register sentinel cannot have a unique
+// in-function producer.
+machine defined_before(
+    state: @Analysis,
+    reg: u64
+) -> bool8 {
+    reg <= state.parameters || (reg < REGISTERS && state.definitions[reg].epoch == state.epoch)
 }
 
 machine index_definitions(
@@ -85,14 +80,18 @@ machine index_definitions(
             let upper: u64 = inst.high_result_vreg;
             match dst < REGISTERS && |uses|::writes_destination(inst.opcode) {
                 true -> {
-                    let single: bool8 = !state.definitions[dst].seen && inst.opcode == |ir|::SEL_OP_MOV_IMM64;
-                    state.definitions[dst] = Definition { seen: true, literal: single, bits: inst.immediate_value };
+                    let single: bool8 = !defined_before(state, dst) && inst.opcode == |ir|::SEL_OP_MOV_IMM64;
+                    state.definitions[dst] = Definition {
+                        epoch: state.epoch,
+                        literal: single,
+                        bits: inst.immediate_value
+                    };
                 },
                 false -> {}
             };
             match upper > 0 && upper < REGISTERS {
                 true -> {
-                    state.definitions[upper] = Definition { seen: true, .. };
+                    state.definitions[upper] = Definition { epoch: state.epoch, .. };
                 },
                 false -> {}
             };
@@ -105,7 +104,7 @@ machine operand(
     state: @Analysis,
     reg: u64
 ) -> Operand {
-    match !(state.query in Query::Redundant) && reg < REGISTERS && state.definitions[reg].literal {
+    match !(state.query in Query::Redundant) && reg < REGISTERS && state.definitions[reg].epoch == state.epoch && state.definitions[reg].literal {
         true -> Operand { literal: true, value: state.definitions[reg].bits },
         false -> Operand { literal: false, value: reg }
     }
@@ -317,6 +316,18 @@ machine save_incoming(
     }
 }
 
+machine begin(
+    program: @mutable |ir|::SelectedInstructionProgram,
+    start: u64,
+    count: u64,
+    state: @mutable Analysis,
+    previous: u64
+) -> bool8
+    requires start <= BLOCKS && count <= BLOCKS - start && previous < 18446744073709551615u64 {
+    state.epoch = previous + 1;
+    visit_blocks(program, start, count, state, 0, false)
+}
+
 public machine analyze(
     program: @mutable |ir|::SelectedInstructionProgram,
     start: u64,
@@ -325,22 +336,21 @@ public machine analyze(
     spans: @[|reachability|::BlockSuccessorSpan],
     targets: @[u32],
     query: Query,
-    incoming: @mutable [ConstantFlags]
+    incoming: @mutable [ConstantFlags],
+    state: @mutable Analysis
 ) -> bool8
     requires start <= BLOCKS && spans.length <= BLOCKS - start {
-    mutable state: Analysis;
     state.query = query;
     state.tail = 0;
-    match !(query in Query::Redundant) {
-        true -> reset(@mutable state, parameters, 0),
-        false -> {}
-    };
+    state.parameters = parameters;
+    let epoch: u64 = state.epoch;
     transition {
+        epoch == 18446744073709551615u64 -> false,
         (query in Query::Reaching) && incoming.length != spans.length -> false,
-        !visit_blocks(program, start, spans.length, @mutable state, 0, false) -> false,
-        !offer(@mutable state, entry, spans.length, Condition { .. }) -> false,
-        !solve(program, start, spans, targets, @mutable state, 0) -> false,
-        (query in Query::Reaching) && incoming.length <= BLOCKS -> save_incoming(@state, incoming, 0),
-        _ -> visit_blocks(program, start, spans.length, @mutable state, 0, true)
+        !begin(program, start, spans.length, state, epoch) -> false,
+        !offer(state, entry, spans.length, Condition { .. }) -> false,
+        !solve(program, start, spans, targets, state, 0) -> false,
+        (query in Query::Reaching) && incoming.length <= BLOCKS -> save_incoming(state, incoming, 0),
+        _ -> visit_blocks(program, start, spans.length, state, 0, true)
     }
 }
