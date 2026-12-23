@@ -2295,14 +2295,49 @@ pub(crate) fn fold_constant_branches(
                 .all(|o| o.tied_to.is_none() && o.fixed_view.is_none())
     });
 
-    // Early-exit when no `MaterializeI64` exists (zero table allocs or CFG/liveness scans).
-    let has_materialize = function.blocks.iter().any(|block| {
-        block
-            .instructions
-            .iter()
-            .any(|inst| matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. }))
-    });
-    if !has_materialize {
+    // Early-exit when no `MaterializeI64` or foldable consumer exists.
+    let mut has_materialize = false;
+    let mut has_fold_consumer = false;
+    for block in &function.blocks {
+        if !has_fold_consumer
+            && matches!(
+                block.terminator,
+                SelectedTerminator::ConditionalBranch { .. }
+                    | SelectedTerminator::ConditionalBranchZero { .. }
+                    | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                    | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                    | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                    | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                    | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                    | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+            )
+        {
+            has_fold_consumer = true;
+        }
+        for inst in &block.instructions {
+            if !has_materialize
+                && matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. })
+            {
+                has_materialize = true;
+            }
+            if !has_fold_consumer
+                && (matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. })
+                    || selected_instructions::SelectI64Condition::from_materialize_boolean(
+                        inst.kind,
+                    )
+                    .is_some())
+            {
+                has_fold_consumer = true;
+            }
+            if has_materialize && has_fold_consumer {
+                break;
+            }
+        }
+        if has_materialize && has_fold_consumer {
+            break;
+        }
+    }
+    if !has_materialize || !has_fold_consumer {
         return false;
     }
 

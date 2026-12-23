@@ -306,10 +306,26 @@ pub(crate) fn run_structural_rewrites_in_place(
     };
     let mut contracts = Arc::clone(&plan_mut.contracts);
 
+    let has_packed_vector = rewrites.contains(&StructuralRewrite::PackedVectorPromotion);
+    let merged_search_policy = has_packed_vector
+        .then(|| {
+            rewrites.iter().find_map(|r| match *r {
+                StructuralRewrite::GraphSearch(policy) => Some(policy),
+                StructuralRewrite::ScalarCleanup
+                | StructuralRewrite::PackedVectorPromotion
+                | StructuralRewrite::ReductionReassociation
+                | StructuralRewrite::LoopOptimization
+                | StructuralRewrite::PressureAwareScheduling => None,
+            })
+        })
+        .flatten();
     for rewrite in rewrites {
         if rewrite == StructuralRewrite::ScalarCleanup
             && functions.iter().is_sorted_by_key(|body| body.machine)
         {
+            continue;
+        }
+        if merged_search_policy.is_some() && matches!(rewrite, StructuralRewrite::GraphSearch(_)) {
             continue;
         }
         // Rewrites that track their own mutated machines avoid cloning `SelectedFunction`
@@ -334,13 +350,26 @@ pub(crate) fn run_structural_rewrites_in_place(
                     .map(|(position, function)| (position, function.machine, function.clone()))
                     .collect()
             };
-        let (inlined_callees, specialized_clones, tracked_changed) = rewrite.apply(
-            &mut functions,
-            &contracts,
-            entry,
-            custody.budget_per_pass,
-            environment,
-        )?;
+        let (inlined_callees, specialized_clones, tracked_changed) = if rewrite
+            == StructuralRewrite::PackedVectorPromotion
+            && merged_search_policy.is_some()
+        {
+            let changed = crate::selected_rewrites::vector_promotion::promote_and_simplify_tracking_changes_with_policy(
+                    &mut functions,
+                    environment,
+                    Some(&contracts),
+                    merged_search_policy,
+                )?;
+            (Vec::new(), Vec::new(), Some(changed))
+        } else {
+            rewrite.apply(
+                &mut functions,
+                &contracts,
+                entry,
+                custody.budget_per_pass,
+                environment,
+            )?
+        };
         if !functions.is_sorted_by_key(|function| function.machine) {
             functions.sort_by_key(|function| function.machine);
         }

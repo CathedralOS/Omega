@@ -1659,10 +1659,12 @@ fn follow_arm_chain_endpoint(
     index_by_id: &DenseIdMap<SelectedBlockId, usize>,
     pred_counts: &[usize],
     block_has_params: &DenseIdSet<SelectedBlockId>,
-) -> Option<usize> {
+) -> Option<(usize, bool)> {
     let mut cur_edge = start_edge;
     let mut cur_idx = *index_by_id.get(&cur_edge.block)?;
     let mut visited = [usize::MAX; MAX_ARM_CHAIN_LEN];
+    let mut total_insts = 0usize;
+    let mut convertible = true;
     for visited_len in 0..MAX_ARM_CHAIN_LEN {
         if cur_idx == entry_idx
             || cur_idx == header_idx
@@ -1689,11 +1691,15 @@ fn follow_arm_chain_endpoint(
         if next_idx == cur_idx {
             break;
         }
+        total_insts += blocks[cur_idx].instructions.len();
+        if total_insts > MAX_RETURN_PER_ARM_INSTS + 6 {
+            convertible = false;
+        }
         visited[visited_len] = cur_idx;
         cur_edge = successor;
         cur_idx = next_idx;
     }
-    Some(cur_idx)
+    Some((cur_idx, convertible))
 }
 
 /// removed on conversion).
@@ -2075,7 +2081,7 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
         {
             return false;
         }
-        let Some(join_idx) = follow_arm_chain_endpoint(
+        let Some((join_idx, then_ok)) = follow_arm_chain_endpoint(
             taken,
             header_idx,
             entry_idx,
@@ -2086,7 +2092,10 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
         ) else {
             return false;
         };
-        let Some(else_join_idx) = follow_arm_chain_endpoint(
+        if !then_ok {
+            return false;
+        }
+        let Some((else_join_idx, else_ok)) = follow_arm_chain_endpoint(
             fallthrough,
             header_idx,
             entry_idx,
@@ -2097,6 +2106,9 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
         ) else {
             return false;
         };
+        if !else_ok {
+            return false;
+        }
         join_idx == else_join_idx
             || (matches!(
                 function.blocks[join_idx].terminator,

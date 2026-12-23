@@ -1777,6 +1777,8 @@ fn hoist_invariants_outcome(
     // Collect natural loops keyed by header block index, ordered innermost-first.
     let mut loops_by_header: Vec<(usize, Vec<bool>, Vec<usize>)> = Vec::new();
     let mut worklist: Vec<usize> = Vec::new();
+    let mut in_loop_mark: Vec<u32> = vec![0u32; num_blocks];
+    let mut in_loop_epoch: u32 = 0;
     for h in 0..num_blocks {
         if !doms.is_reachable(h) {
             continue;
@@ -1790,15 +1792,19 @@ fn hoist_invariants_outcome(
         if worklist.is_empty() {
             continue;
         }
-        let mut in_loop = vec![false; num_blocks];
-        in_loop[h] = true;
+        in_loop_epoch = in_loop_epoch.wrapping_add(1);
+        if in_loop_epoch == 0 {
+            in_loop_mark.fill(0);
+            in_loop_epoch = 1;
+        }
+        in_loop_mark[h] = in_loop_epoch;
         let mut ordered = vec![h];
         while let Some(u) = worklist.pop() {
-            if !in_loop[u] {
-                in_loop[u] = true;
+            if in_loop_mark[u] != in_loop_epoch {
+                in_loop_mark[u] = in_loop_epoch;
                 ordered.push(u);
                 for &p in preds.neighbors(u) {
-                    if !in_loop[p] {
+                    if in_loop_mark[p] != in_loop_epoch {
                         worklist.push(p);
                     }
                 }
@@ -1806,6 +1812,10 @@ fn hoist_invariants_outcome(
         }
         if !ordered.is_sorted() {
             ordered.sort_unstable();
+        }
+        let mut in_loop = vec![false; num_blocks];
+        for &u in &ordered {
+            in_loop[u] = true;
         }
         loops_by_header.push((h, in_loop, ordered));
     }
