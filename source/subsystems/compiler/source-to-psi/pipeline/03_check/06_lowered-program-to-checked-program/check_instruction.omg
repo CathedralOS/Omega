@@ -1241,6 +1241,7 @@ machine check_instruction(
                         machine_idx,
                         inst,
                         extent,
+                        @workspace.history,
                         @workspace.branches[..],
                         @workspace.dominators[block_local_slot].positive,
                         @workspace.dominators[block_local_slot].negative

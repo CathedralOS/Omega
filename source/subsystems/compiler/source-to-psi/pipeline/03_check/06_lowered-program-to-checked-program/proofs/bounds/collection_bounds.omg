@@ -1,6 +1,7 @@
 // A window is a view into the original elements. Its start and exclusive
 // stop are counts. Prove both inequalities before deriving a new extent.
 use proofs/bounds/branch_bounds.omg as bounds;
+use proofs/bounds/projection_bounds.omg as projection;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;
@@ -26,6 +27,7 @@ public machine window(
     machine_idx: u32,
     instruction: |ir|::LoweredInst,
     extent: |checks|::Interval,
+    history: @|projection|::History,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
@@ -108,8 +110,25 @@ public machine window(
         true
     ))) || (branch_diff_any.upper_range.known && extent.known && branch_diff_any.upper_range.maximum <= extent.minimum)));
     let stop_le_length: bool8 = instruction.imm_u64 == 0 || ordered(order(program, machine_idx, stop, stop_length, length, true, branches, positive, negative))
-        || (sum_upper.local != 0u32 && ((sum_upper.is_length && sum_upper.local == length.local) || ordered(parameter_order(program, machine_idx, sum_upper.local, sum_upper.is_length, length.local, true)))) || branch_diff_ok
-        || peer_length_bound(program, machine_idx, stop, length, branches, positive, negative);
+        || (sum_upper.local != 0u32 && ((sum_upper.is_length && sum_upper.local == length.local) || ordered(parameter_order(
+        program,
+        machine_idx,
+        sum_upper.local,
+        sum_upper.is_length,
+        length.local,
+        true
+    )))) || branch_diff_ok || peer_length_bound(program, machine_idx, stop, length, branches, positive, negative) || |projection|::guarded_field_length(
+        program,
+        facts,
+        history,
+        verdict,
+        stop_unwrapped as u32,
+        length.local,
+        |projection|::LengthUse::Endpoint,
+        branches,
+        positive,
+        negative
+    );
     let sum_delta: u32 = match stop_is_sum && start.local != 0u32 && start.delta == 0i128 {
         true ->
             match {
@@ -318,7 +337,11 @@ machine difference_bound_subject(
                 false -> |ir|::GuardSubject { .. }
             }
         },
-        false -> |ir|::GuardSubject { local: |bounds|::stable_local(program, value), field: 0u32, is_length: false }
+        false -> |ir|::GuardSubject {
+                local: |bounds|::stable_local(program, value),
+                field: 0u32,
+                is_length: false
+            }
     }
 }
 
@@ -354,8 +377,8 @@ machine difference_bound_upper(
                     true ->
                         match guard.predicate {
                             |ir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
-                                match value.field == 0 && lower.field == 0 && upper.field == 0 && ((value.local == b_subj.local
-                                        && value.is_length == b_subj.is_length && lower.local == a_subj.local && lower.is_length == a_subj.is_length) || (value.local == a_subj.local
+                                match value.field == 0 && lower.field == 0 && upper.field == 0 && ((value.local == b_subj.local && value.is_length == b_subj.is_length
+                                        && lower.local == a_subj.local && lower.is_length == a_subj.is_length) || (value.local == a_subj.local
                                         && value.is_length == a_subj.is_length && lower.local == b_subj.local && lower.is_length == b_subj.is_length)) {
                                     true -> upper,
                                     false -> |ir|::GuardSubject { .. }
