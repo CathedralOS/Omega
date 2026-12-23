@@ -1,10 +1,23 @@
+use driver/source_batch/inspection.omg;
 use source_to_psi_envelope.omg as frontend;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage;
 use {checked_program_to_psi}/retained_program_test.omg as verify;
 
 public trait RetainedProgramTests {
-    machine run()
+    machine run(
+        work: @mutable |frontend|::Stage06Workspace
+    )
         crashes? Trap;
+}
+
+public data RetainedProgramTest = machine(work: @mutable |frontend|::Stage06Workspace) crashes? Trap;
+
+// The checked source and its publication must coexist. Put them in separate
+// frames so each stays within the native backend's displacement range.
+public machine with_checked_source<const Test: RetainedProgramTest>()
+    crashes? Trap {
+    mutable work: |frontend|::Stage06Workspace;
+    Test(@mutable work);
 }
 
 machine check(
@@ -20,61 +33,77 @@ machine check(
 }
 
 data Storage {
-    source: |frontend|::Stage06Workspace;
     application: |frontend|::ApplicationPublicationWorkspace;
     bytes: [u8; 32768];
 }
 
-public machine test_application_publication_uses_the_selected_package()
+public machine test_application_publication_uses_the_selected_package(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
     let entry: @[u8] = "machine main() {}";
-    check(|frontend|::parse_through_check_text(entry, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
-    check(publish(@mutable storage));
+    check(|frontend|::parse_through_check_text(entry, work) in |frontend|::ParseThroughCheckResult::Complete);
+    check(publish(work, @mutable storage));
     let original: u8 = storage.application.publication.input.machines[0].package_key[0];
 
-    // The same checked body can belong to two distinct packages.
-    storage.source.resolved.has_file_selection = true;
-    storage.source.resolved.product_package.digest[0] = 17;
-    check(publish(@mutable storage));
+    // The resolver can already be working on another package. Application
+    // publication and inspection must use the owner frozen during lowering.
+    work.resolved.has_file_selection = true;
+    work.resolved.product_package.digest[0] = 19;
+    work.lowered.types.publication.product_package.digest[0] = 17;
+    check(publish(work, @mutable storage));
     check(storage.application.publication.input.machines[0].package_key[0] == 17);
-    storage.source.resolved.product_package.digest[0] = 18;
-    check(publish(@mutable storage));
+    let request: |inspection|::InspectionRequest = |inspection|::bound_request(work, 2);
+    check(request.target == 2 && request.package_key[0] == 17);
+    let result: |inspection|::InspectionArtifact = |inspection|::publish_for_inspection(
+        work,
+        request,
+        |inspection|::InspectionSubject::Program,
+        @mutable storage.application,
+        @mutable storage.bytes[..]
+    );
+    check(result.ok && storage.application.publication.input.machines[0].package_key[0] == 17);
+    work.lowered.types.publication.product_package.digest[0] = 18;
+    check(publish(work, @mutable storage));
     check(storage.application.publication.input.machines[0].package_key[0] == 18);
 
-    check(|frontend|::parse_through_check_text(entry, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
-    check(publish(@mutable storage));
+    check(|frontend|::parse_through_check_text(entry, work) in |frontend|::ParseThroughCheckResult::Complete);
+    check(publish(work, @mutable storage));
     check(storage.application.publication.input.machines[0].package_key[0] == original);
 
     machine publish(
+        work: @mutable |frontend|::Stage06Workspace,
         storage: @mutable Storage
     ) -> bool8
         crashes? Trap {
-        |frontend|::publish_checked_application("main", 2, @storage.source, @mutable storage.application, @mutable storage.bytes[..]).ok
+        |frontend|::publish_checked_application("main", 2, work, @mutable storage.application, @mutable storage.bytes[..]).ok
     }
 }
 
 // Local machine 1 belongs to a different program on each side.
 machine prepare(
+    work: @mutable |frontend|::Stage06Workspace,
     storage: @mutable Storage,
     retained: @[u8]
 )
     crashes? Trap {
-    check(|frontend|::parse_through_check_text("machine main() {}", @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
+    check(|frontend|::parse_through_check_text("machine main() {}", work) in |frontend|::ParseThroughCheckResult::Complete);
     let first: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
         "main",
         2,
-        @storage.source,
+        work,
         @mutable storage.application,
         @mutable storage.bytes[..]
     );
     check(first.ok && first.entry_machine_id == 1);
-    check(|frontend|::parse_through_check_text(retained, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
-    check(storage.source.lowered.machine_count == 2);
+    check(|frontend|::parse_through_check_text(retained, work) in |frontend|::ParseThroughCheckResult::Complete);
+    check(work.lowered.machine_count == 2);
 }
 
 machine append(
+    work: @mutable |frontend|::Stage06Workspace,
     storage: @mutable Storage,
     target: u32,
     symbol: u32
@@ -82,419 +111,502 @@ machine append(
     mutable custody: |stage|::CanonicalPublicationCustody = |stage|::default_portable_publication_custody();
     custody.requested_target_id = target;
     custody.selection_target_id = target;
-    |stage|::append_checked_callable(@storage.source.lowered, @storage.source.verdict, @custody, 2, symbol, @mutable storage.application.publication)
+    |stage|::append_checked_callable(@work.lowered, @work.verdict, @custody, 2, symbol, @mutable storage.application.publication)
 }
 
-public machine preserves_entry_and_local_call_graph()
+public machine preserves_entry_and_local_call_graph(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
-    prepare(@mutable storage, "machine echo(n: u64) -> u64 { n } machine forward(n: u64) -> u64 { echo(n) }");
-    let symbol: u32 = storage.source.lowered.machines[1].sym_id;
-    let other: u32 = storage.source.lowered.machines[0].sym_id;
-    check(append(@mutable storage, 3, symbol) in |stage|::RetainedCallable::Refused);
-    check(append(@mutable storage, 2, other) in |stage|::RetainedCallable::Refused);
-    storage.source.verdict.checked_machine_count = 1;
-    check(append(@mutable storage, 2, symbol) in |stage|::RetainedCallable::Refused);
-    storage.source.verdict.checked_machine_count = 2;
-    match append(@mutable storage, 2, symbol) {
+    prepare(work, @mutable storage, "machine echo(n: u64) -> u64 { n } machine forward(n: u64) -> u64 { echo(n) }");
+    let symbol: u32 = work.lowered.machines[1].sym_id;
+    let other: u32 = work.lowered.machines[0].sym_id;
+    check(append(work, @mutable storage, 3, symbol) in |stage|::RetainedCallable::Refused);
+    check(append(work, @mutable storage, 2, other) in |stage|::RetainedCallable::Refused);
+    work.verdict.checked_machine_count = 1;
+    check(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Refused);
+    work.verdict.checked_machine_count = 2;
+    match append(work, @mutable storage, 2, symbol) {
         |stage|::RetainedCallable::Appended { machine_id } -> check(machine_id == 3),
         _ -> check(false)
     };
     |verify|::verify_scalar(@mutable storage.application.publication, @mutable storage.bytes[..]);
 
     // A late failure in the second body must not leave the first one publishable.
-    storage.source.lowered.machines[1].entry_block = 0;
-    check(append(@mutable storage, 2, symbol) in |stage|::RetainedCallable::Refused);
+    work.lowered.machines[1].entry_block = 0;
+    check(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Refused);
     check(storage.application.publication.input.machine_count == 0 && storage.application.publication.input.op_count == 0);
-    check(append(@mutable storage, 2, symbol) in |stage|::RetainedCallable::Refused);
+    check(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Refused);
 }
 
-public machine recursive_site_follows_the_ordinary_call()
+public machine recursive_site_follows_the_ordinary_call(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
     prepare(
+        work,
         @mutable storage,
         "machine step() {} machine fill(remaining: u64) terminates by remaining { step(); transition remaining > 0 { true -> fill(remaining - 1), false -> {} } }"
     );
-    let symbol: u32 = storage.source.lowered.machines[1].sym_id;
-    check(append(@mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
+    let symbol: u32 = work.lowered.machines[1].sym_id;
+    check(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
     // One component, zero conditions, member 3 and call 3[1] -> 3.
     let expected: [u8; 8] = [1, 0, 1, 3, 1, 3, 1, 3];
     |verify|::verify_progress(@mutable storage.application.publication, @mutable storage.bytes[..], @expected[..]);
 
     // Reusing local component IDs must still yield distinct components.
-    check(append(@mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
+    check(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
     check(storage.application.publication.input.recursion.component_count == 2 && storage.application.publication.input.recursion.call_count == 2);
     // A stale callee cannot certify another body.
-    change_target(@mutable storage, 0);
-    check(append(@mutable storage, 2, symbol) in |stage|::RetainedCallable::Refused);
+    change_target(work, 0);
+    check(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Refused);
     check(storage.application.publication.input.recursion.component_count == 0 && storage.application.publication.input.machine_count == 0);
 
     machine change_target(
-        storage: @mutable Storage,
+        work: @mutable |frontend|::Stage06Workspace,
         slot: u64
     )
-        requires slot <= storage.source.verdict.progress_calls.length
-        terminates by storage.source.verdict.progress_calls.length - slot
+        requires slot <= work.verdict.progress_calls.length
+        terminates by work.verdict.progress_calls.length - slot
         crashes? Trap {
         transition {
-            slot == storage.source.verdict.progress_calls.length -> {
+            slot == work.verdict.progress_calls.length -> {
                 crash Trap;
             },
-            storage.source.verdict.progress_calls[slot].component != 0 -> {
-                storage.source.verdict.progress_calls[slot].callee = 1;
+            work.verdict.progress_calls[slot].component != 0 -> {
+                work.verdict.progress_calls[slot].callee = 1;
             },
-            _ -> change_target(storage, slot + 1)
+            _ -> change_target(work, slot + 1)
         }
     }
 }
 
-public machine preserves_mutual_progress_and_clears_opt_out()
+public machine preserves_mutual_progress_and_clears_opt_out(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
     prepare(
+        work,
         @mutable storage,
         "machine first(count: u64) -> u64 terminates by count { second(count) } machine second(count: u64) -> u64 terminates by count { transition count > 0 { true -> first(count - 1), false -> 0 } }"
     );
-    let symbol: u32 = storage.source.lowered.machines[1].sym_id;
-    check(append(@mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
+    let symbol: u32 = work.lowered.machines[1].sym_id;
+    check(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
     // The preserving and decreasing edges belong to one component.
     let expected: [u8; 12] = [1, 0, 2, 2, 3, 2, 2, 0, 3, 3, 0, 2];
     |verify|::verify_progress(@mutable storage.application.publication, @mutable storage.bytes[..], @expected[..]);
-    prepare(@mutable storage, "machine first() terminates? { second(); } machine second() terminates? { first(); }");
-    let second: u32 = storage.source.lowered.machines[1].sym_id;
-    check(append(@mutable storage, 2, second) in |stage|::RetainedCallable::Appended);
+    prepare(work, @mutable storage, "machine first() terminates? { second(); } machine second() terminates? { first(); }");
+    let second: u32 = work.lowered.machines[1].sym_id;
+    check(append(work, @mutable storage, 2, second) in |stage|::RetainedCallable::Appended);
     let empty: [u8; 2] = [0, 0];
     |verify|::verify_progress(@mutable storage.application.publication, @mutable storage.bytes[..], @empty[..]);
 }
 
-public machine preserves_structural_call_target()
+public machine preserves_structural_call_target(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
-    prepare(@mutable storage, "data Record { marker: u64; } machine read(r: @Record) -> u64 { r.marker } machine forward(r: @Record) -> u64 { read(r) }");
-    let symbol: u32 = storage.source.lowered.machines[1].sym_id;
-    check(append(@mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
+    prepare(work, @mutable storage, "data Record { marker: u64; } machine read(r: @Record) -> u64 { r.marker } machine forward(r: @Record) -> u64 { read(r) }");
+    let symbol: u32 = work.lowered.machines[1].sym_id;
+    check(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
     |verify|::verify_structural(@mutable storage.application.publication, @mutable storage.bytes[..]);
 }
 
-public machine appends_guarantee_to_its_own_machine()
+public machine appends_guarantee_to_its_own_machine(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
-    prepare(@mutable storage, "machine pick() -> u8 ensures result <= 4u8 { 4u8 } machine read() -> u8 { pick() }");
-    let symbol: u32 = storage.source.lowered.machines[1].sym_id;
-    check(append(@mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
+    prepare(work, @mutable storage, "machine pick() -> u8 ensures result <= 4u8 { 4u8 } machine read() -> u8 { pick() }");
+    let symbol: u32 = work.lowered.machines[1].sym_id;
+    check(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
     |verify|::verify_appended_guarantee(@mutable storage.application.publication, @mutable storage.bytes[..]);
 }
 
-public machine publishes_builtin_numeric_policy_and_refuses_abort_conformance()
+// Direct publication has no selected imports. Exercise the saturating
+// operator here. Policy-domain casts require an installed source batch.
+public machine publishes_saturating_arithmetic_with_a_local_conformance(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
-    let positive: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; trait T { machine f() reaches none; } S satisfies T { machine f() reaches none {} } machine add_sat(lhs: u8, rhs: u8) -> u8 requires lhs <= 80u8 && rhs <= 20u8 { let a: u8 in |numeric_policy|::Saturating = lhs as + |numeric_policy|::Saturating; let b: u8 in |numeric_policy|::Saturating = rhs as + |numeric_policy|::Saturating; let s: u8 in |numeric_policy|::Saturating = a + b; s as - |numeric_policy|::Saturating } machine main() { let r: u8 = add_sat(10u8, 20u8); transition r == 30u8 { true -> pass(), _ -> fail() } machine pass() {} machine fail() {} }";
-    check(|frontend|::parse_through_check_text(positive, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
-    let ok_pub: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
+    let text: @[u8] = "trait T { machine f() reaches none; } S satisfies T { machine f() reaches none {} } machine add_sat(lhs: u8, rhs: u8) -> u8 { lhs +| rhs } machine main() { let r: u8 = add_sat(240u8, 32u8); transition r == 255u8 { true -> pass(), _ -> fail() } machine pass() {} machine fail() {} }";
+    check(|frontend|::parse_through_check_text(text, work) in |frontend|::ParseThroughCheckResult::Complete);
+    let result: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
         "main",
         2,
-        @storage.source,
+        work,
         @mutable storage.application,
         @mutable storage.bytes[..]
     );
-    check(ok_pub.ok);
-
-    let negative: @[u8] = "machine halt() -> u32 crashes Abort { crash Abort; } boundary trait Gate { machine verify(ready: bool8) -> u32 reaches none; } BadGate satisfies Gate { machine verify(ready: bool8) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine main() {}";
-    check(|frontend|::parse_through_check_text(negative, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
-    let bad_pub: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
-        "main",
-        2,
-        @storage.source,
-        @mutable storage.application,
-        @mutable storage.bytes[..]
-    );
-    check(!bad_pub.ok);
+    check(result.ok && result.written > 0 && result.entry_machine_id != 0);
 }
 
-public machine publishes_float_comparison_application()
+public machine publishes_float_comparison_application(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
     let float_src: @[u8] = "machine main() crashes? Trap { mutable a: f64 = 1.0; mutable b: f64 = 2.0; transition a < b { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
-    check(|frontend|::parse_through_check_text(float_src, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
-    check(|frontend|::publish_checked_application("main", 3, @storage.source, @mutable storage.application, @mutable storage.bytes[..]).ok);
-    check(!|frontend|::publish_checked_application("missing_entry", 3, @storage.source, @mutable storage.application, @mutable storage.bytes[..]).ok);
+    check(|frontend|::parse_through_check_text(float_src, work) in |frontend|::ParseThroughCheckResult::Complete);
+    check(|frontend|::publish_checked_application("main", 3, work, @mutable storage.application, @mutable storage.bytes[..]).ok);
+    check(!|frontend|::publish_checked_application("missing_entry", 3, work, @mutable storage.application, @mutable storage.bytes[..]).ok);
 }
 
-public machine publishes_nested_2d_array_application()
+public machine publishes_nested_2d_array_application(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
     let array2d_src: @[u8] = "machine pair(a: [u64; 2], b: [u64; 2]) -> [[u64; 2]; 2] { [a, b] } machine main() crashes? Trap { let m: [[u64; 2]; 2] = pair([1u64, 2u64], [3u64, 4u64]); transition m[1][0] == 3u64 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
-    check(|frontend|::parse_through_check_text(array2d_src, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
-    check(|frontend|::publish_checked_application("main", 3, @storage.source, @mutable storage.application, @mutable storage.bytes[..]).ok);
+    check(|frontend|::parse_through_check_text(array2d_src, work) in |frontend|::ParseThroughCheckResult::Complete);
+    check(|frontend|::publish_checked_application("main", 3, work, @mutable storage.application, @mutable storage.bytes[..]).ok);
 }
 
-public machine publishes_bounded_case_application()
+public machine publishes_bounded_case_application(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
     let case_src: @[u8] = "data Outcome [copy] requires (self in Outcome::Empty) || ((self in Outcome::Ready) && (self.value <= 50)) { case Empty; case Ready(value: u64); } machine eval(outcome: Outcome) -> u64 ensures result <= 60 { transition outcome { Outcome::Ready { value } -> (value + 10), Outcome::Empty {} -> 0 } } machine main() crashes? Trap { let a: Outcome = Outcome::Ready { value: 32 }; transition eval(a) == 42 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
-    check(|frontend|::parse_through_check_text(case_src, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
-    check(|frontend|::publish_checked_application("main", 3, @storage.source, @mutable storage.application, @mutable storage.bytes[..]).ok);
+    check(|frontend|::parse_through_check_text(case_src, work) in |frontend|::ParseThroughCheckResult::Complete);
+    check(|frontend|::publish_checked_application("main", 3, work, @mutable storage.application, @mutable storage.bytes[..]).ok);
 }
 
-public machine publishes_nested_field_store_application()
+public machine publishes_nested_field_store_application(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
     let nested_store_src: @[u8] = "data Cell [copy] { value: i32; } data Box [copy] { cell: Cell; } machine set(b: @mutable Box) { b.cell.value = 7; } machine main() { mutable b: Box = Box { cell: Cell { value: 0 } }; set(@mutable b); }";
-    check(|frontend|::parse_through_check_text(nested_store_src, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
-    check(|frontend|::publish_checked_application("main", 3, @storage.source, @mutable storage.application, @mutable storage.bytes[..]).ok);
+    check(|frontend|::parse_through_check_text(nested_store_src, work) in |frontend|::ParseThroughCheckResult::Complete);
+    check(|frontend|::publish_checked_application("main", 3, work, @mutable storage.application, @mutable storage.bytes[..]).ok);
 }
 
-public machine publishes_bounded_multi_field_record_and_zero_field_marker()
+public machine publishes_bounded_multi_field_record_and_zero_field_marker(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
     let bounded_src: @[u8] = "data Known {} data Cell [copy] { value: i32; } data Counter [copy] requires self.cell.value <= 60 && self.peer <= 60 { cell: Cell; peer: i32; } machine produce(v: i32) -> Counter requires v <= 60 { mutable c: Counter = Counter { cell: Cell { value: 0 }, peer: 13 }; c.cell.value = 61; c.cell.value = v; c } machine main() crashes? Trap { let c: Counter = produce(40); transition c.cell.value == 40 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
-    check(|frontend|::parse_through_check_text(bounded_src, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
-    check(|frontend|::publish_checked_application("main", 3, @storage.source, @mutable storage.application, @mutable storage.bytes[..]).ok);
+    check(|frontend|::parse_through_check_text(bounded_src, work) in |frontend|::ParseThroughCheckResult::Complete);
+    check(|frontend|::publish_checked_application("main", 3, work, @mutable storage.application, @mutable storage.bytes[..]).ok);
 }
 
 machine publish_application(
+    work: @mutable |frontend|::Stage06Workspace,
     storage: @mutable Storage,
     source: @[u8],
     verify_scalar: bool8
 )
     crashes? Trap {
-    check(|frontend|::parse_through_check_text(source, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
+    check(|frontend|::parse_through_check_text(source, work) in |frontend|::ParseThroughCheckResult::Complete);
     let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
         "main",
         3,
-        @storage.source,
+        work,
         @mutable storage.application,
         @mutable storage.bytes[..]
     );
     check(published.ok && published.entry_machine_id != 0 && published.written > 0 && published.written <= storage.bytes.length);
     match verify_scalar && published.written <= storage.bytes.length {
-        true -> check(|frontend|::verify_canonical_psiart_v4_bytes(@storage.bytes[..published.written]) == storage.source.lowered.machine_count as u64),
+        true -> check(|frontend|::verify_canonical_psiart_v4_bytes(@storage.bytes[..published.written]) == work.lowered.machine_count as u64),
         false -> {}
     }
 }
 
+data Refusal [copy] {
+    case Frontend;
+    case Check;
+    case Publication;
+}
+
 machine refuse_application(
+    work: @mutable |frontend|::Stage06Workspace,
     storage: @mutable Storage,
     source: @[u8],
-    checked: bool8
+    phase: Refusal
 )
     crashes? Trap {
-    check((|frontend|::parse_through_check_text(source, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete) == checked);
+    let result: |frontend|::ParseThroughCheckResult = |frontend|::parse_through_check_text(source, work);
+    check(
+        match phase {
+            Refusal::Check -> result in |frontend|::ParseThroughCheckResult::CheckRefused,
+            Refusal::Publication -> result in |frontend|::ParseThroughCheckResult::Complete,
+            Refusal::Frontend -> !(result in |frontend|::ParseThroughCheckResult::Complete)
+        }
+    );
     let refused: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
         "main",
         3,
-        @storage.source,
+        work,
         @mutable storage.application,
         @mutable storage.bytes[..]
     );
     check(!refused.ok && refused.written == 0 && refused.entry_machine_id == 0);
 }
 
-public machine record_domain_is_consumed_by_a_write()
+public machine record_domain_is_consumed_by_a_write(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
     publish_application(
+        work,
         @mutable storage,
         "data Cell { value: u32; } domain Cell::Before requires self.value == 0; machine overwrite(cell: @write Cell) requires cell in Before { cell.value = 73; } machine main() { mutable cell: Cell = Cell { value: 0 }; overwrite(@write cell); }",
         false
     );
     refuse_application(
+        work,
         @mutable storage,
         "data Cell { value: u32; } domain Cell::Before requires self.value == 0; machine overwrite(cell: @write Cell) requires cell in Before ensures cell in Before { cell.value = 73; } machine main() { mutable cell: Cell = Cell { value: 0 }; overwrite(@write cell); }",
-        false
+        Refusal::Frontend
     );
 }
 
-public machine abort_requires_the_matching_trait_ceiling()
+public machine abort_requires_the_matching_trait_ceiling(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
     publish_application(
+        work,
         @mutable storage,
         "machine halt() -> u32 crashes Abort { crash Abort; } trait Gate { machine verify(ready: bool8) -> u32 crashes? Abort; } Check satisfies Gate { machine verify(ready: bool8) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine run_check<const Provider: Gate>(ready: bool8) -> u32 crashes? Abort { Provider::verify(ready) } machine main() crashes? Abort { let answer: u32 = run_check::<Check>(true); }",
         true
     );
     refuse_application(
+        work,
         @mutable storage,
         "machine halt() -> u32 crashes Abort { crash Abort; } trait Gate { machine verify(ready: bool8) -> u32; } Check satisfies Gate { machine verify(ready: bool8) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine run_check<const Provider: Gate>(ready: bool8) -> u32 crashes? Abort { Provider::verify(ready) } machine main() crashes? Abort { let answer: u32 = run_check::<Check>(true); }",
-        true
+        Refusal::Check
     );
 }
 
-public machine static_callback_preserves_termination()
+public machine static_callback_preserves_termination(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
     publish_application(
+        work,
         @mutable storage,
         "data Step = machine(value: u32) -> u32 requires value <= 42 reaches none terminates?; machine apply<const Callback: Step>(value: u32) -> u32 requires value <= 42 terminates? { Callback(value) } machine step(value: u32) -> u32 requires value <= 42 { value } machine main() { let result: u32 = apply::<step>(41); }",
         true
     );
     refuse_application(
+        work,
         @mutable storage,
         "data Step = machine(value: u32) -> u32 requires value <= 42 reaches none terminates?; machine apply<const Callback: Step>(value: u32) -> u32 requires value <= 42 terminates? { Callback(value) } machine step(value: u32) -> u32 requires value <= 42 terminates? { transition value < 42 { true -> step(value + 1), false -> value } } machine main() { let result: u32 = apply::<step>(41); }",
-        false
+        Refusal::Frontend
     );
 }
 
-public machine runtime_callback_checks_both_abort_ceilings()
+public machine runtime_callback_checks_both_abort_ceilings(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
     publish_application(
+        work,
         @mutable storage,
         "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool8) -> u32 reaches none crashes? Abort; machine step(ready: bool8) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool8) -> u32 crashes? Abort { callback(ready) } machine main() crashes? Abort { let local: Step = step; let result: u32 = invoke(local, true); }",
         false
     );
     refuse_application(
+        work,
         @mutable storage,
         "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool8) -> u32 reaches none; machine step(ready: bool8) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool8) -> u32 crashes? Abort { callback(ready) } machine main() crashes? Abort { let local: Step = step; let result: u32 = invoke(local, true); }",
-        true
+        Refusal::Check
     );
     refuse_application(
+        work,
         @mutable storage,
         "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool8) -> u32 reaches none; machine step(ready: bool8) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool8) -> u32 crashes? Abort { callback(ready) } machine main() crashes? Abort { let result: u32 = invoke(step, true); }",
-        true
+        Refusal::Publication
     );
 }
 
-public machine checked_record_alternatives_cover_the_call()
+public machine checked_record_alternatives_cover_the_call(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
     publish_application(
+        work,
         @mutable storage,
         "data Pair [copy] requires self.left <= 60 || self.right <= 60 { left: u8; right: u8; } machine accept(left: u8, right: u8) requires left <= 60 || right <= 60 {} machine forward(pair: Pair) { accept(pair.left, pair.right); } machine main() { forward(Pair { left: 100, right: 60 }); }",
         false
     );
     refuse_application(
+        work,
         @mutable storage,
         "data Pair [copy] requires self.left <= 61 || self.right <= 60 { left: u8; right: u8; } machine accept(left: u8, right: u8) requires left <= 60 || right <= 60 {} machine forward(pair: Pair) { accept(pair.left, pair.right); } machine main() { forward(Pair { left: 100, right: 60 }); }",
-        false
+        Refusal::Frontend
     );
 }
 
-public machine ordered_fields_retain_their_ieee_width()
+public machine ordered_fields_retain_their_ieee_width(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
     publish_application(
+        work,
         @mutable storage,
         "data Reading [copy] requires value >= 0.0 && value <= 0.25 { value: f64; } machine accept(value: f64) requires value >= 0.0 && value <= 0.5 {} machine forward(reading: Reading) { accept(reading.value); } machine main() { forward(Reading { value: 0.25 }); }",
         false
     );
     refuse_application(
+        work,
         @mutable storage,
         "data Reading [copy] requires value >= 0.0 { value: f64; } machine accept(value: f64) requires value >= 0.0 && value <= 0.5 {} machine forward(reading: Reading) { accept(reading.value); } machine main() { forward(Reading { value: 0.25 }); }",
-        false
+        Refusal::Frontend
     );
     publish_application(
+        work,
         @mutable storage,
         "data Reading [copy] requires value >= 1.25f32 && value <= 2.75f32 { value: f32; } machine accept(value: f32) requires value >= 1.0f32 && value <= 3.0f32 {} machine forward(reading: Reading) { accept(reading.value); } machine main() { forward(Reading { value: 2.0f32 }); }",
         false
     );
     refuse_application(
+        work,
         @mutable storage,
         "data Reading [copy] requires value >= 1.25f32 && value <= 3.75f32 { value: f32; } machine accept(value: f32) requires value >= 1.0f32 && value <= 3.0f32 {} machine forward(reading: Reading) { accept(reading.value); } machine main() { forward(Reading { value: 2.0f32 }); }",
-        false
+        Refusal::Frontend
     );
 }
 
-public machine boundary_abort_requires_its_own_ceiling()
+public machine boundary_abort_requires_its_own_ceiling(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
     publish_application(
+        work,
         @mutable storage,
         "machine halt() -> u32 crashes Abort { crash Abort; } boundary trait Gate { machine verify(ready: bool8) -> u32 reaches none crashes? Abort; } Check satisfies Gate { machine verify(ready: bool8) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine main() {}",
         false
     );
     refuse_application(
+        work,
         @mutable storage,
         "machine halt() -> u32 crashes Abort { crash Abort; } boundary trait Gate { machine verify(ready: bool8) -> u32 reaches none; } Check satisfies Gate { machine verify(ready: bool8) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine main() {}",
-        true
+        Refusal::Check
     );
 }
 
-public machine mutable_result_preserves_only_disjoint_bounds()
+public machine mutable_result_preserves_only_disjoint_bounds(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
     publish_application(
+        work,
         @mutable storage,
         "machine pick<'scope>(left: @'scope mutable u64, right: @'scope mutable u64, first: bool8) -> @'scope mutable u64 { transition first { true -> left, false -> right } } machine set(slot: @mutable u64) { $slot = 9; } machine main() { mutable left: u64 = 0; mutable right: u64 = 1; let items: [u8; 2] = [4, 7]; set(pick(@mutable left, @mutable right, true)); let item: u8 = items[right]; }",
         false
     );
     refuse_application(
+        work,
         @mutable storage,
         "machine pick<'scope>(left: @'scope mutable u64, right: @'scope mutable u64, first: bool8) -> @'scope mutable u64 { transition first { true -> left, false -> right } } machine set(slot: @mutable u64) { $slot = 9; } machine main() { mutable left: u64 = 0; mutable right: u64 = 1; let items: [u8; 2] = [4, 7]; set(pick(@mutable left, @mutable right, false)); let item: u8 = items[right]; }",
-        true
+        Refusal::Check
     );
     refuse_application(
+        work,
         @mutable storage,
         "machine pick<'scope>(left: @'scope mutable u64, right: @mutable u64) -> @'scope mutable u64 { right } machine set(slot: @mutable u64) { $slot = 9; } machine main() { mutable left: u64 = 0; mutable right: u64 = 1; set(pick(@mutable left, @mutable right)); }",
-        true
+        Refusal::Check
     );
-    refuse_application(@mutable storage, "machine set(slot: @mutable u64) { $slot = 9; } machine main() { let value: u64 = 1; set(@mutable value); }", false);
+    refuse_application(
+        work,
+        @mutable storage,
+        "machine set(slot: @mutable u64) { $slot = 9; } machine main() { let value: u64 = 1; set(@mutable value); }",
+        Refusal::Frontend
+    );
 }
 
-public machine returned_bytes_must_outlive_the_caller()
+public machine returned_bytes_must_outlive_the_caller(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
     publish_application(
+        work,
         @mutable storage,
         "machine label<'name>(ignored: @u32) -> @'name [u8] { transition $ignored == 1 { true -> \"ok\", false -> \"no\" } } machine main() { let value: u32 = 1; let text: @[u8] = label(@value); }",
         false
     );
     refuse_application(
+        work,
         @mutable storage,
         "machine label<'name>(text: @[u8]) -> @'name [u8] { text } machine main() { let value: @[u8] = \"ok\"; let text: @[u8] = label(value); }",
-        true
+        Refusal::Check
     );
 }
 
-public machine returned_write_borrow_allows_replacement_only()
+public machine returned_write_borrow_allows_replacement_only(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
     publish_application(
+        work,
         @mutable storage,
         "machine lend(slot: @write i32) -> @write i32 { slot } machine main() { mutable value: i32 = 7; let destination: @write i32 = lend(@write value); $destination = 42; }",
         false
     );
     refuse_application(
+        work,
         @mutable storage,
         "machine lend(slot: @write i32) -> @write i32 { slot } machine main() { mutable value: i32 = 7; let destination: @write i32 = lend(@write value); $destination = $destination; }",
-        true
+        Refusal::Check
     );
 }
 
-public machine replacing_a_case_field_requires_an_owned_payload()
+public machine replacing_a_case_field_requires_an_owned_payload(
+    work: @mutable |frontend|::Stage06Workspace
+)
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
     publish_application(
+        work,
         @mutable storage,
         "data Pair [copy] { left: u64; right: u64; } data Choice { case Some(value: Pair); case Empty; } data Box { choice: Choice; } machine take(box: @mutable Box) -> bool8 { transition box.choice { Choice::Some { value } -> clear(box, value), Choice::Empty -> false } machine clear(box: @mutable Box, captured: Pair) -> bool8 { box.choice = Choice::Empty; captured.left == 17 } } machine main() { mutable box: Box = Box { choice: Choice::Some { value: Pair { left: 17, right: 25 } } }; let result: bool8 = take(@mutable box); }",
         false
     );
     refuse_application(
+        work,
         @mutable storage,
         "data Pair { left: u64; right: u64; } data Choice { case Some(value: Pair); case Empty; } data Box { choice: Choice; } machine take(box: @mutable Box) -> bool8 { transition box.choice { Choice::Some { value } -> clear(box, value), Choice::Empty -> false } machine clear(box: @mutable Box, captured: Pair) -> bool8 { box.choice = Choice::Empty; captured.left == 17 } } machine main() { mutable box: Box = Box { choice: Choice::Some { value: Pair { left: 17, right: 25 } } }; let result: bool8 = take(@mutable box); }",
-        false
+        Refusal::Frontend
     );
 }

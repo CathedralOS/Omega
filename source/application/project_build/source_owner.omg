@@ -3,6 +3,7 @@
 // bytes. Tree entries below are views and never reopen a selected path.
 use project_build/bundled_input.omg as bundled;
 use project_build/build_sources.omg as sources;
+use project_build/source_diagnostics.omg as diagnostics;
 use project_build/host_target.omg as hosted;
 use commands/packages/toolchain.omg;
 use {compiler_build_inputs_anonymous_owner}/anonymous_owner.omg as owner;
@@ -184,16 +185,20 @@ machine add_members(
     }
 }
 
+public data Capture [copy] {
+    case Captured(key: [u8; 32]);
+    case Refused;
+}
+
 machine seal(
     bytes: @[u8],
-    workspace: @mutable Workspace,
-    output: @mutable [u8; 32]
-) -> bool8 {
+    workspace: @mutable Workspace
+) -> Capture {
     let n: u64 = workspace.snapshot.count;
     let revisions: u64 = workspace.revisions.count;
     mutable edges: [|owner|::ResolvedDependencyEdgeRow; 0];
     transition {
-        n == 0 || n > workspace.snapshot.rows.length || revisions == 0 || revisions > workspace.revisions.rows.length -> false,
+        n == 0 || n > workspace.snapshot.rows.length || revisions == 0 || revisions > workspace.revisions.rows.length -> Capture::Refused,
         _ -> {
             let sealed: |owner|::OwnerDigestResult = |owner|::derive_anonymous_content_owner(
                 @mutable workspace.encoder,
@@ -203,11 +208,8 @@ machine seal(
                 @workspace.revisions.rows[..revisions]
             );
             transition sealed.status == |owner|::ANON_OWNER_OK {
-                true -> {
-                    $output = sealed.digest;
-                    true
-                },
-                false -> false
+                true -> Capture::Captured { key: sealed.digest },
+                false -> Capture::Refused
             }
         }
     }
@@ -218,16 +220,21 @@ public machine direct(
     inputs: @|sources|::Workspace,
     library: @mutable |bundled|::Workspace,
     workspace: @mutable Workspace,
-    output: @mutable [u8; 32]
-) -> bool8
+    verbose: bool8
+) -> Capture
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
     let used: u64 = inputs.prepared.byte_count;
-    transition {
-        used > inputs.pool.length || inputs.retained == 0 || inputs.retained > inputs.prepared.file_count -> false,
-        !blocks? begin(library, workspace) -> false,
-        !add_members(inputs, @mutable workspace.snapshot, @inputs.pool[..used], 0, executable) -> false,
-        _ -> seal(@inputs.pool[..used], workspace, output)
-    }
+    let captured: Capture = match {
+        used > inputs.pool.length || inputs.retained == 0 || inputs.retained > inputs.prepared.file_count -> Capture::Refused,
+        !blocks? begin(library, workspace) -> Capture::Refused,
+        !add_members(inputs, @mutable workspace.snapshot, @inputs.pool[..used], 0, executable) -> Capture::Refused,
+        _ -> seal(@inputs.pool[..used], workspace)
+    };
+    match captured {
+        Capture::Refused -> |diagnostics|::report_error("cannot derive the anonymous source owner from the selected files and core library", verbose),
+        _ -> {}
+    };
+    captured
 }
