@@ -1137,7 +1137,6 @@
 88 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes/rewrites/active_cases.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes/rewrites/headers_sites_and_reflected_fields.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes/rewrites/installed_interrupts.omg
-64 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/prepare_syntax.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/callables/callable_namespace.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/callables/callables_and_abis/callables.omg
 104 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/callables/formations_and_static.omg

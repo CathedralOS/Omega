@@ -1126,7 +1126,17 @@ machine try_retain_region_field_no_wrap(
                         false -> {}
                     }
                 },
-                _ -> {}
+                |references|::TypeReferenceNode::Unit -> {},
+                |references|::TypeReferenceNode::Callable { .. } -> {},
+                |references|::TypeReferenceNode::Named { .. } -> {},
+                |references|::TypeReferenceNode::StaticSelection { .. } -> {},
+                |references|::TypeReferenceNode::ConstructorCarrier { .. } -> {},
+                |references|::TypeReferenceNode::SomeOpening { .. } -> {},
+                |references|::TypeReferenceNode::Generic { .. } -> {},
+                |references|::TypeReferenceNode::Reference { .. } -> {},
+                |references|::TypeReferenceNode::Slice { .. } -> {},
+                |references|::TypeReferenceNode::ConstExpression { .. } -> {},
+                |references|::TypeReferenceNode::FixedArray { .. } -> {}
             }
     }
 }
@@ -1164,7 +1174,17 @@ machine retain_from_region_generic(
                 false -> {}
             }
         },
-        _ -> {}
+        |references|::TypeReferenceNode::Unit -> {},
+        |references|::TypeReferenceNode::Callable { .. } -> {},
+        |references|::TypeReferenceNode::Constrained { .. } -> {},
+        |references|::TypeReferenceNode::Named { .. } -> {},
+        |references|::TypeReferenceNode::StaticSelection { .. } -> {},
+        |references|::TypeReferenceNode::ConstructorCarrier { .. } -> {},
+        |references|::TypeReferenceNode::SomeOpening { .. } -> {},
+        |references|::TypeReferenceNode::Reference { .. } -> {},
+        |references|::TypeReferenceNode::Slice { .. } -> {},
+        |references|::TypeReferenceNode::ConstExpression { .. } -> {},
+        |references|::TypeReferenceNode::FixedArray { .. } -> {}
     }
 }
 
@@ -1185,7 +1205,7 @@ machine retain_backed_region_field_no_wrap(
             match tables.data_members[base + offset] {
                 |decl|::DataMember::Field { value } ->
                     try_retain_region_field_no_wrap(tables, resolved, owner, value.type_reference.arena_index as u64, program),
-                _ -> {}
+                |decl|::DataMember::Variant { .. } -> {}
             };
             retain_backed_region_field_no_wrap(tables, resolved, owner, base, offset + 1u64, count, program)
         }
