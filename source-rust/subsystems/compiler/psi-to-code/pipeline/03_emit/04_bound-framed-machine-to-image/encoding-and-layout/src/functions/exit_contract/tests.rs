@@ -162,7 +162,7 @@ fn validated_aarch64_addressed_form_fixture(
         interned_footprint,
         encoded.bytes().to_vec(),
     );
-    encoding.address = Some(Box::new(machine_code::ResolvedPhysicalAddress {
+    encoding.address = Some(std::sync::Arc::new(machine_code::ResolvedPhysicalAddress {
         symbolic,
         frame_alignment_bytes: 1,
         displacement: 16,
@@ -934,11 +934,12 @@ fn floating_control_exit_admission_requires_frame_memory_and_unchanged_stack() {
                 3 => footprint.encoded.trap = MachineEncodedTrapBehavior::NeverV1,
                 4 => changed_row.address = None,
                 _ => {
-                    changed_row.address.as_mut().unwrap().symbolic = if restore {
-                        PhysicalAddressOperation::SaveFloatingControl { slot }
-                    } else {
-                        PhysicalAddressOperation::RestoreFloatingControl { slot }
-                    }
+                    std::sync::Arc::make_mut(changed_row.address.as_mut().unwrap()).symbolic =
+                        if restore {
+                            PhysicalAddressOperation::SaveFloatingControl { slot }
+                        } else {
+                            PhysicalAddressOperation::RestoreFloatingControl { slot }
+                        }
                 }
             }
             assert_non_return_refused(

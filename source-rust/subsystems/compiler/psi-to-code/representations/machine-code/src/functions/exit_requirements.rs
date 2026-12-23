@@ -86,7 +86,7 @@ pub struct ExitInstructionEncoding {
     pub alternative: selected_instructions::MachineAlternativeKey,
     pub disposition: ExitInstructionDisposition,
     pub form: ExitInstructionForm,
-    pub address: Option<Box<crate::ResolvedPhysicalAddress>>,
+    pub address: Option<std::sync::Arc<crate::ResolvedPhysicalAddress>>,
     pub code: crate::SelectedFormEncodedByteSpan,
     pub footprint: crate::SelectedFormDecodedFootprintHandle,
 }
@@ -162,8 +162,8 @@ pub struct ExitRowRequirements {
     pub encoding: ExitInstructionEncoding,
     pub instruction: SelectedInstructionId,
     pub alternative: EncodedAlternativeDeclaration,
-    pub unit_defs: Box<[RegisterUnitId]>,
-    pub unit_clobbers: Box<[RegisterUnitId]>,
+    pub unit_defs: register_model::RegisterUnitList,
+    pub unit_clobbers: register_model::RegisterUnitList,
     pub source: ExitSourceRequirements,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,19 +237,22 @@ pub enum ProcessExitRequirements {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NonReturnExpectedEffects {
-    Shared(std::sync::Arc<crate::SelectedFormDecodedFootprint>),
+    SharedHandle(crate::SelectedFormDecodedFootprintHandle),
     Inline(Box<MachineEncodedEffects>),
 }
 impl NonReturnExpectedEffects {
-    pub fn encoded(&self) -> &MachineEncodedEffects {
+    pub fn encoded<'a>(
+        &'a self,
+        store: &'a crate::SelectedFormEncodedRowStore,
+    ) -> Option<&'a MachineEncodedEffects> {
         match self {
-            Self::Shared(footprint) => &footprint.encoded,
-            Self::Inline(effects) => effects,
+            Self::SharedHandle(handle) => store.footprint(*handle).map(|row| &row.encoded),
+            Self::Inline(effects) => Some(effects),
         }
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NonReturnRequirements {
     pub effects: NonReturnExpectedEffects,
-    pub address: Option<Box<crate::ResolvedPhysicalAddress>>,
+    pub address: Option<std::sync::Arc<crate::ResolvedPhysicalAddress>>,
 }

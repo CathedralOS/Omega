@@ -439,8 +439,9 @@ pub(super) fn check_ordinary_exit_roster(
                 } else if let Control::HostedExitProcess { completion_edge } = control {
                     if actual
                         .unit_defs
+                        .as_slice()
                         .iter()
-                        .chain(&actual.unit_clobbers)
+                        .chain(actual.unit_clobbers.as_slice())
                         .any(|unit| context.stack_units.contains(unit))
                         || transformed_implicit_writes_any(
                             encoding_row,
@@ -526,8 +527,9 @@ pub(super) fn check_ordinary_exit_roster(
                     if !is_privileged_stop
                         && (actual
                             .unit_defs
+                            .as_slice()
                             .iter()
-                            .chain(&actual.unit_clobbers)
+                            .chain(actual.unit_clobbers.as_slice())
                             .any(|unit| context.stack_units.contains(unit))
                             || transformed_implicit_writes_any(
                                 encoding_row,

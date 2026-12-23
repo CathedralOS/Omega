@@ -46,11 +46,110 @@ pub(super) struct NativeArtifactIdentityFields<'a> {
     pub(super) physical_evidence_scope: &'a NativePhysicalEvidenceScope,
 }
 
+struct ParallelDigestEncoder {
+    hasher: wire::crypto::blake3::Hasher,
+    byte_count: usize,
+}
+
+impl ParallelDigestEncoder {
+    fn new(domain: &[u8]) -> Self {
+        let mut hasher = wire::crypto::blake3::Hasher::new();
+        if !domain.is_empty() {
+            hasher.update(domain);
+        }
+        Self {
+            hasher,
+            byte_count: domain.len(),
+        }
+    }
+
+    #[inline]
+    fn raw(&mut self, bytes: &[u8]) {
+        if !bytes.is_empty() {
+            self.hasher.update(bytes);
+            self.byte_count += bytes.len();
+        }
+    }
+
+    #[inline]
+    fn byte(&mut self, value: u8) {
+        self.raw(&[value]);
+    }
+
+    #[inline]
+    fn len(&mut self, field_length: usize) {
+        self.raw(&(field_length as u64).to_le_bytes());
+    }
+
+    #[inline]
+    fn u64(&mut self, value: u64) {
+        self.raw(&value.to_le_bytes());
+    }
+
+    #[inline]
+    fn bytes(&mut self, bytes: &[u8]) {
+        self.len(bytes.len());
+        self.raw(bytes);
+    }
+
+    fn bytes_parallel(&mut self, bytes: &[u8]) {
+        const PARALLEL_THRESHOLD: usize = 128 * 1024;
+        const BATCH_CHUNKS: usize = 256;
+        self.len(bytes.len());
+        if worker_budget::current_workers() <= 1 || bytes.len() < PARALLEL_THRESHOLD {
+            self.raw(bytes);
+            return;
+        }
+        let chunk_len = wire::crypto::blake3::CHUNK_LEN_BYTES;
+        let remainder_in_chunk = self.byte_count % chunk_len;
+        let align_prefix_len = if remainder_in_chunk == 0 {
+            0
+        } else {
+            chunk_len - remainder_in_chunk
+        };
+        if bytes.len() <= align_prefix_len + chunk_len {
+            self.raw(bytes);
+            return;
+        }
+        self.raw(&bytes[..align_prefix_len]);
+        debug_assert_eq!(self.byte_count % chunk_len, 0);
+        let aligned_bytes = &bytes[align_prefix_len..];
+        let full_chunk_count = (aligned_bytes.len() - 1) / chunk_len;
+        let base_chunk_counter = (self.byte_count / chunk_len) as u64;
+        let mut chaining_values = vec![[0u32; 8]; full_chunk_count];
+        {
+            use worker_budget::prelude::*;
+            chaining_values
+                .par_chunks_mut(BATCH_CHUNKS)
+                .enumerate()
+                .for_each(|(batch_index, batch_cvs)| {
+                    let start_chunk = batch_index * BATCH_CHUNKS;
+                    let byte_start = start_chunk * chunk_len;
+                    let byte_end = (start_chunk + batch_cvs.len()) * chunk_len;
+                    wire::crypto::blake3::hash_full_chunks_range(
+                        &aligned_bytes[byte_start..byte_end],
+                        base_chunk_counter + start_chunk as u64,
+                        batch_cvs,
+                    );
+                });
+        }
+        self.hasher.add_full_chunk_chaining_values(&chaining_values);
+        let consumed_bytes = full_chunk_count * chunk_len;
+        self.byte_count += consumed_bytes;
+        self.raw(&aligned_bytes[consumed_bytes..]);
+    }
+
+    #[inline]
+    fn finish(self) -> [u8; 32] {
+        self.hasher.finalize().into()
+    }
+}
+
 pub(super) fn derive_native_artifact_identity(
     fields: NativeArtifactIdentityFields<'_>,
 ) -> NativeArtifactIdentity {
     // @Volatile: version tag `v20` and field order must stay in sync with replay callers.
-    let mut digest = DomainDigestEncoder::new(NATIVE_ARTIFACT_IDENTITY_DOMAIN);
+    let mut digest = ParallelDigestEncoder::new(NATIVE_ARTIFACT_IDENTITY_DOMAIN);
     digest.raw(&fields.terminal_artifact_identity);
     hash_physical_entry_requirements(&mut digest, fields.physical_entry_requirements);
     digest.u64(fields.installation_assumptions.len() as u64);
@@ -87,9 +186,9 @@ pub(super) fn derive_native_artifact_identity(
         digest.bytes(row.caller_provenance().as_bytes());
     }
     digest.raw(&fields.target.wire_identity_bytes());
-    digest.bytes(fields.object_text_bytes);
-    digest.bytes(fields.image_bytes);
-    digest.bytes(fields.final_text_bytes);
+    digest.bytes_parallel(fields.object_text_bytes);
+    digest.bytes_parallel(fields.image_bytes);
+    digest.bytes_parallel(fields.final_text_bytes);
     match fields.image_subsystem {
         None => digest.raw(&[0]),
         Some(subsystem) => {
@@ -233,7 +332,7 @@ pub(super) fn foreign_call_custody_digest(calls: &[image_emission::ObjectForeign
 }
 
 fn hash_identity_text(
-    digest: &mut DomainDigestEncoder,
+    digest: &mut ParallelDigestEncoder,
     identities: &terminal_psi::TerminalIdentityTable,
     identity: terminal_psi::TerminalIdentityIndex,
 ) {
@@ -262,7 +361,7 @@ fn hash_floating_control(
     }
 }
 
-fn hash_optional_digest(digest: &mut DomainDigestEncoder, value: Option<[u8; 32]>) {
+fn hash_optional_digest(digest: &mut ParallelDigestEncoder, value: Option<[u8; 32]>) {
     match value {
         None => digest.raw(&[0]),
         Some(value) => {
@@ -273,7 +372,7 @@ fn hash_optional_digest(digest: &mut DomainDigestEncoder, value: Option<[u8; 32]
 }
 
 fn hash_physical_entry_requirements(
-    digest: &mut DomainDigestEncoder,
+    digest: &mut ParallelDigestEncoder,
     requirement: Option<&image_emission::PhysicalEntryRequirements>,
 ) {
     let Some(row) = requirement else {
@@ -341,7 +440,7 @@ fn hash_physical_entry_requirements(
 }
 
 fn hash_physical_entry_stack(
-    digest: &mut DomainDigestEncoder,
+    digest: &mut ParallelDigestEncoder,
     requirement: image_emission::PhysicalEntryStackRequirement,
 ) {
     match requirement {
@@ -355,6 +454,48 @@ fn hash_physical_entry_stack(
             digest.u64(incoming.caller_alignment);
             digest.u64(incoming.caller_rsp_bias);
             digest.u64(minimum_private_stack_bytes);
+        }
+    }
+}
+
+#[cfg(test)]
+mod parallel_digest_tests {
+    use super::*;
+
+    #[test]
+    fn parallel_digest_encoder_matches_domain_digest_encoder() {
+        let domain = b"omega.test-parallel-digest.v1\0";
+        let payload_a: Vec<u8> = (0..(300 * 1024 + 13))
+            .map(|index: usize| (index.wrapping_mul(31).wrapping_add(7)) as u8)
+            .collect();
+        let payload_b: Vec<u8> = (0..(256 * 1024 + 1024))
+            .map(|index: usize| (index.wrapping_mul(17).wrapping_add(3)) as u8)
+            .collect();
+        let payload_c: Vec<u8> = (0..(128 * 1024 + 1))
+            .map(|index: usize| (index.wrapping_mul(13).wrapping_add(11)) as u8)
+            .collect();
+
+        for prefix_len in [0usize, 1, 7, 1023, 1024, 1025] {
+            let prefix: Vec<u8> = (0..prefix_len).map(|byte| byte as u8).collect();
+            let mut serial = DomainDigestEncoder::new(domain);
+            serial.raw(&prefix);
+            serial.bytes(&payload_a);
+            serial.raw(b"mid");
+            serial.bytes(&payload_b);
+            serial.bytes(&payload_c);
+            serial.raw(b"tail");
+            let expected = serial.finish();
+
+            let mut parallel = ParallelDigestEncoder::new(domain);
+            parallel.raw(&prefix);
+            parallel.bytes_parallel(&payload_a);
+            parallel.raw(b"mid");
+            parallel.bytes_parallel(&payload_b);
+            parallel.bytes_parallel(&payload_c);
+            parallel.raw(b"tail");
+            let actual = parallel.finish();
+
+            assert_eq!(actual, expected, "mismatch at prefix_len={prefix_len}");
         }
     }
 }

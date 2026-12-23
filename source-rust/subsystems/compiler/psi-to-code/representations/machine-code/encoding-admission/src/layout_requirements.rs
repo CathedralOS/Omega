@@ -7,37 +7,59 @@ use selected_instructions::{SelectedInstructionKind as Kind, SelectedTerminator 
 pub fn prepare_layout_requirements(
     program: &PostAllocationMachineProgram,
 ) -> EncodedLayoutRequirements {
-    let parallel = worker_budget::current_workers() > 1 && program.functions.len() >= 2;
-    let functions = if parallel {
-        use worker_budget::prelude::*;
-        let items: Vec<_> = program.functions.iter().collect();
-        items
-            .into_par_iter()
-            .map(prepare_function_control)
-            .collect()
-    } else {
-        program
-            .functions
-            .iter()
-            .map(prepare_function_control)
-            .collect()
-    };
-    let alternatives =
-        if worker_budget::current_workers() > 1 && program.machine.functions.len() >= 2 {
+    let workers = worker_budget::current_workers();
+    let (functions, alternatives) =
+        if workers > 1 && (program.functions.len() >= 2 || program.machine.functions.len() >= 2) {
             use worker_budget::prelude::*;
-            program
-                .machine
-                .functions
-                .par_iter()
-                .map(prepare_function_alternatives)
-                .collect()
+            let run_functions = || {
+                if program.functions.len() >= 2 {
+                    let items: Vec<_> = program.functions.iter().collect();
+                    items
+                        .into_par_iter()
+                        .with_min_len(64)
+                        .map(prepare_function_control)
+                        .collect()
+                } else {
+                    program
+                        .functions
+                        .iter()
+                        .map(prepare_function_control)
+                        .collect()
+                }
+            };
+            let run_alternatives = || {
+                if program.machine.functions.len() >= 2 {
+                    program
+                        .machine
+                        .functions
+                        .par_iter()
+                        .with_min_len(64)
+                        .map(prepare_function_alternatives)
+                        .collect()
+                } else {
+                    program
+                        .machine
+                        .functions
+                        .iter()
+                        .map(prepare_function_alternatives)
+                        .collect()
+                }
+            };
+            worker_budget::join(run_functions, run_alternatives)
         } else {
-            program
-                .machine
-                .functions
-                .iter()
-                .map(prepare_function_alternatives)
-                .collect()
+            (
+                program
+                    .functions
+                    .iter()
+                    .map(prepare_function_control)
+                    .collect(),
+                program
+                    .machine
+                    .functions
+                    .iter()
+                    .map(prepare_function_alternatives)
+                    .collect(),
+            )
         };
     EncodedLayoutRequirements {
         machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(&program.machine),

@@ -17,7 +17,7 @@
 
 // Why sparse fixup and address payloads are boxed out of line:
 // Every ordinary instruction row carries `SelectedFormEncodingState`,
-// `SelectedFormMachineDisposition`, and `Option<Box<ResolvedPhysicalAddress>>`.
+// `SelectedFormMachineDisposition`, and `Option<Arc<ResolvedPhysicalAddress>>`.
 // Boxing the rare fixup, rewrite, and address payloads keeps the common
 // `SelectedFormEncodingRow` stride compact without changing value equality or cloning.
 // Likewise, `SharedFootprints` uses an open-addressed table at <= 70% load with
@@ -256,7 +256,17 @@ impl SelectedFormEncodedRowStore {
         Some((self.bytes(row.code), self.footprint(row.footprint)?))
     }
 
-    pub fn append_from(&mut self, other: &Self, rows: &mut [SelectedFormEncodingRow]) {
+    #[inline]
+    pub fn byte_len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    #[inline]
+    pub fn reserve_bytes(&mut self, additional: usize) {
+        self.bytes.reserve(additional);
+    }
+
+    pub fn merge_store(&mut self, other: &Self) -> (u32, Vec<SelectedFormDecodedFootprintHandle>) {
         let byte_base = u32::try_from(self.bytes.len()).expect("encoded byte store exceeds u32");
         self.bytes.extend_from_slice(&other.bytes);
         let mut handle_map = Vec::with_capacity(other.footprints.rows.len());
@@ -267,6 +277,14 @@ impl SelectedFormEncodedRowStore {
                 u32::try_from(index + 1).expect("footprint handle exceeds u32"),
             ));
         }
+        (byte_base, handle_map)
+    }
+
+    pub fn remap_rows(
+        rows: &mut [SelectedFormEncodingRow],
+        byte_base: u32,
+        handle_map: &[SelectedFormDecodedFootprintHandle],
+    ) {
         for row in rows {
             if row.code.byte_count > 0 {
                 row.code.offset = row
@@ -281,6 +299,11 @@ impl SelectedFormEncodedRowStore {
                 row.footprint = mapped;
             }
         }
+    }
+
+    pub fn append_from(&mut self, other: &Self, rows: &mut [SelectedFormEncodingRow]) {
+        let (byte_base, handle_map) = self.merge_store(other);
+        Self::remap_rows(rows, byte_base, &handle_map);
     }
 
     fn index(handle: SelectedFormDecodedFootprintHandle) -> Option<usize> {
@@ -328,7 +351,7 @@ pub struct SelectedFormEncodingRow {
     pub alternative: MachineAlternativeKey,
     pub machine_disposition: SelectedFormMachineDisposition,
     pub state: SelectedFormEncodingState,
-    pub address: Option<Box<ResolvedPhysicalAddress>>,
+    pub address: Option<Arc<ResolvedPhysicalAddress>>,
     pub code: SelectedFormEncodedByteSpan,
     pub footprint: SelectedFormDecodedFootprintHandle,
 }

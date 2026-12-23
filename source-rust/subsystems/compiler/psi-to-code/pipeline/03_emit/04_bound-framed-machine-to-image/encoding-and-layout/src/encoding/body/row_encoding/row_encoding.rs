@@ -265,7 +265,7 @@ pub(super) fn encode_row(
         alternative,
         machine_disposition: SelectedFormMachineDisposition::RetainedV1,
         state: outcome.state,
-        address: address.map(Box::new),
+        address: address.map(std::sync::Arc::new),
         code: outcome.code,
         footprint: outcome.footprint,
     })

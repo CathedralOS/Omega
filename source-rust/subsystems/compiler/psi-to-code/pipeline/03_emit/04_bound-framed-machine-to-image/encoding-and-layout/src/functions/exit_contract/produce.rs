@@ -438,8 +438,9 @@ pub(crate) fn check_exits(
                 } else if let Control::HostedExitProcess { completion_edge } = control {
                     if machine_instruction
                         .unit_defs
+                        .as_slice()
                         .iter()
-                        .chain(&machine_instruction.unit_clobbers)
+                        .chain(machine_instruction.unit_clobbers.as_slice())
                         .any(|unit| stack_units.contains(unit))
                         || transformed_implicit_writes_any(encoding_row, &stack_units, encoded)
                     {
@@ -523,8 +524,9 @@ pub(crate) fn check_exits(
                     if !is_privileged_stop
                         && (machine_instruction
                             .unit_defs
+                            .as_slice()
                             .iter()
-                            .chain(&machine_instruction.unit_clobbers)
+                            .chain(machine_instruction.unit_clobbers.as_slice())
                             .any(|unit| stack_units.contains(unit))
                             || transformed_implicit_writes_any(encoding_row, &stack_units, encoded))
                     {
