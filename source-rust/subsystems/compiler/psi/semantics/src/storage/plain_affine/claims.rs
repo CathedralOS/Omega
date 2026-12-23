@@ -34,7 +34,7 @@ struct LiveClaimSlot {
 pub(super) struct ClaimsState {
     claim_ids: Arc<[ClaimId]>, // Sorted unique declared ClaimIds for this machine; defines dense claim slots.
     place_ids: Arc<[PlaceId]>, // Sorted unique declared PlaceIds for this machine; defines dense place slots.
-    claims: Vec<Option<ClaimLocation>>, // Indexed by claim slot; `Some` iff that claim is currently live in local storage.
+    claims: Vec<Option<Arc<ClaimLocation>>>, // Indexed by claim slot; `Some` iff that claim is currently live in local storage.
     place_claims: Vec<LiveClaimSlot>, // Sorted `(place_slot, claim_slot)` pairs mirroring live entries in `claims`.
     /// Array fields vacated at a runtime index. Their claims retired with the
     /// take; the store that closes the vacancy re-issues them.
@@ -50,6 +50,9 @@ fn sort_dedup_if_needed<T: Ord>(items: &mut Vec<T>) {
 
 impl ClaimsState {
     fn new(machine: &TerminalMachine, mut claim_ids: Vec<ClaimId>) -> Result<Self, Error> {
+        if claim_ids.is_empty() {
+            return Ok(Self::default());
+        }
         sort_dedup_if_needed(&mut claim_ids);
         let mut place_ids = machine
             .structural_places
@@ -81,7 +84,7 @@ impl ClaimsState {
         } else {
             self.claims.as_slice()
         };
-        slice.iter().flatten()
+        slice.iter().filter_map(Option::as_deref)
     }
     fn place_claim_range(&self, place_slot: usize) -> std::ops::Range<usize> {
         if self.place_claims.is_empty() {
@@ -103,7 +106,7 @@ impl ClaimsState {
         let range = self.place_claim_range(position);
         self.place_claims[range].iter().map(|entry| {
             self.claims[entry.claim_slot as usize]
-                .as_ref()
+                .as_deref()
                 .expect("place slots name live claims")
         })
     }
@@ -116,7 +119,7 @@ impl ClaimsState {
             .unwrap_or(0..0);
         self.place_claims[range].iter().map(|entry| {
             self.claims[entry.claim_slot as usize]
-                .as_ref()
+                .as_deref()
                 .expect("place slots name live claims")
         })
     }
@@ -169,14 +172,13 @@ impl ClaimsState {
             let claim_slot = entry.claim_slot as usize;
             if selected(
                 self.claims[claim_slot]
-                    .as_ref()
+                    .as_deref()
                     .expect("place slots name live claims"),
             ) {
-                moved.push(
-                    self.claims[claim_slot]
-                        .take()
-                        .expect("selected claim is live"),
-                );
+                let taken = self.claims[claim_slot]
+                    .take()
+                    .expect("selected claim is live");
+                moved.push(Arc::try_unwrap(taken).unwrap_or_else(|shared| (*shared).clone()));
             } else {
                 self.place_claims[write_index] = entry;
                 write_index += 1;
@@ -356,7 +358,7 @@ impl ClaimsState {
                 .expect_err("an absent claim has no live place slot");
             self.place_claims.insert(insert_index, entry);
         }
-        self.claims[slot] = Some(claim);
+        self.claims[slot] = Some(Arc::new(claim));
         Ok(())
     }
     fn under(&self, place: PlaceId) -> Vec<Binding> {
@@ -1035,13 +1037,13 @@ pub fn publish_callable_claims(
     Ok(())
 }
 
-fn publish_claims(
-    contract: &mut MachineContract,
+fn publish_entry_claims(
+    structural_parameters: &[terminal_psi::StructuralParameterDeclaration],
     catalogue: &mut CatalogueLedger<'_, '_>,
-) -> Result<(), Error> {
+) -> Result<Vec<EntryClaim>, Error> {
     let mut next = 1;
     let mut entries = Vec::new();
-    for formal in &contract.structural_parameters {
+    for formal in structural_parameters {
         if formal.access != StructuralAccess::Owned {
             continue;
         }
@@ -1053,8 +1055,14 @@ fn publish_claims(
             });
         }
     }
-    contract.entry_claims = entries;
+    Ok(entries)
+}
 
+fn publish_claims(
+    contract: &mut MachineContract,
+    catalogue: &mut CatalogueLedger<'_, '_>,
+) -> Result<(), Error> {
+    contract.entry_claims = publish_entry_claims(&contract.structural_parameters, catalogue)?;
     Ok(())
 }
 
@@ -1308,7 +1316,6 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         mode: Mode,
         stable_field: impl Fn(&Op) -> Option<(Kind, Option<StructuralTypeId>)>,
     ) -> Result<(Self, ClaimsState), Error> {
-        let mut contract = machine.contract.clone();
         let mut catalogue = match shared_catalogue {
             Some(shared) => CatalogueLedger::Shared {
                 shared,
@@ -1319,9 +1326,11 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 declarations: types.types(),
             },
         };
-        if mode == Mode::Publish {
-            publish_claims(&mut contract, &mut catalogue)?;
-        }
+        let entry_claims = if mode == Mode::Publish {
+            publish_entry_claims(&machine.contract.structural_parameters, &mut catalogue)?
+        } else {
+            machine.contract.entry_claims.clone()
+        };
         let mut assigned = SeenClaimIds::default();
         let mut next = 1;
         let mut check_id = |id: ClaimId| -> Result<(), Error> {
@@ -1335,17 +1344,47 @@ impl<'shared, 'types> Flow<'shared, 'types> {
             );
             Ok(())
         };
+        let entry_by_place: Option<arena::FlatFnvMap<u64, Vec<usize>>> = if entry_claims.len() > 8 {
+            let mut map: arena::FlatFnvMap<u64, Vec<usize>> =
+                arena::FlatFnvMap::with_capacity(entry_claims.len());
+            for (row_idx, row) in entry_claims.iter().enumerate() {
+                if let Some(bucket) = map.get_mut(row.input.get()) {
+                    bucket.push(row_idx);
+                } else {
+                    map.insert(row.input.get(), vec![row_idx]);
+                }
+            }
+            Some(map)
+        } else {
+            None
+        };
         let mut entry_locations = Vec::new();
-        for formal in &contract.structural_parameters {
-            let rows = contract
-                .entry_claims
-                .iter()
-                .filter(|row| row.input == formal.place)
-                .map(|row| Binding {
-                    claim: row.claim,
-                    path: row.path.clone(),
-                })
-                .collect::<Vec<_>>();
+        for formal in &machine.contract.structural_parameters {
+            let rows: Vec<Binding> = match &entry_by_place {
+                Some(map) => map
+                    .get(formal.place.get())
+                    .map(|indices| {
+                        indices
+                            .iter()
+                            .map(|&row_idx| {
+                                let row = &entry_claims[row_idx];
+                                Binding {
+                                    claim: row.claim,
+                                    path: row.path.clone(),
+                                }
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                None => entry_claims
+                    .iter()
+                    .filter(|row| row.input == formal.place)
+                    .map(|row| Binding {
+                        claim: row.claim,
+                        path: row.path.clone(),
+                    })
+                    .collect(),
+            };
             let expected = if formal.access == StructuralAccess::Owned {
                 catalogue.paths(formal.structural_type)?
             } else {
@@ -1361,9 +1400,24 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 });
             }
         }
-        if contract.entry_claims.len() != entry_locations.len() {
+        if entry_claims.len() != entry_locations.len() {
             return Err(Error::malformed("entry claim names an absent formal"));
         }
+        let block_by_place: Option<arena::FlatFnvMap<u64, Vec<usize>>> =
+            if mode != Mode::Publish && machine.block_entry_claims.len() > 8 {
+                let mut map: arena::FlatFnvMap<u64, Vec<usize>> =
+                    arena::FlatFnvMap::with_capacity(machine.block_entry_claims.len());
+                for (row_idx, row) in machine.block_entry_claims.iter().enumerate() {
+                    if let Some(bucket) = map.get_mut(row.input.get()) {
+                        bucket.push(row_idx);
+                    } else {
+                        map.insert(row.input.get(), vec![row_idx]);
+                    }
+                }
+                Some(map)
+            } else {
+                None
+            };
         let mut block_claims = Vec::new();
         for block in &machine.blocks {
             for formal in &block.structural_parameters {
@@ -1383,15 +1437,32 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                         })
                         .collect::<Result<Vec<_>, Error>>()?
                 } else {
-                    machine
-                        .block_entry_claims
-                        .iter()
-                        .filter(|row| row.input == formal.place)
-                        .map(|row| Binding {
-                            claim: row.claim,
-                            path: row.path.clone(),
-                        })
-                        .collect()
+                    match &block_by_place {
+                        Some(map) => map
+                            .get(formal.place.get())
+                            .map(|indices| {
+                                indices
+                                    .iter()
+                                    .map(|&row_idx| {
+                                        let row = &machine.block_entry_claims[row_idx];
+                                        Binding {
+                                            claim: row.claim,
+                                            path: row.path.clone(),
+                                        }
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                        None => machine
+                            .block_entry_claims
+                            .iter()
+                            .filter(|row| row.input == formal.place)
+                            .map(|row| Binding {
+                                claim: row.claim,
+                                path: row.path.clone(),
+                            })
+                            .collect(),
+                    }
                 };
                 validate_bindings(expected, &rows)?;
                 for row in rows {
@@ -1464,11 +1535,20 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         // accessor; verification reads the rows the walk must reproduce.
         let mut indexed_reserved = Vec::new();
         let (indexed_published, call_published): (Vec<_>, Vec<_>) =
-            machine.loan_completions.iter().partition(|row| {
+            if machine.loan_completions.is_empty() {
+                (Vec::new(), Vec::new())
+            } else {
+                let mut stable_ops: arena::FlatFnvMap<u64, ()> = arena::FlatFnvMap::default();
+                for operation in machine.operations() {
+                    if stable_field(&operation.kind).is_some() {
+                        stable_ops.insert(operation.id.get(), ());
+                    }
+                }
                 machine
-                    .operation(row.operation)
-                    .is_some_and(|operation| stable_field(&operation.kind).is_some())
-            });
+                    .loan_completions
+                    .iter()
+                    .partition(|row| stable_ops.contains_key(row.operation.get()))
+            };
         if mode == Mode::Publish {
             for operation in machine.operations() {
                 let Some((Kind::Write | Kind::Swap, Some(field))) = stable_field(&operation.kind)
@@ -1551,8 +1631,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 ));
             }
         }
-        let claim_ids = contract
-            .entry_claims
+        let claim_ids: Vec<ClaimId> = entry_claims
             .iter()
             .chain(&block_claims)
             .map(|row| row.claim)
@@ -1616,7 +1695,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         let mut disposable_type_parameters = Vec::new();
         let is_disposable_param =
             |ty: StructuralTypeId| types.find(ty).is_some_and(is_disposable_type_parameter);
-        for formal in &contract.structural_parameters {
+        for formal in &machine.contract.structural_parameters {
             if formal.access == StructuralAccess::Owned
                 && is_disposable_param(formal.structural_type)
             {
@@ -1651,7 +1730,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 disposable_type_parameters,
                 plan: ClaimsPlan {
                     loan_completions,
-                    entry_claims: contract.entry_claims,
+                    entry_claims,
                     block_entry_claims: block_claims,
                     operation_results,
                     returned_claims,

@@ -1932,15 +1932,50 @@ fn machine_candidates(
                 });
                 (auth, surv)
             };
+        // Build O(1) position lookup for `retained_inputs` so parent-home
+        // matching skips untouched positions without binary searches or
+        // quadratic `lifetimes × retained_inputs` scans.
+        let mut retained_by_pos: Vec<u32> = vec![u32::MAX; positions.len()];
+        let mut retained_overflow: arena::FlatFnvMap<(u64, u64), u32> =
+            arena::FlatFnvMap::default();
+        let indexed_retained: Vec<(
+            DescriptorPosition,
+            Option<u32>,
+            &[(DescriptorLocation, usize)],
+        )> = retained_inputs
+            .iter()
+            .enumerate()
+            .map(|(ret_idx, (at, inputs))| {
+                let pos_idx = predecessors.position_index(*at);
+                if let Some(idx) = pos_idx {
+                    retained_by_pos[idx as usize] = ret_idx as u32;
+                } else {
+                    retained_overflow.insert((at.0.get(), u64::from(at.1)), ret_idx as u32);
+                }
+                (*at, pos_idx, inputs.as_slice())
+            })
+            .collect();
+        let lookup_retained_idx = |at: DescriptorPosition| -> Option<usize> {
+            if let Some(idx) = predecessors.position_index(at) {
+                let raw = retained_by_pos[idx as usize];
+                (raw != u32::MAX).then_some(raw as usize)
+            } else if !retained_overflow.is_empty() {
+                retained_overflow
+                    .get((at.0.get(), u64::from(at.1)))
+                    .map(|&raw| raw as usize)
+            } else {
+                None
+            }
+        };
         // Find the loans that supplied each input at birth, before edge
         // cleanup can retire their descriptor homes.
         let mut lenders = vec![Vec::new(); lifetimes.len()];
         for (index, parent) in lifetimes.iter().enumerate() {
             for (at, authorities) in &parent.authorized {
-                let Ok(idx) = retained_inputs.binary_search_by_key(at, |(pos, _)| *pos) else {
+                let Some(idx) = lookup_retained_idx(*at) else {
                     continue;
                 };
-                for (input, child) in &retained_inputs[idx].1 {
+                for (input, child) in indexed_retained[idx].2 {
                     if authorities.contains(input) {
                         lenders[*child].push(index);
                     }
@@ -1989,6 +2024,7 @@ fn machine_candidates(
                 }
             }
         }
+        // Re-bind slices after `retained_inputs` buckets may have grown above.
         let indexed_retained: Vec<(
             DescriptorPosition,
             Option<u32>,
@@ -2002,30 +2038,52 @@ fn machine_candidates(
                 continue;
             }
             let mut materialized: Option<(FlatLocationMap, Option<FlatLocationMap>)> = None;
-            for &(at, pos_idx, inputs) in &indexed_retained {
-                let auth_set = match pos_idx {
-                    Some(idx) => parent.authorized.set_at_pos(idx),
-                    None => parent.authorized.set_at_overflow(at),
+            let mut check_match =
+                |auth_set: &crate::descriptors::descriptor_lifetimes::LocSet,
+                 inputs: &[(DescriptorLocation, usize)]| {
+                    for (input, child) in inputs {
+                        if parent
+                            .authorized
+                            .loc_id(input)
+                            .is_some_and(|id| auth_set.contains(id))
+                        {
+                            let (auth_map, surv_map) =
+                                materialized.get_or_insert_with(|| materialize_compact(parent));
+                            record_parent_homes(
+                                &predecessors,
+                                &lifetimes[*child],
+                                ParentHomes::Flat(auth_map),
+                                surv_map.as_deref().map(ParentHomes::Flat),
+                                &mut dependencies,
+                                &mut live,
+                            );
+                        }
+                    }
                 };
-                let Some(auth_set) = auth_set else {
-                    continue;
-                };
-                for (input, child) in inputs {
-                    if parent
-                        .authorized
-                        .loc_id(input)
-                        .is_some_and(|id| auth_set.contains(id))
-                    {
-                        let (auth_map, surv_map) =
-                            materialized.get_or_insert_with(|| materialize_compact(parent));
-                        record_parent_homes(
-                            &predecessors,
-                            &lifetimes[*child],
-                            ParentHomes::Flat(auth_map),
-                            surv_map.as_deref().map(ParentHomes::Flat),
-                            &mut dependencies,
-                            &mut live,
-                        );
+            if parent.authorized.by_pos.len() + parent.authorized.overflow.len()
+                <= indexed_retained.len()
+            {
+                for &(pos_idx, ref auth_set) in &parent.authorized.by_pos {
+                    let raw = retained_by_pos[pos_idx as usize];
+                    if raw != u32::MAX {
+                        check_match(auth_set, indexed_retained[raw as usize].2);
+                    }
+                }
+                if !retained_overflow.is_empty() {
+                    for &(at, ref auth_set) in &parent.authorized.overflow {
+                        if let Some(&raw) = retained_overflow.get((at.0.get(), u64::from(at.1))) {
+                            check_match(auth_set, indexed_retained[raw as usize].2);
+                        }
+                    }
+                }
+            } else {
+                for &(at, pos_idx, inputs) in &indexed_retained {
+                    let auth_set = match pos_idx {
+                        Some(idx) => parent.authorized.set_at_pos(idx),
+                        None => parent.authorized.set_at_overflow(at),
+                    };
+                    if let Some(auth_set) = auth_set {
+                        check_match(auth_set, inputs);
                     }
                 }
             }
@@ -2035,69 +2093,97 @@ fn machine_candidates(
                 continue;
             }
             let mut materialized: Option<(FlatLocationMap, Option<FlatLocationMap>)> = None;
-            for &(at, pos_idx, inputs) in &indexed_retained {
-                let auth_set = match pos_idx {
-                    Some(idx) => parent.rep.authorized.set_at_pos(idx),
-                    None => parent.rep.authorized.set_at_overflow(at),
-                };
-                let Some(auth_set) = auth_set else {
-                    continue;
-                };
-                let mut auth_at_pos: Option<Vec<DescriptorLocation>> = None;
-                for (input, child) in inputs {
-                    let has_matching_root = parent
-                        .rep
-                        .authorized
-                        .locs
-                        .iter()
-                        .any(|loc| loc.root == input.root);
-                    if !has_matching_root {
-                        continue;
-                    }
-                    let direct_hit = parent
-                        .rep
-                        .authorized
-                        .loc_id(input)
-                        .is_some_and(|id| auth_set.contains(id));
-                    if direct_hit {
-                        let (auth_map, surv_map) =
-                            materialized.get_or_insert_with(|| materialize_compact(&parent.rep));
-                        record_parent_homes(
-                            &predecessors,
-                            &lifetimes[*child],
-                            ParentHomes::Flat(auth_map),
-                            surv_map.as_deref().map(ParentHomes::Flat),
-                            &mut dependencies,
-                            &mut live,
-                        );
-                    }
-                    let authorities = auth_at_pos.get_or_insert_with(|| {
-                        let mut list = Vec::new();
-                        auth_set.for_each_bit(|id| {
-                            list.push(parent.rep.authorized.locs[id as usize].clone());
+            let mut parent_roots: Option<Vec<PlaceId>> = None;
+            let mut check_sym_match =
+                |auth_set: &crate::descriptors::descriptor_lifetimes::LocSet,
+                 inputs: &[(DescriptorLocation, usize)]| {
+                    let mut auth_at_pos: Option<Vec<DescriptorLocation>> = None;
+                    for (input, child) in inputs {
+                        let roots = parent_roots.get_or_insert_with(|| {
+                            let mut roots: Vec<PlaceId> = parent
+                                .rep
+                                .authorized
+                                .locs
+                                .iter()
+                                .map(|loc| loc.root)
+                                .collect();
+                            sort_dedup_if_needed(&mut roots);
+                            roots
                         });
-                        sort_dedup_if_needed(&mut list);
-                        list
-                    });
-                    if parent.expansion.matches_input(input, authorities) {
-                        let (auth_map, surv_map) =
-                            materialized.get_or_insert_with(|| materialize_compact(&parent.rep));
-                        parent.expansion.for_each_matching_parent(
-                            input,
-                            authorities,
-                            auth_map,
-                            surv_map.as_deref().unwrap_or(&[]),
-                            |mapped_auth, mapped_surv| {
-                                record_parent_homes(
-                                    &predecessors,
-                                    &lifetimes[*child],
-                                    ParentHomes::Flat(mapped_auth),
-                                    Some(ParentHomes::Flat(mapped_surv)),
-                                    &mut dependencies,
-                                    &mut live,
-                                );
-                            },
-                        );
+                        if roots.binary_search(&input.root).is_err() {
+                            continue;
+                        }
+                        let direct_hit = parent
+                            .rep
+                            .authorized
+                            .loc_id(input)
+                            .is_some_and(|id| auth_set.contains(id));
+                        if direct_hit {
+                            let (auth_map, surv_map) = materialized
+                                .get_or_insert_with(|| materialize_compact(&parent.rep));
+                            record_parent_homes(
+                                &predecessors,
+                                &lifetimes[*child],
+                                ParentHomes::Flat(auth_map),
+                                surv_map.as_deref().map(ParentHomes::Flat),
+                                &mut dependencies,
+                                &mut live,
+                            );
+                        }
+                        let authorities = auth_at_pos.get_or_insert_with(|| {
+                            let mut list = Vec::new();
+                            auth_set.for_each_bit(|id| {
+                                list.push(parent.rep.authorized.locs[id as usize].clone());
+                            });
+                            sort_dedup_if_needed(&mut list);
+                            list
+                        });
+                        if parent.expansion.matches_input(input, authorities) {
+                            let (auth_map, surv_map) = materialized
+                                .get_or_insert_with(|| materialize_compact(&parent.rep));
+                            parent.expansion.for_each_matching_parent(
+                                input,
+                                authorities,
+                                auth_map,
+                                surv_map.as_deref().unwrap_or(&[]),
+                                |mapped_auth, mapped_surv| {
+                                    record_parent_homes(
+                                        &predecessors,
+                                        &lifetimes[*child],
+                                        ParentHomes::Flat(mapped_auth),
+                                        Some(ParentHomes::Flat(mapped_surv)),
+                                        &mut dependencies,
+                                        &mut live,
+                                    );
+                                },
+                            );
+                        }
+                    }
+                };
+            if parent.rep.authorized.by_pos.len() + parent.rep.authorized.overflow.len()
+                <= indexed_retained.len()
+            {
+                for &(pos_idx, ref auth_set) in &parent.rep.authorized.by_pos {
+                    let raw = retained_by_pos[pos_idx as usize];
+                    if raw != u32::MAX {
+                        check_sym_match(auth_set, indexed_retained[raw as usize].2);
+                    }
+                }
+                if !retained_overflow.is_empty() {
+                    for &(at, ref auth_set) in &parent.rep.authorized.overflow {
+                        if let Some(&raw) = retained_overflow.get((at.0.get(), u64::from(at.1))) {
+                            check_sym_match(auth_set, indexed_retained[raw as usize].2);
+                        }
+                    }
+                }
+            } else {
+                for &(at, pos_idx, inputs) in &indexed_retained {
+                    let auth_set = match pos_idx {
+                        Some(idx) => parent.rep.authorized.set_at_pos(idx),
+                        None => parent.rep.authorized.set_at_overflow(at),
+                    };
+                    if let Some(auth_set) = auth_set {
+                        check_sym_match(auth_set, inputs);
                     }
                 }
             }
@@ -2219,6 +2305,9 @@ fn machine_candidates(
                 overflow_dead.push((at, loc.clone()));
             });
         }
+    }
+    if raw_dead_by_pos.is_empty() && overflow_dead.is_empty() {
+        return Ok(Candidates::new());
     }
     let mut overflow_dead_grouped: FlatLocationMap = Vec::new();
     if !overflow_dead.is_empty() {

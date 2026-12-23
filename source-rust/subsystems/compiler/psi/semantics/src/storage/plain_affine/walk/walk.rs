@@ -888,13 +888,55 @@ pub(super) fn walk(
                     _ => false,
                 }
         });
-    let mut pending = if straight_line {
-        Vec::new()
-    } else {
-        vec![machine.entry]
-    };
-    while let Some(block_id) = pending.pop() {
-        let slot = index(block_id.get())?;
+    let block_count = machine.blocks.len();
+    // Reverse postorder (RPO) worklist for `FindJoins` so diamond/branch joins
+    // visit each block once in acyclic CFGs instead of re-walking unconverged
+    // DFS joins multiple times.
+    let mut rpo_rank = vec![usize::MAX; block_count];
+    let mut rpo_blocks: Vec<usize> = Vec::new();
+    let mut queued = vec![false; block_count];
+    if !straight_line {
+        let mut seen = vec![false; block_count];
+        let mut postorder = Vec::with_capacity(block_count);
+        let mut dfs: Vec<(usize, bool)> = vec![(first, false)];
+        while let Some((slot, exiting)) = dfs.pop() {
+            if exiting {
+                postorder.push(slot);
+                continue;
+            }
+            if seen[slot] {
+                continue;
+            }
+            seen[slot] = true;
+            dfs.push((slot, true));
+            for target in machine.blocks[slot].terminator.successor_target_iter() {
+                if let Ok(succ) = index(target.get())
+                    && succ < block_count
+                    && !seen[succ]
+                {
+                    dfs.push((succ, false));
+                }
+            }
+        }
+        postorder.reverse();
+        for (rank, &slot) in postorder.iter().enumerate() {
+            rpo_rank[slot] = rank;
+        }
+        rpo_blocks = postorder;
+        queued[first] = true;
+    }
+    let mut pending_cursor = 0usize;
+    let mut pending_count = usize::from(!straight_line);
+    while pending_count > 0 {
+        while pending_cursor < rpo_blocks.len() && !queued[rpo_blocks[pending_cursor]] {
+            pending_cursor += 1;
+        }
+        let Some(&slot) = rpo_blocks.get(pending_cursor) else {
+            break;
+        };
+        queued[slot] = false;
+        pending_count -= 1;
+        let block_id = machine.blocks[slot].id;
         let state = entering[slot]
             .clone()
             .ok_or(Error::malformed("block has no incoming frontier"))?;
@@ -924,7 +966,13 @@ pub(super) fn walk(
             };
             if entering[destination].as_ref() != Some(&merged) {
                 entering[destination] = Some(merged);
-                pending.push(target);
+                if !queued[destination] && rpo_rank[destination] != usize::MAX {
+                    queued[destination] = true;
+                    pending_count += 1;
+                    if rpo_rank[destination] < pending_cursor {
+                        pending_cursor = rpo_rank[destination];
+                    }
+                }
             }
         }
     }
