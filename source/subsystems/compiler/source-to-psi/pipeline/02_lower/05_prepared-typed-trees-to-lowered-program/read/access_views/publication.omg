@@ -120,17 +120,12 @@ public machine patch_accessor_leaves_loop(
             match pos >= decls.length {
                 true -> PUB_FOREIGN,
                 false -> {
-                    let row: StructuralDeclRow = decls[pos];
-                    match !row.is_record {
+                    match !decls[pos].is_record {
                         true -> PUB_FOREIGN,
                         false -> {
-                            decls[pos] = StructuralDeclRow {
-                                id: row.id,
-                                is_record: true,
-                                storage_kind: STORAGE_ACCESSOR,
-                                byte_size: f.leaf_byte_size,
-                                byte_alignment: 1u64
-                            };
+                            decls[pos].storage_kind = STORAGE_ACCESSOR;
+                            decls[pos].byte_size = f.leaf_byte_size;
+                            decls[pos].byte_alignment = 1u64;
                             patch_accessor_leaves_loop(decls, fields, cur + 1u64, end)
                         }
                     }
@@ -159,17 +154,12 @@ public machine publish_access_view_storage_loop(
                     match pos >= decls.length {
                         true -> PUB_FOREIGN,
                         false -> {
-                            let row: StructuralDeclRow = decls[pos];
-                            match !row.is_record {
+                            match !decls[pos].is_record {
                                 true -> PUB_FOREIGN,
                                 false -> {
-                                    decls[pos] = StructuralDeclRow {
-                                        id: row.id,
-                                        is_record: true,
-                                        storage_kind: STORAGE_ACCESS_VIEW,
-                                        byte_size: v.layout_size,
-                                        byte_alignment: v.layout_align
-                                    };
+                                    decls[pos].storage_kind = STORAGE_ACCESS_VIEW;
+                                    decls[pos].byte_size = v.layout_size;
+                                    decls[pos].byte_alignment = v.layout_align;
                                     let field_end: u64 = v.field_start + v.field_len;
                                     match patch_accessor_leaves_loop(decls, fields, v.field_start, field_end) == PUB_OK {
                                         true -> publish_access_view_storage_loop(decls, views, fields, idx + 1u64),

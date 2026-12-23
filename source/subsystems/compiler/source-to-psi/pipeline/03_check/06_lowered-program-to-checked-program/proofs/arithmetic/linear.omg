@@ -889,6 +889,35 @@ public machine linear_form_equals(
     }
 }
 
+machine linear_form_bsearch_step(
+    form: @LinearForm,
+    target_atom: u64,
+    low: u64,
+    high: u64,
+    active_count: u64
+) -> AtomSearchResult
+    requires active_count <= MAX_FORM_TERMS
+    requires form.term_count == active_count
+    requires low <= high && high <= active_count
+    ensures result.slot_index <= active_count
+    terminates by high - low {
+    match low < high {
+        false -> AtomSearchResult { found: false, slot_index: low },
+        true -> {
+            let mid: u64 = low + ((high - low) / 2u64);
+            let mid_atom: u64 = form.terms[mid].atom_id;
+            match mid_atom == target_atom {
+                true -> AtomSearchResult { found: true, slot_index: mid },
+                false ->
+                    match mid_atom < target_atom {
+                        true -> linear_form_bsearch_step(form, target_atom, mid + 1u64, high, active_count),
+                        false -> linear_form_bsearch_step(form, target_atom, low, mid, active_count)
+                    }
+            }
+        }
+    }
+}
+
 machine linear_form_find_slot_step(
     form: @LinearForm,
     target_atom: u64,
@@ -898,22 +927,8 @@ machine linear_form_find_slot_step(
     requires active_count <= MAX_FORM_TERMS
     requires form.term_count == active_count
     requires slot_index <= active_count
-    ensures result.slot_index <= active_count
-    terminates by active_count - slot_index {
-    match slot_index < active_count {
-        false -> AtomSearchResult { found: false, slot_index: slot_index },
-        true -> {
-            let current_atom: u64 = form.terms[slot_index].atom_id;
-            match current_atom == target_atom {
-                true -> AtomSearchResult { found: true, slot_index: slot_index },
-                false ->
-                    match current_atom < target_atom {
-                        true -> linear_form_find_slot_step(form, target_atom, active_count, slot_index + 1u64),
-                        false -> AtomSearchResult { found: false, slot_index: slot_index }
-                    }
-            }
-        }
-    }
+    ensures result.slot_index <= active_count {
+    linear_form_bsearch_step(form, target_atom, slot_index, active_count, active_count)
 }
 
 public machine linear_form_get_coefficient(
@@ -3998,11 +4013,10 @@ machine build_linear_basis_slice_step(
                 contradiction_constant: contradiction_constant
             },
         true -> {
-            let input_form: LinearForm = equation_forms[equation_index];
-            match input_form.term_count <= MAX_FORM_TERMS {
+            match equation_forms[equation_index].term_count <= MAX_FORM_TERMS {
                 false -> basis_build_slice_failed(),
                 true -> {
-                    mutable working_form: LinearForm = input_form;
+                    mutable working_form: LinearForm = equation_forms[equation_index];
                     zero_i64_prefix_step(working_uses, equation_count, 0u64);
                     working_uses[equation_index] = 1i64;
                     let reduced: bool8 = reduce_row_against_basis_slice_step(
@@ -4545,15 +4559,21 @@ machine order_slack_form(
     strict_order: bool8
 ) -> LinearFormResult
     ensures result.form.term_count <= MAX_FORM_TERMS {
-    let difference: LinearFormResult = linear_form_subtract(right_form, left_form);
+    mutable difference: LinearFormResult = linear_form_subtract(right_form, left_form);
     match difference.succeeded {
         false -> linear_form_failed(),
         true ->
             match strict_order {
                 false -> difference,
                 true -> {
-                    let minus_one: LinearForm = linear_form_constant(-1i64);
-                    linear_form_add(@difference.form, @minus_one)
+                    let shifted_const: OptionalI64 = checked_sub_i64(difference.form.constant, 1i64);
+                    match shifted_const.present {
+                        false -> linear_form_failed(),
+                        true -> {
+                            difference.form.constant = shifted_const.value;
+                            difference
+                        }
+                    }
                 }
             }
     }
@@ -4693,8 +4713,7 @@ machine prove_order_single_premise_slack_step(
     match premise_index < premise_count {
         false -> order_implication_failed(),
         true -> {
-            let premise: OrderPremise = premises[premise_index];
-            match premise.active {
+            match premises[premise_index].active {
                 false ->
                     prove_order_single_premise_slack_step(
                         basis,
@@ -4708,6 +4727,7 @@ machine prove_order_single_premise_slack_step(
                         goal_slack
                     ),
                 true -> {
+                    let premise: OrderPremise = premises[premise_index];
                     let premise_slack: LinearFormResult = order_slack_form(@premise.left_form, @premise.right_form, premise.strict_order);
                     match premise_slack.succeeded {
                         false ->
@@ -4784,8 +4804,7 @@ machine prove_order_pair_inner_step(
     match second_index < premise_count {
         false -> order_implication_failed(),
         true -> {
-            let second_premise: OrderPremise = premises[second_index];
-            match second_premise.active {
+            match premises[second_index].active {
                 false ->
                     prove_order_pair_inner_step(
                         basis,
@@ -4800,6 +4819,7 @@ machine prove_order_pair_inner_step(
                         after_first_slack
                     ),
                 true -> {
+                    let second_premise: OrderPremise = premises[second_index];
                     let second_slack: LinearFormResult = order_slack_form(@second_premise.left_form, @second_premise.right_form, second_premise.strict_order);
                     match second_slack.succeeded {
                         false ->
@@ -4877,11 +4897,11 @@ machine prove_order_pair_outer_step(
     match first_index < premise_count {
         false -> order_implication_failed(),
         true -> {
-            let first_premise: OrderPremise = premises[first_index];
-            match first_premise.active {
+            match premises[first_index].active {
                 false ->
                     prove_order_pair_outer_step(basis, basis_count, equation_count, premises, premise_count, first_index + 1u64, atoms, atom_count, goal_slack),
                 true -> {
+                    let first_premise: OrderPremise = premises[first_index];
                     let first_slack: LinearFormResult = order_slack_form(@first_premise.left_form, @first_premise.right_form, first_premise.strict_order);
                     match first_slack.succeeded {
                         false ->
@@ -5090,10 +5110,10 @@ machine detect_single_contradiction_step(
                 second_premise_index: INVALID_INDEX
             },
         true -> {
-            let premise: OrderPremise = premises[premise_index];
-            match premise.active {
+            match premises[premise_index].active {
                 false -> detect_single_contradiction_step(basis, basis_count, equation_count, premises, premise_count, premise_index + 1u64, atoms, atom_count),
                 true -> {
+                    let premise: OrderPremise = premises[premise_index];
                     let slack: LinearFormResult = order_slack_form(@premise.left_form, @premise.right_form, premise.strict_order);
                     match slack.succeeded && slack_is_contradictory(basis, basis_count, equation_count, atoms, atom_count, @slack.form) {
                         true -> ContradictionResult {
@@ -5143,8 +5163,7 @@ machine detect_pair_contradiction_inner_step(
                 second_premise_index: INVALID_INDEX
             },
         true -> {
-            let second_premise: OrderPremise = premises[second_index];
-            match second_premise.active {
+            match premises[second_index].active {
                 false ->
                     detect_pair_contradiction_inner_step(
                         basis,
@@ -5159,6 +5178,7 @@ machine detect_pair_contradiction_inner_step(
                         first_slack
                     ),
                 true -> {
+                    let second_premise: OrderPremise = premises[second_index];
                     let second_slack: LinearFormResult = order_slack_form(@second_premise.left_form, @second_premise.right_form, second_premise.strict_order);
                     let summed_slack: LinearFormResult = match second_slack.succeeded {
                         true -> linear_form_add(first_slack, @second_slack.form),
@@ -5212,11 +5232,11 @@ machine detect_pair_contradiction_outer_step(
                 second_premise_index: INVALID_INDEX
             },
         true -> {
-            let first_premise: OrderPremise = premises[first_index];
-            match first_premise.active {
+            match premises[first_index].active {
                 false ->
                     detect_pair_contradiction_outer_step(basis, basis_count, equation_count, premises, premise_count, first_index + 1u64, atoms, atom_count),
                 true -> {
+                    let first_premise: OrderPremise = premises[first_index];
                     let first_slack: LinearFormResult = order_slack_form(@first_premise.left_form, @first_premise.right_form, first_premise.strict_order);
                     match first_slack.succeeded {
                         false ->

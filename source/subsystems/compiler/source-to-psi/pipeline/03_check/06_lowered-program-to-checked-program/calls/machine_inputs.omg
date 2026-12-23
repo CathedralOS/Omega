@@ -79,14 +79,7 @@ machine apply_requirements(
                     let slot: u64 = (m_id - 1u32) as u64;
                     match slot < machine_count && slot < out_inputs.length {
                         true -> {
-                            let cur: MachineInputRow = out_inputs[slot];
-                            out_inputs[slot] = MachineInputRow {
-                                branches_start: cur.branches_start,
-                                branches_count: cur.branches_count,
-                                has_carried: cur.has_carried,
-                                carried_index: cur.carried_index,
-                                is_requirement: true
-                            };
+                            out_inputs[slot].is_requirement = true;
                         },
                         false -> {}
                     };
@@ -118,16 +111,10 @@ machine apply_carried_offers(
                     let slot: u64 = (m_id - 1u32) as u64;
                     match slot < machine_count && slot < out_inputs.length {
                         true -> {
-                            let cur: MachineInputRow = out_inputs[slot];
-                            match !cur.has_carried {
+                            match !out_inputs[slot].has_carried {
                                 true -> {
-                                    out_inputs[slot] = MachineInputRow {
-                                        branches_start: cur.branches_start,
-                                        branches_count: cur.branches_count,
-                                        has_carried: true,
-                                        carried_index: i,
-                                        is_requirement: cur.is_requirement
-                                    };
+                                    out_inputs[slot].has_carried = true;
+                                    out_inputs[slot].carried_index = i;
                                 },
                                 false -> {}
                             };

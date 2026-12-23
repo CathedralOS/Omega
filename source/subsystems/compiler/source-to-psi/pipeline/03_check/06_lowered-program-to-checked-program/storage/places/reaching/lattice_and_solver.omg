@@ -938,13 +938,14 @@ machine retire_crossed_observation_seeds_step(
     match index < eq_count {
         false -> eq_count,
         true -> {
-            let eq: ReachingEquation = equations[index];
-            match eq.seed.kind == REACHED_VALUE {
+            let seed_kind: u64 = equations[index].seed.kind;
+            match seed_kind == REACHED_VALUE {
                 true -> {
-                    let crossed: bool8 = match eq.seed.primary < value_owner_blocks.length {
+                    let seed_primary: u64 = equations[index].seed.primary;
+                    let crossed: bool8 = match seed_primary < value_owner_blocks.length {
                         false -> true,
                         true -> {
-                            let owner: u64 = value_owner_blocks[eq.seed.primary];
+                            let owner: u64 = value_owner_blocks[seed_primary];
                             match owner < crossed_entries.length {
                                 false -> true,
                                 true -> crossed_entries[owner]
@@ -953,12 +954,8 @@ machine retire_crossed_observation_seeds_step(
                     };
                     match crossed {
                         true -> {
-                            equations[index] = ReachingEquation {
-                                seed: reached_unknown(),
-                                seed_boundary: boundary_local(),
-                                direct: eq.direct,
-                                boundary: eq.boundary
-                            };
+                            equations[index].seed = reached_unknown();
+                            equations[index].seed_boundary = boundary_local();
                         },
                         false -> {}
                     };
@@ -1043,13 +1040,10 @@ machine apply_fallbacks_reverse_step(
                         true -> reached_value(fb.value_id),
                         false -> up_direct
                     };
-                    let dst_eq: ReachingEquation = equations[fb.destination];
-                    equations[fb.destination] = ReachingEquation {
-                        seed: reached_merge(dst_eq.seed, arrival),
-                        seed_boundary: boundary_merge(dst_eq.seed_boundary, up_eq.boundary),
-                        direct: dst_eq.direct,
-                        boundary: dst_eq.boundary
-                    };
+                    let dst_seed: Reached = equations[fb.destination].seed;
+                    let dst_seed_b: BoundaryDepth = equations[fb.destination].seed_boundary;
+                    equations[fb.destination].seed = reached_merge(dst_seed, arrival);
+                    equations[fb.destination].seed_boundary = boundary_merge(dst_seed_b, up_eq.boundary);
                     let next_solved: SolveStepResult = solve_equations_checked(equations, eq_count, offsets, csr_edges, queued, pending, root, max_steps);
                     match next_solved.ok {
                         false -> SolveStepResult { ok: false, reached: reached_unknown() },
