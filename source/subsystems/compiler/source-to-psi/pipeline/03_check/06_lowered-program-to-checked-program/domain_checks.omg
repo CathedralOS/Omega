@@ -36,6 +36,41 @@ machine establishes_domain(
 
 // IntegerWiden is total. IntegerExactCast needs a proof that both
 // mathematical endpoints fit before a user can rely on the same bounds.
+machine retain_cast_known_bits(
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict,
+    source: u32,
+    value: u32,
+    from_width: u32,
+    to_width: u32,
+    target_signed: bool8
+) {
+    match from_width <= 64 && to_width <= 64 {
+        true -> {
+            // A proved exact conversion retains the common low bits.
+            let source_bits: |s6_kb|::KnownBits = |scalar_facts|::get_value_kb(workspace, source, from_width);
+            let retained: u64 = source_bits.mask & |s6_kb|::all_bits_u64(to_width);
+            match source_bits.width == from_width {
+                true ->
+                    |scalar_facts|::store_value_kb(
+                        workspace,
+                        verdict,
+                        value,
+                        |s6_kb|::KnownBits {
+                            width: to_width,
+                            mask: retained,
+                            value: source_bits.value & retained
+                        },
+                        false,
+                        target_signed
+                    ),
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
+
 machine check_integer_cast(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -72,48 +107,44 @@ machine check_integer_cast(
             let signed: bool8 = |scalar_facts|::int_type_is_signed(facts, original);
             let target_signed: bool8 = |scalar_facts|::int_type_is_signed(facts, target_carrier);
             let address_boundary_cast: bool8 = from_is_address != to_is_address;
+            let valid_widths: bool8 = from_width > 0 && (from_width <= 64 || from_width == 128) && to_width > 0 && (to_width <= 64 || to_width == 128);
             transition {
-                |lowered_types|::type_kind(@facts.pool, original) != |lowered_types|::TY_KIND_INT || |lowered_types|::type_kind(@facts.pool, target_carrier) != |lowered_types|::TY_KIND_INT || from_width == 0 || from_width > 64 || to_width == 0 || to_width > 64 -> {},
+                |lowered_types|::type_kind(@facts.pool, original) != |lowered_types|::TY_KIND_INT || |lowered_types|::type_kind(@facts.pool, target_carrier) != |lowered_types|::TY_KIND_INT || !valid_widths -> {},
                 original == target_carrier || (!address_boundary_cast && from_width < to_width && (!signed || target_signed)) -> {
-                    let bits: |s6_kb|::KnownBits = |scalar_facts|::get_value_kb(workspace, source, from_width);
-                    let operand: |s6_kb|::KnownBits = match bits.width == from_width {
-                        true -> bits,
-                        false -> |s6_kb|::kb_unknown(from_width)
+                    match from_width <= 64 && to_width <= 64 {
+                        true -> {
+                            let bits: |s6_kb|::KnownBits = |scalar_facts|::get_value_kb(workspace, source, from_width);
+                            let operand: |s6_kb|::KnownBits = match bits.width == from_width {
+                                true -> bits,
+                                false -> |s6_kb|::kb_unknown(from_width)
+                            };
+                            let widened: |s6_kb|::KnownBits = |s6_kb|::kb_widen(operand, signed, to_width);
+                            |scalar_facts|::store_value_kb(workspace, verdict, value, widened, false, target_signed);
+                        },
+                        false -> {}
                     };
-                    let widened: |s6_kb|::KnownBits = |s6_kb|::kb_widen(operand, signed, to_width);
-                    |scalar_facts|::store_value_kb(workspace, verdict, value, widened, false, target_signed);
                     let range: |cverdict|::Interval = match {
                         verdict.ranges[slot].known -> verdict.ranges[slot],
-                        from_width < to_width -> |branch_bounds|::carrier(from_width, signed),
+                        from_width < to_width && from_width <= 64 -> |branch_bounds|::carrier(from_width, signed),
                         _ -> |cverdict|::Interval { .. }
                     };
-                    |cverdict|::set_value_range(verdict, value, range);
+                    match range.known {
+                        true -> |cverdict|::set_value_range(verdict, value, range),
+                        false -> {}
+                    };
                 },
                 _ -> {
                     let input: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, source).range;
                     let target: |cverdict|::Interval = |branch_bounds|::carrier(to_width, target_signed);
-                    transition |integer_bounds|::within(input, target.minimum, target.maximum) {
+                    let fits: bool8 = match {
+                        target.known -> |integer_bounds|::within(input, target.minimum, target.maximum),
+                        to_width == 128 -> input.known && input.minimum >= 0i128 && input.minimum <= input.maximum,
+                        _ -> false
+                    };
+                    transition fits {
                         true -> {
                             |cverdict|::set_value_range(verdict, value, input);
-                            // A proved exact conversion retains the common low bits.
-                            let source_bits: |s6_kb|::KnownBits = |scalar_facts|::get_value_kb(workspace, source, from_width);
-                            let retained: u64 = source_bits.mask & |s6_kb|::all_bits_u64(to_width);
-                            match source_bits.width == from_width {
-                                true ->
-                                    |scalar_facts|::store_value_kb(
-                                        workspace,
-                                        verdict,
-                                        value,
-                                        |s6_kb|::KnownBits {
-                                            width: to_width,
-                                            mask: retained,
-                                            value: source_bits.value & retained
-                                        },
-                                        false,
-                                        target_signed
-                                    ),
-                                false -> {}
-                            };
+                            retain_cast_known_bits(workspace, verdict, source, value, from_width, to_width, target_signed);
                             verdict.exact_arithmetic_proved[inst_slot] = true;
                             |check_workspace|::record_discharged_obligation(verdict);
                         },

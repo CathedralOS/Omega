@@ -121,10 +121,8 @@ machine before_widening(
                     let width: u32 = |types|::type_data_b(@program.types.pool, from);
                     let target: u32 = |types|::type_data_b(@program.types.pool, to);
                     transition |types|::type_kind(@program.types.pool, from) == |types|::TY_KIND_INT && |types|::type_kind(@program.types.pool, to) == |types|::TY_KIND_INT
-                            && width > 0 && width < target && target <= 64 && (|types|::type_data_a(@program.types.pool, from) == 0 || |types|::type_data_a(
-                            @program.types.pool,
-                            to
-                        ) == 1) {
+                            && width > 0 && width < target && (target <= 64 || target == 128) && (|types|::type_data_a(@program.types.pool, from) == 0
+                            || |types|::type_data_a(@program.types.pool, to) == 1) {
                         true -> before_widening(program, cast.arg_a),
                         false -> value
                     }
@@ -307,7 +305,24 @@ machine operand_with_mode(
                         float_kind: fkind
                     }
                 },
-                |types|::type_kind(@facts.pool, ty) != |types|::TY_KIND_INT || kind > 1 || !full.known -> Operand { .. },
+                |types|::type_kind(@facts.pool, ty) != |types|::TY_KIND_INT || kind > 1 -> Operand { .. },
+                !full.known ->
+                    match width == 128u32 {
+                        false -> Operand { .. },
+                        true -> {
+                            let affine: AffineTerm = affine_term(program, facts, verdict, id, follow_local_init, 0i128, 0u32, 0i128, 4u64);
+                            let valid_wide: bool8 = known.known && known.minimum <= known.maximum && (kind == 1 || known.minimum >= 0i128);
+                            Operand {
+                                local: affine.local,
+                                delta: affine.delta,
+                                range: match valid_wide {
+                                    true -> known,
+                                    false -> |checks|::Interval { .. }
+                                },
+                                ..
+                            }
+                        }
+                    },
                 _ -> {
                     // An immutable collection local (or a `@mutable [T]` slice parameter,
                     // whose binding and length are immutable) has one numeric observation:
@@ -1135,7 +1150,8 @@ machine fixed_field(
                     a.type_id != b.type_id || (kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE) -> false,
                     a.op == |ir|::OP_FIELD_READ && (b.op != a.op || a.arg_b != b.arg_b || a.imm_u64 != b.imm_u64) -> false,
                     a.op == |ir|::OP_FIELD_READ -> same_record(program, a.arg_a, b.arg_a, remaining - 1),
-                    a.op == |ir|::OP_CALL || a.op == |ir|::OP_STRUCT_INIT || a.op == |ir|::OP_CASE_INIT -> left == right,
+                    a.op == |ir|::OP_CALL || a.op == |ir|::OP_BOUNDARY_CALL || a.op == |ir|::OP_INDIRECT_CALL || a.op == |ir|::OP_STRUCT_INIT || a.op == |ir|::OP_CASE_INIT || a.op == |ir|::OP_BLOCK_PARAM ->
+                        left == right,
                     local == 0 || local > program.locals.length || local != (loaded_local(program, right) as u64) -> false,
                     _ -> !program.locals[local - 1].is_mutable && (program.locals[local - 1].is_param || unique_immutable_init(program, left) != left)
                 }

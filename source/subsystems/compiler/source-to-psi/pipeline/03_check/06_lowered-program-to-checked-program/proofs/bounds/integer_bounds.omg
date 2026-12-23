@@ -100,6 +100,49 @@ machine difference(
     }
 }
 
+machine exact_wide_nonnegative(
+    op: u8,
+    first: |checks|::Interval,
+    second: |checks|::Interval,
+    order: |branch_bounds|::Order
+) -> |checks|::Interval {
+    let max_i128: i128 = 170141183460469231731687303715884105727i128;
+    transition first.known && second.known && first.minimum >= 0i128 && second.minimum >= 0i128 && first.minimum <= first.maximum && second.minimum <= second.maximum {
+        false -> |checks|::Interval { .. },
+        true ->
+            match {
+                op == |ir|::OP_ADD && first.maximum <= max_i128 -% second.maximum ->
+                    |checks|::Interval {
+                        known: true,
+                        minimum: first.minimum +% second.minimum,
+                        maximum: first.maximum +% second.maximum
+                    },
+                op == |ir|::OP_SUB && (first.minimum >= second.maximum || !order.less) -> {
+                    let lo: i128 = match {
+                        first.minimum >= second.maximum -> first.minimum -% second.maximum,
+                        order.equal -> 0i128,
+                        _ -> 1i128
+                    };
+                    let hi: i128 = match first.maximum >= second.minimum {
+                        true -> first.maximum -% second.minimum,
+                        false -> 0i128
+                    };
+                    match lo <= hi {
+                        true -> |checks|::Interval { known: true, minimum: lo, maximum: hi },
+                        false -> |checks|::Interval { .. }
+                    }
+                },
+                op == |ir|::OP_MUL && (first.maximum == 0i128 || second.maximum <= max_i128 / first.maximum) ->
+                    |checks|::Interval {
+                        known: true,
+                        minimum: first.minimum *% second.minimum,
+                        maximum: first.maximum *% second.maximum
+                    },
+                _ -> |checks|::Interval { .. }
+            }
+    }
+}
+
 public machine exact(
     op: u8,
     first: |checks|::Interval,
@@ -108,28 +151,33 @@ public machine exact(
     width: u32,
     signed: bool8
 ) -> |checks|::Interval {
-    let carrier: |proof|::IntegerCarrierSpec = match signed {
-        true -> |proof|::carrier_signed(width as u64),
-        false -> |proof|::carrier_unsigned(width as u64)
-    };
-    let left: |proof|::ExactInterval = lift(first);
-    let right: |proof|::ExactInterval = lift(second);
-    transition width > 0 && width <= 64 && |proof|::carrier_admits_interval(carrier, left) && |proof|::carrier_admits_interval(carrier, right) {
-        false -> |checks|::Interval { .. },
-        true -> {
-            let image: |proof|::ExactInterval = match {
-                op == |ir|::OP_SUB -> difference(left, right, order),
-                op == |ir|::OP_ADD -> |proof|::image_exact_add(left, right),
-                op == |ir|::OP_MUL -> |proof|::image_exact_mul(left, right),
-                _ -> |proof|::interval_empty()
+    transition width == 128u32 {
+        true -> exact_wide_nonnegative(op, first, second, order),
+        false -> {
+            let carrier: |proof|::IntegerCarrierSpec = match signed {
+                true -> |proof|::carrier_signed(width as u64),
+                false -> |proof|::carrier_unsigned(width as u64)
             };
-            transition |proof|::carrier_admits_interval(carrier, image) && image.lower.high_word == 0 && image.upper.high_word == 0 {
-                true -> |checks|::Interval {
-                        known: true,
-                        minimum: value_of(image.lower),
-                        maximum: value_of(image.upper)
-                    },
-                false -> |checks|::Interval { .. }
+            let left: |proof|::ExactInterval = lift(first);
+            let right: |proof|::ExactInterval = lift(second);
+            transition width > 0 && width <= 64 && |proof|::carrier_admits_interval(carrier, left) && |proof|::carrier_admits_interval(carrier, right) {
+                false -> |checks|::Interval { .. },
+                true -> {
+                    let image: |proof|::ExactInterval = match {
+                        op == |ir|::OP_SUB -> difference(left, right, order),
+                        op == |ir|::OP_ADD -> |proof|::image_exact_add(left, right),
+                        op == |ir|::OP_MUL -> |proof|::image_exact_mul(left, right),
+                        _ -> |proof|::interval_empty()
+                    };
+                    transition |proof|::carrier_admits_interval(carrier, image) && image.lower.high_word == 0 && image.upper.high_word == 0 {
+                        true -> |checks|::Interval {
+                                known: true,
+                                minimum: value_of(image.lower),
+                                maximum: value_of(image.upper)
+                            },
+                        false -> |checks|::Interval { .. }
+                    }
+                }
             }
         }
     }
@@ -359,8 +407,12 @@ public machine division(
     carrier: |checks|::Interval
 ) -> |checks|::Interval {
     transition {
-        !carrier.known || !dividend.known || !divisor.known || dividend.minimum > dividend.maximum || divisor.minimum > divisor.maximum ->
-            |checks|::Interval { .. },
+        !dividend.known || !divisor.known || dividend.minimum > dividend.maximum || divisor.minimum > divisor.maximum -> |checks|::Interval { .. },
+        !carrier.known ->
+            match dividend.minimum >= 0i128 && divisor.minimum > 0i128 {
+                true -> magnitude_image(operation, dividend, divisor),
+                false -> |checks|::Interval { .. }
+            },
         dividend.minimum < carrier.minimum || dividend.maximum > carrier.maximum || divisor.minimum < carrier.minimum || divisor.maximum > carrier.maximum ->
             |checks|::Interval { .. },
         // A dominating disequality may exclude zero from the interior.
