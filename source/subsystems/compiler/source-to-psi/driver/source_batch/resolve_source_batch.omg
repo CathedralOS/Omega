@@ -255,7 +255,7 @@ machine index_roots(
     requires root_index <= limit && limit <= roots.items.length && limit <= root_syms.length
     terminates by limit - root_index {
     match root_index == 0 {
-        true -> |spelled_integers|::install(source, @roots.tables, resolved),
+        true -> |spelled_integers|::install_types_and_static_args(source, @roots.tables, resolved),
         false -> {}
     };
     transition root_index < limit && |stage02_resolve|::is_ok(resolved) {
