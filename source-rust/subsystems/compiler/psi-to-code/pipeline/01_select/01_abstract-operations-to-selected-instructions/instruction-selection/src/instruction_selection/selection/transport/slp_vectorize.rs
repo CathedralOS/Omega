@@ -123,7 +123,7 @@ use register_model::{
 use selected_instructions::{
     IeeeFloatArithmeticOperation, SelectedConstraintKeys, SelectedFunction, SelectedInstruction,
     SelectedMemoryAccess, SelectedMemoryAccessRole, SelectedValueTransport, VirtualRegister,
-    VirtualRegisterOrigin, terminator_successors,
+    VirtualRegisterOrigin,
 };
 use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerType, ScalarType};
 
@@ -862,11 +862,13 @@ pub(crate) fn vectorize(
         return Ok(());
     }
     if function.blocks.iter().any(|block| {
-        terminator_successors(&block.terminator)
-            .into_iter()
-            .any(|successor| {
-                !successor.structural_bindings.is_empty() || successor.structural_case.is_some()
-            })
+        crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(
+            &block.terminator,
+        )
+        .into_iter()
+        .any(|successor| {
+            !successor.structural_bindings.is_empty() || successor.structural_case.is_some()
+        })
     }) {
         return Ok(());
     }
@@ -898,7 +900,7 @@ pub(crate) fn vectorize(
         }
     }
     for b in function.blocks.iter() {
-        for s in terminator_successors(&b.terminator) {
+        for s in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&b.terminator) {
             for binding in &s.bindings {
                 if let SelectedValueTransport::Registers {
                     argument,

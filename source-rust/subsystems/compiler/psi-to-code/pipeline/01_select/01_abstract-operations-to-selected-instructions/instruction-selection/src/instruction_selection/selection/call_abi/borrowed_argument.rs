@@ -12,11 +12,14 @@ use crate::instruction_selection::structural_inputs::structural_reference_input:
     runtime_borrowed_projection_at, stored_value_shape,
 };
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn validate_borrowed_argument(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     call: &LegalizedScalarCall,
     site: semantic_vocabulary::InvocationSite,
     argument_index: usize,
+    structural_argument_index: usize,
+    plan_and_scalars_checked: bool,
     call_tables: &super::function_tables::FunctionCallTables,
 ) -> Option<()> {
     let used = call_tables.use_cut(source, site)?;
@@ -29,16 +32,13 @@ pub(crate) fn validate_borrowed_argument(
     else {
         return None;
     };
-    let structural_argument_index = call.arguments[..argument_index]
-        .iter()
-        .filter(|argument| matches!(argument, LegalizedScalarArgument::Structural { .. }))
-        .count();
     // Claim transfers apply only to owned structural arguments; reject any
     // borrowed argument that carries a claim-transfer entry.
-    if call
-        .claim_transfers
-        .iter()
-        .any(|transfer| transfer.argument_index as usize == structural_argument_index)
+    if !call.claim_transfers.is_empty()
+        && call
+            .claim_transfers
+            .iter()
+            .any(|transfer| transfer.argument_index as usize == structural_argument_index)
     {
         return None;
     }
@@ -59,6 +59,7 @@ pub(crate) fn validate_borrowed_argument(
             semantic,
             target,
             indices,
+            plan_and_scalars_checked,
             call_tables,
         );
     }
@@ -415,7 +416,14 @@ pub(crate) fn validate_borrowed_argument(
     } else {
         destination_shape
     };
-    let stored = stored_argument_placement(source, call, argument_index, shape, call_tables)?;
+    let stored = stored_argument_placement(
+        source,
+        call,
+        argument_index,
+        shape,
+        plan_and_scalars_checked,
+        call_tables,
+    )?;
     // When no indirect/projected/view home matched, only a whole, zero-offset
     // shared borrow of the exact root type is legal; everything else fails closed.
     let no_indirect_home = !exclusive
@@ -544,6 +552,7 @@ fn validate_reference_argument(
     semantic: &terminal_psi::StructuralArgument,
     target: &target_vocabulary::TargetStructuralArgument,
     indices: &[legalized_operations::LegalizedRuntimeIndexOperand],
+    plan_and_scalars_checked: bool,
     call_tables: &super::function_tables::FunctionCallTables,
 ) -> Option<()> {
     if let target_vocabulary::TargetStructuralArgumentSource::StructuralHome { psi_operation } =
@@ -555,7 +564,14 @@ fn validate_reference_argument(
         source, semantic, target, indices,
     )?;
     let shape = target.shape;
-    let stored = stored_argument_placement(source, call, argument_index, shape, call_tables)?;
+    let stored = stored_argument_placement(
+        source,
+        call,
+        argument_index,
+        shape,
+        plan_and_scalars_checked,
+        call_tables,
+    )?;
     (target.destination == *stored).then_some(())
 }
 
@@ -641,17 +657,20 @@ fn stored_argument_placement<'call>(
     call: &'call LegalizedScalarCall,
     argument_index: usize,
     shape: ValueShape,
+    plan_and_scalars_checked: bool,
     call_tables: &super::function_tables::FunctionCallTables,
 ) -> Option<&'call calling_conventions::ValuePlacement> {
-    call.stored_plan_placements(source.call_plan.policy)?;
-    for argument in &call.arguments {
-        if let LegalizedScalarArgument::Scalar {
-            source: value,
-            placement,
-        } = argument
-            && scalar_argument_shape_indexed(call_tables, *value) != Some(placement.shape)
-        {
-            return None;
+    if !plan_and_scalars_checked {
+        call.stored_plan_placements(source.call_plan.policy)?;
+        for argument in &call.arguments {
+            if let LegalizedScalarArgument::Scalar {
+                source: value,
+                placement,
+            } = argument
+                && scalar_argument_shape_indexed(call_tables, *value) != Some(placement.shape)
+            {
+                return None;
+            }
         }
     }
     if call.call_plan.uses_direct_only_inputs()

@@ -17,7 +17,7 @@ use selected_instructions::{
     SelectedAddressBase, SelectedBlockId, SelectedCaseDispatchSource, SelectedCasePayloadTransport,
     SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
     SelectedStructuralTransport, SelectedValueTransport, VirtualRegisterId, VirtualRegisterOrigin,
-    terminator_instruction, terminator_successors,
+    terminator_instruction,
 };
 
 // Bounds how far we extend a fixed ABI register's live range so forwarding does
@@ -243,12 +243,13 @@ fn forward_fixed_views_inner(
         .blocks
         .iter()
         .position(|block| block.id == function.entry_block);
-    let entry_has_no_preds = entry_idx.is_some()
-        && !function.blocks.iter().any(|block| {
-            terminator_successors(&block.terminator)
-                .iter()
-                .any(|succ| succ.block == function.entry_block)
-        });
+    let entry_has_no_preds = entry_idx.is_some() && !function.blocks.iter().any(|block| {
+        crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(
+            &block.terminator,
+        )
+        .iter()
+        .any(|succ| succ.block == function.entry_block)
+    });
 
     if function.blocks.len() >= NONE_INDEX as usize
         || function
@@ -364,7 +365,7 @@ fn forward_fixed_views_inner(
                 }
             }
         }
-        for succ in terminator_successors(&block.terminator) {
+        for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
             let mut mark_edge_use = |reg: VirtualRegisterId| {
                 let idx = reg.0 as usize;
                 if idx < vreg_count {

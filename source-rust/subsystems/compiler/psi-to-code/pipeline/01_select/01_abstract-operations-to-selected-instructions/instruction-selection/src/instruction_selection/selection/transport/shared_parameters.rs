@@ -13,7 +13,7 @@ use selected_instructions::{
     SelectedInstructionProvenance, SelectedMemoryAccess, SelectedMemoryAccessOrigin,
     SelectedMemoryAccessRole, SelectedStructuralTransport, SelectedValueTransport, VirtualRegister,
     VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction, terminator_instruction_mut,
-    terminator_successors, terminator_successors_mut,
+    terminator_successors_mut,
 };
 use semantic_vocabulary::{
     BlockId, IntegerType, IntegerValue, OperationId, PlaceId, ScalarType, StructuralTypeId,
@@ -587,9 +587,11 @@ fn analyze_slots(
 ) -> SlotAnalysis {
     const NONE_INDEX: u32 = u32::MAX;
     let entry_has_preds = function.blocks.iter().any(|block| {
-        terminator_successors(&block.terminator)
-            .iter()
-            .any(|succ| succ.block == function.entry_block)
+        crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(
+            &block.terminator,
+        )
+        .iter()
+        .any(|succ| succ.block == function.entry_block)
     });
 
     let addresses = WholeSlotAddresses::new(function);
@@ -943,7 +945,7 @@ fn analyze_slots(
     let mut incoming_counts = vec![0u32; slots.len()];
     let mut raw_incoming: Vec<(u32, EdgeSource)> = Vec::new();
     for row in function.blocks.iter() {
-        for successor in terminator_successors(&row.terminator) {
+        for successor in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&row.terminator) {
             if let Some(case) = &successor.structural_case
                 && let SelectedCaseDispatchSource::Local { slot } = case.source
                 && let Some(idx) = lookup_slot_idx(slot)
@@ -1621,7 +1623,7 @@ fn clear_noop_edge_bindings(
     let mut has_whole_value_candidate = false;
     let mut has_address_candidate = false;
     for block in &function.blocks {
-        for successor in terminator_successors(&block.terminator) {
+        for successor in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
             for binding in &successor.structural_bindings {
                 match binding.transport {
                     SelectedStructuralTransport::WholeValue {
@@ -1787,7 +1789,7 @@ impl RegisterUsageStats {
             for op in &terminator_instruction(&block.terminator).operands {
                 stats.record_op(op, in_entry);
             }
-            for succ in terminator_successors(&block.terminator) {
+            for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
                 for binding in &succ.bindings {
                     if let SelectedValueTransport::Registers {
                         argument,
@@ -2199,7 +2201,7 @@ fn compute_dominators(function: &SelectedFunction) -> Dominators {
             };
         };
         succ_offsets.push(offset);
-        for succ in terminator_successors(&block.terminator) {
+        for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
             let dst_u32 = id_to_idx
                 .get(succ.block.0 as usize)
                 .copied()
@@ -2423,33 +2425,35 @@ fn copy_unwritten(
                     .any(|register| addresses.of(function, register) == Some(slot)))
     });
     let dispatched = function.blocks.iter().any(|row| {
-        terminator_successors(&row.terminator)
-            .iter()
-            .any(|successor| {
-                successor
-                    .structural_case
-                    .as_ref()
-                    .is_some_and(|case| match case.source {
-                        SelectedCaseDispatchSource::Local { slot: local } => local == slot,
-                        SelectedCaseDispatchSource::Borrowed { pointer, .. } => {
-                            addresses.of(function, pointer) == Some(slot)
+        crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(
+            &row.terminator,
+        )
+        .iter()
+        .any(|successor| {
+            successor
+                .structural_case
+                .as_ref()
+                .is_some_and(|case| match case.source {
+                    SelectedCaseDispatchSource::Local { slot: local } => local == slot,
+                    SelectedCaseDispatchSource::Borrowed { pointer, .. } => {
+                        addresses.of(function, pointer) == Some(slot)
+                    }
+                })
+                || successor.structural_bindings.iter().any(|binding| {
+                    let base = match binding.transport {
+                        SelectedStructuralTransport::Address { base, .. }
+                        | SelectedStructuralTransport::ScalarReference { base, .. } => base,
+                        SelectedStructuralTransport::Unused
+                        | SelectedStructuralTransport::WholeValue { .. } => return false,
+                    };
+                    match base {
+                        SelectedAddressBase::Local(local) => local == slot,
+                        SelectedAddressBase::Register(register) => {
+                            addresses.of(function, register) == Some(slot)
                         }
-                    })
-                    || successor.structural_bindings.iter().any(|binding| {
-                        let base = match binding.transport {
-                            SelectedStructuralTransport::Address { base, .. }
-                            | SelectedStructuralTransport::ScalarReference { base, .. } => base,
-                            SelectedStructuralTransport::Unused
-                            | SelectedStructuralTransport::WholeValue { .. } => return false,
-                        };
-                        match base {
-                            SelectedAddressBase::Local(local) => local == slot,
-                            SelectedAddressBase::Register(register) => {
-                                addresses.of(function, register) == Some(slot)
-                            }
-                        }
-                    })
-            })
+                    }
+                })
+        })
     });
     !exposed
         && !dispatched
@@ -3510,7 +3514,7 @@ mod tests {
 
         // All incoming structural Address bindings must be cleared to Unused.
         for block in &function.blocks {
-            for succ in terminator_successors(&block.terminator) {
+            for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
                 for binding in &succ.structural_bindings {
                     assert!(matches!(
                         binding.transport,
@@ -3970,21 +3974,21 @@ mod tests {
         assert_eq!(function.local_storage_slots[0].id, s1);
 
         // Entry edge keeps its WholeValue copy into S1.
-        let b0_succs = terminator_successors(&function.blocks[0].terminator);
+        let b0_succs = crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&function.blocks[0].terminator);
         assert!(matches!(
-            b0_succs[0].structural_bindings[0].transport,
+            b0_succs.get(0).unwrap().structural_bindings[0].transport,
             SelectedStructuralTransport::WholeValue { destination, .. } if destination == s1
         ));
 
         // Both cyclic internal edges (B1 -> B2 and B2 -> B1) must be cleared to Unused.
-        let b1_succs = terminator_successors(&function.blocks[1].terminator);
+        let b1_succs = crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&function.blocks[1].terminator);
         assert!(matches!(
-            b1_succs[0].structural_bindings[0].transport,
+            b1_succs.get(0).unwrap().structural_bindings[0].transport,
             SelectedStructuralTransport::Unused
         ));
-        let b2_succs = terminator_successors(&function.blocks[2].terminator);
+        let b2_succs = crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&function.blocks[2].terminator);
         assert!(matches!(
-            b2_succs[0].structural_bindings[0].transport,
+            b2_succs.get(0).unwrap().structural_bindings[0].transport,
             SelectedStructuralTransport::Unused
         ));
     }

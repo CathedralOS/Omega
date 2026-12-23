@@ -19,7 +19,7 @@ use selected_instructions::{
     SelectedInstructionProvenance, SelectedMemoryAccess, SelectedMemoryAccessOrigin,
     SelectedMemoryAccessRole, SelectedOperand, SelectedStructuralTransport, SelectedValueTransport,
     VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction,
-    terminator_instruction_mut, terminator_successors, terminator_successors_mut,
+    terminator_instruction_mut, terminator_successors_mut,
 };
 use semantic_vocabulary::{PlaceId, StructuralPlaceKind};
 use terminal_psi::{ByteSequenceCarrier, StructuralTypeShape};
@@ -547,9 +547,11 @@ pub(super) fn entry_block_without_predecessors(function: &SelectedFunction) -> O
         .iter()
         .position(|block| block.id == entry_block_id)?;
     let has_predecessor = function.blocks.iter().any(|block| {
-        terminator_successors(&block.terminator)
-            .iter()
-            .any(|successor| successor.block == entry_block_id)
+        crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(
+            &block.terminator,
+        )
+        .iter()
+        .any(|successor| successor.block == entry_block_id)
     });
     (!has_predecessor).then_some(entry_block_index)
 }
@@ -677,7 +679,7 @@ impl CfgDominators {
         let mut edge_pred_counts = vec![0u32; block_count];
         for block in &function.blocks {
             let start = succ_targets.len();
-            for succ in terminator_successors(&block.terminator) {
+            for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
                 let target_u32 = id_to_idx
                     .get(succ.block.0 as usize)
                     .copied()
@@ -2034,7 +2036,7 @@ fn compute_base_views(
                 _ => {}
             }
         }
-        for succ in terminator_successors(&block.terminator) {
+        for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
             for binding in &succ.bindings {
                 if let SelectedValueTransport::Registers {
                     argument,
@@ -2296,7 +2298,7 @@ impl RegisterUsage {
                 usage.record_inst(&inst.operands);
             }
             usage.record_inst(&terminator_instruction(&block.terminator).operands);
-            for succ in terminator_successors(&block.terminator) {
+            for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
                 for binding in &succ.bindings {
                     if let SelectedValueTransport::Registers {
                         argument,
@@ -2724,7 +2726,11 @@ fn terminator_accepts_merged_provenance(
             | selected_instructions::SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
             | selected_instructions::SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
             | selected_instructions::SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
-    ) && !terminator_successors(terminator).iter().any(|edge| {
+    ) && !crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(
+        terminator,
+    )
+    .iter()
+    .any(|edge| {
         matches!(
             edge.role,
             selected_instructions::SelectedSuccessorRole::OperationContinuation { .. }
@@ -4082,7 +4088,7 @@ fn collect_edge_transported_registers(function: &SelectedFunction) -> Vec<bool> 
         }
     }
     for block in &function.blocks {
-        for succ in terminator_successors(&block.terminator) {
+        for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
             for binding in &succ.bindings {
                 if let SelectedValueTransport::Registers { argument, .. } = binding.transport {
                     mark(argument);

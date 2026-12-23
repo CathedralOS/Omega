@@ -667,7 +667,7 @@ pub(super) fn hoist_loop_float_constants(
                     assign_fp_slot(op.virtual_register, &mut fp_reg_slot, &mut touched_fp_regs);
                 }
             }
-            for succ in terminator_successors(&block.terminator) {
+            for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
                 for binding in &succ.bindings {
                     if let SelectedValueTransport::Registers { argument, .. } = binding.transport {
                         assign_fp_slot(argument, &mut fp_reg_slot, &mut touched_fp_regs);
@@ -797,7 +797,7 @@ pub(super) fn hoist_loop_float_constants(
                         }
                     }
                 }
-                for succ in terminator_successors(&block.terminator) {
+                for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
                     let mut record_edge_arg = |reg: VirtualRegisterId| {
                         let reg_idx = reg.0 as usize;
                         if let Some(&slot) = fp_reg_slot.get(reg_idx)

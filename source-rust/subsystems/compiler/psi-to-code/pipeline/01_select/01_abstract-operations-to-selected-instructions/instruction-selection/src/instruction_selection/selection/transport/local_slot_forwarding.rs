@@ -16,7 +16,6 @@ use selected_instructions::{
     SelectedCasePayloadTransport, SelectedFunction, SelectedInstructionKind,
     SelectedMemoryAccessRole, SelectedStructuralTransport, SelectedTerminator,
     SelectedValueTransport, VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction,
-    terminator_successors,
 };
 use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerValue, ScalarType};
 
@@ -1006,9 +1005,9 @@ pub(super) fn forward_local_slot_loads_with_indexes(
             }
         }
         let succs = if can_propagate && !stored.is_empty() {
-            terminator_successors(&block.terminator)
+            crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator)
         } else {
-            Vec::new()
+            crate::instruction_selection::selection::transport::TerminatorSuccessors::empty()
         };
         let entry_idx = ctx.cfg.entry_idx;
         let child_count = ctx.cfg.dom_children(block_idx).len();
@@ -1867,7 +1866,7 @@ pub(super) fn eliminate_dead_local_slot_stores_with_indexes(
                 escaped[s_idx] = true;
             }
         }
-        for succ in terminator_successors(&block.terminator) {
+        for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
             for binding in &succ.bindings {
                 if let SelectedValueTransport::Registers {
                     argument,
