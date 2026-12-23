@@ -294,11 +294,11 @@ pub(crate) fn weighted_machine_ranges_with_weights(
     machines: &[terminal_psi::TerminalMachine],
     workers: usize,
 ) -> Vec<(std::ops::Range<usize>, usize)> {
-    const MAX_MACHINES_PER_CHUNK: usize = 256;
+    const MAX_MACHINES_PER_CHUNK: usize = 64;
     if machines.is_empty() {
         return Vec::new();
     }
-    let target_chunks = workers.saturating_mul(4).clamp(1, machines.len());
+    let target_chunks = workers.saturating_mul(8).clamp(1, machines.len());
     let mut weights = Vec::with_capacity(machines.len());
     let mut total_weight = 0usize;
     for machine in machines {
@@ -469,21 +469,36 @@ impl Field<Vec<terminal_psi::TerminalMachine>> for ParallelMachines {
             use worker_budget::prelude::*;
             writer.len("list", values.len())?;
             let ranges = weighted_machine_ranges_with_weights(values, workers);
-            let encoded: Vec<(Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes)> = ranges
+            // Dispatch heaviest chunks first (LPT), then reassemble in original machine order.
+            let mut work: Vec<(usize, std::ops::Range<usize>, usize)> = ranges
+                .into_iter()
+                .enumerate()
+                .map(|(index, (range, capacity))| (index, range, capacity))
+                .collect();
+            work.sort_unstable_by(|left, right| {
+                right.2.cmp(&left.2).then_with(|| left.0.cmp(&right.0))
+            });
+            let mut encoded: Vec<(
+                usize,
+                Vec<u8>,
+                psi_declaration_encoding::EncodedIntegerTypes,
+            )> = work
                 .into_par_iter()
-                .map(|(range, capacity)| {
+                .map(|(index, range, capacity)| {
                     let chunk = &values[range];
                     let mut local = Writer::with_capacity(capacity);
                     for machine in chunk {
                         Machine::write(&mut local, machine)?;
                     }
-                    Ok(local.finish_with_integer_types())
+                    let (bytes, types) = local.finish_with_integer_types();
+                    Ok((index, bytes, types))
                 })
                 .collect::<Result<Vec<_>, CodecError>>()?;
-            let total_bytes: usize = encoded.iter().map(|(bytes, _)| bytes.len()).sum();
+            encoded.sort_unstable_by_key(|(index, _, _)| *index);
+            let total_bytes: usize = encoded.iter().map(|(_, bytes, _)| bytes.len()).sum();
             writer.reserve(total_bytes);
             let mut to_drop = Vec::with_capacity(encoded.len());
-            for (bytes, types) in encoded {
+            for (_, bytes, types) in encoded {
                 writer.append_encoded(&bytes, types);
                 to_drop.push(bytes);
             }

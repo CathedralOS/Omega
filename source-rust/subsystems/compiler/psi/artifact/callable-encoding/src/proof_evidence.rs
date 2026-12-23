@@ -59,6 +59,18 @@ fn branch(writer: &mut Writer, branch: &CorrelatedAffineBranchWitness) -> Result
 // tag, non-premise fields in declaration order, conclusion, and premise
 // handles). Using the iterative table codec avoids recursive call stacks on
 // deep derivations — verified by the 32,768-deep test on a 1 MiB stack below.
+/// Estimates encoded byte length of a proof-evidence tree by walking nodes
+/// through `ProofEvidenceTable` (bounded at 4,096 nodes so chunk sizing stays
+/// cheap even on very large derivations).
+pub fn estimate_proof_evidence_bytes(evidence: &ProofEvidenceEnvelope) -> usize {
+    const MAX_SAMPLED_NODES: usize = 4096;
+    const BYTES_PER_NODE: usize = 192;
+    let nodes = psi_declaration_encoding::terms::table::estimate_term_table_nodes::<
+        ProofEvidenceTable,
+    >(&evidence.proof, MAX_SAMPLED_NODES);
+    nodes.saturating_mul(BYTES_PER_NODE)
+}
+
 fn encode_proof_node(writer: &mut Writer, node: &ProofNode) -> Result<(), CodecError> {
     encode_term_table::<ProofEvidenceTable>(writer, node)
 }

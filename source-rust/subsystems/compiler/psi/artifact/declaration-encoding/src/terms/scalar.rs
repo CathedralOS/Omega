@@ -53,6 +53,11 @@ impl TermEncoding for ScalarTermTable {
     type Term = ScalarTerm;
     const LABEL: &'static str = "scalar term";
 
+    #[inline]
+    fn is_leaf(term: &Self::Term) -> bool {
+        term.operands().is_empty()
+    }
+
     fn children<'term>(term: &'term Self::Term, children: &mut ChildSink<'term, Self::Term>) {
         children.extend(term.operands());
     }

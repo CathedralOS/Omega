@@ -29,6 +29,16 @@ impl TermEncoding for IntegerMathTable {
     type Term = IntegerMathTerm;
     const LABEL: &'static str = "integer math term";
 
+    #[inline]
+    fn is_leaf(term: &Self::Term) -> bool {
+        matches!(
+            term,
+            IntegerMathTerm::Embed(_)
+                | IntegerMathTerm::IntegerLiteral(_)
+                | IntegerMathTerm::MathValue { .. }
+        )
+    }
+
     fn children<'term>(term: &'term Self::Term, children: &mut ChildSink<'term, Self::Term>) {
         match term {
             IntegerMathTerm::Add(left, right)
