@@ -6,6 +6,61 @@ const MAX_TRACKED_SLOT_BYTES: usize = 512;
 use super::*;
 use selected_instructions::scratch::{StampMap, StampSet};
 
+/// Reusable scratch tables for `collect_multi_def_vregs*`.
+#[derive(Default)]
+pub(super) struct MultiDefScratch {
+    def_counts: StampMap<usize>,
+    block_entry_param_seen: StampSet,
+}
+
+pub(super) fn visit_multi_def_vregs_with_scratch(
+    function: &SelectedFunction,
+    scratch: &mut MultiDefScratch,
+    mut on_multi_def: impl FnMut(VirtualRegisterId),
+) {
+    scratch.def_counts.clear();
+    scratch.block_entry_param_seen.clear();
+    let def_counts = &mut scratch.def_counts;
+    let block_entry_param_seen = &mut scratch.block_entry_param_seen;
+    let mut record = |id: VirtualRegisterId| {
+        let count = def_counts.get_or_insert_with(id.0, || 0);
+        *count += 1;
+        if *count == 2 {
+            on_multi_def(id);
+        }
+    };
+    for reg in &function.virtual_registers {
+        if reg.origin.is_entry_defined()
+            || reg.entry_fixed_view.is_some()
+            || (matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { .. })
+                && block_entry_param_seen.insert(reg.id.0))
+        {
+            record(reg.id);
+        }
+    }
+    for block in &function.blocks {
+        for succ in terminator_successors(&block.terminator) {
+            successor_registers(succ, |role, register| {
+                if matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
+                    && block_entry_param_seen.insert(register.0)
+                {
+                    record(register);
+                }
+            });
+        }
+        for inst in block_instructions(block) {
+            for op in &inst.operands {
+                if matches!(
+                    op.access,
+                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                ) {
+                    record(op.virtual_register);
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn collect_multi_def_vregs(function: &SelectedFunction) -> VregSet {
     let mut def_counts: StampMap<usize> = StampMap::new();
     let mut block_entry_param_seen = StampSet::new();
@@ -468,11 +523,29 @@ pub(super) fn analyze_non_escaping_slots(
 /// dead-store elimination remove those instructions, keeping the stale binding
 /// pins both the source `FrameAddress` register and the dead parameter slot in
 /// `local_storage_slots`.
+#[cfg(test)]
 pub(super) fn clear_dead_edge_transfer_structural_bindings(
     function: &mut SelectedFunction,
     non_escaping_slots: &FlatSet<LocalStorageSlotId>,
     frame_slot_ptr: &StampMap<(FrameStorageSlotId, u32)>,
 ) -> bool {
+    let mut accessed_slots_buf = Vec::new();
+    clear_dead_edge_transfer_structural_bindings_with_scratch(
+        function,
+        non_escaping_slots,
+        frame_slot_ptr,
+        &mut accessed_slots_buf,
+    )
+    .0
+}
+
+/// Returns `(changed, has_active_et_binding)` reusing `accessed_slots_buf`.
+pub(super) fn clear_dead_edge_transfer_structural_bindings_with_scratch(
+    function: &mut SelectedFunction,
+    non_escaping_slots: &FlatSet<LocalStorageSlotId>,
+    frame_slot_ptr: &StampMap<(FrameStorageSlotId, u32)>,
+    accessed_slots_buf: &mut Vec<LocalStorageSlotId>,
+) -> (bool, bool) {
     let has_active_et_binding = function.blocks.iter().any(|block| {
         terminator_successors(&block.terminator)
             .into_iter()
@@ -487,10 +560,10 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
             })
     });
     if !has_active_et_binding {
-        return false;
+        return (false, false);
     }
 
-    let mut accessed_slots_buf: Vec<LocalStorageSlotId> = Vec::new();
+    accessed_slots_buf.clear();
     for record in &function.normalized_foreign_calls {
         if let Some((operation, result)) = record
             .call
@@ -625,7 +698,13 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
         }
     }
 
-    let accessed_slots: FlatSet<LocalStorageSlotId> = accessed_slots_buf.into_iter().collect();
+    if accessed_slots_buf.len() > 1 {
+        if !accessed_slots_buf.is_sorted() {
+            accessed_slots_buf.sort_unstable();
+        }
+        accessed_slots_buf.dedup();
+    }
+    let accessed_slots_slice = accessed_slots_buf.as_slice();
     let mut changed = false;
     for block in &mut function.blocks {
         for succ in selected_instructions::terminator_successors_mut(&mut block.terminator) {
@@ -657,7 +736,7 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
                         | LocalStorageSlotId::Inlined { .. }
                 );
                 if (non_escaping_slots.contains(&dest) || is_prunable_slot)
-                    && !accessed_slots.contains(&dest)
+                    && !accessed_slots_slice.binary_search(&dest).is_ok()
                 {
                     sb.transport = selected_instructions::SelectedStructuralTransport::Unused;
                     changed = true;
@@ -665,7 +744,7 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
             }
         }
     }
-    changed
+    (changed, true)
 }
 
 pub(super) fn max_used_value_id(function: &SelectedFunction) -> u64 {

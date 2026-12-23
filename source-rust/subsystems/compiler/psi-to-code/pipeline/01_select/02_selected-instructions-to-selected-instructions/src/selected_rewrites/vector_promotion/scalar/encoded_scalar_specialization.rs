@@ -1543,7 +1543,6 @@ pub(super) fn specialize_encoded_scalar_codecs(
     gpr64_class: RegisterClassId,
 ) {
     let n = functions.len();
-    let parallel = n > 1 && worker_budget::current_workers() > 1;
     let has_encoded_scalar = |f: &SelectedFunction| {
         f.blocks.iter().any(|b| {
             b.instructions.iter().any(|i| {
@@ -1555,12 +1554,7 @@ pub(super) fn specialize_encoded_scalar_codecs(
             })
         })
     };
-    let any_encoded_scalar = if parallel {
-        use worker_budget::prelude::*;
-        functions.par_iter().any(has_encoded_scalar)
-    } else {
-        functions.iter().any(has_encoded_scalar)
-    };
+    let any_encoded_scalar = functions.iter().any(has_encoded_scalar);
     if !any_encoded_scalar {
         return;
     }
@@ -1624,16 +1618,9 @@ pub(super) fn specialize_encoded_scalar_codecs(
         }
         (analysis, taken_indices, take_all)
     };
-    let analyzed: Vec<(FuncAnalysis, Vec<usize>, bool)> = if parallel {
-        use worker_budget::prelude::*;
-        functions
-            .par_iter()
-            .map_init(AnalyzeScratch::default, analyze)
-            .collect()
-    } else {
-        let mut scratch = AnalyzeScratch::default();
-        functions.iter().map(|f| analyze(&mut scratch, f)).collect()
-    };
+    let mut scratch = AnalyzeScratch::default();
+    let analyzed: Vec<(FuncAnalysis, Vec<usize>, bool)> =
+        functions.iter().map(|f| analyze(&mut scratch, f)).collect();
 
     // 1. Determine which functions may be called externally / indirectly.
     let mut has_internal_caller = vec![false; n];

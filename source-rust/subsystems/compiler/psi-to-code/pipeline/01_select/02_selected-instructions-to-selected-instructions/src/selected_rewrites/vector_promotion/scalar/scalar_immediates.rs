@@ -25,11 +25,6 @@ impl<V> VregStampMap<V> {
     }
 
     #[inline]
-    fn with_capacity(cap: usize) -> Self {
-        Self(StampMap::with_capacity(cap))
-    }
-
-    #[inline]
     fn clear(&mut self) {
         self.0.clear();
     }
@@ -145,11 +140,17 @@ impl FirstFoldMap {
         self.entries.is_empty()
     }
 
-    fn into_sorted(mut self) -> Vec<(VirtualRegisterId, (usize, usize))> {
+    #[inline]
+    fn clear(&mut self) {
+        self.seen.clear();
+        self.entries.clear();
+    }
+
+    fn sorted_entries(&mut self) -> &[(VirtualRegisterId, (usize, usize))] {
         if !self.entries.is_sorted_by_key(|&(vreg, _)| vreg) {
             self.entries.sort_unstable_by_key(|&(vreg, _)| vreg);
         }
-        self.entries
+        &self.entries
     }
 }
 
@@ -347,20 +348,70 @@ fn commute_branch_for_swapped_compare(
     }
 }
 
+/// Grow-only per-worker scratch recycled across every `fold_scalar_immediates` call.
+pub(crate) struct ScalarImmScratch {
+    mem_access_insts: StampSet,
+    def_counts: VregStampMap<u8>,
+    block_entry_param_seen: StampSet,
+    global_consts: VregStampMap<u64>,
+    global_masked_mod64: VregStampMap<VirtualRegisterId>,
+    mask6_defs: VregStampMap<(usize, usize)>,
+    const_defs: VregStampMap<(usize, usize)>,
+    folded_into: FirstFoldMap,
+    folded_mask6_into: FirstFoldMap,
+    consts: VregStampMap<u64>,
+    clean_bits: VregStampMap<u8>,
+    masked_mod64: VregStampMap<VirtualRegisterId>,
+    linear_offset: VregStampMap<(VirtualRegisterId, u64)>,
+    indexed_bva: BvaTable,
+}
+
+impl Default for ScalarImmScratch {
+    fn default() -> Self {
+        Self {
+            mem_access_insts: StampSet::new(),
+            def_counts: VregStampMap::new(),
+            block_entry_param_seen: StampSet::new(),
+            global_consts: VregStampMap::new(),
+            global_masked_mod64: VregStampMap::new(),
+            mask6_defs: VregStampMap::new(),
+            const_defs: VregStampMap::new(),
+            folded_into: FirstFoldMap::new(),
+            folded_mask6_into: FirstFoldMap::new(),
+            consts: VregStampMap::new(),
+            clean_bits: VregStampMap::new(),
+            masked_mod64: VregStampMap::new(),
+            linear_offset: VregStampMap::new(),
+            indexed_bva: BvaTable::new(),
+        }
+    }
+}
+
 /// Intra-block scalar constant and u12 immediate folding for three-address targets (AArch64):
 /// - `MultiplyI64` / `WrappingAddI64` / `WrappingSubtractI64` / `ByteViewAddress` on two constants -> `MaterializeI64`
 /// - Fold arithmetic and comparisons when the target admits the immediate.
 ///   This includes Arm64's 12-bit field shifted left by 12. Zero can use
 ///   a copy or zero comparison. Wrapping adds can use an address offset.
 /// - 64-bit register shifts whose count is `BitwiseAndI64Mask { width: 6 }` (`& 63`) -> elide redundant mask
+#[cfg(test)]
 pub(super) fn fold_scalar_immediates(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
 ) -> bool {
+    let mut scratch = ScalarImmScratch::default();
+    fold_scalar_immediates_with_scratch(function, environment, keys, is_multi_def, &mut scratch)
+}
+
+pub(super) fn fold_scalar_immediates_with_scratch(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    scratch: &mut ScalarImmScratch,
+) -> bool {
     let multi_def_vregs = MultiDefLookup(is_multi_def);
-    let vreg_cap = function.virtual_registers.len();
     let mat_row = environment.constraint(keys.materialize_i64);
     let copy_row = environment.constraint(keys.copy_i64);
     let ext_row = environment.constraint(keys.extend_integer_word);
@@ -381,7 +432,8 @@ pub(super) fn fold_scalar_immediates(
     };
 
     let has_mem_accesses = !function.memory_accesses.is_empty();
-    let mut mem_access_insts = StampSet::new();
+    let mem_access_insts = &mut scratch.mem_access_insts;
+    mem_access_insts.clear();
     for access in &function.memory_accesses {
         mem_access_insts.insert(access.instruction.0);
     }
@@ -397,8 +449,10 @@ pub(super) fn fold_scalar_immediates(
                 .all(|o| o.tied_to.is_none() && o.fixed_view.is_none())
             && row_effects_fit(row, existing)
     };
-    let mut def_counts: VregStampMap<u8> = VregStampMap::with_capacity(vreg_cap);
-    let mut block_entry_param_seen = StampSet::new();
+    let def_counts = &mut scratch.def_counts;
+    def_counts.clear();
+    let block_entry_param_seen = &mut scratch.block_entry_param_seen;
+    block_entry_param_seen.clear();
     for reg in &function.virtual_registers {
         if reg.origin.is_entry_defined()
             || reg.entry_fixed_view.is_some()
@@ -441,9 +495,12 @@ pub(super) fn fold_scalar_immediates(
             });
         }
     }
-    let mut global_consts: VregStampMap<u64> = VregStampMap::new();
-    let mut global_masked_mod64: VregStampMap<VirtualRegisterId> = VregStampMap::new();
-    let mut mask6_defs: VregStampMap<(usize, usize)> = VregStampMap::new();
+    let global_consts = &mut scratch.global_consts;
+    global_consts.clear();
+    let global_masked_mod64 = &mut scratch.global_masked_mod64;
+    global_masked_mod64.clear();
+    let mask6_defs = &mut scratch.mask6_defs;
+    mask6_defs.clear();
     for (b_idx, block) in function.blocks.iter().enumerate() {
         for (i_idx, inst) in block.instructions.iter().enumerate() {
             let has_fixed_or_tied = inst.operands.iter().any(|o| {
@@ -492,15 +549,18 @@ pub(super) fn fold_scalar_immediates(
         }
     }
 
-    let mut const_defs: VregStampMap<(usize, usize)> = VregStampMap::new();
-    let mut folded_into = FirstFoldMap::new();
-    let mut folded_mask6_into = FirstFoldMap::new();
+    let const_defs = &mut scratch.const_defs;
+    const_defs.clear();
+    let folded_into = &mut scratch.folded_into;
+    folded_into.clear();
+    let folded_mask6_into = &mut scratch.folded_mask6_into;
+    folded_mask6_into.clear();
 
-    let mut consts: VregStampMap<u64> = VregStampMap::with_capacity(vreg_cap);
-    let mut clean_bits: VregStampMap<u8> = VregStampMap::with_capacity(vreg_cap);
-    let mut masked_mod64: VregStampMap<VirtualRegisterId> = VregStampMap::new();
-    let mut linear_offset: VregStampMap<(VirtualRegisterId, u64)> = VregStampMap::new();
-    let mut indexed_bva = BvaTable::new();
+    let mut consts = std::mem::replace(&mut scratch.consts, VregStampMap::new());
+    let mut clean_bits = std::mem::replace(&mut scratch.clean_bits, VregStampMap::new());
+    let mut masked_mod64 = std::mem::replace(&mut scratch.masked_mod64, VregStampMap::new());
+    let mut linear_offset = std::mem::replace(&mut scratch.linear_offset, VregStampMap::new());
+    let mut indexed_bva = std::mem::replace(&mut scratch.indexed_bva, BvaTable::new());
 
     let mut changed = false;
     for (b_idx, block) in function.blocks.iter_mut().enumerate() {
@@ -2594,7 +2654,7 @@ pub(super) fn fold_scalar_immediates(
             let taken = std::mem::take(&mut blocks[src_b].instructions[src_i].provenance);
             merge_provenance_into(&mut blocks[cons_b].instructions[cons_i].provenance, taken);
         };
-        for (const_vreg, (cons_b, cons_i)) in folded_into.into_sorted() {
+        for &(const_vreg, (cons_b, cons_i)) in folded_into.sorted_entries() {
             if used.contains(const_vreg.0) || multi_def_vregs.contains(&const_vreg) {
                 continue;
             }
@@ -2603,7 +2663,7 @@ pub(super) fn fold_scalar_immediates(
             };
             transfer_folded_provenance(&mut function.blocks, mat_b, mat_i, cons_b, cons_i);
         }
-        for (mask_vreg, (cons_b, cons_i)) in folded_mask6_into.into_sorted() {
+        for &(mask_vreg, (cons_b, cons_i)) in folded_mask6_into.sorted_entries() {
             if used.contains(mask_vreg.0) || multi_def_vregs.contains(&mask_vreg) {
                 continue;
             }
@@ -2613,6 +2673,11 @@ pub(super) fn fold_scalar_immediates(
             transfer_folded_provenance(&mut function.blocks, mask_b, mask_i, cons_b, cons_i);
         }
     }
+    scratch.consts = consts;
+    scratch.clean_bits = clean_bits;
+    scratch.masked_mod64 = masked_mod64;
+    scratch.linear_offset = linear_offset;
+    scratch.indexed_bva = indexed_bva;
     changed
 }
 

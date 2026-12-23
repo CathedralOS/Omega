@@ -99,20 +99,38 @@ struct RewriteScratch {
     known_bits: super::known_bits::KnownBitsScratch, // Reusable known-zero/one bit analysis scratch.
 }
 
-/// Saturates `eg` up to `max_iters` rounds, stopping early at fixed point.
-pub(crate) fn saturate(eg: &mut AeGraph, caps: TargetRewriteCaps, max_iters: usize) {
-    let mut pending_equivs: Vec<(EClassId, ENode)> = Vec::new();
-    let mut pending_unions: Vec<(EClassId, EClassId)> = Vec::new();
-    let mut scratch = RewriteScratch::default();
+/// Reusable saturation buffers hoisted across pure regions.
+#[derive(Default)]
+pub(crate) struct SaturateScratch {
+    pending_equivs: Vec<(EClassId, ENode)>,
+    pending_unions: Vec<(EClassId, EClassId)>,
+    rewrite: RewriteScratch,
+}
 
+/// Saturates `eg` up to `max_iters` rounds, stopping early at fixed point.
+#[cfg(any(test, feature = "dag-profile", feature = "dag-bytes"))]
+pub(crate) fn saturate(eg: &mut AeGraph, caps: TargetRewriteCaps, max_iters: usize) {
+    let mut sat = SaturateScratch::default();
+    let _ = saturate_with_scratch(eg, caps, max_iters, &mut sat);
+}
+
+/// Saturates `eg` up to `max_iters` rounds reusing `sat`, returning `true` iff
+/// any union or equivalent e-node was added.
+pub(crate) fn saturate_with_scratch(
+    eg: &mut AeGraph,
+    caps: TargetRewriteCaps,
+    max_iters: usize,
+    sat: &mut SaturateScratch,
+) -> bool {
+    let mut any_changed = false;
     for _ in 0..max_iters {
-        pending_equivs.clear();
-        pending_unions.clear();
+        sat.pending_equivs.clear();
+        sat.pending_unions.clear();
         super::known_bits::collect_with_scratch(
             eg,
-            &mut scratch.known_bits,
-            &mut pending_equivs,
-            &mut pending_unions,
+            &mut sat.rewrite.known_bits,
+            &mut sat.pending_equivs,
+            &mut sat.pending_unions,
         );
 
         let class_count = eg.class_count();
@@ -121,30 +139,32 @@ pub(crate) fn saturate(eg: &mut AeGraph, caps: TargetRewriteCaps, max_iters: usi
             if !eg.is_canonical(class) {
                 continue;
             }
-            scratch.class_nodes.clear();
-            scratch.class_nodes.extend_from_slice(eg.class_nodes(class));
-            for &nid in &scratch.class_nodes {
+            sat.rewrite.class_nodes.clear();
+            sat.rewrite
+                .class_nodes
+                .extend_from_slice(eg.class_nodes(class));
+            for &nid in &sat.rewrite.class_nodes {
                 let node = eg.node(nid);
                 collect_node_rewrites(
                     eg,
                     class,
                     node,
                     caps,
-                    &mut scratch.operand_nodes,
-                    &mut scratch.other_nodes,
-                    &mut pending_equivs,
-                    &mut pending_unions,
+                    &mut sat.rewrite.operand_nodes,
+                    &mut sat.rewrite.other_nodes,
+                    &mut sat.pending_equivs,
+                    &mut sat.pending_unions,
                 );
             }
         }
 
         let mut changed = false;
-        for (a, b) in pending_unions.drain(..) {
+        for (a, b) in sat.pending_unions.drain(..) {
             if eg.union_acyclic(a, b) {
                 changed = true;
             }
         }
-        for (class, node) in pending_equivs.drain(..) {
+        for (class, node) in sat.pending_equivs.drain(..) {
             if eg.add_equivalent(class, node) {
                 changed = true;
             }
@@ -152,8 +172,10 @@ pub(crate) fn saturate(eg: &mut AeGraph, caps: TargetRewriteCaps, max_iters: usi
         if !changed {
             break;
         }
+        any_changed = true;
         eg.rebuild();
     }
+    any_changed
 }
 
 fn add_offset_alternatives(

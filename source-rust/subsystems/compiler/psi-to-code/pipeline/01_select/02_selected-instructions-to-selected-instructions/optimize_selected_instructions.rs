@@ -107,60 +107,7 @@ pub fn loop_feature_probe_diagnostics(
 fn verify_selected_plan_invariants_parallel(
     plan: &selected_instructions::SelectedInstructionPlan,
 ) -> Result<(), selected_instructions::SelectedFunctionInvariantError> {
-    if worker_budget::current_workers() <= 1 || plan.functions.len() < 2 {
-        return selected_instructions::verify_selected_plan_invariants(plan);
-    }
-    use worker_budget::prelude::*;
-    let range_entries = plan.contracts.all_selected_value_ranges();
-    if let Some(pair) = range_entries
-        .windows(2)
-        .find(|window| window[0].0 >= window[1].0)
-    {
-        return Err(
-            selected_instructions::SelectedFunctionInvariantError::InvalidSelectedValueRanges {
-                machine: pair[1].0,
-                reason: "selected value range entries are unordered or duplicated by machine",
-            },
-        );
-    }
-    let function_refs: Vec<_> = plan.functions.iter().collect();
-    let verify_functions = || {
-        function_refs
-            .par_iter()
-            .map_init(
-                selected_instructions::SelectedInvariantScratch::new,
-                |scratch, &function| {
-                    selected_instructions::verify_selected_function_invariants_with_scratch(
-                        function, scratch,
-                    )?;
-                    if let Some(ranges) = plan.contracts.selected_value_ranges(function.machine) {
-                        selected_instructions::verify_selected_function_value_ranges(
-                            function, ranges,
-                        )?;
-                    }
-                    Ok(())
-                },
-            )
-            .collect::<Result<Vec<()>, _>>()
-            .map(|_| ())
-    };
-    let verify_ranges = || {
-        range_entries.par_iter().try_for_each(|(machine, ranges)| {
-            ranges.verify_invariants().map_err(|reason| {
-                selected_instructions::SelectedFunctionInvariantError::InvalidSelectedValueRanges {
-                    machine: *machine,
-                    reason,
-                }
-            })
-        })
-    };
-    let (functions_result, ranges_result) = if range_entries.is_empty() {
-        (verify_functions(), Ok(()))
-    } else {
-        worker_budget::join(verify_functions, verify_ranges)
-    };
-    functions_result?;
-    ranges_result
+    selected_instructions::verify_selected_plan_invariants(plan)
 }
 
 pub fn optimize_selected_instructions(

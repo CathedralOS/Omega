@@ -172,8 +172,6 @@ pub(crate) fn promote_and_simplify_tracking_changes(
     );
     use selected_instruction_analyses::auto_vectorize::LoopIsa;
     use target::X86TargetFeature;
-    use worker_budget::prelude::*;
-    let parallel = functions.len() > 1 && worker_budget::current_workers() > 1;
     let entries = FunctionMachineContext::entry_features(
         functions,
         contracts,
@@ -191,13 +189,15 @@ pub(crate) fn promote_and_simplify_tracking_changes(
             cleanup::DceScratch::default(),
             crate::aegraph::AeGraphBodyScratch::default(),
             if_convert::IfConvertScratch::default(),
+            cleanup::ScalarImmScratch::default(),
         )
     };
-    let run = |(machines, dce_scratch, aegraph_scratch, if_convert_scratch): &mut (
+    let run = |(machines, dce_scratch, aegraph_scratch, if_convert_scratch, scalar_imm_scratch): &mut (
         Option<MachineContexts<'_>>,
         cleanup::DceScratch,
         crate::aegraph::AeGraphBodyScratch,
         if_convert::IfConvertScratch,
+        cleanup::ScalarImmScratch,
     ),
                (index, function): (usize, &mut SelectedFunction)| {
         let mut facts = PromotionFacts::default();
@@ -242,6 +242,7 @@ pub(crate) fn promote_and_simplify_tracking_changes(
             dce_scratch,
             aegraph_scratch,
             if_convert_scratch,
+            scalar_imm_scratch,
         )?;
         // Inlining and packed promotion can expose a sign extension that
         // selection saw as a conversion helper. The original scalar path
@@ -274,20 +275,12 @@ pub(crate) fn promote_and_simplify_tracking_changes(
         facts.late_x86_rewrites |= contracts.is_some() && has_feature_probe(function);
         Ok(facts)
     };
-    let facts = if parallel {
-        functions
-            .par_iter_mut()
-            .enumerate()
-            .map_init(contexts, run)
-            .collect::<Result<Vec<_>, StructuralRewriteError>>()?
-    } else {
-        let mut machines = contexts();
-        functions
-            .iter_mut()
-            .enumerate()
-            .map(|item| run(&mut machines, item))
-            .collect::<Result<Vec<_>, StructuralRewriteError>>()?
-    };
+    let mut machines = contexts();
+    let facts = functions
+        .iter_mut()
+        .enumerate()
+        .map(|item| run(&mut machines, item))
+        .collect::<Result<Vec<_>, StructuralRewriteError>>()?;
     let mut ran_late_x86 = false;
     if let Some(contracts) = contracts
         && environment.target().architecture == target::Architecture::X86_64
@@ -382,18 +375,9 @@ fn for_each_proven_x86_block(
             }
         }
     };
-    if functions.len() > 1 && worker_budget::current_workers() > 1 {
-        use worker_budget::prelude::*;
-        functions
-            .par_iter_mut()
-            .zip(entries.par_iter())
-            .map_init(|| MachineContexts::new(contracts, environment), run)
-            .for_each(|()| {});
-    } else {
-        let mut machines = MachineContexts::new(contracts, environment);
-        for item in functions.iter_mut().zip(entries.iter()) {
-            run(&mut machines, item);
-        }
+    let mut machines = MachineContexts::new(contracts, environment);
+    for item in functions.iter_mut().zip(entries.iter()) {
+        run(&mut machines, item);
     }
 }
 
@@ -981,6 +965,7 @@ fn promote_function(
     dce_scratch: &mut cleanup::DceScratch,
     aegraph_scratch: &mut crate::aegraph::AeGraphBodyScratch,
     if_convert_scratch: &mut if_convert::IfConvertScratch,
+    scalar_imm_scratch: &mut cleanup::ScalarImmScratch,
 ) -> Result<bool, StructuralRewriteError> {
     if function.blocks.is_empty() {
         return Ok(false);
@@ -1030,13 +1015,21 @@ fn promote_function(
         .filter(|ranges| !ranges.register_ranges.is_empty())
         .map(|_| crate::aegraph::EntryRanges::snapshot_parameters(function));
     let mut multi_def_vregs_pre = collect_multi_def_vregs(function);
-    cleanup::fold_scalar_immediates(function, environment, keys, |v| {
-        multi_def_vregs_pre.contains(&v)
-    });
+    cleanup::fold_scalar_immediates_with_scratch(
+        function,
+        environment,
+        keys,
+        |v| multi_def_vregs_pre.contains(&v),
+        scalar_imm_scratch,
+    );
     if cleanup::fold_boolean_branches(function, environment, |v| multi_def_vregs_pre.contains(&v)) {
-        cleanup::fold_scalar_immediates(function, environment, keys, |v| {
-            multi_def_vregs_pre.contains(&v)
-        });
+        cleanup::fold_scalar_immediates_with_scratch(
+            function,
+            environment,
+            keys,
+            |v| multi_def_vregs_pre.contains(&v),
+            scalar_imm_scratch,
+        );
     }
     if cleanup::fold_constant_branches(
         function,
@@ -1249,18 +1242,25 @@ fn promote_function(
         publication,
         |v| post_multi_def.contains(&v),
     );
-    let mid_fold = cleanup::fold_scalar_immediates(function, environment, keys, |v| {
-        post_multi_def.contains(&v)
-    });
-    let mid_bool =
-        cleanup::fold_boolean_branches(function, environment, |v| post_multi_def.contains(&v));
-    let mid_const = cleanup::fold_constant_branches(
-        function,
-        environment,
-        keys,
-        |v| post_multi_def.contains(&v),
-        true,
-    );
+    let run_mid_scalar = dirty_for_machine || split_tbl || elided_mul;
+    let mid_fold = run_mid_scalar
+        && cleanup::fold_scalar_immediates_with_scratch(
+            function,
+            environment,
+            keys,
+            |v| post_multi_def.contains(&v),
+            scalar_imm_scratch,
+        );
+    let mid_bool = run_mid_scalar
+        && cleanup::fold_boolean_branches(function, environment, |v| post_multi_def.contains(&v));
+    let mid_const = run_mid_scalar
+        && cleanup::fold_constant_branches(
+            function,
+            environment,
+            keys,
+            |v| post_multi_def.contains(&v),
+            true,
+        );
     let mid_rewrote = split_tbl || elided_mul || mid_fold || mid_bool || mid_const;
     if mid_rewrote {
         machine_fresh = false;
@@ -1351,9 +1351,13 @@ fn promote_function(
         machine_fresh = false;
         cfg_mutated = true;
         let post_contract_multi_def = collect_multi_def_vregs(function);
-        cleanup::fold_scalar_immediates(function, environment, keys, |v| {
-            post_contract_multi_def.contains(&v)
-        });
+        cleanup::fold_scalar_immediates_with_scratch(
+            function,
+            environment,
+            keys,
+            |v| post_contract_multi_def.contains(&v),
+            scalar_imm_scratch,
+        );
         cleanup::fold_boolean_branches(function, environment, |v| {
             post_contract_multi_def.contains(&v)
         });
@@ -1367,9 +1371,13 @@ fn promote_function(
             true,
             dce_scratch,
         );
-        cleanup::fold_scalar_immediates(function, environment, keys, |v| {
-            post_contract_multi_def.contains(&v)
-        });
+        cleanup::fold_scalar_immediates_with_scratch(
+            function,
+            environment,
+            keys,
+            |v| post_contract_multi_def.contains(&v),
+            scalar_imm_scratch,
+        );
         if cleanup::fold_boolean_branches(function, environment, |v| {
             post_contract_multi_def.contains(&v)
         }) | cleanup::fold_constant_branches(
@@ -2422,12 +2430,7 @@ fn insert_module_late_vzeroupper(
                 .instructions()
                 .any(|instruction| wide_vector_operation(instruction.kind))
     };
-    let mut may_dirty_ymm: Vec<bool> = if n > 1 && worker_budget::current_workers() > 1 {
-        use worker_budget::prelude::*;
-        functions.par_iter().map(directly_dirty).collect()
-    } else {
-        functions.iter().map(directly_dirty).collect()
-    };
+    let mut may_dirty_ymm: Vec<bool> = functions.iter().map(directly_dirty).collect();
     if !may_dirty_ymm.contains(&true) {
         return;
     }
@@ -2485,12 +2488,7 @@ fn insert_module_late_vzeroupper(
         (direct, tail, indirect)
     };
     let per_func_edges: Vec<(Vec<usize>, Vec<usize>, bool)> =
-        if n > 1 && worker_budget::current_workers() > 1 {
-            use worker_budget::prelude::*;
-            functions.par_iter().map(extract_edges).collect()
-        } else {
-            functions.iter().map(extract_edges).collect()
-        };
+        functions.iter().map(extract_edges).collect();
     let total_direct: usize = per_func_edges.iter().map(|(d, _, _)| d.len()).sum();
     let total_tail: usize = per_func_edges.iter().map(|(_, t, _)| t.len()).sum();
     let mut direct_callee_offsets = Vec::with_capacity(n + 1);
@@ -2723,12 +2721,7 @@ fn insert_module_late_vzeroupper(
             function.machine
         );
     };
-    if n > 1 && worker_budget::current_workers() > 1 {
-        use worker_budget::prelude::*;
-        functions.par_iter_mut().enumerate().for_each(emit);
-    } else {
-        functions.iter_mut().enumerate().for_each(emit);
-    }
+    functions.iter_mut().enumerate().for_each(emit);
 }
 
 #[allow(clippy::too_many_arguments)]

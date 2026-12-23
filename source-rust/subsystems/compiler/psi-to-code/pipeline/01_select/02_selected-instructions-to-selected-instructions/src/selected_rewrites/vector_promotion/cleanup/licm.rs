@@ -1592,6 +1592,13 @@ pub(super) fn hoist_loop_invariants(
 /// natural loops into their unique `Jump` preheader, with CSE and a
 /// target-aware vector register pressure cap.
 /// Preserves `blocks_and_calls_unchanged` and exact `provenance` accounting.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HoistOutcome {
+    Acyclic,
+    Unchanged,
+    Changed,
+}
+
 pub(super) fn hoist_with_machine(
     machine: &FunctionMachineContext,
     function: &mut SelectedFunction,
@@ -1600,7 +1607,7 @@ pub(super) fn hoist_with_machine(
     slot_size_of: impl Fn(LocalStorageSlotId) -> usize,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
 ) -> bool {
-    let hoisted = hoist_invariants(
+    let outcome = hoist_invariants_outcome(
         function,
         environment,
         vec128_class,
@@ -1609,6 +1616,10 @@ pub(super) fn hoist_with_machine(
         Motion::Full,
         machine,
     );
+    if outcome == HoistOutcome::Acyclic {
+        return false;
+    }
+    let hoisted = outcome == HoistOutcome::Changed;
     let promoted = loop_scalar_promotion::promote_loop_scalar_fields(
         function,
         usize::from(machine.gpr_capacity()),
@@ -1670,9 +1681,29 @@ fn hoist_invariants(
     motion: Motion,
     machine: &FunctionMachineContext,
 ) -> bool {
+    hoist_invariants_outcome(
+        function,
+        environment,
+        vec128_class,
+        slot_size_of,
+        is_multi_def,
+        motion,
+        machine,
+    ) == HoistOutcome::Changed
+}
+
+fn hoist_invariants_outcome(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    vec128_class: RegisterClassId,
+    slot_size_of: impl Fn(LocalStorageSlotId) -> usize,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    motion: Motion,
+    machine: &FunctionMachineContext,
+) -> HoistOutcome {
     let num_blocks = function.blocks.len();
     if num_blocks < 2 {
-        return false;
+        return HoistOutcome::Acyclic;
     }
 
     let blocks_sorted = function.blocks.iter().is_sorted_by_key(|block| block.id);
@@ -1692,7 +1723,7 @@ fn hoist_invariants(
         &block_index_by_id,
         function.entry_block,
     ) else {
-        return false;
+        return HoistOutcome::Acyclic;
     };
 
     // Build flat CSR successor and predecessor graphs (4 Vecs total).
@@ -1740,7 +1771,7 @@ fn hoist_invariants(
     };
 
     let Some(doms) = compute_dominators_if_cyclic(num_blocks, entry_idx, &preds, &succs) else {
-        return false;
+        return HoistOutcome::Acyclic;
     };
 
     // Collect natural loops keyed by header block index, ordered innermost-first.
@@ -1779,7 +1810,7 @@ fn hoist_invariants(
         loops_by_header.push((h, in_loop, ordered));
     }
     if loops_by_header.is_empty() {
-        return false;
+        return HoistOutcome::Acyclic;
     }
     if !loops_by_header.is_sorted_by_key(|(h, _, ordered)| (ordered.len(), *h)) {
         loops_by_header.sort_by_key(|(h, _, ordered)| (ordered.len(), *h));
@@ -3052,7 +3083,11 @@ fn hoist_invariants(
         }
     }
 
-    total_changed
+    if total_changed {
+        HoistOutcome::Changed
+    } else {
+        HoistOutcome::Unchanged
+    }
 }
 
 fn solve_loop_pressure_liveness_worklist(
