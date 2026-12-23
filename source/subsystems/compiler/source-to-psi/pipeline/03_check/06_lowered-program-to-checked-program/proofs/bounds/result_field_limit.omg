@@ -102,7 +102,7 @@ machine argument_bound(
         caller == 0 || caller > program.machine_count || caller > program.machines.length || field == 0 || block_local >= workspace.dominators.length -> false,
         load.op == |ir|::OP_STRUCT_INIT && constructor_bound(program, facts, workspace, verdict, caller, block_idx, block_local, load, field - 1, limit, length) ->
             true,
-        |records|::proves(program, facts, verdict, caller, value, field, 0, limit, length, @workspace.branches[..], @workspace.dominators[block_local].positive, @workspace.dominators[block_local].negative) ->
+        |records|::proves(program, facts, verdict, @workspace.collection_lengths[..], caller, value, field, 0, limit, length, @workspace.branches[..], @workspace.dominators[block_local].positive, @workspace.dominators[block_local].negative) ->
             true,
         |types|::type_kind(@facts.pool, load.type_id) != |types|::TY_KIND_DATA -> false,
         _ -> {

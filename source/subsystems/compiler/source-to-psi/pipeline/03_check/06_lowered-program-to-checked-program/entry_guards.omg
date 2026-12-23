@@ -652,6 +652,7 @@ public machine admits(
                     program,
                     facts,
                     verdict,
+                    @workspace.collection_lengths[..],
                     caller_machine_idx,
                     actual(program, call, value),
                     value.field,
