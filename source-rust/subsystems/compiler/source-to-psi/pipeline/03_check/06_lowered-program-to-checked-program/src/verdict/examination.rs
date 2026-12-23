@@ -71,7 +71,7 @@ pub(super) fn examine_with_retention(
         crate::PassOneDischargeReuse::None,
         None,
         crate::ProofWorkPolicy::default(),
-        &mut Vec::new(),
+        &mut None,
         activity,
         further,
     )
@@ -87,7 +87,7 @@ pub(super) fn examine_with_retention_and_reuse(
     pass_one_reuse: crate::PassOneDischargeReuse<'_>,
     verified_prelude: Option<crate::publication::prelude_reuse::VerifiedPreludeContext<'_>>,
     policy: crate::ProofWorkPolicy,
-    pending_prelude_captures: &mut Vec<crate::publication::prelude_reuse::PendingPreludeCapture>,
+    pending_prelude: &mut Option<crate::publication::prelude_reuse::PendingPrelude>,
     activity: &mut crate::ProofSearchActivity,
     further: &mut Vec<Refusal>,
 ) -> Result<Examined, Checked<RouteVerdict>> {
@@ -331,25 +331,10 @@ pub(super) fn examine_with_retention_and_reuse(
             );
             if affine_unestablished.is_empty()
                 && finished.is_ok()
-                && let Some(mut plan) = prelude_plan.take()
-                && !plan.pending_captures.is_empty()
+                && let Some(mut pending) = prelude_plan.take().and_then(|plan| plan.capture)
             {
-                for capture in &mut plan.pending_captures {
-                    let ends = verified
-                        .borrow_ends
-                        .binary_search_by_key(&capture.machine_id, |(machine, _)| *machine)
-                        .map_or_else(
-                            |_| Vec::new(),
-                            |index| verified.borrow_ends[index].1.clone(),
-                        );
-                    if let Ok(index) = verified
-                        .claims
-                        .binary_search_by_key(&capture.machine_id, |(machine, _)| *machine)
-                    {
-                        capture.affine = Some((ends, verified.claims[index].1.clone()));
-                    }
-                }
-                pending_prelude_captures.extend(plan.pending_captures);
+                pending.affine = Some(verified.clone());
+                *pending_prelude = Some(pending);
             }
             if affine_unestablished.is_empty()
                 && finished.is_ok()

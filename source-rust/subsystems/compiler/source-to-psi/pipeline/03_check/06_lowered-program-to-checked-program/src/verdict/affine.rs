@@ -311,7 +311,7 @@ fn plan_affine_machines(
         {
             return Ok(VerifiedMachineAffine {
                 unavailable: Vec::new(),
-                borrowed_header_ends: entry.borrowed_header_ends.clone(),
+                borrowed_header_ends: entry.borrowed_header_ends.to_vec(),
                 claims: entry.claims.clone(),
             });
         }

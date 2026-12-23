@@ -741,7 +741,7 @@ impl SideTableBuildInterval {
                             lowered,
                             Default::default(),
                             ProofWorkPolicy::default(),
-                            prefix.verified_prelude(),
+                            prefix.verified_preludes(),
                             mask,
                         )
                     } else {

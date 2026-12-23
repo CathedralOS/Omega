@@ -348,7 +348,7 @@ impl FactAccountingMode {
 
 // Single production entry and publication outputs.
 pub use publication::{
-    AcceptedAdvisories, CheckedPublication, PublicationRejection, VerifiedPreludeLedger,
+    AcceptedAdvisories, CheckedPublication, PublicationRejection, VerifiedBuildPreludes,
     judge_publication, judge_publication_check_only, judge_publication_with_fact_accounting,
     judge_publication_with_retry_info, judge_publication_with_retry_info_eager_advisories,
     judge_publication_with_verified_prelude,
