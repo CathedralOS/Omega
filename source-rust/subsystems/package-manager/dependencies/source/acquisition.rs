@@ -100,6 +100,7 @@ pub struct BuildSourceAcquisitions<'operation> {
     source_indices_by_root: Vec<u32>, // Indices into `sources` sorted by `root_request`, rebuilt lazily when `sources.len()` grows.
     pub(super) sources: Vec<AcquiredBuildSource>, // Sorted by `(lineage, navigation)` for binary search; capped at `max_packages`.
     pub(super) bundled: Option<super::bundled::BundledPackages>,
+    pub(super) bundled_prefetch: Option<super::bundled::BundledPrefetch>,
     pub(super) workspaces: Vec<super::workspace_acquisition::ExecutedWorkspace>,
 }
 
@@ -195,6 +196,7 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
             source_indices_by_root: Vec::new(),
             sources: Vec::new(),
             bundled: None,
+            bundled_prefetch: None,
             workspaces: Vec::new(),
         }
     }
