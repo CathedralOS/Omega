@@ -39,15 +39,48 @@ machine find_body_instr_step(
     instr_id: u64,
     idx: u64
 ) -> u64
-    requires idx <= body_len
-    terminates by body_len - idx {
-    match idx < body_len && idx < body.length {
-        false -> body_len,
+    requires idx <= body_len {
+    match idx == 0u64 && body_len > 0u64 && body.length > 0u64 {
         true ->
-            match body[idx].instruction_id == instr_id {
-                true -> idx,
-                false -> find_body_instr_step(body, body_len, instr_id, idx + 1u64)
-            }
+            match instr_id < body_len && instr_id < body.length && body[instr_id].instruction_id == instr_id {
+                true -> instr_id,
+                false ->
+                    match instr_id > 0u64 && instr_id - 1u64 < body_len && instr_id - 1u64 < body.length && body[instr_id - 1u64].instruction_id == instr_id {
+                        true -> instr_id - 1u64,
+                        false -> {
+                            let first_id: u64 = body[0u64].instruction_id;
+                            match instr_id >= first_id {
+                                true -> {
+                                    let delta: u64 = instr_id - first_id;
+                                    match delta < body_len && delta < body.length && body[delta].instruction_id == instr_id {
+                                        true -> delta,
+                                        false -> scan(body, body_len, instr_id, 0u64)
+                                    }
+                                },
+                                false -> scan(body, body_len, instr_id, 0u64)
+                            }
+                        }
+                    }
+            },
+        false -> scan(body, body_len, instr_id, idx)
+    }
+
+    machine scan(
+        rows: @[BlockInstructionRow],
+        limit: u64,
+        wanted: u64,
+        pos: u64
+    ) -> u64
+        requires pos <= limit
+        terminates by limit - pos {
+        match pos < limit && pos < rows.length {
+            false -> limit,
+            true ->
+                match rows[pos].instruction_id == wanted {
+                    true -> pos,
+                    false -> scan(rows, limit, wanted, pos + 1u64)
+                }
+        }
     }
 }
 
