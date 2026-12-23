@@ -634,9 +634,12 @@ pub(crate) struct SideTableSymbolIndex {
     /// Module scope of toolchain `core/math/nat.omg` when admitted in `SourceMap`
     /// (exposes core proof natural `Nat` unqualified).
     core_nat_module: Option<SymbolId>,
-    /// Sorted `(build_source_id, product_module_scope)` pairs for same-package product files
-    /// visible to `build.omg` in that package root.
-    build_package_product_modules: Vec<(SourceId, SymbolId)>,
+    /// Sorted `(build_source_id, group_index)` pairs mapping each `DependencyScope::Build`
+    /// source to its package's slice inside `product_module_groups`.
+    build_package_product_groups: Vec<(SourceId, u32)>,
+    /// Per-package sorted, deduplicated lists of product module scopes visible to Build files
+    /// in that `(package_identity, package_root)` group.
+    product_module_groups: Vec<Vec<SymbolId>>,
     /// Admitted toolchain `core` authority/service module scopes (`authority/*.omg`,
     /// `memory/unsafe.omg`, `process/process_exit.omg`) for `reaches` service lookup.
     core_service_modules: Vec<SymbolId>,
@@ -717,7 +720,8 @@ struct InstalledDeclarations {
     build_prelude_namespaces: Vec<(u32, SourceId)>,
     build_members: Vec<(SymbolId, symbol_resolved_trees::side_table::BuildCall)>,
     build_scope_sources: Vec<SourceId>,
-    build_package_product_modules: Vec<(SourceId, SymbolId)>,
+    build_package_product_groups: Vec<(SourceId, u32)>,
+    product_module_groups: Vec<Vec<SymbolId>>,
     core_service_modules: Vec<SymbolId>,
     build_reflection_modules: Vec<SymbolId>,
     builtin_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
@@ -759,7 +763,8 @@ impl SideTableSymbolIndex {
             self.build_prelude_namespaces = prefix.build_prelude_namespaces;
             self.build_members = prefix.build_members;
             self.build_scope_sources = prefix.build_scope_sources;
-            self.build_package_product_modules = prefix.build_package_product_modules;
+            self.build_package_product_groups = prefix.build_package_product_groups;
+            self.product_module_groups = prefix.product_module_groups;
             self.core_service_modules = prefix.core_service_modules;
             self.build_reflection_modules = prefix.build_reflection_modules;
             self.builtin_modules = prefix.builtin_modules;
@@ -824,7 +829,8 @@ impl SideTableSymbolIndex {
             build_prelude_namespaces: std::mem::take(&mut self.build_prelude_namespaces),
             build_members: std::mem::take(&mut self.build_members),
             build_scope_sources: std::mem::take(&mut self.build_scope_sources),
-            build_package_product_modules: std::mem::take(&mut self.build_package_product_modules),
+            build_package_product_groups: std::mem::take(&mut self.build_package_product_groups),
+            product_module_groups: std::mem::take(&mut self.product_module_groups),
             core_service_modules: std::mem::take(&mut self.core_service_modules),
             build_reflection_modules: std::mem::take(&mut self.build_reflection_modules),
             builtin_modules: std::mem::take(&mut self.builtin_modules),
@@ -911,7 +917,8 @@ impl SideTableSymbolIndex {
             build_members: Vec::new(),
             build_scope_sources: Vec::new(),
             core_nat_module: None,
-            build_package_product_modules: Vec::new(),
+            build_package_product_groups: Vec::new(),
+            product_module_groups: Vec::new(),
             core_service_modules: Vec::new(),
             build_reflection_modules: Vec::new(),
             transient_builtin_types: Vec::new(),
@@ -2207,17 +2214,32 @@ impl SideTableSymbolIndex {
         self.core_nat_module = Some(module_scope);
     }
 
-    pub(crate) fn add_build_package_product_module(
+    pub(crate) fn add_build_package_product_groups(
         &mut self,
-        build_source_id: SourceId,
-        product_module_scope: SymbolId,
+        groups: impl IntoIterator<Item = (Vec<SourceId>, Vec<SymbolId>)>,
     ) {
-        let key = (build_source_id, product_module_scope);
-        if let Err(position) = self.build_package_product_modules.binary_search_by_key(
-            &(build_source_id.0, product_module_scope.raw()),
-            |&(s, m)| (s.0, m.raw()),
-        ) {
-            self.build_package_product_modules.insert(position, key);
+        let mut added = false;
+        for (build_sources, mut product_modules) in groups {
+            if build_sources.is_empty() || product_modules.is_empty() {
+                continue;
+            }
+            product_modules.sort_unstable_by_key(|scope| scope.raw());
+            product_modules.dedup();
+            let group_index = u32::try_from(self.product_module_groups.len())
+                .expect("product module group count fits in u32");
+            self.product_module_groups.push(product_modules);
+            self.build_package_product_groups
+                .reserve(build_sources.len());
+            for build_source_id in build_sources {
+                self.build_package_product_groups
+                    .push((build_source_id, group_index));
+            }
+            added = true;
+        }
+        if added {
+            self.build_package_product_groups
+                .sort_unstable_by_key(|&(source_id, group_index)| (source_id.0, group_index));
+            self.build_package_product_groups.dedup();
         }
     }
 
@@ -2731,31 +2753,43 @@ impl SideTableSymbolIndex {
                     {
                         return Some(found);
                     }
-                    let scan_product_modules = |entries: &[(SourceId, SymbolId)]| {
-                        let start = entries.partition_point(|&(src, _)| src.0 < record.source_id.0);
-                        for &(src, product_module) in &entries[start..] {
-                            if src.0 != record.source_id.0 {
-                                break;
+                    let scan_product_modules =
+                        |entries: &[(SourceId, u32)], groups: &[Vec<SymbolId>]| {
+                            let start =
+                                entries.partition_point(|&(src, _)| src.0 < record.source_id.0);
+                            for &(src, group_index) in &entries[start..] {
+                                if src.0 != record.source_id.0 {
+                                    break;
+                                }
+                                let Some(product_modules) = groups.get(group_index as usize) else {
+                                    continue;
+                                };
+                                for &product_module in product_modules {
+                                    if product_module != scope_symbol
+                                        && let Some(found) = self.find_direct_child_in_namespace(
+                                            product_module,
+                                            name_id,
+                                            namespace_mask,
+                                        )
+                                    {
+                                        return Some(found);
+                                    }
+                                }
                             }
-                            if product_module != scope_symbol
-                                && let Some(found) = self.find_direct_child_in_namespace(
-                                    product_module,
-                                    name_id,
-                                    namespace_mask,
-                                )
-                            {
-                                return Some(found);
-                            }
-                        }
-                        None
-                    };
-                    if let Some(found) = scan_product_modules(&self.build_package_product_modules) {
+                            None
+                        };
+                    if let Some(found) = scan_product_modules(
+                        &self.build_package_product_groups,
+                        &self.product_module_groups,
+                    ) {
                         return Some(found);
                     }
                     if let Some(prefix) = &self.installed
-                        && !prefix.build_package_product_modules.is_empty()
-                        && let Some(found) =
-                            scan_product_modules(&prefix.build_package_product_modules)
+                        && !prefix.build_package_product_groups.is_empty()
+                        && let Some(found) = scan_product_modules(
+                            &prefix.build_package_product_groups,
+                            &prefix.product_module_groups,
+                        )
                     {
                         return Some(found);
                     }
@@ -4110,7 +4144,7 @@ mod tests {
 
         index.mark_build_scope_source(build_pkg_a);
         index.mark_build_scope_source(build_pkg_b);
-        index.add_build_package_product_module(build_pkg_a, product_scope_a);
+        index.add_build_package_product_groups([(vec![build_pkg_a], vec![product_scope_a])]);
         index.add_core_service_module(core_auth_scope);
 
         let entry_name = index.names.intern("plugin_init");
