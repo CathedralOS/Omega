@@ -35,10 +35,129 @@ machine require_true(
     }
 }
 
-machine make_valid_context_input(
-) -> |rc|::ReviewContextInput
+data TestContextInput [copy] {
+    target_profile: u64;
+    boundary_count: u64;
+    boundaries: [|rc|::BoundaryRow; 16];
+    mechanism_count: u64;
+    mechanisms: [|rc|::MechanismInputRow; 16];
+    settlement_count: u64;
+    settlements: [|rc|::SettlementInputRow; 16];
+    component_count: u64;
+    components: [|rc|::ComponentSettlementRow; 16];
+    candidate_count: u64;
+    candidates: [|rc|::InstalledCandidateRow; 16];
+}
+
+data TestContext [copy] {
+    status: u64;
+    target_profile: u64;
+    boundary_count: u64;
+    boundaries: [|rc|::BoundaryRow; 16];
+    mechanism_count: u64;
+    mechanisms: [|rc|::MechanismIndexRow; 16];
+    component_count: u64;
+    components: [|rc|::ComponentSettlementRow; 16];
+    candidate_count: u64;
+    candidates: [|rc|::InstalledCandidateRow; 16];
+}
+
+machine test_build_review_context(
+    input: @TestContextInput
+) -> TestContext
     reaches none {
-    mutable inp: |rc|::ReviewContextInput;
+    mutable context: TestContext;
+    context.target_profile = input.target_profile;
+    mutable identity_scratch: [u64; 16];
+    let header: |rc|::ReviewContextHeader = |rc|::build_review_context_into(
+        input.target_profile,
+        @input.boundaries[..],
+        input.boundary_count,
+        @input.mechanisms[..],
+        input.mechanism_count,
+        @input.settlements[..],
+        input.settlement_count,
+        @input.components[..],
+        input.component_count,
+        @input.candidates[..],
+        input.candidate_count,
+        @mutable identity_scratch[..],
+        @mutable context.boundaries[..],
+        @mutable context.mechanisms[..],
+        @mutable context.components[..],
+        @mutable context.candidates[..]
+    );
+    context.status = header.status;
+    context.boundary_count = header.boundary_count;
+    context.mechanism_count = header.mechanism_count;
+    context.component_count = header.component_count;
+    context.candidate_count = header.candidate_count;
+    context
+}
+
+machine test_lookup_boundary(
+    context: @TestContext,
+    boundary_id: u64
+) -> |rc|::LookupResult
+    reaches none {
+    |rc|::lookup_boundary_slice(context.status, @context.boundaries[..], context.boundary_count, boundary_id)
+}
+
+machine test_lookup_mechanism(
+    context: @TestContext,
+    boundary_id: u64
+) -> |rc|::LookupResult
+    reaches none {
+    |rc|::lookup_mechanism_slice(context.status, @context.mechanisms[..], context.mechanism_count, boundary_id)
+}
+
+machine test_lookup_native_binding(
+    context: @TestContext,
+    boundary_id: u64
+) -> |rc|::LookupResult
+    reaches none {
+    |rc|::lookup_native_binding_slice(context.status, @context.mechanisms[..], context.mechanism_count, boundary_id)
+}
+
+machine test_component_authority(
+    context: @TestContext,
+    boundary_id: u64
+) -> |rc|::StatusValueResult
+    reaches none {
+    |rc|::component_authority_indexed(context.status, @context.components[..], context.component_count, boundary_id)
+}
+
+machine test_checked_adapter(
+    context: @TestContext,
+    requirement_id: u64,
+    spec: @|rc|::SelectedAdapterSpec
+) -> |rc|::StatusValueResult
+    reaches none {
+    |rc|::checked_adapter_indexed(context.status, context.target_profile, @context.candidates[..], context.candidate_count, requirement_id, spec)
+}
+
+machine test_exact_mechanism(
+    context: @TestContext,
+    boundary_id: u64,
+    binding_kind: u64,
+    syscall_number: u64
+) -> |rc|::StatusValueResult
+    reaches none {
+    |rc|::exact_mechanism_slice(
+        context.status,
+        context.target_profile,
+        @context.mechanisms[..],
+        context.mechanism_count,
+        boundary_id,
+        binding_kind,
+        syscall_number
+    )
+}
+
+machine make_valid_context_input(
+) -> TestContextInput
+    reaches none {
+    mutable inp: TestContextInput;
     inp.target_profile = 1;
 
     // Unsorted boundaries: 30, 10, 20
@@ -120,97 +239,97 @@ public machine test_build_and_settlements()
     crashes? Trap
     reaches none {
     // 1. Valid construction + lookups (unsorted inputs sorted & indexed)
-    let valid: |rc|::ReviewContextInput = make_valid_context_input();
-    let ctx: |rc|::ReviewContext = |rc|::build_review_context(@valid);
+    let valid: TestContextInput = make_valid_context_input();
+    let ctx: TestContext = test_build_review_context(@valid);
     require_true(ctx.status == |rc|::RC_OK);
 
-    let b20: |rc|::LookupResult = |rc|::lookup_boundary(@ctx, 20);
+    let b20: |rc|::LookupResult = test_lookup_boundary(@ctx, 20);
     require_true(b20.found && b20.value == 200 && b20.extra == 2);
-    require_true(!|rc|::lookup_boundary(@ctx, 99).found);
+    require_true(!test_lookup_boundary(@ctx, 99).found);
 
-    let m30: |rc|::LookupResult = |rc|::lookup_mechanism(@ctx, 30);
+    let m30: |rc|::LookupResult = test_lookup_mechanism(@ctx, 30);
     require_true(m30.found && m30.value == 3000 && m30.extra == |rc|::MECH_SYSCALL);
 
-    let nb20: |rc|::LookupResult = |rc|::lookup_native_binding(@ctx, 20);
+    let nb20: |rc|::LookupResult = test_lookup_native_binding(@ctx, 20);
     require_true(nb20.found && nb20.value == 501 && nb20.extra == 601);
-    require_true(!|rc|::lookup_native_binding(@ctx, 10).found);
+    require_true(!test_lookup_native_binding(@ctx, 10).found);
 
     // 2. Single-boundary fast path (<= 1 boundary skips identity sort)
-    mutable one_b: |rc|::ReviewContextInput;
+    mutable one_b: TestContextInput;
     one_b.boundaries[0] = |rc|::BoundaryRow { boundary_id: 5, identity: 55, param_arity: 0 };
     one_b.boundary_count = 1;
-    let ctx1: |rc|::ReviewContext = |rc|::build_review_context(@one_b);
-    require_true(ctx1.status == |rc|::RC_OK && |rc|::lookup_boundary(@ctx1, 5).value == 55);
+    let ctx1: TestContext = test_build_review_context(@one_b);
+    require_true(ctx1.status == |rc|::RC_OK && test_lookup_boundary(@ctx1, 5).value == 55);
 
     // 3. Empty boundary identity, duplicate boundary identity, duplicate boundary ID, duplicate mechanism
-    mutable empty_id: |rc|::ReviewContextInput = make_valid_context_input();
+    mutable empty_id: TestContextInput = make_valid_context_input();
     empty_id.boundaries[1].identity = 0;
-    require_true(|rc|::build_review_context(@empty_id).status == |rc|::RC_ERR_BOUNDARY_ID_OR_IDENTITY);
+    require_true(test_build_review_context(@empty_id).status == |rc|::RC_ERR_BOUNDARY_ID_OR_IDENTITY);
 
-    mutable dup_id: |rc|::ReviewContextInput = make_valid_context_input();
+    mutable dup_id: TestContextInput = make_valid_context_input();
     dup_id.boundaries[2].identity = 100;
-    require_true(|rc|::build_review_context(@dup_id).status == |rc|::RC_ERR_BOUNDARY_ID_OR_IDENTITY);
+    require_true(test_build_review_context(@dup_id).status == |rc|::RC_ERR_BOUNDARY_ID_OR_IDENTITY);
 
-    mutable dup_bid: |rc|::ReviewContextInput = make_valid_context_input();
+    mutable dup_bid: TestContextInput = make_valid_context_input();
     dup_bid.boundaries[2].boundary_id = 10;
-    require_true(|rc|::build_review_context(@dup_bid).status == |rc|::RC_ERR_BOUNDARY_ID_OR_IDENTITY);
+    require_true(test_build_review_context(@dup_bid).status == |rc|::RC_ERR_BOUNDARY_ID_OR_IDENTITY);
 
-    mutable dup_mech: |rc|::ReviewContextInput = make_valid_context_input();
+    mutable dup_mech: TestContextInput = make_valid_context_input();
     dup_mech.mechanisms[3] = dup_mech.mechanisms[0];
     dup_mech.mechanism_count = 4;
-    require_true(|rc|::build_review_context(@dup_mech).status == |rc|::RC_ERR_DUPLICATE_MECHANISM);
+    require_true(test_build_review_context(@dup_mech).status == |rc|::RC_ERR_DUPLICATE_MECHANISM);
 
     // 4. Native binding missing mechanism / competing executions
-    mutable nb_no_m: |rc|::ReviewContextInput = make_valid_context_input();
+    mutable nb_no_m: TestContextInput = make_valid_context_input();
     nb_no_m.settlements[0].boundary_id = 99;
-    require_true(|rc|::build_review_context(@nb_no_m).status == |rc|::RC_ERR_NATIVE_BINDING_NO_MECH);
+    require_true(test_build_review_context(@nb_no_m).status == |rc|::RC_ERR_NATIVE_BINDING_NO_MECH);
 
-    mutable nb_comp: |rc|::ReviewContextInput = make_valid_context_input();
+    mutable nb_comp: TestContextInput = make_valid_context_input();
     nb_comp.settlements[2] = nb_comp.settlements[0];
     nb_comp.settlements[2].realization_kind = |rc|::REAL_OTHER;
     nb_comp.settlement_count = 3;
-    require_true(|rc|::build_review_context(@nb_comp).status == |rc|::RC_ERR_NATIVE_BINDING_COMPETING);
+    require_true(test_build_review_context(@nb_comp).status == |rc|::RC_ERR_NATIVE_BINDING_COMPETING);
 
     // 5. Component settlement missing execution, foreign settlement missing mechanism / competing
-    mutable comp_miss: |rc|::ReviewContextInput = make_valid_context_input();
+    mutable comp_miss: TestContextInput = make_valid_context_input();
     comp_miss.component_count = 0;
-    require_true(|rc|::build_review_context(@comp_miss).status == |rc|::RC_ERR_COMPONENT_NO_EXECUTION);
+    require_true(test_build_review_context(@comp_miss).status == |rc|::RC_ERR_COMPONENT_NO_EXECUTION);
 
-    mutable for_no_m: |rc|::ReviewContextInput = make_valid_context_input();
+    mutable for_no_m: TestContextInput = make_valid_context_input();
     for_no_m.settlements[0].exec_kind = |rc|::EXEC_OTHER;
     for_no_m.settlements[0].boundary_id = 99;
-    require_true(|rc|::build_review_context(@for_no_m).status == |rc|::RC_ERR_FOREIGN_NO_MECH);
+    require_true(test_build_review_context(@for_no_m).status == |rc|::RC_ERR_FOREIGN_NO_MECH);
 
-    mutable for_comp: |rc|::ReviewContextInput = make_valid_context_input();
+    mutable for_comp: TestContextInput = make_valid_context_input();
     for_comp.settlements[2] = for_comp.settlements[0];
     for_comp.settlements[2].exec_kind = |rc|::EXEC_OTHER;
     for_comp.settlement_count = 3;
-    require_true(|rc|::build_review_context(@for_comp).status == |rc|::RC_ERR_FOREIGN_COMPETING);
+    require_true(test_build_review_context(@for_comp).status == |rc|::RC_ERR_FOREIGN_COMPETING);
 }
 
 public machine test_queries_and_roles()
     satisfies ReviewContextTests::run
     crashes? Trap
     reaches none {
-    let valid: |rc|::ReviewContextInput = make_valid_context_input();
-    let ctx: |rc|::ReviewContext = |rc|::build_review_context(@valid);
+    let valid: TestContextInput = make_valid_context_input();
+    let ctx: TestContext = test_build_review_context(@valid);
     require_true(ctx.status == |rc|::RC_OK);
 
     // 1. component_authority: unique, absent, and competing
-    let ca40: |rc|::StatusValueResult = |rc|::component_authority(@ctx, 40);
+    let ca40: |rc|::StatusValueResult = test_component_authority(@ctx, 40);
     require_true(ca40.status == |rc|::RC_OK && ca40.found && ca40.value == 8001);
-    let ca99: |rc|::StatusValueResult = |rc|::component_authority(@ctx, 99);
+    let ca99: |rc|::StatusValueResult = test_component_authority(@ctx, 99);
     require_true(ca99.status == |rc|::RC_OK && !ca99.found);
 
-    mutable dup_c: |rc|::ReviewContextInput = make_valid_context_input();
+    mutable dup_c: TestContextInput = make_valid_context_input();
     dup_c.components[1] = |rc|::ComponentSettlementRow {
         is_component: true,
         receiving_boundary: 40,
         authority_id: 8002
     };
     dup_c.component_count = 2;
-    let ctx_dc: |rc|::ReviewContext = |rc|::build_review_context(@dup_c);
-    require_true(|rc|::component_authority(@ctx_dc, 40).status == |rc|::RC_ERR_COMPONENT_AUTH_COMPETING);
+    let ctx_dc: TestContext = test_build_review_context(@dup_c);
+    require_true(test_component_authority(@ctx_dc, 40).status == |rc|::RC_ERR_COMPONENT_AUTH_COMPETING);
 
     // 2. checked_adapter: base, specialized, non-adapter, wrong target, bad custody, missing, duplicate
     mutable spec: |rc|::SelectedAdapterSpec;
@@ -220,110 +339,110 @@ public machine test_queries_and_roles()
     spec.machine_identity = 90;
     spec.machine_package_id = 5;
     spec.origin_package_id = 5;
-    let ad_base: |rc|::StatusValueResult = |rc|::checked_adapter(@ctx, 100, @spec);
+    let ad_base: |rc|::StatusValueResult = test_checked_adapter(@ctx, 100, @spec);
     require_true(ad_base.status == |rc|::RC_OK && ad_base.found && ad_base.value == 12);
 
     spec.has_specialization = true;
     spec.specialized_machine_identity = 91;
-    let ad_spec: |rc|::StatusValueResult = |rc|::checked_adapter(@ctx, 100, @spec);
+    let ad_spec: |rc|::StatusValueResult = test_checked_adapter(@ctx, 100, @spec);
     require_true(ad_spec.status == |rc|::RC_OK && ad_spec.found && ad_spec.value == 13);
 
     spec.binding_kind = |rc|::BIND_IMPORT;
-    let ad_none: |rc|::StatusValueResult = |rc|::checked_adapter(@ctx, 100, @spec);
+    let ad_none: |rc|::StatusValueResult = test_checked_adapter(@ctx, 100, @spec);
     require_true(ad_none.status == |rc|::RC_OK && !ad_none.found);
 
     spec.binding_kind = |rc|::BIND_CHECKED_ADAPTER;
     spec.plan_target = 2;
-    require_true(|rc|::checked_adapter(@ctx, 100, @spec).status == |rc|::RC_ERR_TARGET_MISMATCH);
+    require_true(test_checked_adapter(@ctx, 100, @spec).status == |rc|::RC_ERR_TARGET_MISMATCH);
 
     spec.plan_target = 1;
     spec.machine_package_id = 99;
-    require_true(|rc|::checked_adapter(@ctx, 100, @spec).status == |rc|::RC_ERR_ADAPTER_CUSTODY_INVALID);
+    require_true(test_checked_adapter(@ctx, 100, @spec).status == |rc|::RC_ERR_ADAPTER_CUSTODY_INVALID);
 
     spec.machine_package_id = 5;
     spec.specialized_machine_identity = 999;
-    require_true(|rc|::checked_adapter(@ctx, 100, @spec).status == |rc|::RC_ERR_ADAPTER_NOT_INSTALLED);
+    require_true(test_checked_adapter(@ctx, 100, @spec).status == |rc|::RC_ERR_ADAPTER_NOT_INSTALLED);
 
-    mutable dup_ad: |rc|::ReviewContextInput = make_valid_context_input();
+    mutable dup_ad: TestContextInput = make_valid_context_input();
     dup_ad.candidates[2] = dup_ad.candidates[0];
     dup_ad.candidate_count = 3;
-    let ctx_da: |rc|::ReviewContext = |rc|::build_review_context(@dup_ad);
+    let ctx_da: TestContext = test_build_review_context(@dup_ad);
     spec.has_specialization = false;
-    require_true(|rc|::checked_adapter(@ctx_da, 100, @spec).status == |rc|::RC_ERR_ADAPTER_DUPLICATE);
+    require_true(test_checked_adapter(@ctx_da, 100, @spec).status == |rc|::RC_ERR_ADAPTER_DUPLICATE);
 
     // 3. exact_mechanism: intrinsic, import, syscall matching + absent / role mismatch / wrong syscall number
-    let em10: |rc|::StatusValueResult = |rc|::exact_mechanism(@ctx, 10, |rc|::BIND_COMPILER_INTRINSIC, 0);
+    let em10: |rc|::StatusValueResult = test_exact_mechanism(@ctx, 10, |rc|::BIND_COMPILER_INTRINSIC, 0);
     require_true(em10.status == |rc|::RC_OK && em10.value == 1000);
 
-    let em20: |rc|::StatusValueResult = |rc|::exact_mechanism(@ctx, 20, |rc|::BIND_IMPORT, 0);
+    let em20: |rc|::StatusValueResult = test_exact_mechanism(@ctx, 20, |rc|::BIND_IMPORT, 0);
     require_true(em20.status == |rc|::RC_OK && em20.value == 2000);
 
-    let em30: |rc|::StatusValueResult = |rc|::exact_mechanism(@ctx, 30, |rc|::BIND_SYSCALL, 42);
+    let em30: |rc|::StatusValueResult = test_exact_mechanism(@ctx, 30, |rc|::BIND_SYSCALL, 42);
     require_true(em30.status == |rc|::RC_OK && em30.value == 3000);
 
-    require_true(|rc|::exact_mechanism(@ctx, 99, |rc|::BIND_IMPORT, 0).status == |rc|::RC_ERR_NO_ADMITTED_MECHANISM);
-    require_true(|rc|::exact_mechanism(@ctx, 20, |rc|::BIND_COMPILER_INTRINSIC, 0).status == |rc|::RC_ERR_BINDING_ROLE_SUBSTITUTED);
-    require_true(|rc|::exact_mechanism(@ctx, 30, |rc|::BIND_SYSCALL, 99).status == |rc|::RC_ERR_BINDING_ROLE_SUBSTITUTED);
+    require_true(test_exact_mechanism(@ctx, 99, |rc|::BIND_IMPORT, 0).status == |rc|::RC_ERR_NO_ADMITTED_MECHANISM);
+    require_true(test_exact_mechanism(@ctx, 20, |rc|::BIND_COMPILER_INTRINSIC, 0).status == |rc|::RC_ERR_BINDING_ROLE_SUBSTITUTED);
+    require_true(test_exact_mechanism(@ctx, 30, |rc|::BIND_SYSCALL, 99).status == |rc|::RC_ERR_BINDING_ROLE_SUBSTITUTED);
 
     // 4. Over-capacity counts and unknown tags fail closed
-    mutable over_b: |rc|::ReviewContextInput = make_valid_context_input();
+    mutable over_b: TestContextInput = make_valid_context_input();
     over_b.boundary_count = 17;
-    require_true(|rc|::build_review_context(@over_b).status == |rc|::RC_ERR_CAPACITY);
+    require_true(test_build_review_context(@over_b).status == |rc|::RC_ERR_CAPACITY);
 
-    mutable over_s: |rc|::ReviewContextInput = make_valid_context_input();
+    mutable over_s: TestContextInput = make_valid_context_input();
     over_s.settlement_count = 17;
-    require_true(|rc|::build_review_context(@over_s).status == |rc|::RC_ERR_CAPACITY);
+    require_true(test_build_review_context(@over_s).status == |rc|::RC_ERR_CAPACITY);
 
-    mutable bad_exec: |rc|::ReviewContextInput = make_valid_context_input();
+    mutable bad_exec: TestContextInput = make_valid_context_input();
     bad_exec.settlements[1].exec_kind = 99;
-    require_true(|rc|::build_review_context(@bad_exec).status == |rc|::RC_ERR_INVALID_TAG);
+    require_true(test_build_review_context(@bad_exec).status == |rc|::RC_ERR_INVALID_TAG);
 
-    mutable bad_real: |rc|::ReviewContextInput = make_valid_context_input();
+    mutable bad_real: TestContextInput = make_valid_context_input();
     bad_real.settlements[1].realization_kind = 99;
-    require_true(|rc|::build_review_context(@bad_real).status == |rc|::RC_ERR_INVALID_TAG);
+    require_true(test_build_review_context(@bad_real).status == |rc|::RC_ERR_INVALID_TAG);
 
-    mutable bad_mech: |rc|::ReviewContextInput = make_valid_context_input();
+    mutable bad_mech: TestContextInput = make_valid_context_input();
     bad_mech.mechanisms[0].mech_kind = 99;
-    require_true(|rc|::build_review_context(@bad_mech).status == |rc|::RC_ERR_INVALID_TAG);
+    require_true(test_build_review_context(@bad_mech).status == |rc|::RC_ERR_INVALID_TAG);
 
     spec.binding_kind = 99;
-    require_true(|rc|::checked_adapter(@ctx, 100, @spec).status == |rc|::RC_ERR_INVALID_TAG);
+    require_true(test_checked_adapter(@ctx, 100, @spec).status == |rc|::RC_ERR_INVALID_TAG);
 
-    mutable over_ctx: |rc|::ReviewContext = ctx;
+    mutable over_ctx: TestContext = ctx;
     over_ctx.component_count = 17;
-    require_true(|rc|::component_authority(@over_ctx, 40).status == |rc|::RC_ERR_CAPACITY);
+    require_true(test_component_authority(@over_ctx, 40).status == |rc|::RC_ERR_CAPACITY);
 
     // 5. Failed settlement build leaves counts zero and all queries fail closed on non-OK status
-    mutable fail_inp: |rc|::ReviewContextInput = make_valid_context_input();
+    mutable fail_inp: TestContextInput = make_valid_context_input();
     fail_inp.settlements[0].boundary_id = 99;
-    let fail_ctx: |rc|::ReviewContext = |rc|::build_review_context(@fail_inp);
+    let fail_ctx: TestContext = test_build_review_context(@fail_inp);
     require_true(fail_ctx.status == |rc|::RC_ERR_NATIVE_BINDING_NO_MECH);
     require_true(fail_ctx.boundary_count == 0 && fail_ctx.mechanism_count == 0 && fail_ctx.component_count == 0 && fail_ctx.candidate_count == 0);
-    require_true(!|rc|::lookup_boundary(@fail_ctx, 20).found);
-    require_true(!|rc|::lookup_mechanism(@fail_ctx, 30).found);
-    require_true(!|rc|::lookup_native_binding(@fail_ctx, 20).found);
-    require_true(|rc|::component_authority(@fail_ctx, 40).status == |rc|::RC_ERR_NATIVE_BINDING_NO_MECH);
-    require_true(|rc|::exact_mechanism(@fail_ctx, 10, |rc|::BIND_COMPILER_INTRINSIC, 0).status == |rc|::RC_ERR_NATIVE_BINDING_NO_MECH);
+    require_true(!test_lookup_boundary(@fail_ctx, 20).found);
+    require_true(!test_lookup_mechanism(@fail_ctx, 30).found);
+    require_true(!test_lookup_native_binding(@fail_ctx, 20).found);
+    require_true(test_component_authority(@fail_ctx, 40).status == |rc|::RC_ERR_NATIVE_BINDING_NO_MECH);
+    require_true(test_exact_mechanism(@fail_ctx, 10, |rc|::BIND_COMPILER_INTRINSIC, 0).status == |rc|::RC_ERR_NATIVE_BINDING_NO_MECH);
 
     // 6. Missing keys smaller than midpoint (left-branch binary search recursion) must not false-match
-    require_true(!|rc|::lookup_boundary(@ctx, 1).found);
-    require_true(!|rc|::lookup_boundary(@ctx, 15).found);
-    require_true(!|rc|::lookup_mechanism(@ctx, 1).found);
-    require_true(!|rc|::lookup_mechanism(@ctx, 15).found);
-    require_true(!|rc|::lookup_native_binding(@ctx, 1).found);
-    require_true(|rc|::exact_mechanism(@ctx, 1, |rc|::BIND_COMPILER_INTRINSIC, 0).status == |rc|::RC_ERR_NO_ADMITTED_MECHANISM);
-    require_true(|rc|::exact_mechanism(@ctx, 15, |rc|::BIND_IMPORT, 0).status == |rc|::RC_ERR_NO_ADMITTED_MECHANISM);
+    require_true(!test_lookup_boundary(@ctx, 1).found);
+    require_true(!test_lookup_boundary(@ctx, 15).found);
+    require_true(!test_lookup_mechanism(@ctx, 1).found);
+    require_true(!test_lookup_mechanism(@ctx, 15).found);
+    require_true(!test_lookup_native_binding(@ctx, 1).found);
+    require_true(test_exact_mechanism(@ctx, 1, |rc|::BIND_COMPILER_INTRINSIC, 0).status == |rc|::RC_ERR_NO_ADMITTED_MECHANISM);
+    require_true(test_exact_mechanism(@ctx, 15, |rc|::BIND_IMPORT, 0).status == |rc|::RC_ERR_NO_ADMITTED_MECHANISM);
 
-    mutable bad_status_ctx: |rc|::ReviewContext = ctx;
+    mutable bad_status_ctx: TestContext = ctx;
     bad_status_ctx.status = |rc|::RC_ERR_FOREIGN_COMPETING;
-    require_true(!|rc|::lookup_boundary(@bad_status_ctx, 20).found);
-    require_true(!|rc|::lookup_mechanism(@bad_status_ctx, 30).found);
-    require_true(!|rc|::lookup_native_binding(@bad_status_ctx, 20).found);
-    require_true(|rc|::component_authority(@bad_status_ctx, 40).status == |rc|::RC_ERR_FOREIGN_COMPETING);
+    require_true(!test_lookup_boundary(@bad_status_ctx, 20).found);
+    require_true(!test_lookup_mechanism(@bad_status_ctx, 30).found);
+    require_true(!test_lookup_native_binding(@bad_status_ctx, 20).found);
+    require_true(test_component_authority(@bad_status_ctx, 40).status == |rc|::RC_ERR_FOREIGN_COMPETING);
     spec.binding_kind = |rc|::BIND_CHECKED_ADAPTER;
     spec.has_specialization = false;
-    require_true(|rc|::checked_adapter(@bad_status_ctx, 100, @spec).status == |rc|::RC_ERR_FOREIGN_COMPETING);
-    require_true(|rc|::exact_mechanism(@bad_status_ctx, 10, |rc|::BIND_COMPILER_INTRINSIC, 0).status == |rc|::RC_ERR_FOREIGN_COMPETING);
+    require_true(test_checked_adapter(@bad_status_ctx, 100, @spec).status == |rc|::RC_ERR_FOREIGN_COMPETING);
+    require_true(test_exact_mechanism(@bad_status_ctx, 10, |rc|::BIND_COMPILER_INTRINSIC, 0).status == |rc|::RC_ERR_FOREIGN_COMPETING);
 }
 
 machine fill_unbounded_review_tables(
@@ -427,7 +546,7 @@ public machine test_unbounded_review_context_slices()
     let lnb: |rc|::LookupResult = |rc|::lookup_native_binding_slice(hdr.status, @out_mechs[..], hdr.mechanism_count, 124u64);
     require_true(lnb.found && lnb.value == 7124u64 && lnb.extra == 8124u64);
 
-    let ca: |rc|::StatusValueResult = |rc|::component_authority_slice(hdr.status, @out_comps[..], hdr.component_count, 319u64);
+    let ca: |rc|::StatusValueResult = |rc|::component_authority_indexed(hdr.status, @out_comps[..], hdr.component_count, 319u64);
     require_true(ca.status == |rc|::RC_OK && ca.found && ca.value == 8019u64);
 
     mutable spec: |rc|::SelectedAdapterSpec;
@@ -437,7 +556,7 @@ public machine test_unbounded_review_context_slices()
     spec.machine_identity = 109u64;
     spec.machine_package_id = 5u64;
     spec.origin_package_id = 5u64;
-    let ad: |rc|::StatusValueResult = |rc|::checked_adapter_slice(hdr.status, hdr.target_profile, @out_cands[..], hdr.candidate_count, 419u64, @spec);
+    let ad: |rc|::StatusValueResult = |rc|::checked_adapter_indexed(hdr.status, hdr.target_profile, @out_cands[..], hdr.candidate_count, 419u64, @spec);
     require_true(ad.status == |rc|::RC_OK && ad.found && ad.value == 69u64);
 
     let em: |rc|::StatusValueResult = |rc|::exact_mechanism_slice(
@@ -760,11 +879,10 @@ public machine test_indexed_queries_zero_scratch_and_primitive_lifecycles()
     let mixed_60: |rc|::StatusValueResult = |rc|::component_authority_indexed(|rc|::RC_OK, @mixed_comps[..], 3u64, 60u64);
     require_true(mixed_60.status == |rc|::RC_OK && !mixed_60.found);
 
-    // Zero specialized_machine_identity fails closed with RC_ERR_ADAPTER_CUSTODY_INVALID in both slice and indexed paths.
+    // Zero specialized_machine_identity fails closed with RC_ERR_ADAPTER_CUSTODY_INVALID.
     mutable zero_spec: |rc|::SelectedAdapterSpec = spec;
     zero_spec.has_specialization = true;
     zero_spec.specialized_machine_identity = 0u64;
-    require_true(|rc|::checked_adapter_slice(hdr.status, hdr.target_profile, @out_cands[..], hdr.candidate_count, 701u64, @zero_spec).status == |rc|::RC_ERR_ADAPTER_CUSTODY_INVALID);
     require_true(|rc|::checked_adapter_indexed(hdr.status, hdr.target_profile, @out_cands[..], hdr.candidate_count, 701u64, @zero_spec).status == |rc|::RC_ERR_ADAPTER_CUSTODY_INVALID);
 
     // Unknown binding_kind or corrupted mechanism kind in exact_mechanism_slice fails closed with RC_ERR_INVALID_TAG.
