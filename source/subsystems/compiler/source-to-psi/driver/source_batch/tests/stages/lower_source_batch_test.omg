@@ -2912,6 +2912,20 @@ public machine test_prefix_read_uses_the_checked_window_end(
     }
 }
 
+public machine test_call_uses_the_parameter_access_beside_a_field_loan()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage06Workspace;
+    let readers: @[u8] = "data Pair [copy] { x: u64; y: u64; } machine read(p: @Pair) -> u64 { p.y } machine echo(x: @u64, y: u64) -> u64 { y } machine both(p: @mutable Pair) -> u64 { echo(@p.x, read(p)) }";
+    check(|envelope|::parse_through_check_text(readers, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let writer: @[u8] = "data Pair [copy] { x: u64; y: u64; } machine read(p: @mutable Pair) -> u64 { p.y } machine echo(x: @u64, y: u64) -> u64 { y } machine both(p: @mutable Pair) -> u64 { echo(@p.x, read(p)) }";
+    check(|envelope|::parse_through_check_text(writer, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+    let exclusive: @[u8] = "data Pair [copy] { x: u64; y: u64; } machine read(p: @Pair) -> u64 { p.y } machine echo(x: @mutable u64, y: u64) -> u64 { y } machine both(p: @mutable Pair) -> u64 { echo(@mutable p.x, read(p)) }";
+    check(|envelope|::parse_through_check_text(exclusive, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+}
+
 public machine test_paired_guarded_borrows()
     satisfies ProjectedLengthTests::run
     crashes? Trap {
