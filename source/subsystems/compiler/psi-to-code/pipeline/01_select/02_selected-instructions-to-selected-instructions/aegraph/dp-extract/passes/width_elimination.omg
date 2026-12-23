@@ -64,7 +64,7 @@ public machine width_bit(
 ) -> u64 {
     match cls < 64u64 {
         true -> 1u64 << cls,
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -129,7 +129,7 @@ machine width_sat_add(
 ) -> u64 {
     match a > WIDTH_IMPOSSIBLE - b {
         true -> WIDTH_IMPOSSIBLE,
-        _ -> a + b
+        false -> a + b
     }
 }
 
@@ -153,13 +153,13 @@ machine width_domain_len(
                     let end: u64 = domain_offsets[next] as u64;
                     match end >= start {
                         true -> end - start,
-                        _ -> 0u64
+                        false -> 0u64
                     }
                 },
-                _ -> 0u64
+                false -> 0u64
             }
         },
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -172,16 +172,16 @@ machine width_row_index(
 ) -> u64 {
     match b_len == 0u32 {
         true -> 0u64,
-        _ ->
+        false ->
             match b_len == 1u32 {
                 true -> {
                     let c0: u64 = b0 as u64;
                     match c0 < assignment.length {
                         true -> assignment[c0] as u64,
-                        _ -> 0u64
+                        false -> 0u64
                     }
                 },
-                _ -> {
+                false -> {
                     let c0: u64 = b0 as u64;
                     let c1: u64 = b1 as u64;
                     match c0 < assignment.length && c1 < assignment.length {
@@ -191,10 +191,10 @@ machine width_row_index(
                             let d1: u64 = width_domain_len(domain_offsets, c1);
                             match d1 <= WIDTH_MAX_STATES_PER_CLASS && a0 <= WIDTH_MAX_STATES_PER_CLASS && a1 <= WIDTH_MAX_STATES_PER_CLASS {
                                 true -> a0 * d1 + a1,
-                                _ -> 0u64
+                                false -> 0u64
                             }
                         },
-                        _ -> 0u64
+                        false -> 0u64
                     }
                 }
             }
@@ -213,7 +213,7 @@ machine width_all_classes_mask_loop(
     terminates by class_count - idx {
     match idx >= class_count {
         true -> acc,
-        _ -> width_all_classes_mask_loop(class_count, idx + 1u64, acc | (1u64 << idx))
+        false -> width_all_classes_mask_loop(class_count, idx + 1u64, acc | (1u64 << idx))
     }
 }
 
@@ -230,7 +230,7 @@ machine width_scan_tile_children_loop(
     terminates by end - pos {
     match pos >= end {
         true -> 0u64,
-        _ ->
+        false ->
             match pos < child_edges.length {
                 true -> {
                     let child: u64 = child_edges[pos] as u64;
@@ -238,15 +238,15 @@ machine width_scan_tile_children_loop(
                         true ->
                             match closure[child] == 0u64 {
                                 true -> 1u64,
-                                _ -> {
+                                false -> {
                                     $deps = $deps | closure[child];
                                     width_scan_tile_children_loop(class_count, child_edges, closure, pos + 1u64, end, deps)
                                 }
                             },
-                        _ -> 2u64
+                        false -> 2u64
                     }
                 },
-                _ -> 2u64
+                false -> 2u64
             }
     }
 }
@@ -266,13 +266,13 @@ machine width_scan_class_tiles_loop(
     terminates by end - pos {
     match pos >= end {
         true -> 0u64,
-        _ ->
+        false ->
             match pos < tiles.length {
                 true -> {
                     let tile: WidthTile = tiles[pos];
                     match tile.known_bytes == 0u32 {
                         true -> 2u64,
-                        _ -> {
+                        false -> {
                             let c_start: u64 = tile.children_start as u64;
                             let c_len: u64 = tile.children_len as u64;
                             match c_start <= child_edges.length && c_len <= child_edges.length - c_start {
@@ -286,19 +286,19 @@ machine width_scan_class_tiles_loop(
                                                 true -> {
                                                     $free_leaf = 1u64;
                                                 },
-                                                _ -> {}
+                                                false -> {}
                                             };
                                             width_scan_class_tiles_loop(class_count, tiles, child_edges, closure, pos + 1u64, end, common, free_leaf)
                                         },
-                                        _ -> status
+                                        false -> status
                                     }
                                 },
-                                _ -> 2u64
+                                false -> 2u64
                             }
                         }
                     }
                 },
-                _ -> 2u64
+                false -> 2u64
             }
     }
 }
@@ -319,11 +319,11 @@ machine width_mandatory_pass_loop(
     terminates by class_count - cls {
     match cls >= class_count {
         true -> true,
-        _ -> {
+        false -> {
             let bit: u64 = 1u64 << cls;
             match (previous & bit) == 0u64 {
                 true -> width_mandatory_pass_loop(class_count, class_offsets, tiles, child_edges, previous, cls + 1u64, closure, pending, required),
-                _ -> {
+                false -> {
                     let next_cls: u64 = cls + 1u64;
                     match next_cls < class_offsets.length && cls < closure.length {
                         true -> {
@@ -345,7 +345,7 @@ machine width_mandatory_pass_loop(
                                     );
                                     match status == 2u64 {
                                         true -> false,
-                                        _ -> {
+                                        false -> {
                                             match status == 0u64 {
                                                 true -> {
                                                     closure[cls] = common | bit;
@@ -354,10 +354,10 @@ machine width_mandatory_pass_loop(
                                                         true -> {
                                                             $required = $required | bit;
                                                         },
-                                                        _ -> {}
+                                                        false -> {}
                                                     };
                                                 },
-                                                _ -> {}
+                                                false -> {}
                                             };
                                             width_mandatory_pass_loop(
                                                 class_count,
@@ -373,10 +373,10 @@ machine width_mandatory_pass_loop(
                                         }
                                     }
                                 },
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> false
+                        false -> false
                     }
                 }
             }
@@ -398,15 +398,15 @@ machine width_mandatory_fixpoint_loop(
     terminates by steps_left {
     match $pending == 0u64 {
         true -> true,
-        _ ->
+        false ->
             match steps_left == 0u64 {
                 true -> false,
-                _ -> {
+                false -> {
                     let previous: u64 = $pending;
                     let ok: bool8 = width_mandatory_pass_loop(class_count, class_offsets, tiles, child_edges, previous, 0u64, closure, pending, required);
                     match !ok || $pending == previous {
                         true -> false,
-                        _ -> width_mandatory_fixpoint_loop(class_count, class_offsets, tiles, child_edges, steps_left - 1u64, closure, pending, required)
+                        false -> width_mandatory_fixpoint_loop(class_count, class_offsets, tiles, child_edges, steps_left - 1u64, closure, pending, required)
                     }
                 }
             }
@@ -424,14 +424,14 @@ machine width_apply_roots_loop(
     terminates by roots.length - idx {
     match idx >= roots.length {
         true -> true,
-        _ -> {
+        false -> {
             let root: u64 = roots[idx] as u64;
             match root < class_count && root < closure.length {
                 true -> {
                     $required = $required | closure[root];
                     width_apply_roots_loop(class_count, roots, closure, idx + 1u64, required)
                 },
-                _ -> false
+                false -> false
             }
         }
     }
@@ -446,7 +446,7 @@ public machine width_mandatory_mask(
 ) -> WidthMandatoryResult {
     match class_count > WIDTH_MAX_CLASSES || class_offsets.length <= class_count {
         true -> WidthMandatoryResult { required_mask: 0u64, valid: 0u64 },
-        _ -> {
+        false -> {
             mutable closure: [u64; 64];
             mutable pending: u64 = width_all_classes_mask_loop(class_count, 0u64, 0u64);
             mutable required: u64 = 0u64;
@@ -462,11 +462,11 @@ public machine width_mandatory_mask(
             );
             match !fixed {
                 true -> WidthMandatoryResult { required_mask: 0u64, valid: 0u64 },
-                _ -> {
+                false -> {
                     let roots_ok: bool8 = width_apply_roots_loop(class_count, roots, closure[..], 0u64, @mutable required);
                     match roots_ok {
                         true -> WidthMandatoryResult { required_mask: required, valid: 1u64 },
-                        _ -> WidthMandatoryResult { required_mask: 0u64, valid: 0u64 }
+                        false -> WidthMandatoryResult { required_mask: 0u64, valid: 0u64 }
                     }
                 }
             }
@@ -486,14 +486,14 @@ machine width_tile_needs_loop(
     terminates by end - pos {
     match pos >= end {
         true -> acc,
-        _ ->
+        false ->
             match pos < child_edges.length {
                 true -> {
                     let child: u64 = child_edges[pos] as u64;
                     let next_acc: u64 = acc | width_bit(child);
                     width_tile_needs_loop(child_edges, pos + 1u64, end, next_acc)
                 },
-                _ -> acc
+                false -> acc
             }
     }
 }
@@ -504,15 +504,15 @@ machine width_state_dominates(
 ) -> bool8 {
     match (other.needs & (state.needs ^ WIDTH_IMPOSSIBLE)) != 0u64 {
         true -> false,
-        _ ->
+        false ->
             match other.price != state.price {
                 true -> other.price < state.price,
-                _ -> {
+                false -> {
                     let other_pop: u64 = width_popcount_u64(other.needs);
                     let state_pop: u64 = width_popcount_u64(state.needs);
                     match other_pop != state_pop {
                         true -> other_pop < state_pop,
-                        _ -> other.choice < state.choice
+                        false -> other.choice < state.choice
                     }
                 }
             }
@@ -529,14 +529,14 @@ machine width_is_dominated_loop(
     terminates by count - idx {
     match idx >= count {
         true -> false,
-        _ ->
+        false ->
             match idx < raw.length {
                 true ->
                     match width_state_dominates(raw[idx], state) {
                         true -> true,
-                        _ -> width_is_dominated_loop(raw, count, state, idx + 1u64)
+                        false -> width_is_dominated_loop(raw, count, state, idx + 1u64)
                     },
-                _ -> false
+                false -> false
             }
     }
 }
@@ -556,7 +556,7 @@ machine width_fill_raw_states_loop(
     terminates by count - idx {
     match idx >= count {
         true -> true,
-        _ -> {
+        false -> {
             let tile_pos: u64 = start + idx;
             match tile_pos < tiles.length && idx < raw.length {
                 true -> {
@@ -573,10 +573,10 @@ machine width_fill_raw_states_loop(
                             };
                             width_fill_raw_states_loop(tiles, child_edges, start, count, inv_required, idx + 1u64, raw)
                         },
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
         }
     }
@@ -594,17 +594,17 @@ machine width_emit_domain_states_loop(
     terminates by count - idx {
     match idx >= count {
         true -> true,
-        _ ->
+        false ->
             match idx < raw.length {
                 true -> {
                     let candidate: WidthState = raw[idx];
                     let drop: bool8 = match prune {
                         true -> width_is_dominated_loop(raw, count, candidate, 0u64),
-                        _ -> false
+                        false -> false
                     };
                     match drop {
                         true -> width_emit_domain_states_loop(raw, count, prune, idx + 1u64, domain_states, states_len),
-                        _ -> {
+                        false -> {
                             let write_pos: u64 = $states_len;
                             match write_pos < domain_states.length {
                                 true -> {
@@ -612,12 +612,12 @@ machine width_emit_domain_states_loop(
                                     $states_len = write_pos + 1u64;
                                     width_emit_domain_states_loop(raw, count, prune, idx + 1u64, domain_states, states_len)
                                 },
-                                _ -> false
+                                false -> false
                             }
                         }
                     }
                 },
-                _ -> false
+                false -> false
             }
     }
 }
@@ -639,7 +639,7 @@ machine width_build_domains_loop(
     terminates by class_count - cls {
     match cls >= class_count {
         true -> true,
-        _ -> {
+        false -> {
             let next_cls: u64 = cls + 1u64;
             match next_cls < class_offsets.length && next_cls < domain_offsets.length {
                 true -> {
@@ -653,11 +653,11 @@ machine width_build_domains_loop(
                             let filled: bool8 = width_fill_raw_states_loop(tiles, child_edges, start, count, inv_required, 0u64, @mutable raw[..]);
                             match !filled {
                                 true -> false,
-                                _ -> {
+                                false -> {
                                     let emitted: bool8 = width_emit_domain_states_loop(raw[..], count, prune, 0u64, domain_states, states_len);
                                     match !emitted {
                                         true -> false,
-                                        _ -> {
+                                        false -> {
                                             let bit: u64 = 1u64 << cls;
                                             let absent_ok: bool8 = match (required_mask & bit) == 0u64 {
                                                 true -> {
@@ -668,10 +668,10 @@ machine width_build_domains_loop(
                                                             $states_len = w + 1u64;
                                                             true
                                                         },
-                                                        _ -> false
+                                                        false -> false
                                                     }
                                                 },
-                                                _ -> true
+                                                false -> true
                                             };
                                             let cur_states_len: u64 = $states_len;
                                             match absent_ok && cur_states_len <= 4294967295u64 {
@@ -697,10 +697,10 @@ machine width_build_domains_loop(
                                 }
                             }
                         },
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
         }
     }
@@ -718,10 +718,10 @@ machine width_parent_optional_mask_loop(
     terminates by end - pos {
     match pos >= end {
         true -> acc,
-        _ ->
+        false ->
             match pos < domain_states.length {
                 true -> width_parent_optional_mask_loop(domain_states, pos + 1u64, end, acc | domain_states[pos].needs),
-                _ -> acc
+                false -> acc
             }
     }
 }
@@ -738,7 +738,7 @@ machine width_fill_pair_target_loop(
     terminates by t_end - t_pos {
     match t_pos >= t_end {
         true -> true,
-        _ ->
+        false ->
             match t_pos < domain_states.length {
                 true -> {
                     let w: u64 = $costs_len;
@@ -746,16 +746,16 @@ machine width_fill_pair_target_loop(
                         true -> {
                             let cost: u64 = match needs_child && domain_states[t_pos].choice == WIDTH_NO_CHOICE {
                                 true -> WIDTH_IMPOSSIBLE,
-                                _ -> 0u64
+                                false -> 0u64
                             };
                             table_costs[w] = cost;
                             $costs_len = w + 1u64;
                             width_fill_pair_target_loop(domain_states, needs_child, t_pos + 1u64, t_end, table_costs, costs_len)
                         },
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
     }
 }
@@ -775,17 +775,17 @@ machine width_fill_pair_source_loop(
     terminates by s_end - s_pos {
     match s_pos >= s_end {
         true -> true,
-        _ ->
+        false ->
             match s_pos < domain_states.length {
                 true -> {
                     let needs_child: bool8 = (domain_states[s_pos].needs & child_bit) != 0u64;
                     let ok: bool8 = width_fill_pair_target_loop(domain_states, needs_child, c_start, c_end, table_costs, costs_len);
                     match ok {
                         true -> width_fill_pair_source_loop(domain_states, child_bit, s_pos + 1u64, s_end, c_start, c_end, table_costs, costs_len),
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
     }
 }
@@ -811,7 +811,7 @@ machine width_emit_parent_tables_loop(
     terminates by class_count - child {
     match child >= class_count {
         true -> true,
-        _ -> {
+        false -> {
             let child_bit: u64 = 1u64 << child;
             match (optional & child_bit) == 0u64 {
                 true ->
@@ -829,7 +829,7 @@ machine width_emit_parent_tables_loop(
                         tables,
                         tables_len
                     ),
-                _ -> {
+                false -> {
                     let next_child: u64 = child + 1u64;
                     match next_child < domain_offsets.length {
                         true -> {
@@ -873,13 +873,13 @@ machine width_emit_parent_tables_loop(
                                                 tables_len
                                             )
                                         },
-                                        _ -> false
+                                        false -> false
                                     }
                                 },
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> false
+                        false -> false
                     }
                 }
             }
@@ -903,10 +903,10 @@ machine width_build_initial_tables_loop(
     terminates by steps_left {
     match $pending == 0u64 {
         true -> true,
-        _ ->
+        false ->
             match steps_left == 0u64 {
                 true -> false,
-                _ -> {
+                false -> {
                     let parent: u64 = width_ctz_u64($pending);
                     match parent < class_count {
                         true -> {
@@ -949,16 +949,16 @@ machine width_build_initial_tables_loop(
                                                         tables,
                                                         tables_len
                                                     ),
-                                                _ -> false
+                                                false -> false
                                             }
                                         },
-                                        _ -> false
+                                        false -> false
                                     }
                                 },
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> false
+                        false -> false
                     }
                 }
             }
@@ -976,12 +976,12 @@ machine width_zero_u64_loop(
     terminates by count - idx {
     match idx >= count {
         true -> {},
-        _ -> {
+        false -> {
             match idx < buf.length {
                 true -> {
                     buf[idx] = 0u64;
                 },
-                _ -> {}
+                false -> {}
             };
             width_zero_u64_loop(buf, count, idx + 1u64)
         }
@@ -998,7 +998,7 @@ machine width_accum_neighbors_loop(
     terminates by tables_len - idx {
     match idx >= tables_len {
         true -> {},
-        _ -> {
+        false -> {
             match idx < tables.length {
                 true -> {
                     let tbl: WidthTable = tables[idx];
@@ -1011,13 +1011,13 @@ machine width_accum_neighbors_loop(
                                     neighbors[left] = neighbors[left] | width_bit(right);
                                     neighbors[right] = neighbors[right] | width_bit(left);
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                         },
-                        _ -> {}
+                        false -> {}
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             width_accum_neighbors_loop(tables, tables_len, idx + 1u64, neighbors)
         }
@@ -1037,17 +1037,17 @@ machine width_pick_min_degree_loop(
     terminates by class_count - idx {
     match idx >= class_count {
         true -> best_cls,
-        _ -> {
+        false -> {
             let bit: u64 = 1u64 << idx;
             match (active & bit) != 0u64 && idx < neighbors.length {
                 true -> {
                     let deg: u64 = width_popcount_u64(neighbors[idx]);
                     match deg < best_deg {
                         true -> width_pick_min_degree_loop(class_count, active, neighbors, idx + 1u64, idx, deg),
-                        _ -> width_pick_min_degree_loop(class_count, active, neighbors, idx + 1u64, best_cls, best_deg)
+                        false -> width_pick_min_degree_loop(class_count, active, neighbors, idx + 1u64, best_cls, best_deg)
                     }
                 },
-                _ -> width_pick_min_degree_loop(class_count, active, neighbors, idx + 1u64, best_cls, best_deg)
+                false -> width_pick_min_degree_loop(class_count, active, neighbors, idx + 1u64, best_cls, best_deg)
             }
         }
     }
@@ -1067,7 +1067,7 @@ machine width_partition_tables_loop(
     terminates by tables_len - idx {
     match idx >= tables_len {
         true -> true,
-        _ ->
+        false ->
             match idx < tables_in.length {
                 true -> {
                     let tbl: WidthTable = tables_in[idx];
@@ -1080,10 +1080,10 @@ machine width_partition_tables_loop(
                                     $bucket_len = b_idx + 1u64;
                                     width_partition_tables_loop(tables_in, tables_len, cls, idx + 1u64, bucket, bucket_len, tables_out, out_len)
                                 },
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> {
+                        false -> {
                             let o_idx: u64 = $out_len;
                             match o_idx < tables_out.length {
                                 true -> {
@@ -1091,12 +1091,12 @@ machine width_partition_tables_loop(
                                     $out_len = o_idx + 1u64;
                                     width_partition_tables_loop(tables_in, tables_len, cls, idx + 1u64, bucket, bucket_len, tables_out, out_len)
                                 },
-                                _ -> false
+                                false -> false
                             }
                         }
                     }
                 },
-                _ -> false
+                false -> false
             }
     }
 }
@@ -1111,13 +1111,13 @@ machine width_copy_tables_loop(
     terminates by count - idx {
     match idx >= count {
         true -> true,
-        _ ->
+        false ->
             match idx < src.length && idx < dst.length {
                 true -> {
                     dst[idx] = src[idx];
                     width_copy_tables_loop(src, count, idx + 1u64, dst)
                 },
-                _ -> false
+                false -> false
             }
     }
 }
@@ -1135,7 +1135,7 @@ machine width_sum_bucket_loop(
     terminates by bucket_len - idx {
     match idx >= bucket_len {
         true -> total,
-        _ ->
+        false ->
             match idx < bucket.length {
                 true -> {
                     let tbl: WidthTable = bucket[idx];
@@ -1145,14 +1145,14 @@ machine width_sum_bucket_loop(
                             let cost_idx: u64 = (tbl.costs_start as u64) + row_off;
                             match cost_idx < table_costs.length {
                                 true -> table_costs[cost_idx],
-                                _ -> WIDTH_IMPOSSIBLE
+                                false -> WIDTH_IMPOSSIBLE
                             }
                         },
-                        _ -> WIDTH_IMPOSSIBLE
+                        false -> WIDTH_IMPOSSIBLE
                     };
                     width_sum_bucket_loop(bucket, bucket_len, domain_offsets, assignment, table_costs, idx + 1u64, width_sat_add(total, add))
                 },
-                _ -> WIDTH_IMPOSSIBLE
+                false -> WIDTH_IMPOSSIBLE
             }
     }
 }
@@ -1178,7 +1178,7 @@ machine width_eval_class_states_loop(
     terminates by c_len - pos {
     match pos >= c_len {
         true -> {},
-        _ -> {
+        false -> {
             let state_idx: u64 = c_start + pos;
             match cls < assignment.length && pos < 256u64 {
                 true -> {
@@ -1190,10 +1190,10 @@ machine width_eval_class_states_loop(
                             $best_choice = pos as u8;
                             $has_best = 1u64;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             width_eval_class_states_loop(
                 cls,
@@ -1241,10 +1241,10 @@ machine width_elim_rows_loop(
     terminates by rows - row_index {
     match row_index >= rows {
         true -> true,
-        _ -> {
+        false -> {
             let assign_ok: bool8 = match b_len == 0u32 {
                 true -> true,
-                _ ->
+                false ->
                     match b_len == 1u32 {
                         true -> {
                             let c0: u64 = b0 as u64;
@@ -1253,10 +1253,10 @@ machine width_elim_rows_loop(
                                     assignment[c0] = row_index as u8;
                                     true
                                 },
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> {
+                        false -> {
                             let c0: u64 = b0 as u64;
                             let c1: u64 = b1 as u64;
                             match c0 < assignment.length && c1 < assignment.length && d1 > 0u64 {
@@ -1269,17 +1269,17 @@ machine width_elim_rows_loop(
                                             assignment[c1] = a1 as u8;
                                             true
                                         },
-                                        _ -> false
+                                        false -> false
                                     }
                                 },
-                                _ -> false
+                                false -> false
                             }
                         }
                     }
             };
             match !assign_ok {
                 true -> false,
-                _ -> {
+                false -> {
                     mutable best_cost: u64 = WIDTH_IMPOSSIBLE;
                     mutable best_choice: u8 = 0u8;
                     mutable has_best: u64 = 0u64;
@@ -1300,13 +1300,13 @@ machine width_elim_rows_loop(
                     );
                     match has_best == 0u64 {
                         true -> false,
-                        _ -> {
+                        false -> {
                             let cost_ok: bool8 = match b_len == 0u32 {
                                 true -> {
                                     $zero_cost = best_cost;
                                     true
                                 },
-                                _ -> {
+                                false -> {
                                     let w: u64 = $costs_len;
                                     match w < table_costs.length {
                                         true -> {
@@ -1314,7 +1314,7 @@ machine width_elim_rows_loop(
                                             $costs_len = w + 1u64;
                                             true
                                         },
-                                        _ -> false
+                                        false -> false
                                     }
                                 }
                             };
@@ -1345,7 +1345,7 @@ machine width_elim_rows_loop(
                                         zero_cost
                                     )
                                 },
-                                _ -> false
+                                false -> false
                             }
                         }
                     }
@@ -1381,10 +1381,10 @@ machine width_eliminate_loop(
     terminates by steps_left {
     match $active == 0u64 {
         true -> true,
-        _ ->
+        false ->
             match steps_left == 0u64 {
                 true -> false,
-                _ -> {
+                false -> {
                     width_zero_u64_loop(neighbors, class_count, 0u64);
                     width_accum_neighbors_loop(tables_a, $tables_len, 0u64, neighbors);
                     let cls: u64 = width_pick_min_degree_loop(class_count, $active, neighbors, 0u64, WIDTH_MAX_CLASSES, WIDTH_MAX_CLASSES + 1u64);
@@ -1397,18 +1397,18 @@ machine width_eliminate_loop(
                                     let deg: u64 = width_popcount_u64(nmask);
                                     match deg > 2u64 {
                                         true -> false,
-                                        _ -> {
+                                        false -> {
                                             let b0_u64: u64 = match deg >= 1u64 {
                                                 true -> width_ctz_u64(nmask),
-                                                _ -> 0u64
+                                                false -> 0u64
                                             };
                                             let rem_mask: u64 = match deg >= 1u64 {
                                                 true -> nmask & (width_bit(b0_u64) ^ WIDTH_IMPOSSIBLE),
-                                                _ -> 0u64
+                                                false -> 0u64
                                             };
                                             let b1_u64: u64 = match deg >= 2u64 {
                                                 true -> width_ctz_u64(rem_mask),
-                                                _ -> 0u64
+                                                false -> 0u64
                                             };
                                             match b0_u64 < WIDTH_MAX_CLASSES && b1_u64 < WIDTH_MAX_CLASSES {
                                                 true -> {
@@ -1430,35 +1430,35 @@ machine width_eliminate_loop(
                                                     );
                                                     let copied: bool8 = match part_ok {
                                                         true -> width_copy_tables_loop(tables_b, next_tables_len, 0u64, tables_a),
-                                                        _ -> false
+                                                        false -> false
                                                     };
                                                     match !copied {
                                                         true -> false,
-                                                        _ -> {
+                                                        false -> {
                                                             $tables_len = next_tables_len;
                                                             let d0: u64 = match deg >= 1u64 {
                                                                 true -> width_domain_len(domain_offsets, b0_u64),
-                                                                _ -> 1u64
+                                                                false -> 1u64
                                                             };
                                                             let d1: u64 = match deg >= 2u64 {
                                                                 true -> width_domain_len(domain_offsets, b1_u64),
-                                                                _ -> 1u64
+                                                                false -> 1u64
                                                             };
                                                             let rows: u64 = match d0 <= WIDTH_MAX_STATES_PER_CLASS && d1 <= WIDTH_MAX_STATES_PER_CLASS {
                                                                 true -> d0 * d1,
-                                                                _ -> 0u64
+                                                                false -> 0u64
                                                             };
                                                             match deg > $max_width {
                                                                 true -> {
                                                                     $max_width = deg;
                                                                 },
-                                                                _ -> {}
+                                                                false -> {}
                                                             };
                                                             match rows > $max_peak {
                                                                 true -> {
                                                                     $max_peak = rows;
                                                                 },
-                                                                _ -> {}
+                                                                false -> {}
                                                             };
                                                             let c_start: u64 = domain_offsets[cls] as u64;
                                                             let c_end: u64 = domain_offsets[next_cls] as u64;
@@ -1491,17 +1491,17 @@ machine width_eliminate_loop(
                                                                     );
                                                                     match !rows_ok {
                                                                         true -> false,
-                                                                        _ -> {
+                                                                        false -> {
                                                                             let post_ok: bool8 = match deg == 0u64 {
                                                                                 true ->
                                                                                     match zero_cost > WIDTH_IMPOSSIBLE - $total_bytes {
                                                                                         true -> false,
-                                                                                        _ -> {
+                                                                                        false -> {
                                                                                             $total_bytes = $total_bytes + zero_cost;
                                                                                             true
                                                                                         }
                                                                                     },
-                                                                                _ -> {
+                                                                                false -> {
                                                                                     let t_idx: u64 = $tables_len;
                                                                                     match t_idx < tables_a.length {
                                                                                         true -> {
@@ -1514,7 +1514,7 @@ machine width_eliminate_loop(
                                                                                             $tables_len = t_idx + 1u64;
                                                                                             true
                                                                                         },
-                                                                                        _ -> false
+                                                                                        false -> false
                                                                                     }
                                                                                 }
                                                                             };
@@ -1552,25 +1552,25 @@ machine width_eliminate_loop(
                                                                                         max_peak
                                                                                     )
                                                                                 },
-                                                                                _ -> false
+                                                                                false -> false
                                                                             }
                                                                         }
                                                                     }
                                                                 },
-                                                                _ -> false
+                                                                false -> false
                                                             }
                                                         }
                                                     }
                                                 },
-                                                _ -> false
+                                                false -> false
                                             }
                                         }
                                     }
                                 },
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> false
+                        false -> false
                     }
                 }
             }
@@ -1589,7 +1589,7 @@ machine width_backsub_loop(
     terminates by remaining {
     match remaining == 0u64 {
         true -> true,
-        _ -> {
+        false -> {
             let idx: u64 = remaining - 1u64;
             match idx < steps.length {
                 true -> {
@@ -1604,13 +1604,13 @@ machine width_backsub_loop(
                                     assignment[cls] = step_choices[ch_idx];
                                     width_backsub_loop(steps, step_choices, domain_offsets, idx, assignment)
                                 },
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
         }
     }
@@ -1625,12 +1625,12 @@ machine width_init_plan_loop(
     terminates by count - idx {
     match idx >= count {
         true -> {},
-        _ -> {
+        false -> {
             match idx < plan_out.length {
                 true -> {
                     plan_out[idx] = WIDTH_NO_CHOICE_U32;
                 },
-                _ -> {}
+                false -> {}
             };
             width_init_plan_loop(plan_out, count, idx + 1u64)
         }
@@ -1650,7 +1650,7 @@ machine width_seed_demanded_roots_loop(
     terminates by roots.length - idx {
     match idx >= roots.length {
         true -> true,
-        _ -> {
+        false -> {
             let root: u64 = roots[idx] as u64;
             match root < class_count && root < WIDTH_MAX_CLASSES {
                 true -> {
@@ -1665,17 +1665,17 @@ machine width_seed_demanded_roots_loop(
                                     $demanded_len = d_idx + 1u64;
                                     true
                                 },
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> true
+                        false -> true
                     };
                     match pushed {
                         true -> width_seed_demanded_roots_loop(class_count, roots, idx + 1u64, demanded, demanded_len, queued),
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
         }
     }
@@ -1695,7 +1695,7 @@ machine width_push_tile_children_loop(
     terminates by end - pos {
     match pos >= end {
         true -> true,
-        _ ->
+        false ->
             match pos < child_edges.length {
                 true -> {
                     let child: u64 = child_edges[pos] as u64;
@@ -1712,20 +1712,20 @@ machine width_push_tile_children_loop(
                                             $demanded_len = d_idx + 1u64;
                                             true
                                         },
-                                        _ -> false
+                                        false -> false
                                     }
                                 },
-                                _ -> true
+                                false -> true
                             };
                             match pushed {
                                 true -> width_push_tile_children_loop(class_count, child_edges, pos + 1u64, end, demanded, demanded_len, queued),
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
     }
 }
@@ -1749,10 +1749,10 @@ machine width_extract_and_verify_plan_loop(
     terminates by steps_left {
     match $demanded_len == 0u64 {
         true -> true,
-        _ ->
+        false ->
             match steps_left == 0u64 {
                 true -> false,
-                _ -> {
+                false -> {
                     let top_idx: u64 = $demanded_len - 1u64;
                     $demanded_len = top_idx;
                     match top_idx < demanded.length {
@@ -1812,28 +1812,28 @@ machine width_extract_and_verify_plan_loop(
                                                                                         plan_out,
                                                                                         verified_bytes
                                                                                     ),
-                                                                                _ -> false
+                                                                                false -> false
                                                                             }
                                                                         },
-                                                                        _ -> false
+                                                                        false -> false
                                                                     }
                                                                 },
-                                                                _ -> false
+                                                                false -> false
                                                             }
                                                         },
-                                                        _ -> false
+                                                        false -> false
                                                     }
                                                 },
-                                                _ -> false
+                                                false -> false
                                             }
                                         },
-                                        _ -> false
+                                        false -> false
                                     }
                                 },
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> false
+                        false -> false
                     }
                 }
             }
@@ -1861,11 +1861,11 @@ public machine width_certify(
     let invalid: WidthCertificate = WidthCertificate { bytes: 0u64, width: 0u64, peak: 0u64, valid: 0u64 };
     match class_count > WIDTH_MAX_CLASSES || class_offsets.length <= class_count || plan_out.length < class_count {
         true -> invalid,
-        _ -> {
+        false -> {
             let mand: WidthMandatoryResult = width_mandatory_mask(class_count, class_offsets, tiles, child_edges, roots);
             match mand.valid == 0u64 {
                 true -> invalid,
-                _ -> {
+                false -> {
                     mutable domain_offsets: [u32; 65];
                     mutable states_len: u64 = 0u64;
                     let dom_ok: bool8 = width_build_domains_loop(
@@ -1882,7 +1882,7 @@ public machine width_certify(
                     );
                     match !dom_ok {
                         true -> invalid,
-                        _ -> {
+                        false -> {
                             mutable pending: u64 = mand.required_mask;
                             mutable active: u64 = 0u64;
                             mutable costs_len: u64 = 0u64;
@@ -1901,7 +1901,7 @@ public machine width_certify(
                             );
                             match !init_ok {
                                 true -> invalid,
-                                _ -> {
+                                false -> {
                                     mutable neighbors: [u64; 64];
                                     mutable assignment: [u8; 64];
                                     mutable steps_len: u64 = 0u64;
@@ -1933,11 +1933,11 @@ public machine width_certify(
                                     );
                                     match !elim_ok {
                                         true -> invalid,
-                                        _ -> {
+                                        false -> {
                                             let back_ok: bool8 = width_backsub_loop(steps, step_choices, domain_offsets[..], steps_len, @mutable assignment[..]);
                                             match !back_ok {
                                                 true -> invalid,
-                                                _ -> {
+                                                false -> {
                                                     width_init_plan_loop(plan_out, class_count, 0u64);
                                                     mutable demanded: [u8; 64];
                                                     mutable demanded_len: u64 = 0u64;
@@ -1952,7 +1952,7 @@ public machine width_certify(
                                                     );
                                                     match !seeded {
                                                         true -> invalid,
-                                                        _ -> {
+                                                        false -> {
                                                             mutable verified_bytes: u64 = 0u64;
                                                             let verified: bool8 = width_extract_and_verify_plan_loop(
                                                                 class_count,
@@ -1976,7 +1976,7 @@ public machine width_certify(
                                                                         peak: max_peak,
                                                                         valid: 1u64
                                                                     },
-                                                                _ -> invalid
+                                                                false -> invalid
                                                             }
                                                         }
                                                     }

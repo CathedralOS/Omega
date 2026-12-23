@@ -102,10 +102,10 @@ public machine mask128_bit(
 ) -> Mask128 {
     match class_index < 64u64 {
         true -> Mask128 { lo: 1u64 << class_index, hi: 0u64 },
-        _ ->
+        false ->
             match class_index < 128u64 {
                 true -> Mask128 { lo: 0u64, hi: 1u64 << (class_index - 64u64) },
-                _ -> mask128_zero()
+                false -> mask128_zero()
             }
     }
 }
@@ -116,10 +116,10 @@ public machine mask128_has(
 ) -> bool8 {
     match class_index < 64u64 {
         true -> (mask.lo & (1u64 << class_index)) != 0u64,
-        _ ->
+        false ->
             match class_index < 128u64 {
                 true -> (mask.hi & (1u64 << (class_index - 64u64))) != 0u64,
-                _ -> false
+                false -> false
             }
     }
 }
@@ -173,35 +173,35 @@ machine trailing_zeros_u64(
     ensures result <= 64u64 {
     match word == 0u64 {
         true -> 64u64,
-        _ -> {
+        false -> {
             let b32: u64 = match (word & 4294967295u64) == 0u64 {
                 true -> 32u64,
-                _ -> 0u64
+                false -> 0u64
             };
             let w1: u64 = word >> b32;
             let b16: u64 = match (w1 & 65535u64) == 0u64 {
                 true -> 16u64,
-                _ -> 0u64
+                false -> 0u64
             };
             let w2: u64 = w1 >> b16;
             let b8: u64 = match (w2 & 255u64) == 0u64 {
                 true -> 8u64,
-                _ -> 0u64
+                false -> 0u64
             };
             let w3: u64 = w2 >> b8;
             let b4: u64 = match (w3 & 15u64) == 0u64 {
                 true -> 4u64,
-                _ -> 0u64
+                false -> 0u64
             };
             let w4: u64 = w3 >> b4;
             let b2: u64 = match (w4 & 3u64) == 0u64 {
                 true -> 2u64,
-                _ -> 0u64
+                false -> 0u64
             };
             let w5: u64 = w4 >> b2;
             let b1: u64 = match (w5 & 1u64) == 0u64 {
                 true -> 1u64,
-                _ -> 0u64
+                false -> 0u64
             };
             b32 + b16 + b8 + b4 + b2 + b1
         }
@@ -214,10 +214,10 @@ public machine mask128_first_bit(
     ensures result <= BOUNDED_ABSENT {
     match mask.lo != 0u64 {
         true -> trailing_zeros_u64(mask.lo),
-        _ ->
+        false ->
             match mask.hi != 0u64 {
                 true -> 64u64 + trailing_zeros_u64(mask.hi),
-                _ -> BOUNDED_ABSENT
+                false -> BOUNDED_ABSENT
             }
     }
 }
@@ -237,7 +237,7 @@ machine sat_add_u64(
 ) -> u64 {
     match right <= BOUNDED_IMPOSSIBLE - left {
         true -> left + right,
-        _ -> BOUNDED_IMPOSSIBLE
+        false -> BOUNDED_IMPOSSIBLE
     }
 }
 
@@ -250,7 +250,7 @@ public machine budget_charge(
             budget.work = budget.work - work;
             BOUNDED_OK
         },
-        _ -> BOUNDED_ERR_WORK_LIMIT
+        false -> BOUNDED_ERR_WORK_LIMIT
     }
 }
 
@@ -267,14 +267,14 @@ public machine budget_table(
             budget.rows = budget.rows - rows;
             match rows == 0u64 || states == 0u64 {
                 true -> BOUNDED_OK,
-                _ ->
+                false ->
                     match rows > 524288u64 || states > 524288u64 || messages > 1024u64 {
                         true -> BOUNDED_ERR_WORK_LIMIT,
-                        _ -> {
+                        false -> {
                             let row_states: u64 = rows * states;
                             match row_states > 524288u64 {
                                 true -> BOUNDED_ERR_WORK_LIMIT,
-                                _ -> budget_charge(budget, row_states * (messages + 1u64))
+                                false -> budget_charge(budget, row_states * (messages + 1u64))
                             }
                         }
                     }
@@ -297,7 +297,7 @@ machine clear_masks(
             masks[slot_index] = mask128_zero();
             clear_masks(masks, count, slot_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -313,7 +313,7 @@ machine clear_domains(
             domains[slot_index] = BoundedDomain { start: 0u64, count: 0u64 };
             clear_domains(domains, count, slot_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -331,7 +331,7 @@ machine clear_selection(
             selected_node[slot_index] = 0u32;
             clear_selection(selected_has, selected_node, count, slot_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -352,7 +352,7 @@ machine copy_selection(
             dst_node[slot_index] = src_node[slot_index];
             copy_selection(src_has, src_node, dst_has, dst_node, count, slot_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -369,7 +369,7 @@ machine copy_masks(
             dst[slot_index] = src[slot_index];
             copy_masks(src, dst, count, slot_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -385,7 +385,7 @@ machine clear_u64s(
             values[slot_index] = 0u64;
             clear_u64s(values, count, slot_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -400,7 +400,7 @@ machine step_row_index(
     let right_val: u64 = assignment[step.boundary_right];
     match left_val <= 4096u64 && step.stride <= 4096u64 {
         true -> sat_add_u64(step.offset, sat_add_u64(left_val * step.stride, right_val)),
-        _ -> BOUNDED_IMPOSSIBLE
+        false -> BOUNDED_IMPOSSIBLE
     }
 }
 
@@ -428,14 +428,14 @@ machine pick_min_degree_class(
                     let degree: u64 = mask128_popcount(elim_links[class_index]);
                     let next_best: MinDegreePick = match !best.found || degree < best.degree {
                         true -> MinDegreePick { found: true, class_index: class_index, degree: degree },
-                        _ -> best
+                        false -> best
                     };
                     pick_min_degree_class(next_active, elim_links, steps_remaining - 1u64, next_best)
                 },
-                _ -> best
+                false -> best
             }
         },
-        _ -> best
+        false -> best
     }
 }
 
@@ -469,10 +469,10 @@ machine update_neighbors_for_elim(
                         steps_remaining - 1u64
                     )
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -505,11 +505,11 @@ machine eval_boundary_neighbors(
                             let next_needed: bool8 = state.needed || !mask128_is_empty(mask128_and(choice.needs, eliminated_bit));
                             let next_absent: Mask128 = match !choice.has_node {
                                 true -> mask128_or(state.absent, mask128_bit(neighbor)),
-                                _ -> state.absent
+                                false -> state.absent
                             };
                             BoundaryState { needed: next_needed, absent: next_absent }
                         },
-                        _ -> state
+                        false -> state
                     };
                     eval_boundary_neighbors(
                         mask128_clear_bit(neighbors, neighbor),
@@ -521,10 +521,10 @@ machine eval_boundary_neighbors(
                         next_state
                     )
                 },
-                _ -> state
+                false -> state
             }
         },
-        _ -> state
+        false -> state
     }
 }
 
@@ -550,10 +550,10 @@ machine sum_incoming_costs(
                             let row_idx: u64 = step_row_index(prev_step, assignment);
                             match row_idx < entries_cost.length {
                                 true -> sat_add_u64(accumulated, entries_cost[row_idx]),
-                                _ -> BOUNDED_IMPOSSIBLE
+                                false -> BOUNDED_IMPOSSIBLE
                             }
                         },
-                        _ -> BOUNDED_IMPOSSIBLE
+                        false -> BOUNDED_IMPOSSIBLE
                     };
                     sum_incoming_costs(
                         mask128_clear_bit(bucket, prev_step_index),
@@ -565,10 +565,10 @@ machine sum_incoming_costs(
                         next_acc
                     )
                 },
-                _ -> accumulated
+                false -> accumulated
             }
         },
-        _ -> accumulated
+        false -> accumulated
     }
 }
 
@@ -602,21 +602,21 @@ machine eval_class_positions(
                     let forbidden_choice: bool8 = (needed && !choice.has_node) || !mask128_is_empty(mask128_and(choice.needs, absent));
                     match forbidden_choice {
                         true -> best,
-                        _ -> {
+                        false -> {
                             assignment[class_index] = pos_index;
                             let total_cost: u64 = sum_incoming_costs(bucket, steps, step_count, entries_cost, assignment, 128u64, choice.bytes as u64);
                             match total_cost < best.cost {
                                 true -> BestChoiceEntry { cost: total_cost, position: pos_index },
-                                _ -> best
+                                false -> best
                             }
                         }
                     }
                 },
-                _ -> best
+                false -> best
             };
             eval_class_positions(class_index, dom, choices, needed, absent, bucket, steps, step_count, entries_cost, assignment, pos_index + 1u64, next_best)
         },
-        _ -> best
+        false -> best
     }
 }
 
@@ -678,12 +678,12 @@ machine fill_elim_rows(
             );
             match width == 0u8 && best.cost == BOUNDED_IMPOSSIBLE {
                 true -> BOUNDED_ERR_INFEASIBLE,
-                _ -> {
+                false -> {
                     match width == 0u8 {
                         true -> {
                             $plan_bytes = sat_add_u64($plan_bytes, best.cost);
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     entries_cost[entry_offset + row_index] = best.cost;
                     entries_pos[entry_offset + row_index] = best.position;
@@ -712,7 +712,7 @@ machine fill_elim_rows(
                 }
             }
         },
-        _ -> BOUNDED_OK
+        false -> BOUNDED_OK
     }
 }
 
@@ -747,17 +747,17 @@ machine backtrace_steps(
                                     selected_has[step.class_index] = chosen.has_node;
                                     selected_node[step.class_index] = chosen.node_id;
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                         },
-                        _ -> {}
+                        false -> {}
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             backtrace_steps(steps, step_index, domains, choices, entries_pos, assignment, selected_has, selected_node)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -791,11 +791,11 @@ machine eliminate_graph(
                         @mutable ws.selected_node[..]
                     );
                 },
-                _ -> {}
+                false -> {}
             };
             BOUNDED_OK
         },
-        _ -> status
+        false -> status
     }
 
     machine elim_loop(
@@ -820,41 +820,41 @@ machine eliminate_graph(
                 );
                 match !picked.found {
                     true -> BOUNDED_OK,
-                    _ -> {
+                    false -> {
                         let class_index: u64 = picked.class_index;
                         let neighbors: Mask128 = ws.elim_links[class_index];
                         let degree: u64 = mask128_popcount(neighbors);
                         match degree > 2u64 {
                             true -> BOUNDED_ERR_WIDTH,
-                            _ -> {
+                            false -> {
                                 let width: u8 = degree as u8;
                                 match width > $plan_width {
                                     true -> {
                                         $plan_width = width;
                                     },
-                                    _ -> {}
+                                    false -> {}
                                 };
                                 let eliminated_bit: Mask128 = mask128_bit(class_index);
                                 let next_active: Mask128 = mask128_and_not(active, eliminated_bit);
                                 let boundary_left: u64 = mask128_first_bit(neighbors);
                                 let after_left: Mask128 = match boundary_left < 128u64 {
                                     true -> mask128_clear_bit(neighbors, boundary_left),
-                                    _ -> mask128_zero()
+                                    false -> mask128_zero()
                                 };
                                 let boundary_right: u64 = mask128_first_bit(after_left);
                                 let left_count: u64 = match ws.domains[boundary_left].count > 0u64 {
                                     true -> ws.domains[boundary_left].count,
-                                    _ -> 1u64
+                                    false -> 1u64
                                 };
                                 let stride: u64 = match ws.domains[boundary_right].count > 0u64 {
                                     true -> ws.domains[boundary_right].count,
-                                    _ -> 1u64
+                                    false -> 1u64
                                 };
                                 let cur_step: u64 = $step_count;
                                 let cur_offset: u64 = $entry_count;
                                 match cur_step >= 128u64 {
                                     true -> BOUNDED_ERR_CAPACITY,
-                                    _ -> {
+                                    false -> {
                                         let bucket: Mask128 = ws.incoming[class_index];
                                         update_neighbors_for_elim(
                                             neighbors,
@@ -867,15 +867,15 @@ machine eliminate_graph(
                                         );
                                         match left_count > 4096u64 || stride > 4096u64 {
                                             true -> BOUNDED_ERR_ROW_LIMIT,
-                                            _ -> {
+                                            false -> {
                                                 let rows: u64 = left_count * stride;
                                                 let charge_status: u8 = budget_table(budget, rows, ws.domains[class_index].count, mask128_popcount(bucket));
                                                 match charge_status != BOUNDED_OK {
                                                     true -> charge_status,
-                                                    _ ->
+                                                    false ->
                                                         match cur_offset > 32768u64 || rows > 32768u64 - cur_offset {
                                                             true -> BOUNDED_ERR_ROW_LIMIT,
-                                                            _ -> {
+                                                            false -> {
                                                                 let fill_status: u8 = fill_elim_rows(
                                                                     class_index,
                                                                     width,
@@ -900,7 +900,7 @@ machine eliminate_graph(
                                                                 );
                                                                 match fill_status != BOUNDED_OK {
                                                                     true -> fill_status,
-                                                                    _ -> {
+                                                                    false -> {
                                                                         ws.steps[cur_step] = EliminationStep {
                                                                             class_index: class_index,
                                                                             boundary_left: boundary_left,
@@ -935,7 +935,7 @@ machine eliminate_graph(
                     }
                 }
             },
-            _ -> BOUNDED_OK
+            false -> BOUNDED_OK
         }
     }
 }
@@ -951,17 +951,17 @@ machine choice_ranks_before(
 ) -> bool8 {
     match left.bytes != right.bytes {
         true -> left.bytes < right.bytes,
-        _ -> {
+        false -> {
             let left_needs: u64 = mask128_popcount(left.needs);
             let right_needs: u64 = mask128_popcount(right.needs);
             match left_needs != right_needs {
                 true -> left_needs < right_needs,
-                _ -> {
+                false -> {
                     let left_not_pref: bool8 = !left.has_node || left.node_id != preferred_node;
                     let right_not_pref: bool8 = !right.has_node || right.node_id != preferred_node;
                     match left_not_pref != right_not_pref {
                         true -> !left_not_pref && right_not_pref,
-                        _ -> left_pos < right_pos
+                        false -> left_pos < right_pos
                     }
                 }
             }
@@ -987,10 +987,10 @@ machine choice_is_dominated(
             let is_subset: bool8 = mask128_is_empty(mask128_and_not(other.needs, option.needs));
             match is_subset && choice_ranks_before(other, other_pos, option, option_pos, preferred_node) {
                 true -> true,
-                _ -> choice_is_dominated(choices, dom_start, dom_count, option_pos, preferred_node, other_pos + 1u64)
+                false -> choice_is_dominated(choices, dom_start, dom_count, option_pos, preferred_node, other_pos + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -1016,14 +1016,14 @@ public machine bounded_extract(
     requires nodes.length <= prices.length {
     match class_count > BOUNDED_LIMIT {
         true -> BoundedOutcome { status: BOUNDED_ERR_CLASS_LIMIT, width: 0u8, bytes: 0u64 },
-        _ -> {
+        false -> {
             clear_masks(@mutable ws.closure[..], 128u64, 0u64);
             clear_domains(@mutable ws.domains[..], 129u64, 0u64);
             clear_masks(@mutable ws.links[..], 128u64, 0u64);
             clear_selection(@mutable ws.selected_has[..], @mutable ws.selected_node[..], 128u64, 0u64);
             mutable budget: BoundedBudget = match |selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_EXTENDED_SEARCH_BUDGET) {
                 true -> BoundedBudget { rows: 32768u64, work: 524288u64 },
-                _ -> BoundedBudget { rows: BOUNDED_MAX_ROWS, work: BOUNDED_MAX_WORK }
+                false -> BoundedBudget { rows: BOUNDED_MAX_ROWS, work: BOUNDED_MAX_WORK }
             };
             mutable tiles_left: u64 = BOUNDED_MAX_TILES;
             mutable choices_len: u64 = 0u64;
@@ -1045,18 +1045,18 @@ public machine bounded_extract(
             );
             match build_status != BOUNDED_OK {
                 true -> BoundedOutcome { status: build_status, width: 0u8, bytes: 0u64 },
-                _ -> {
+                false -> {
                     mark_roots_required(class_count, roots, @ws.closure[..], @mutable required, 0u64);
                     mutable active: Mask128 = mask128_zero();
                     let prune_status: u8 = prune_pending_loop(required, required, tree_costs, ws, @mutable budget, @mutable active, 128u64);
                     match prune_status != BOUNDED_OK {
                         true -> BoundedOutcome { status: prune_status, width: 0u8, bytes: 0u64 },
-                        _ -> {
+                        false -> {
                             mutable base_bytes: u64 = 0u64;
                             collect_isolated(active, ws, @mutable active, @mutable base_bytes, 128u64);
                             match mask128_is_empty(active) {
                                 true -> BoundedOutcome { status: BOUNDED_OK, width: 0u8, bytes: base_bytes },
-                                _ -> {
+                                false -> {
                                     copy_selection(
                                         @ws.selected_has[..],
                                         @ws.selected_node[..],
@@ -1077,10 +1077,10 @@ public machine bounded_extract(
                                     );
                                     match direct_status == BOUNDED_OK {
                                         true -> BoundedOutcome { status: BOUNDED_OK, width: direct_width, bytes: direct_bytes },
-                                        _ ->
+                                        false ->
                                             match direct_status != BOUNDED_ERR_WIDTH {
                                                 true -> BoundedOutcome { status: direct_status, width: 0u8, bytes: 0u64 },
-                                                _ -> {
+                                                false -> {
                                                     // Restore isolated-only selection and attempt single-pivot conditioned solve.
                                                     copy_selection(
                                                         @ws.backup_has[..],
@@ -1100,7 +1100,7 @@ public machine bounded_extract(
                                                     );
                                                     match !pivot.found {
                                                         true -> BoundedOutcome { status: BOUNDED_ERR_WIDTH, width: 0u8, bytes: 0u64 },
-                                                        _ -> {
+                                                        false -> {
                                                             let pivot_idx: u64 = pivot.class_index;
                                                             let pivot_bit: Mask128 = mask128_bit(pivot_idx);
                                                             let reduced_active: Mask128 = mask128_and_not(active, pivot_bit);
@@ -1108,7 +1108,7 @@ public machine bounded_extract(
                                                             let pivot_dom: BoundedDomain = ws.domains[pivot_idx];
                                                             match pivot_dom.start >= 1152u64 {
                                                                 true -> BoundedOutcome { status: BOUNDED_ERR_CAPACITY, width: 0u8, bytes: 0u64 },
-                                                                _ -> {
+                                                                false -> {
                                                                     let pivot_choice: BoundedChoice = ws.choices[pivot_dom.start];
                                                                     // Branch 1: pivot present.
                                                                     ws.selected_has[pivot_idx] = pivot_choice.has_node;
@@ -1125,7 +1125,7 @@ public machine bounded_extract(
                                                                     );
                                                                     match present_status != BOUNDED_OK {
                                                                         true -> BoundedOutcome { status: present_status, width: 0u8, bytes: 0u64 },
-                                                                        _ -> {
+                                                                        false -> {
                                                                             // Save present solution in backup, try absent branch.
                                                                             copy_selection(
                                                                                 @ws.selected_has[..],
@@ -1155,7 +1155,7 @@ public machine bounded_extract(
                                                                                         width: absent_width,
                                                                                         bytes: absent_bytes
                                                                                     },
-                                                                                _ ->
+                                                                                false ->
                                                                                     match absent_status == BOUNDED_OK || absent_status == BOUNDED_ERR_INFEASIBLE {
                                                                                         true -> {
                                                                                             copy_selection(
@@ -1172,7 +1172,8 @@ public machine bounded_extract(
                                                                                                 bytes: present_bytes
                                                                                             }
                                                                                         },
-                                                                                        _ -> BoundedOutcome { status: absent_status, width: 0u8, bytes: 0u64 }
+                                                                                        false ->
+                                                                                            BoundedOutcome { status: absent_status, width: 0u8, bytes: 0u64 }
                                                                                     }
                                                                             }
                                                                         }
@@ -1233,7 +1234,7 @@ public machine bounded_extract(
                             required,
                             order_index + 1u64
                         ),
-                    _ ->
+                    false ->
                         match !reachable[class_index] {
                             true ->
                                 build_domains_loop(
@@ -1251,13 +1252,13 @@ public machine bounded_extract(
                                     required,
                                     order_index + 1u64
                                 ),
-                            _ -> {
+                            false -> {
                                 let span: |dp|::EClassSpan = classes[class_index];
                                 let span_start: u64 = span.nodes_start as u64;
                                 let span_len: u64 = span.nodes_len as u64;
                                 match span_len > $tiles_left {
                                     true -> BOUNDED_ERR_TILE_LIMIT,
-                                    _ -> {
+                                    false -> {
                                         $tiles_left = $tiles_left - span_len;
                                         let start: u64 = $choices_len;
                                         mutable common: Mask128 = mask128_all();
@@ -1278,14 +1279,14 @@ public machine bounded_extract(
                                         );
                                         match node_status != BOUNDED_OK {
                                             true -> node_status,
-                                            _ -> {
+                                            false -> {
                                                 let end_len: u64 = $choices_len;
                                                 match end_len <= start {
                                                     true -> BOUNDED_ERR_NO_COVER,
-                                                    _ ->
+                                                    false ->
                                                         match end_len >= 1152u64 {
                                                             true -> BOUNDED_ERR_CAPACITY,
-                                                            _ -> {
+                                                            false -> {
                                                                 ws.closure[class_index] = mask128_or(common, mask128_bit(class_index));
                                                                 ws.domains[class_index] = BoundedDomain { start: start, count: end_len - start };
                                                                 ws.choices[end_len] = BoundedChoice {
@@ -1321,7 +1322,7 @@ public machine bounded_extract(
                         }
                 }
             },
-            _ -> BOUNDED_OK
+            false -> BOUNDED_OK
         }
     }
 
@@ -1367,12 +1368,12 @@ public machine bounded_extract(
                                     common,
                                     offset + 1u64
                                 ),
-                            _ -> {
+                            false -> {
                                 let node: |dp|::ENodeRecord = nodes[node_index];
                                 let child_status: u8 = check_node_children(node, class_count, tree_costs, @ws.closure[..], @mutable ws.survivors[0u64]);
                                 match child_status == BOUNDED_ERR_ORDER {
                                     true -> BOUNDED_ERR_ORDER,
-                                    _ -> {
+                                    false -> {
                                         match child_status == BOUNDED_OK {
                                             true -> {
                                                 let needs: Mask128 = compute_node_needs(node, class_count);
@@ -1382,13 +1383,13 @@ public machine bounded_extract(
                                                     true -> {
                                                         $required = mask128_or($required, mask128_bit(class_index));
                                                     },
-                                                    _ -> {}
+                                                    false -> {}
                                                 };
                                                 $common = mask128_and($common, implied);
                                                 let write_pos: u64 = $choices_len;
                                                 match write_pos >= 1152u64 || node_index > 4294967295u64 {
                                                     true -> BOUNDED_ERR_CAPACITY,
-                                                    _ -> {
+                                                    false -> {
                                                         ws.choices[write_pos] = BoundedChoice {
                                                             has_node: true,
                                                             node_id: node_index as u32,
@@ -1414,7 +1415,7 @@ public machine bounded_extract(
                                                     }
                                                 }
                                             },
-                                            _ ->
+                                            false ->
                                                 scan_class_nodes(
                                                     class_index,
                                                     class_count,
@@ -1438,7 +1439,7 @@ public machine bounded_extract(
                     }
                 }
             },
-            _ -> BOUNDED_OK
+            false -> BOUNDED_OK
         }
     }
 
@@ -1452,10 +1453,10 @@ public machine bounded_extract(
         let c: u64 = child_id as u64;
         match c >= class_count || !tree_costs[c].ready {
             true -> BOUNDED_ERR_NO_COVER,
-            _ ->
+            false ->
                 match mask128_is_empty(closure[c]) {
                     true -> BOUNDED_ERR_ORDER,
-                    _ -> BOUNDED_OK
+                    false -> BOUNDED_OK
                 }
         }
     }
@@ -1471,21 +1472,21 @@ public machine bounded_extract(
         $unused_slot = 0u64;
         let s0: u8 = match node.arity >= 1u8 {
             true -> check_single_child(node.c0, class_count, tree_costs, closure),
-            _ -> BOUNDED_OK
+            false -> BOUNDED_OK
         };
         match s0 != BOUNDED_OK {
             true -> s0,
-            _ -> {
+            false -> {
                 let s1: u8 = match node.arity >= 2u8 {
                     true -> check_single_child(node.c1, class_count, tree_costs, closure),
-                    _ -> BOUNDED_OK
+                    false -> BOUNDED_OK
                 };
                 match s1 != BOUNDED_OK {
                     true -> s1,
-                    _ ->
+                    false ->
                         match node.arity >= 3u8 {
                             true -> check_single_child(node.c2, class_count, tree_costs, closure),
-                            _ -> BOUNDED_OK
+                            false -> BOUNDED_OK
                         }
                 }
             }
@@ -1498,15 +1499,15 @@ public machine bounded_extract(
     ) -> Mask128 {
         let m0: Mask128 = match node.arity >= 1u8 && (node.c0 as u64) < class_count {
             true -> mask128_bit(node.c0 as u64),
-            _ -> mask128_zero()
+            false -> mask128_zero()
         };
         let m1: Mask128 = match node.arity >= 2u8 && (node.c1 as u64) < class_count {
             true -> mask128_or(m0, mask128_bit(node.c1 as u64)),
-            _ -> m0
+            false -> m0
         };
         match node.arity >= 3u8 && (node.c2 as u64) < class_count {
             true -> mask128_or(m1, mask128_bit(node.c2 as u64)),
-            _ -> m1
+            false -> m1
         }
     }
 
@@ -1518,15 +1519,15 @@ public machine bounded_extract(
         requires class_count <= 128u64 && closure.length == 128u64 {
         let m0: Mask128 = match node.arity >= 1u8 && (node.c0 as u64) < class_count {
             true -> closure[node.c0 as u64],
-            _ -> mask128_zero()
+            false -> mask128_zero()
         };
         let m1: Mask128 = match node.arity >= 2u8 && (node.c1 as u64) < class_count {
             true -> mask128_or(m0, closure[node.c1 as u64]),
-            _ -> m0
+            false -> m0
         };
         match node.arity >= 3u8 && (node.c2 as u64) < class_count {
             true -> mask128_or(m1, closure[node.c2 as u64]),
-            _ -> m1
+            false -> m1
         }
     }
 
@@ -1546,11 +1547,11 @@ public machine bounded_extract(
                     true -> {
                         $required = mask128_or($required, closure[r]);
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 mark_roots_required(class_count, roots, closure, required, root_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1574,7 +1575,7 @@ public machine bounded_extract(
                 };
                 strip_required_needs(choices, dom_start, dom_count, required, pos_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1600,15 +1601,15 @@ public machine bounded_extract(
                                 survivors[sc] = pos_index;
                                 $survivor_count = sc + 1u64;
                             },
-                            _ -> {}
+                            false -> {}
                         };
                         $dependencies = mask128_or($dependencies, choices[dom_start + pos_index].needs);
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 collect_survivors_loop(choices, dom_start, dom_count, preferred_node, survivors, survivor_count, dependencies, pos_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1628,11 +1629,11 @@ public machine bounded_extract(
                     true -> {
                         choices[dom_start + write_index] = choices[dom_start + src_pos];
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 compact_survivors_loop(choices, dom_start, survivors, survivor_count, write_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1652,10 +1653,10 @@ public machine bounded_extract(
                         links[child] = mask128_or(links[child], class_bit);
                         add_reverse_links(mask128_clear_bit(deps, child), class_bit, links, steps_remaining - 1u64)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1674,7 +1675,7 @@ public machine bounded_extract(
                 let class_index: u64 = mask128_first_bit(pending);
                 match class_index >= 128u64 || class_index >= tree_costs.length {
                     true -> BOUNDED_ERR_NO_COVER,
-                    _ -> {
+                    false -> {
                         let bit: Mask128 = mask128_bit(class_index);
                         let next_pending_base: Mask128 = mask128_and_not(pending, bit);
                         $active = mask128_or($active, bit);
@@ -1688,7 +1689,7 @@ public machine bounded_extract(
                                 let charge_status: u8 = budget_charge(budget, dom_count * dom_count);
                                 match charge_status != BOUNDED_OK {
                                     true -> charge_status,
-                                    _ -> {
+                                    false -> {
                                         mutable survivor_count: u64 = 0u64;
                                         mutable dependencies: Mask128 = mask128_zero();
                                         let preferred_node: u32 = tree_costs[class_index].best_node;
@@ -1704,7 +1705,7 @@ public machine bounded_extract(
                                         );
                                         match survivor_count > 128u64 {
                                             true -> BOUNDED_ERR_CAPACITY,
-                                            _ -> {
+                                            false -> {
                                                 compact_survivors_loop(@mutable ws.choices[..], dom_start, @ws.survivors[..], survivor_count, 0u64);
                                                 mutable final_count: u64 = survivor_count;
                                                 match mask128_is_empty(mask128_and(required, bit)) {
@@ -1719,10 +1720,10 @@ public machine bounded_extract(
                                                                 };
                                                                 final_count = final_count + 1u64;
                                                             },
-                                                            _ -> {}
+                                                            false -> {}
                                                         };
                                                     },
-                                                    _ -> {}
+                                                    false -> {}
                                                 };
                                                 ws.domains[class_index] = BoundedDomain { start: dom_start, count: final_count };
                                                 ws.links[class_index] = mask128_or(ws.links[class_index], dependencies);
@@ -1746,7 +1747,7 @@ public machine bounded_extract(
                     }
                 }
             },
-            _ -> BOUNDED_OK
+            false -> BOUNDED_OK
         }
     }
 
@@ -1773,18 +1774,18 @@ public machine bounded_extract(
                                         ws.selected_has[class_index] = chosen.has_node;
                                         ws.selected_node[class_index] = chosen.node_id;
                                     },
-                                    _ -> {}
+                                    false -> {}
                                 };
                                 $active = mask128_clear_bit($active, class_index);
                             },
-                            _ -> {}
+                            false -> {}
                         };
                         collect_isolated(mask128_clear_bit(scan, class_index), ws, active, base_bytes, steps_remaining - 1u64)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1811,17 +1812,17 @@ public machine bounded_extract(
                                 let deg: u64 = mask128_popcount(links[class_index]);
                                 match !best.found || deg > best.degree {
                                     true -> MinDegreePick { found: true, class_index: class_index, degree: deg },
-                                    _ -> best
+                                    false -> best
                                 }
                             },
-                            _ -> best
+                            false -> best
                         };
                         pick_pivot_class(mask128_clear_bit(active, class_index), domains, choices, links, steps_remaining - 1u64, next_best)
                     },
-                    _ -> best
+                    false -> best
                 }
             },
-            _ -> best
+            false -> best
         }
     }
 
@@ -1841,10 +1842,10 @@ public machine bounded_extract(
                         links[neighbor] = mask128_and_not(links[neighbor], pivot_bit);
                         remove_pivot_from_links(mask128_clear_bit(neighbors, neighbor), pivot_bit, links, steps_remaining - 1u64)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1895,7 +1896,7 @@ machine copy_class_costs_loop(
             dst[class_index] = src[class_index];
             copy_class_costs_loop(src, dst, count, class_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1914,13 +1915,13 @@ machine count_emittable_in_span(
                 true -> {
                     let next_acc: u64 = match can_emit[span_start + offset] && acc < 2u64 {
                         true -> acc + 1u64,
-                        _ -> acc
+                        false -> acc
                     };
                     count_emittable_in_span(span_start, span_len, can_emit, offset + 1u64, next_acc)
                 },
-                _ -> acc
+                false -> acc
             },
-        _ -> acc
+        false -> acc
     }
 }
 
@@ -1941,13 +1942,13 @@ machine has_competing_class_loop(
                     let span: |dp|::EClassSpan = classes[class_index];
                     match count_emittable_in_span(span.nodes_start as u64, span.nodes_len as u64, can_emit, 0u64, 0u64) > 1u64 {
                         true -> true,
-                        _ -> has_competing_class_loop(order, class_count, classes, can_emit, order_index + 1u64)
+                        false -> has_competing_class_loop(order, class_count, classes, can_emit, order_index + 1u64)
                     }
                 },
-                _ -> has_competing_class_loop(order, class_count, classes, can_emit, order_index + 1u64)
+                false -> has_competing_class_loop(order, class_count, classes, can_emit, order_index + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -1966,11 +1967,11 @@ machine span_all_emittable_priced(
                 true ->
                     match can_emit[span_start + offset] && !has_price[span_start + offset] {
                         true -> false,
-                        _ -> span_all_emittable_priced(span_start, span_len, can_emit, has_price, offset + 1u64)
+                        false -> span_all_emittable_priced(span_start, span_len, can_emit, has_price, offset + 1u64)
                     },
-                _ -> false
+                false -> false
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1992,13 +1993,13 @@ machine all_emittable_priced_loop(
                     let span: |dp|::EClassSpan = classes[class_index];
                     match span_all_emittable_priced(span.nodes_start as u64, span.nodes_len as u64, can_emit, has_price, 0u64) {
                         true -> all_emittable_priced_loop(order, class_count, classes, can_emit, has_price, order_index + 1u64),
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> all_emittable_priced_loop(order, class_count, classes, can_emit, has_price, order_index + 1u64)
+                false -> all_emittable_priced_loop(order, class_count, classes, can_emit, has_price, order_index + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -2015,10 +2016,10 @@ machine all_roots_ready_loop(
             let root_class: u64 = roots[root_index] as u64;
             match root_class < class_count && root_class < costs.length && costs[root_class].ready {
                 true -> all_roots_ready_loop(roots, class_count, costs, root_index + 1u64),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -2038,7 +2039,7 @@ machine reset_sharing_arrays_loop(
             last_parent[class_index] = 18446744073709551615u64;
             reset_sharing_arrays_loop(reachable_bool, shared_bool, last_parent, class_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -2057,11 +2058,11 @@ machine mark_roots_bool_loop(
                 true -> {
                     target [root_class] = true;
                 },
-                _ -> {}
+                false -> {}
             };
             mark_roots_bool_loop(roots, class_count, target, root_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -2094,14 +2095,14 @@ machine mark_child_edge_sharing(
                         true -> {
                             shared_bool[child_class] = true;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     reachable_bool[child_class] = true;
                     last_parent[child_class] = parent_class;
                 },
-                _ -> {}
+                false -> {}
             },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -2134,22 +2135,22 @@ machine mark_realizable_alts_loop(
                                 true -> {
                                     mark_child_edge_sharing(node.c0 as u64, parent_class, class_count, reachable_bool, shared_bool, last_parent);
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             match node.arity >= 2u8 {
                                 true -> {
                                     mark_child_edge_sharing(node.c1 as u64, parent_class, class_count, reachable_bool, shared_bool, last_parent);
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             match node.arity >= 3u8 {
                                 true -> {
                                     mark_child_edge_sharing(node.c2 as u64, parent_class, class_count, reachable_bool, shared_bool, last_parent);
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     mark_realizable_alts_loop(
                         parent_class,
@@ -2165,9 +2166,9 @@ machine mark_realizable_alts_loop(
                         offset + 1u64
                     )
                 },
-                _ -> {}
+                false -> {}
             },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -2208,11 +2209,11 @@ machine mark_reachable_shared_reverse(
                         0u64
                     );
                 },
-                _ -> {}
+                false -> {}
             };
             mark_reachable_shared_reverse(order, class_count, classes, nodes, can_emit, tree, reachable_bool, shared_bool, last_parent, next_rem)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -2231,10 +2232,10 @@ machine has_paid_shared_class(
             let hit: bool8 = shared_bool[class_index] && tree[class_index].ready && (tree[class_index].cycle_cost > 0u32 || (use_prices && tree[class_index].subtree_bytes != 0u64));
             match hit {
                 true -> true,
-                _ -> has_paid_shared_class(class_count, shared_bool, tree, use_prices, class_index + 1u64)
+                false -> has_paid_shared_class(class_count, shared_bool, tree, use_prices, class_index + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -2250,11 +2251,11 @@ machine bool_flags_to_shared_u64(
         true -> {
             out_u64[class_index] = match flags[class_index] {
                 true -> 2u64,
-                _ -> 0u64
+                false -> 0u64
             };
             bool_flags_to_shared_u64(flags, out_u64, count, class_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -2269,7 +2270,7 @@ machine clear_bool_slice(
             buf[idx] = false;
             clear_bool_slice(buf, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -2291,11 +2292,11 @@ machine schedule_multi_roots_loop(
             let added: u64 = |dp|::schedule_root(nodes, costs, roots[root_index], emitted, stack, @mutable out_sched[out_len..]);
             let next_len: u64 = match added <= out_sched.length - out_len {
                 true -> out_len + added,
-                _ -> out_sched.length
+                false -> out_sched.length
             };
             schedule_multi_roots_loop(roots, nodes, costs, emitted, stack, out_sched, next_len, root_index + 1u64)
         },
-        _ -> out_len
+        false -> out_len
     }
 }
 
@@ -2333,14 +2334,14 @@ machine analyze_winner_schedule_loop(
                                                 true -> {
                                                     shared_bool[c0] = true;
                                                 },
-                                                _ -> {}
+                                                false -> {}
                                             };
                                             last_parent[c0] = parent_class;
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             match node.arity >= 2u8 {
                                 true -> {
@@ -2351,14 +2352,14 @@ machine analyze_winner_schedule_loop(
                                                 true -> {
                                                     shared_bool[c1] = true;
                                                 },
-                                                _ -> {}
+                                                false -> {}
                                             };
                                             last_parent[c1] = parent_class;
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             match node.arity >= 3u8 {
                                 true -> {
@@ -2369,24 +2370,24 @@ machine analyze_winner_schedule_loop(
                                                 true -> {
                                                     shared_bool[c2] = true;
                                                 },
-                                                _ -> {}
+                                                false -> {}
                                             };
                                             last_parent[c2] = parent_class;
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                         },
-                        _ -> {}
+                        false -> {}
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             analyze_winner_schedule_loop(sched, sched_len, class_count, nodes, winner, reachable_bool, shared_bool, last_parent, pos_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -2407,10 +2408,10 @@ machine sched_has_private_work(
             match class_idx < class_count && class_idx < 128u64 && class_idx < winner.length && !shared_bool[class_idx] && winner[class_idx].ready
                     && winner[class_idx].cycle_cost != 0u32 {
                 true -> true,
-                _ -> sched_has_private_work(sched, sched_len, class_count, shared_bool, winner, pos_index + 1u64)
+                false -> sched_has_private_work(sched, sched_len, class_count, shared_bool, winner, pos_index + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -2432,10 +2433,10 @@ machine sched_has_nonroot_shared_work(
             match class_idx < class_count && class_idx < 128u64 && class_idx < winner.length && shared_bool[class_idx] && !is_root[class_idx]
                     && winner[class_idx].ready && winner[class_idx].cycle_cost != 0u32 {
                 true -> true,
-                _ -> sched_has_nonroot_shared_work(sched, sched_len, class_count, shared_bool, is_root, winner, pos_index + 1u64)
+                false -> sched_has_nonroot_shared_work(sched, sched_len, class_count, shared_bool, is_root, winner, pos_index + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -2454,10 +2455,10 @@ machine exact_matches_winner_loop(
             let matches: bool8 = !selected_has[class_index] || (winner[class_index].ready && winner[class_index].best_node == selected_node[class_index]);
             match !matches {
                 true -> false,
-                _ -> exact_matches_winner_loop(class_count, selected_has, selected_node, winner, class_index + 1u64)
+                false -> exact_matches_winner_loop(class_count, selected_has, selected_node, winner, class_index + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -2487,7 +2488,7 @@ public machine solve_roots_for_bytes(
     };
     match class_count > 128u64 || class_count > classes.length || nodes.length > can_emit.length || nodes.length > has_price.length || nodes.length > prices.length {
         true -> fail,
-        _ -> {
+        false -> {
             let empty_u64: [u64; 1] = [0u64];
             let empty_bool: [bool8; 1] = [false];
             let empty_u32: [u32; 1] = [0u32];
@@ -2495,7 +2496,7 @@ public machine solve_roots_for_bytes(
             let use_prices: bool8 = competing && all_emittable_priced_loop(topo, class_count, classes, can_emit, has_price, 0u64);
             let active_prices: @[u32] = match use_prices {
                 true -> prices,
-                _ -> @empty_u32[0u64..0u64]
+                false -> @empty_u32[0u64..0u64]
             };
             let tree_ok: bool8 = |dp|::solve_dp_extraction_priced(
                 topo,
@@ -2512,7 +2513,7 @@ public machine solve_roots_for_bytes(
             );
             match !tree_ok || !all_roots_ready_loop(roots, class_count, @ws.tree[0u64..class_count], 0u64) {
                 true -> fail,
-                _ -> {
+                false -> {
                     copy_class_costs_loop(@ws.tree[0u64..class_count], @mutable ws.winner[0u64..class_count], class_count, 0u64);
                     let tree_score: |dp|::ForestScore = |dp|::score_forest_priced(
                         topo,
@@ -2535,7 +2536,7 @@ public machine solve_roots_for_bytes(
                                 winner_bytes: tree_score.bytes,
                                 winner_cycles: tree_score.cycles
                             },
-                        _ -> {
+                        false -> {
                             reset_sharing_arrays_loop(@mutable ws.reachable_bool[..], @mutable ws.shared_bool[..], @mutable ws.last_parent[..], 0u64);
                             mark_roots_bool_loop(roots, class_count, @mutable ws.reachable_bool[..], 0u64);
                             mark_reachable_shared_reverse(
@@ -2556,17 +2557,17 @@ public machine solve_roots_for_bytes(
                                         ok: true,
                                         route_kind: match use_prices {
                                             true -> ROUTE_TREE_ONLY,
-                                            _ -> ROUTE_UNKNOWN_PRICE
+                                            false -> ROUTE_UNKNOWN_PRICE
                                         },
                                         exact_width: match use_prices {
                                             true -> 1u8,
-                                            _ -> 0u8
+                                            false -> 0u8
                                         },
                                         exact_error: 0u8,
                                         winner_bytes: tree_score.bytes,
                                         winner_cycles: tree_score.cycles
                                     },
-                                _ -> {
+                                false -> {
                                     let exact: BoundedOutcome = match use_prices && exact_enabled {
                                         true ->
                                             bounded_extract(
@@ -2582,7 +2583,7 @@ public machine solve_roots_for_bytes(
                                                 prices,
                                                 @mutable ws.bounded_ws
                                             ),
-                                        _ -> BoundedOutcome { status: BOUNDED_ERR_NO_COVER, width: 0u8, bytes: 0u64 }
+                                        false -> BoundedOutcome { status: BOUNDED_ERR_NO_COVER, width: 0u8, bytes: 0u64 }
                                     };
                                     bool_flags_to_shared_u64(@ws.shared_bool[0u64..class_count], @mutable ws.avail_u64[0u64..class_count], class_count, 0u64);
                                     mutable score: |dp|::ForestScore = tree_score;
@@ -2622,10 +2623,10 @@ public machine solve_roots_for_bytes(
                                                     );
                                                     score = prop_score;
                                                 },
-                                                _ -> {}
+                                                false -> {}
                                             };
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                     match use_prices {
                                         true -> {
@@ -2709,10 +2710,10 @@ public machine solve_roots_for_bytes(
                                                             );
                                                             score = reuse_a_score;
                                                         },
-                                                        _ -> {}
+                                                        false -> {}
                                                     };
                                                 },
-                                                _ -> {}
+                                                false -> {}
                                             };
                                             // Pass B: if private work existed, try treating only `shared_bool` as free.
                                             match has_private {
@@ -2759,13 +2760,13 @@ public machine solve_roots_for_bytes(
                                                                     );
                                                                     score = reuse_b_score;
                                                                 },
-                                                                _ -> {}
+                                                                false -> {}
                                                             };
                                                         },
-                                                        _ -> {}
+                                                        false -> {}
                                                     };
                                                 },
-                                                _ -> {}
+                                                false -> {}
                                             };
                                             // Pass C: if roots.length > 1 and a non-root shared class is paid, try only roots free.
                                             match roots.length > 1u64 {
@@ -2824,19 +2825,19 @@ public machine solve_roots_for_bytes(
                                                                             );
                                                                             score = out_score;
                                                                         },
-                                                                        _ -> {}
+                                                                        false -> {}
                                                                     };
                                                                 },
-                                                                _ -> {}
+                                                                false -> {}
                                                             };
                                                         },
-                                                        _ -> {}
+                                                        false -> {}
                                                     };
                                                 },
-                                                _ -> {}
+                                                false -> {}
                                             };
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                     // Reconcile exact bounded certificate against heuristic winner.
                                     match !use_prices || !exact_enabled {
@@ -2845,14 +2846,14 @@ public machine solve_roots_for_bytes(
                                                 ok: true,
                                                 route_kind: match use_prices {
                                                     true -> ROUTE_HEURISTIC,
-                                                    _ -> ROUTE_UNKNOWN_PRICE
+                                                    false -> ROUTE_UNKNOWN_PRICE
                                                 },
                                                 exact_width: 0u8,
                                                 exact_error: 0u8,
                                                 winner_bytes: score.bytes,
                                                 winner_cycles: score.cycles
                                             },
-                                        _ ->
+                                        false ->
                                             match exact.status != BOUNDED_OK {
                                                 true ->
                                                     BytesSolveResult {
@@ -2863,7 +2864,7 @@ public machine solve_roots_for_bytes(
                                                         winner_bytes: score.bytes,
                                                         winner_cycles: score.cycles
                                                     },
-                                                _ ->
+                                                false ->
                                                     match exact.bytes > score.bytes {
                                                         true ->
                                                             BytesSolveResult {
@@ -2874,7 +2875,7 @@ public machine solve_roots_for_bytes(
                                                                 winner_bytes: score.bytes,
                                                                 winner_cycles: score.cycles
                                                             },
-                                                        _ ->
+                                                        false ->
                                                             match !exact_matches_winner_loop(
                                                                     class_count,
                                                                     @ws.bounded_ws.selected_has[..],
@@ -2909,7 +2910,7 @@ public machine solve_roots_for_bytes(
                                                                                 @mutable ws.marks[0u64..class_count],
                                                                                 @mutable ws.shared_u64[0u64..class_count]
                                                                             ),
-                                                                        _ ->
+                                                                        false ->
                                                                             |dp|::ForestScore {
                                                                                 ok: false,
                                                                                 bytes: 0u64,
@@ -2929,7 +2930,7 @@ public machine solve_roots_for_bytes(
                                                                                 winner_bytes: score.bytes,
                                                                                 winner_cycles: score.cycles
                                                                             },
-                                                                        _ -> {
+                                                                        false -> {
                                                                             match |dp|::forest_score_lt(actual, score) {
                                                                                 true -> {
                                                                                     copy_class_costs_loop(
@@ -2940,7 +2941,7 @@ public machine solve_roots_for_bytes(
                                                                                     );
                                                                                     score = actual;
                                                                                 },
-                                                                                _ -> {}
+                                                                                false -> {}
                                                                             };
                                                                             BytesSolveResult {
                                                                                 ok: true,
@@ -2953,7 +2954,7 @@ public machine solve_roots_for_bytes(
                                                                         }
                                                                     }
                                                                 },
-                                                                _ ->
+                                                                false ->
                                                                     match exact.bytes != score.bytes {
                                                                         true ->
                                                                             BytesSolveResult {
@@ -2964,7 +2965,7 @@ public machine solve_roots_for_bytes(
                                                                                 winner_bytes: score.bytes,
                                                                                 winner_cycles: score.cycles
                                                                             },
-                                                                        _ ->
+                                                                        false ->
                                                                             BytesSolveResult {
                                                                                 ok: true,
                                                                                 route_kind: ROUTE_EXACT,
