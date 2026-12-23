@@ -1033,6 +1033,17 @@ impl Discharge {
     /// Frees proof verdicts, storage/window checks, conflicts, and
     /// counterexamples after acceptance and seal extraction. Keeps only
     /// deferred branch-warning inputs for `AcceptedAdvisories`.
+    /// Moves deferred branch-warning handles out of each machine so Pass 1
+    /// advisories can materialize concurrently with optimization and Pass 2
+    /// while `PassOneMachineReuse::build` consumes the remaining discharge.
+    pub(crate) fn take_branch_warnings(&mut self) -> IdTable<MachineId, branch_warnings::Deferred> {
+        let mut warnings = IdTable::default();
+        for (_, machine) in self.machines.iter_mut() {
+            warnings.push(std::mem::take(&mut machine.branch_warnings));
+        }
+        warnings
+    }
+
     pub(crate) fn release_accepted_proofs(&mut self) {
         self.seals = Vec::new();
         for (_, machine) in self.machines.iter_mut() {
