@@ -826,6 +826,15 @@ machine valid_conditional_guarantee(
     }
 }
 
+machine check_requires_consistent(
+    input: @|canon|::CanonicalPublishInput,
+    spec: |canon|::PublishedMachineSpec,
+    count: u64
+) -> bool8 {
+    mutable env: [|ranges|::ScalarInterval; 256];
+    seed_param_intervals(input, spec, @mutable env, 0u64) && apply_requires_to_env(input, spec, @mutable env, count, 0u64)
+}
+
 machine validate_requires_slice(
     input: @|canon|::CanonicalPublishInput,
     spec: |canon|::PublishedMachineSpec,
@@ -835,10 +844,7 @@ machine validate_requires_slice(
     requires offset <= count
     terminates by count - offset {
     transition offset == count {
-        true -> {
-            mutable env: [|ranges|::ScalarInterval; 256];
-            seed_param_intervals(input, spec, @mutable env, 0u64) && apply_requires_to_env(input, spec, @mutable env, count, 0u64)
-        },
+        true -> check_requires_consistent(input, spec, count),
         false -> {
             let slot: u64 = (spec.first_contract_require as u64) +| offset;
             transition slot < input.contract_require_count && slot < |canon|::CANONICAL_MAX_CONTRACT_REQUIRES && prop_is_well_formed_require(
@@ -895,12 +901,12 @@ machine validate_machine_contract_clauses(
     let bounds_ok: bool8 = input.contract_require_count <= |canon|::CANONICAL_MAX_CONTRACT_REQUIRES && input.contract_ensure_count <= |canon|::CANONICAL_MAX_CONTRACT_ENSURES
         && rf <= input.contract_require_count && rc <= input.contract_require_count - rf && rc <= |evidence|::MAX_MACHINE_CONTRACT_PROPS && ef <= input.contract_ensure_count
         && ec <= input.contract_ensure_count - ef && ec <= |evidence|::MAX_MACHINE_CONTRACT_PROPS;
-    bounds_ok && m_idx < |canon|::CANONICAL_MAX_MACHINES && validate_requires_slice(input, spec, rc, 0u64) && validate_ensures_slice(
+    bounds_ok && m_idx < |canon|::CANONICAL_MAX_MACHINES && (rc == 0u64 || validate_requires_slice(input, spec, rc, 0u64)) && (ec == 0u64 || validate_ensures_slice(
         input,
         scratch,
         m_idx,
         spec,
         ec,
         0u64
-    )
+    ))
 }
