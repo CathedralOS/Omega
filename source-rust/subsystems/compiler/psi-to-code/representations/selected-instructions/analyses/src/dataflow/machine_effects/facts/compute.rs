@@ -743,6 +743,10 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::BitwiseNotI64 => MachineSemanticKind::BitwiseNotI64,
         SelectedInstructionKind::Bmi1TrailingZerosU64 => MachineSemanticKind::Bmi1TrailingZerosU64,
         SelectedInstructionKind::Bmi1TrailingZerosU32 => MachineSemanticKind::Bmi1TrailingZerosU32,
+        SelectedInstructionKind::CountOnesU64 => MachineSemanticKind::CountOnesU64,
+        SelectedInstructionKind::CountOnesU32 => MachineSemanticKind::CountOnesU32,
+        SelectedInstructionKind::Sse42CountOnesU64 => MachineSemanticKind::Sse42CountOnesU64,
+        SelectedInstructionKind::Sse42CountOnesU32 => MachineSemanticKind::Sse42CountOnesU32,
         SelectedInstructionKind::TrailingZerosU64 => MachineSemanticKind::TrailingZerosU64,
         SelectedInstructionKind::TrailingZerosU32 => MachineSemanticKind::TrailingZerosU32,
         SelectedInstructionKind::LeadingZerosU64 => MachineSemanticKind::LeadingZerosU64,
@@ -1158,6 +1162,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedMovemaskU8x16Reg => {
             MachineSemanticKind::PackedMovemaskU8x16Reg
         }
+        SelectedInstructionKind::PackedMovemaskU8x32Reg => {
+            MachineSemanticKind::PackedMovemaskU8x32Reg
+        }
         SelectedInstructionKind::PackedMovemaskU32x4Reg => {
             MachineSemanticKind::PackedMovemaskU32x4Reg
         }
@@ -1502,6 +1509,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         }
         SelectedInstructionKind::PackedSllI16x16Reg { .. } => {
             MachineSemanticKind::PackedSllI16x16Reg
+        }
+        SelectedInstructionKind::PackedSrlI16x16Reg { .. } => {
+            MachineSemanticKind::PackedSrlI16x16Reg
         }
         SelectedInstructionKind::PackedMinF32x8Reg => MachineSemanticKind::PackedMinF32x8Reg,
         SelectedInstructionKind::PackedMaxF32x8Reg => MachineSemanticKind::PackedMaxF32x8Reg,

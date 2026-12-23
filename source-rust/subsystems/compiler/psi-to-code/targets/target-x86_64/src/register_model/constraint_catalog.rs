@@ -695,6 +695,28 @@ pub fn x86_64_register_constraint_catalog(
                 allocatable(1, Access::Def, GPR64),
             ],
         ),
+        RegisterInstructionConstraint {
+            id: RegisterConstraintId(0),
+            key: crate::X86_64_COUNT_ONES_U64,
+            operands: vec![
+                allocatable(0, Access::Use, GPR64),
+                allocatable(1, Access::Def, GPR64),
+            ],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: units(&["rax", "rcx", "rdx", "condition_flags"]),
+        },
+        RegisterInstructionConstraint {
+            id: RegisterConstraintId(0),
+            key: crate::X86_64_COUNT_ONES_U32,
+            operands: vec![
+                allocatable(0, Access::Use, GPR64),
+                allocatable(1, Access::Def, GPR64),
+            ],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: units(&["rax", "rcx", "rdx", "condition_flags"]),
+        },
         condition_defining_row(
             RegisterConstraintId(8),
             X86_64_COMPARE_I64_ZERO,

@@ -624,6 +624,7 @@ impl BodyLowerer<'_, '_> {
                     }
                     CoreObservation::LeadingZeros(bits) => (ScalarBitOperation::LeadingZeros, bits),
                     CoreObservation::SwapBytes(bits) => (ScalarBitOperation::SwapBytes, bits),
+                    CoreObservation::CountOnes(bits) => (ScalarBitOperation::CountOnes, bits),
                     _ => return Err(self.invalid_core_argument()),
                 };
                 (

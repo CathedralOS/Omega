@@ -123,10 +123,13 @@ pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
         } | LegalizedScalarInstructionKind::PackedIntegerUnary {
             operation: Un::ShiftRightArithmeticI16x16 { .. }
                 | Un::ShiftLeftI16x16 { .. }
+                | Un::ShiftRightLogicalI16x16 { .. }
                 | Un::AbsI8x32
                 | Un::BitcastI8x32ToU8x32
                 | Un::BitcastU8x32ToI8x32
                 | Un::BitcastI16x16ToU8x32
+                | Un::BitcastU8x32ToI16x16
+                | Un::MovemaskU8x32
                 | Un::ShiftRightArithmeticI32x8 { .. }
                 | Un::ShiftRightLogicalI32x8 { .. }
                 | Un::LoadLeI32x8
@@ -261,10 +264,13 @@ pub(super) fn emit_int256(
             let in_bytes = match operation {
                 Un::ShiftRightArithmeticI16x16 { .. }
                 | Un::ShiftLeftI16x16 { .. }
+                | Un::ShiftRightLogicalI16x16 { .. }
                 | Un::AbsI8x32
                 | Un::BitcastI8x32ToU8x32
                 | Un::BitcastU8x32ToI8x32
                 | Un::BitcastI16x16ToU8x32
+                | Un::BitcastU8x32ToI16x16
+                | Un::MovemaskU8x32
                 | Un::ShiftRightArithmeticI32x8 { .. }
                 | Un::ShiftRightLogicalI32x8 { .. }
                 | Un::LoadLeI32x8
@@ -355,7 +361,21 @@ pub(super) fn emit_int256(
             ..
         }
     );
-    if result_shape.byte_size != if half_result { 16 } else { vector_bytes } {
+    let movemask_u8x32 = matches!(
+        row.kind,
+        LegalizedScalarInstructionKind::PackedIntegerUnary {
+            operation: Un::MovemaskU8x32,
+            ..
+        }
+    );
+    let expected_result_bytes = if movemask_u8x32 {
+        4
+    } else if half_result {
+        16
+    } else {
+        vector_bytes
+    };
+    if result_shape.byte_size != expected_result_bytes {
         return Err(invalid());
     }
 
@@ -509,6 +529,129 @@ pub(super) fn emit_int256(
     let vec256_ty = vec_u256_scalar_type();
 
     let vnni_encoding = builder.vnni_encoding;
+
+    if movemask_u8x32 {
+        let u64_ty = ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 integer type"),
+        );
+        let store_key = builder.constraints.store.ok_or_else(invalid)?;
+        if let (Some(load256), Some(mm256_key)) = (
+            builder.constraints.packed_load_256,
+            builder.constraints.packed_movemask_u8x32_reg,
+        ) {
+            let (ptr, place, base_off, bytes) = input_ptrs[0];
+            let vsrc = push_typed_scratch(builder, load256, 1, vec256_ty)?;
+            memory(
+                builder,
+                row,
+                place,
+                base_off,
+                bytes,
+                SelectedMemoryAccessRole::ReadPlace,
+            )?;
+            builder.emit(
+                SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+                load256,
+                &[ptr, vsrc],
+                provenance(row),
+            )?;
+            let mask_gpr = push_typed_scratch(builder, mm256_key, 1, u64_ty)?;
+            builder.emit(
+                SelectedInstructionKind::PackedMovemaskU8x32Reg,
+                mm256_key,
+                &[vsrc, mask_gpr],
+                provenance(row),
+            )?;
+            memory(
+                builder,
+                row,
+                result.place,
+                0,
+                4,
+                SelectedMemoryAccessRole::WritePlace,
+            )?;
+            builder.emit(
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 4,
+                },
+                store_key,
+                &[destination, mask_gpr],
+                provenance(row),
+            )?;
+        } else {
+            let load128 = builder.constraints.packed_load_128.ok_or_else(invalid)?;
+            let mm128_key = builder
+                .constraints
+                .packed_movemask_u8x16_reg
+                .ok_or_else(invalid)?;
+            let shl_key = builder.constraints.extend_integer_word;
+            let or_key = builder
+                .constraints
+                .for_semantic(MachineSemanticKind::BitwiseOrI64)
+                .ok_or_else(invalid)?;
+            let (ptr, place, base_off, _) = input_ptrs[0];
+            let mut halves = [VirtualRegisterId(0); 2];
+            for (idx, off) in [0u32, 16u32].into_iter().enumerate() {
+                let vsrc = push_typed_scratch(builder, load128, 1, vec_ty)?;
+                memory(
+                    builder,
+                    row,
+                    place,
+                    base_off + off,
+                    16,
+                    SelectedMemoryAccessRole::ReadPlace,
+                )?;
+                builder.emit(
+                    SelectedInstructionKind::PackedLoad128 { byte_offset: off },
+                    load128,
+                    &[ptr, vsrc],
+                    provenance(row),
+                )?;
+                let m = push_typed_scratch(builder, mm128_key, 1, u64_ty)?;
+                builder.emit(
+                    SelectedInstructionKind::PackedMovemaskU8x16Reg,
+                    mm128_key,
+                    &[vsrc, m],
+                    provenance(row),
+                )?;
+                halves[idx] = m;
+            }
+            let hi_shifted = push_typed_scratch(builder, shl_key, 1, u64_ty)?;
+            builder.emit(
+                SelectedInstructionKind::ShiftLeftI64Immediate { shift: 16 },
+                shl_key,
+                &[halves[1], hi_shifted],
+                provenance(row),
+            )?;
+            let combined = push_typed_scratch(builder, or_key, 2, u64_ty)?;
+            builder.emit(
+                SelectedInstructionKind::BitwiseOrI64,
+                or_key,
+                &[halves[0], hi_shifted, combined],
+                provenance(row),
+            )?;
+            memory(
+                builder,
+                row,
+                result.place,
+                0,
+                4,
+                SelectedMemoryAccessRole::WritePlace,
+            )?;
+            builder.emit(
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 4,
+                },
+                store_key,
+                &[destination, combined],
+                provenance(row),
+            )?;
+        }
+        builder.transport.pointers.push((result.place, destination));
+        return Ok(());
+    }
 
     // x86-64 AVX2 path: emit 256-bit VECTOR256 register instructions directly.
     let (Some(load256), Some(store256)) = (
@@ -1129,6 +1272,21 @@ pub(super) fn emit_int256(
                     )?;
                     out
                 }
+                Un::ShiftRightLogicalI16x16 { count } => {
+                    let reg_key = builder
+                        .constraints
+                        .for_semantic(MachineSemanticKind::PackedSrlI16x16Reg)
+                        .ok_or_else(invalid)?;
+                    let vsrc = emit_load256(builder, 0)?;
+                    let out = push_typed_scratch(builder, reg_key, 1, vec256_ty)?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedSrlI16x16Reg { count: *count },
+                        reg_key,
+                        &[vsrc, out],
+                        provenance(row),
+                    )?;
+                    out
+                }
                 Un::ShiftRightArithmeticI32x8 { count } => {
                     let reg_key = builder
                         .constraints
@@ -1178,7 +1336,8 @@ pub(super) fn emit_int256(
                 | Un::LoadLeI32x8
                 | Un::BitcastI8x32ToU8x32
                 | Un::BitcastU8x32ToI8x32
-                | Un::BitcastI16x16ToU8x32 => emit_load256(builder, 0)?,
+                | Un::BitcastI16x16ToU8x32
+                | Un::BitcastU8x32ToI16x16 => emit_load256(builder, 0)?,
                 Un::WidenLowInLanesU8x32ToI16x16 | Un::WidenHighInLanesU8x32ToI16x16 => {
                     let (reg_kind, sem) = if matches!(operation, Un::WidenLowInLanesU8x32ToI16x16) {
                         (
@@ -2142,6 +2301,7 @@ fn emit_integer_chunks_128(
         LegalizedScalarInstructionKind::PackedIntegerUnary { operation, .. } => match operation {
             Un::ShiftRightArithmeticI16x16 { count }
             | Un::ShiftLeftI16x16 { count }
+            | Un::ShiftRightLogicalI16x16 { count }
             | Un::ShiftRightArithmeticI32x8 { count }
             | Un::ShiftRightLogicalI32x8 { count } => {
                 #[allow(
@@ -2158,6 +2318,10 @@ fn emit_integer_chunks_128(
                     Un::ShiftLeftI16x16 { .. } => (
                         SelectedInstructionKind::PackedShiftLeftI16x8Reg { count: *count },
                         MachineSemanticKind::PackedShiftLeftI16x8Reg,
+                    ),
+                    Un::ShiftRightLogicalI16x16 { .. } => (
+                        SelectedInstructionKind::PackedShiftRightLogicalI16x8Reg { count: *count },
+                        MachineSemanticKind::PackedShiftRightLogicalI16x8Reg,
                     ),
                     Un::ShiftRightArithmeticI32x8 { .. } => (
                         SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg {
@@ -2200,7 +2364,8 @@ fn emit_integer_chunks_128(
             | Un::LoadLeI32x8
             | Un::BitcastI8x32ToU8x32
             | Un::BitcastU8x32ToI8x32
-            | Un::BitcastI16x16ToU8x32 => {
+            | Un::BitcastI16x16ToU8x32
+            | Un::BitcastU8x32ToI16x16 => {
                 for half in [0u32, 16u32] {
                     let v = emit_load128(builder, input_ptrs[0], half)?;
                     emit_store128(builder, v, half)?;

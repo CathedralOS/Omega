@@ -97,6 +97,8 @@ impl ValueSequence<'_, '_> {
             SelectedInstructionKind::ExtendIntegerWord(_)
                 | SelectedInstructionKind::Bmi1TrailingZerosU64
                 | SelectedInstructionKind::Bmi1TrailingZerosU32
+                | SelectedInstructionKind::Sse42CountOnesU64
+                | SelectedInstructionKind::Sse42CountOnesU32
                 | SelectedInstructionKind::TrailingZerosU64
                 | SelectedInstructionKind::TrailingZerosU32
                 | SelectedInstructionKind::LeadingZerosU64

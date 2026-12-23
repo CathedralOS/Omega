@@ -6572,3 +6572,60 @@ fn compact_ieee_float_predicates_and_compares_execute_exact_semantics() {
         }
     }
 }
+
+#[test]
+fn count_ones_u64_and_u32_encode_exact_neon_words_and_reject_bad_operands() {
+    let p = crate::validated_aarch64_physical_register_model();
+    let key = |family| MachineAlternativeKey { family, variant: 0 };
+
+    // CountOnesU64 x1 -> x2:
+    //   fmov d31, x1 (0x9e67_003f)
+    //   cnt v31.8b, v31.8b (0x0e20_5bff)
+    //   addv b31, v31.8b (0x0e31_bbff)
+    //   umov w2, v31.b[0] (0x0e01_3fe2)
+    let ops = vs(p, &["x1", "x2"]);
+    let enc64 =
+        encode_aarch64_selected_form(p, Kind::CountOnesU64, key(Fam::CountOnesU64), &ops).unwrap();
+    let expected64: Vec<u8> = [0x9e67_003f_u32, 0x0e20_5bff, 0x0e31_bbff, 0x0e01_3fe2]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    assert_eq!(enc64.bytes(), expected64.as_slice());
+    assert_eq!(
+        validate_aarch64_selected_form_encoding(
+            p,
+            Kind::CountOnesU64,
+            key(Fam::CountOnesU64),
+            &ops,
+            enc64.bytes()
+        )
+        .unwrap(),
+        enc64
+    );
+
+    // CountOnesU32 x1 -> x2: fmov s31, w1 (0x1e27_003f) + cnt + addv + umov
+    let enc32 =
+        encode_aarch64_selected_form(p, Kind::CountOnesU32, key(Fam::CountOnesU32), &ops).unwrap();
+    let expected32: Vec<u8> = [0x1e27_003f_u32, 0x0e20_5bff, 0x0e31_bbff, 0x0e01_3fe2]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    assert_eq!(enc32.bytes(), expected32.as_slice());
+    assert_eq!(
+        validate_aarch64_selected_form_encoding(
+            p,
+            Kind::CountOnesU32,
+            key(Fam::CountOnesU32),
+            &ops,
+            enc32.bytes()
+        )
+        .unwrap(),
+        enc32
+    );
+
+    // Reject wrong register bank (vector operand instead of GPR)
+    let bad = vs(p, &["q0", "x2"]);
+    assert!(
+        encode_aarch64_selected_form(p, Kind::CountOnesU64, key(Fam::CountOnesU64), &bad).is_err()
+    );
+}

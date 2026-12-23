@@ -295,7 +295,10 @@ pub enum PackedIntegerPrimitive {
     MaxI16x16,
     BitOrI16x16,
     ShiftLeftI16x16,
+    ShiftRightLogicalI16x16,
     BitcastI16x16ToU8x32,
+    BitcastU8x32ToI16x16,
+    MovemaskU8x32,
     MinF32x8,
     MaxF32x8,
     ConvertF32x8ToI32x8Saturating,
@@ -403,7 +406,7 @@ macro_rules! packed_integer_mnemonics {
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 374] = [
+    pub const ALL: [Self; 377] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -692,7 +695,10 @@ impl PackedIntegerPrimitive {
         Self::MaxI16x16,
         Self::BitOrI16x16,
         Self::ShiftLeftI16x16,
+        Self::ShiftRightLogicalI16x16,
         Self::BitcastI16x16ToU8x32,
+        Self::BitcastU8x32ToI16x16,
+        Self::MovemaskU8x32,
         Self::MinF32x8,
         Self::MaxF32x8,
         Self::ConvertF32x8ToI32x8Saturating,
@@ -1073,7 +1079,10 @@ impl PackedIntegerPrimitive {
             Self::MaxI16x16 => "vpmaxsw_i16x16",
             Self::BitOrI16x16 => "vpor_i16x16",
             Self::ShiftLeftI16x16 => "vpsllw_i16x16",
+            Self::ShiftRightLogicalI16x16 => "vpsrlw_i16x16",
             Self::BitcastI16x16ToU8x32 => "bitcast_i16x16_to_u8x32",
+            Self::BitcastU8x32ToI16x16 => "bitcast_u8x32_to_i16x16",
+            Self::MovemaskU8x32 => "vpmovmskb_u8x32",
             Self::MinF32x8 => "min_f32x8",
             Self::MaxF32x8 => "max_f32x8",
             Self::ConvertF32x8ToI32x8Saturating => "vcvttps2dq_f32x8",
@@ -1530,7 +1539,10 @@ impl PackedIntegerPrimitive {
             | Self::LoadLeI32x8
             | Self::BitcastI32x8ToU8x32
             | Self::ShiftLeftI16x16
+            | Self::ShiftRightLogicalI16x16
             | Self::BitcastI16x16ToU8x32
+            | Self::BitcastU8x32ToI16x16
+            | Self::MovemaskU8x32
             | Self::AbsI8x32
             | Self::BitcastI8x32ToU8x32
             | Self::BitcastU8x32ToI8x32
@@ -1565,6 +1577,7 @@ impl PackedIntegerPrimitive {
                 | Self::ShiftRightI32x8
                 | Self::ShiftRightLogicalI32x8
                 | Self::ShiftLeftI16x16
+                | Self::ShiftRightLogicalI16x16
                 | Self::AlignRightBytesU8x32
                 | Self::Permute2x128I16x16
         ))

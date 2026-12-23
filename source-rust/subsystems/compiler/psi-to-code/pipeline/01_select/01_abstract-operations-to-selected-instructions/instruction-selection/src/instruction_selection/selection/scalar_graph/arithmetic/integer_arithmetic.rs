@@ -1515,6 +1515,14 @@ pub(crate) fn emit(
                 (32, semantic_vocabulary::ScalarBitOperation::SwapBytes) => {
                     (SelectedInstructionKind::SwapBytesU32, constraints.copy_i64)
                 }
+                (64, semantic_vocabulary::ScalarBitOperation::CountOnes) => (
+                    SelectedInstructionKind::CountOnesU64,
+                    constraints.count_ones_u64.ok_or_else(invalid)?,
+                ),
+                (32, semantic_vocabulary::ScalarBitOperation::CountOnes) => (
+                    SelectedInstructionKind::CountOnesU32,
+                    constraints.count_ones_u32.ok_or_else(invalid)?,
+                ),
                 _ => return Err(invalid()),
             };
             let output = builder.register(result.value, result.definition_site, scalar_type)?;

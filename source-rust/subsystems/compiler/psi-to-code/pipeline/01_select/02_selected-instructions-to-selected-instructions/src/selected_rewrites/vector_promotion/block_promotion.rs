@@ -886,6 +886,7 @@ impl<'a> BlockCtx<'a> {
                 }
                 SelectedInstructionKind::PackedReduceIntReg { .. }
                 | SelectedInstructionKind::PackedMovemaskU8x16Reg
+                | SelectedInstructionKind::PackedMovemaskU8x32Reg
                 | SelectedInstructionKind::PackedMovemaskU32x4Reg
                 | SelectedInstructionKind::PackedMovemaskU64x2Reg => {
                     if inst.operands.len() == 2 {

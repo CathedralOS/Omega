@@ -1,3 +1,4 @@
+use {omega}/language/core/hardware/x86_64.omg as x86;
 use simd/simd.omg;
 
 // Lane-wise truth masks matching SIMD comparison hardware representations.
@@ -147,22 +148,7 @@ public machine not_u8x16(
     mask: @Mask<u8, 16>
 ) -> Mask<u8, 16> {
     let ones: [u8; 16] = [
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8
+        255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8
     ];
     mutable out: [u8; 16];
     not_u8x16_vpxor(@write out, mask, @ones);
@@ -395,14 +381,7 @@ public machine not_u16x8(
     mask: @Mask<u16, 8>
 ) -> Mask<u16, 8> {
     let ones: [u16; 8] = [
-        65535u16,
-        65535u16,
-        65535u16,
-        65535u16,
-        65535u16,
-        65535u16,
-        65535u16,
-        65535u16
+        65535u16, 65535u16, 65535u16, 65535u16, 65535u16, 65535u16, 65535u16, 65535u16
     ];
     mutable out: [u16; 8];
     not_u16x8_vpxor_u16x8(@write out, mask, @ones);
@@ -1196,12 +1175,37 @@ public machine not_u8x32(
     join_u8x32(@o0, @o1)
 }
 
+public machine from_raw_u8x32(
+    lanes: @|simd|::Lanes<u8, 32>
+) -> Mask<u8, 32> {
+    Mask { lanes: lanes.values }
+}
+
 public machine to_bitmask_u8x32(
     mask: @Mask<u8, 32>
 ) -> u64 {
     let m0: Mask<u8, 16> = lo_u8x32(mask);
     let m1: Mask<u8, 16> = hi_u8x32(mask);
     (to_bitmask_u8x16(@m0) & 65535u64) | ((to_bitmask_u8x16(@m1) & 65535u64) << 16u64)
+}
+
+// Single-instruction AVX2 `vpmovmskb` (or paired NEON movemask on AArch64) over 32 mask bytes.
+public machine to_bitmask_u8x32_wide(
+    mask: @Mask<u8, 32>
+) -> u64
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    mutable bits: [u32; 1];
+    vpmovmskb_u8x32(@write bits, mask);
+    bits[0] as u64
+}
+
+asm machine vpmovmskb_u8x32(
+    destination: @write [u32; 1],
+    source: @Mask<u8, 32>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    vpmovmskb_u8x32 $destination, source.lanes;
+    ret;
 }
 
 public machine from_bitmask_u8x32(

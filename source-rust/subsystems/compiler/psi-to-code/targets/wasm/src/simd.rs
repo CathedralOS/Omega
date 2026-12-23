@@ -472,6 +472,21 @@ pub fn emit_packed_integer_unary(
                 Instruction::I32Store(MemArg::new(1, 0)),
             ]);
         }
+        PackedIntegerUnaryOperation::MovemaskU8x32 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                simd_op(SUBOP_I8X16_BITMASK),
+                Instruction::LocalGet(src_ptr),
+                v128_load(16),
+                simd_op(SUBOP_I8X16_BITMASK),
+                Instruction::I32Const(16),
+                Instruction::I32Shl,
+                Instruction::I32Or,
+                Instruction::I32Store(MemArg::new(1, 0)),
+            ]);
+        }
         PackedIntegerUnaryOperation::MovemaskU32x4 => {
             out.extend([
                 Instruction::LocalGet(dst_ptr),
@@ -653,7 +668,8 @@ pub fn emit_packed_integer_unary(
         | PackedIntegerUnaryOperation::BitcastI32x8ToU8x32
         | PackedIntegerUnaryOperation::BitcastI8x32ToU8x32
         | PackedIntegerUnaryOperation::BitcastU8x32ToI8x32
-        | PackedIntegerUnaryOperation::BitcastI16x16ToU8x32 => {
+        | PackedIntegerUnaryOperation::BitcastI16x16ToU8x32
+        | PackedIntegerUnaryOperation::BitcastU8x32ToI16x16 => {
             for off in [0u64, 16u64] {
                 out.extend([
                     Instruction::LocalGet(dst_ptr),
@@ -671,6 +687,18 @@ pub fn emit_packed_integer_unary(
                     v128_load(off),
                     Instruction::I32Const(i32::from(count)),
                     simd_op(SUBOP_I16X8_SHL),
+                    v128_store(off),
+                ]);
+            }
+        }
+        PackedIntegerUnaryOperation::ShiftRightLogicalI16x16 { count } => {
+            for off in [0u64, 16u64] {
+                out.extend([
+                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(src_ptr),
+                    v128_load(off),
+                    Instruction::I32Const(i32::from(count)),
+                    simd_op(SUBOP_I16X8_SHR_U),
                     v128_store(off),
                 ]);
             }
@@ -3316,7 +3344,10 @@ fn emit_reduce_int_wasm(
         | U::ShiftRightLogicalI32x8 { .. }
         | U::BitcastI32x8ToU8x32
         | U::ShiftLeftI16x16 { .. }
+        | U::ShiftRightLogicalI16x16 { .. }
         | U::BitcastI16x16ToU8x32
+        | U::BitcastU8x32ToI16x16
+        | U::MovemaskU8x32
         | U::AbsI8x32
         | U::BitcastI8x32ToU8x32
         | U::BitcastU8x32ToI8x32

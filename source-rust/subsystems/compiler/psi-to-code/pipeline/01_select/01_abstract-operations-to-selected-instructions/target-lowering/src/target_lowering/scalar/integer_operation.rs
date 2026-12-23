@@ -14,7 +14,7 @@ fn fold_bit_op(
     scalar_type: IntegerType,
     value: IntegerValue,
 ) -> Option<IntegerValue> {
-    use ScalarBitOperation::{LeadingZeros, SwapBytes, TrailingZeros};
+    use ScalarBitOperation::{CountOnes, LeadingZeros, SwapBytes, TrailingZeros};
 
     let IntegerValue::Unsigned(bits) = value else {
         return None;
@@ -29,6 +29,7 @@ fn fold_bit_op(
                 TrailingZeros => word.trailing_zeros(),
                 LeadingZeros => word.leading_zeros(),
                 SwapBytes => word.swap_bytes(),
+                CountOnes => word.count_ones(),
             })
         }
         64 => {
@@ -37,6 +38,7 @@ fn fold_bit_op(
                 TrailingZeros => u64::from(word.trailing_zeros()),
                 LeadingZeros => u64::from(word.leading_zeros()),
                 SwapBytes => word.swap_bytes(),
+                CountOnes => u64::from(word.count_ones()),
             }
         }
         _ => return None,

@@ -1,3 +1,20 @@
+use {omega}/language/core/numeric/integer.omg;
+
+// Count the number of set bits in a 64-bit unsigned integer (lowers to hardware
+// `popcnt` on x86-64 SSE4.2+, NEON `cnt`+`addv` on AArch64, and `i64.popcnt` on Wasm).
+public machine popcnt_u64(
+    value: u64
+) -> u64 {
+    |integer|::count_ones_u64(value)
+}
+
+// Count the number of set bits in a 32-bit unsigned integer.
+public machine popcnt_u32(
+    value: u32
+) -> u32 {
+    |integer|::count_ones_u32(value)
+}
+
 // Preserve mask-bit order when compressing selected bits into the low end.
 public machine pext_u64(
     value: u64,

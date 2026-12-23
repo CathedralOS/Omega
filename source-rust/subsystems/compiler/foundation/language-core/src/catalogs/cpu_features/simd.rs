@@ -442,7 +442,10 @@ pub const fn packed_primitive_features(
         | P::MaxI16x16
         | P::BitOrI16x16
         | P::ShiftLeftI16x16
+        | P::ShiftRightLogicalI16x16
         | P::BitcastI16x16ToU8x32
+        | P::BitcastU8x32ToI16x16
+        | P::MovemaskU8x32
         | P::MinF32x8
         | P::MaxF32x8
         | P::ConvertF32x8ToI32x8Saturating

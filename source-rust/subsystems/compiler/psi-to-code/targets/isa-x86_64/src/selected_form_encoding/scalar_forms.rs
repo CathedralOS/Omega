@@ -872,6 +872,87 @@ pub(crate) fn encode_unchecked(
                 regs[1],
             );
         }
+        Kind::Sse42CountOnesU64 | Kind::Sse42CountOnesU32 => {
+            let is_64 = matches!(kind, Kind::Sse42CountOnesU64);
+            let (src, dst) = (regs[0], regs[1]);
+            bytes.push(0xf3);
+            if is_64 {
+                bytes.push(rex64(dst, 0, src));
+            } else {
+                let prefix = rex(false, dst, 0, src);
+                if prefix != 0x40 {
+                    bytes.push(prefix);
+                }
+            }
+            bytes.extend([0x0f, 0xb8, modrm(3, dst, src)]);
+        }
+        Kind::CountOnesU64 => {
+            let (src, dst) = (regs[0], regs[1]);
+            append_input_copy(&mut bytes, true, src, 0);
+            rr64(&mut bytes, 0x89, 0, 1);
+            append_immediate_shift(&mut bytes, true, 1, 5, 1);
+            bytes.extend([0x48, 0xba]);
+            bytes.extend(0x5555_5555_5555_5555u64.to_le_bytes());
+            rr64(&mut bytes, 0x21, 2, 1);
+            rr64(&mut bytes, 0x29, 1, 0);
+            bytes.extend([0x48, 0xba]);
+            bytes.extend(0x3333_3333_3333_3333u64.to_le_bytes());
+            rr64(&mut bytes, 0x89, 0, 1);
+            append_immediate_shift(&mut bytes, true, 1, 5, 2);
+            rr64(&mut bytes, 0x21, 2, 0);
+            rr64(&mut bytes, 0x21, 2, 1);
+            rr64(&mut bytes, 0x01, 1, 0);
+            rr64(&mut bytes, 0x89, 0, 1);
+            append_immediate_shift(&mut bytes, true, 1, 5, 4);
+            rr64(&mut bytes, 0x01, 1, 0);
+            bytes.extend([0x48, 0xba]);
+            bytes.extend(0x0f0f_0f0f_0f0f_0f0fu64.to_le_bytes());
+            rr64(&mut bytes, 0x21, 2, 0);
+            bytes.extend([0x48, 0xba]);
+            bytes.extend(0x0101_0101_0101_0101u64.to_le_bytes());
+            bytes.extend([0x48, 0x0f, 0xaf, modrm(3, 0, 2)]);
+            append_immediate_shift(&mut bytes, true, 0, 5, 56);
+            append_input_copy(&mut bytes, true, 0, dst);
+        }
+        Kind::CountOnesU32 => {
+            let (src, dst) = (regs[0], regs[1]);
+            if src != 0 {
+                let prefix = rex(false, src, 0, 0);
+                if prefix != 0x40 {
+                    bytes.push(prefix);
+                }
+                bytes.extend([0x89, modrm(3, src, 0)]);
+            } else {
+                bytes.extend([0x89, modrm(3, 0, 0)]);
+            }
+            bytes.extend([0x89, modrm(3, 0, 1)]);
+            append_immediate_shift(&mut bytes, false, 1, 5, 1);
+            bytes.extend([0x81, modrm(3, 4, 1)]);
+            bytes.extend(0x5555_5555u32.to_le_bytes());
+            bytes.extend([0x29, modrm(3, 1, 0)]);
+            bytes.extend([0x89, modrm(3, 0, 1)]);
+            append_immediate_shift(&mut bytes, false, 1, 5, 2);
+            bytes.push(0x25);
+            bytes.extend(0x3333_3333u32.to_le_bytes());
+            bytes.extend([0x81, modrm(3, 4, 1)]);
+            bytes.extend(0x3333_3333u32.to_le_bytes());
+            bytes.extend([0x01, modrm(3, 1, 0)]);
+            bytes.extend([0x89, modrm(3, 0, 1)]);
+            append_immediate_shift(&mut bytes, false, 1, 5, 4);
+            bytes.extend([0x01, modrm(3, 1, 0)]);
+            bytes.push(0x25);
+            bytes.extend(0x0f0f_0f0fu32.to_le_bytes());
+            bytes.extend([0x69, modrm(3, 0, 0)]);
+            bytes.extend(0x0101_0101u32.to_le_bytes());
+            append_immediate_shift(&mut bytes, false, 0, 5, 24);
+            if dst != 0 {
+                let prefix = rex(false, 0, 0, dst);
+                if prefix != 0x40 {
+                    bytes.push(prefix);
+                }
+                bytes.extend([0x89, modrm(3, 0, dst)]);
+            }
+        }
         Kind::TrailingZerosU64 | Kind::TrailingZerosU32 => {
             append_baseline_bit_scan(
                 &mut bytes,
@@ -1121,6 +1202,7 @@ struct CanonicalScalarFootprintUnits {
     rsp_and_rip: Vec<register_model::RegisterUnitId>,
     condition_flags_and_rip: Vec<register_model::RegisterUnitId>,
     rdx_and_condition_flags: Vec<register_model::RegisterUnitId>,
+    rax_rcx_rdx_and_condition_flags: Vec<register_model::RegisterUnitId>,
 }
 
 fn canonical_scalar_footprint_units() -> &'static CanonicalScalarFootprintUnits {
@@ -1138,6 +1220,7 @@ fn canonical_scalar_footprint_units() -> &'static CanonicalScalarFootprintUnits 
             rsp_and_rip: units_of(&["rsp", "rip"]),
             condition_flags_and_rip: units_of(&["condition_flags", "rip"]),
             rdx_and_condition_flags: units_of(&["rdx", "condition_flags"]),
+            rax_rcx_rdx_and_condition_flags: units_of(&["rax", "rcx", "rdx", "condition_flags"]),
         }
     })
 }
@@ -1235,6 +1318,10 @@ pub(crate) fn footprint(
         Kind::ExtendIntegerWord(_)
         | Kind::Bmi1TrailingZerosU64
         | Kind::Bmi1TrailingZerosU32
+        | Kind::CountOnesU64
+        | Kind::CountOnesU32
+        | Kind::Sse42CountOnesU64
+        | Kind::Sse42CountOnesU32
         | Kind::TrailingZerosU64
         | Kind::TrailingZerosU32
         | Kind::LeadingZerosU64
@@ -1355,6 +1442,9 @@ pub(crate) fn footprint(
                     | Kind::SelectI64 { .. }
             ) {
                 e.implicit_unit_uses = static_units.condition_flags.clone();
+            }
+            if matches!(kind, Kind::CountOnesU64 | Kind::CountOnesU32) {
+                e.implicit_unit_clobbers = static_units.rax_rcx_rdx_and_condition_flags.clone();
             }
             if matches!(kind, Kind::ExactDivideU64 { .. }) {
                 e.implicit_unit_clobbers = static_units.rdx_and_condition_flags.clone();

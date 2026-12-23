@@ -75,6 +75,9 @@ pub const X86_64_PACKED_BROADCAST_GPR: Key = Key::instruction(1254);
 pub const X86_64_PACKED_TO_GPR64: Key = Key::instruction(1094);
 pub const X86_64_PACKED_HIGH_TO_GPR64: Key = Key::instruction(1095);
 pub const X86_64_PACKED_MOVEMASK_U8X16_REG: Key = Key::instruction(1255);
+pub const X86_64_PACKED_MOVEMASK_U8X32_REG: Key = Key::instruction(2619);
+pub const X86_64_COUNT_ONES_U64: Key = Key::instruction(2620);
+pub const X86_64_COUNT_ONES_U32: Key = Key::instruction(2621);
 pub const X86_64_PACKED_MOVEMASK_U32X4_REG: Key = Key::instruction(1264);
 pub const X86_64_PACKED_MOVEMASK_U64X2_REG: Key = Key::instruction(1265);
 pub const X86_64_PACKED_FROM_GPR64_PAIR: Key = Key::instruction(829);
@@ -515,7 +518,7 @@ pub const X86_64_JUMP: Key = Key::instruction(9);
 
 // @Volatile: every key listed here must have a matching row emitted by
 // `constraint_catalog.rs` or `packed_constraints.rs`, or catalog validation fails.
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 457] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 460] = [
     X86_64_PACKED_CLMUL_XOR_U64X2_REG,
     X86_64_PACKED_CONCAT_U8X8_REG,
     X86_64_PACKED_BIT_SELECT_I16X8_REG,
@@ -554,6 +557,9 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 457] = [
     X86_64_PACKED_TO_GPR64,
     X86_64_PACKED_HIGH_TO_GPR64,
     X86_64_PACKED_MOVEMASK_U8X16_REG,
+    X86_64_PACKED_MOVEMASK_U8X32_REG,
+    X86_64_COUNT_ONES_U64,
+    X86_64_COUNT_ONES_U32,
     X86_64_PACKED_MOVEMASK_U32X4_REG,
     X86_64_PACKED_MOVEMASK_U64X2_REG,
     X86_64_PACKED_FROM_GPR64_PAIR,

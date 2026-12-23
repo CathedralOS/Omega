@@ -267,6 +267,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedToGpr64
         | SelectedInstructionKind::PackedHighToGpr64
         | SelectedInstructionKind::PackedMovemaskU8x16Reg
+        | SelectedInstructionKind::PackedMovemaskU8x32Reg
         | SelectedInstructionKind::PackedMovemaskU32x4Reg
         | SelectedInstructionKind::PackedMovemaskU64x2Reg
         | SelectedInstructionKind::Float64ToVector128
@@ -441,6 +442,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedMinI16x16Reg
         | SelectedInstructionKind::PackedMaxI16x16Reg
         | SelectedInstructionKind::PackedSllI16x16Reg { .. }
+        | SelectedInstructionKind::PackedSrlI16x16Reg { .. }
         | SelectedInstructionKind::PackedMinF32x8Reg
         | SelectedInstructionKind::PackedMaxF32x8Reg
         | SelectedInstructionKind::PackedConvertF32x8ToI32x8SaturatingReg
@@ -622,6 +624,10 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::LeadingZerosU32
         | SelectedInstructionKind::SwapBytesU64
         | SelectedInstructionKind::SwapBytesU32
+        | SelectedInstructionKind::CountOnesU64
+        | SelectedInstructionKind::CountOnesU32
+        | SelectedInstructionKind::Sse42CountOnesU64
+        | SelectedInstructionKind::Sse42CountOnesU32
         | SelectedInstructionKind::WrappingShiftLeftI64
         | SelectedInstructionKind::WrappingShiftRightI64
         | SelectedInstructionKind::WrappingShiftRightU64

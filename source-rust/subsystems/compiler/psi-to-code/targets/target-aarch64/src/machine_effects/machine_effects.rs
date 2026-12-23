@@ -1748,7 +1748,7 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = clobbers;
             effects
         }
-        S::PackedReduceIntReg => {
+        S::PackedReduceIntReg | S::CountOnesU64 | S::CountOnesU32 => {
             let mut effects = plain(vec![0], vec![1]);
             effects.implicit_unit_clobbers = units("q31")?;
             effects
@@ -2118,6 +2118,9 @@ fn encoded_effects(
         | S::PackedAvxVnniDotAddU8I8x32Reg
         | S::Bmi1TrailingZerosU64
         | S::Bmi1TrailingZerosU32
+        | S::Sse42CountOnesU64
+        | S::Sse42CountOnesU32
+        | S::PackedMovemaskU8x32Reg
         | S::Vpternlogd128
         | S::Vpternlogd256
         | S::Vpternlogd512
@@ -2156,6 +2159,7 @@ fn encoded_effects(
         | S::PackedMinI16x16Reg
         | S::PackedMaxI16x16Reg
         | S::PackedSllI16x16Reg
+        | S::PackedSrlI16x16Reg
         | S::PackedCmpGtI16x16Reg
         | S::PackedCmpF32x8Reg
         | S::PackedAndNotU8x32Reg
@@ -2426,6 +2430,9 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
         | MachineSemanticKind::PackedShiftRightBytesU8x16Reg
         | MachineSemanticKind::TrailingZerosU64
         | MachineSemanticKind::TrailingZerosU32 => MachineSizeKnowledge::ExactBytes(8),
+        MachineSemanticKind::CountOnesU64 | MachineSemanticKind::CountOnesU32 => {
+            MachineSizeKnowledge::ExactBytes(16)
+        }
         MachineSemanticKind::PackedFmaF32x4Reg
         | MachineSemanticKind::PackedFmaF64x2Reg
         | MachineSemanticKind::PackedMulAddI32x4Reg

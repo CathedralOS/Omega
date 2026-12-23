@@ -1903,14 +1903,13 @@ fn transfer_instruction(
             _ => carrier,
         },
         LegalizedScalarInstructionKind::BitOp { operation, .. } => match operation {
-            ScalarBitOperation::LeadingZeros | ScalarBitOperation::TrailingZeros => {
-                fixed_integer_word(result.scalar_type)
-                    .and_then(|int| {
-                        ValueRange::new(0, i128::from(int.bits()))
-                            .and_then(|r| r.intersect(carrier))
-                    })
-                    .unwrap_or(carrier)
-            }
+            ScalarBitOperation::LeadingZeros
+            | ScalarBitOperation::TrailingZeros
+            | ScalarBitOperation::CountOnes => fixed_integer_word(result.scalar_type)
+                .and_then(|int| {
+                    ValueRange::new(0, i128::from(int.bits())).and_then(|r| r.intersect(carrier))
+                })
+                .unwrap_or(carrier),
             ScalarBitOperation::SwapBytes => carrier,
         },
         LegalizedScalarInstructionKind::ByteSequenceLength { .. }

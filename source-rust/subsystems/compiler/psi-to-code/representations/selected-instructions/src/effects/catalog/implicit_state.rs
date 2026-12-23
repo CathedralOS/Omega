@@ -163,6 +163,7 @@ impl MachineAlternativeFamily {
             | Self::PackedToGpr64
             | Self::PackedHighToGpr64
             | Self::PackedMovemaskU8x16Reg
+            | Self::PackedMovemaskU8x32Reg
             | Self::PackedMovemaskU32x4Reg
             | Self::PackedMovemaskU64x2Reg
             | Self::Float64ToVector128
@@ -460,6 +461,7 @@ impl MachineAlternativeFamily {
             | Self::PackedMinI16x16Reg
             | Self::PackedMaxI16x16Reg
             | Self::PackedSllI16x16Reg
+            | Self::PackedSrlI16x16Reg
             | Self::PackedMinF32x8Reg
             | Self::PackedMaxF32x8Reg
             | Self::PackedConvertF32x8ToI32x8SaturatingReg
@@ -708,6 +710,10 @@ impl MachineAlternativeFamily {
             | Self::BitwiseNotI64
             | Self::Bmi1TrailingZerosU64
             | Self::Bmi1TrailingZerosU32
+            | Self::CountOnesU64
+            | Self::CountOnesU32
+            | Self::Sse42CountOnesU64
+            | Self::Sse42CountOnesU32
             | Self::TrailingZerosU64
             | Self::TrailingZerosU32
             | Self::LeadingZerosU64

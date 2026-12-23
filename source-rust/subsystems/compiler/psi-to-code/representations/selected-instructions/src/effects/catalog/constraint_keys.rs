@@ -654,6 +654,15 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedMovemaskU8x16Reg => {
                 return self.rows.packed_movemask_u8x16_reg;
             }
+            MachineSemanticKind::PackedMovemaskU8x32Reg => {
+                return self.rows.packed_movemask_u8x32_reg;
+            }
+            MachineSemanticKind::CountOnesU64 => {
+                return self.rows.count_ones_u64;
+            }
+            MachineSemanticKind::CountOnesU32 => {
+                return self.rows.count_ones_u32;
+            }
             MachineSemanticKind::PackedMovemaskU32x4Reg => {
                 return self.rows.packed_movemask_u32x4_reg;
             }
@@ -829,7 +838,9 @@ impl SelectedConstraintKeys {
                 };
             }
             MachineSemanticKind::Bmi1TrailingZerosU64
-            | MachineSemanticKind::Bmi1TrailingZerosU32 => {
+            | MachineSemanticKind::Bmi1TrailingZerosU32
+            | MachineSemanticKind::Sse42CountOnesU64
+            | MachineSemanticKind::Sse42CountOnesU32 => {
                 return match self.rows.packed_copy_256_reg {
                     Some(_) => Some(self.rows.extend_integer_word),
                     None => None,
@@ -1152,6 +1163,7 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::PackedSllI32x8Reg
             | MachineSemanticKind::PackedSrlI32x8Reg
             | MachineSemanticKind::PackedSllI16x16Reg
+            | MachineSemanticKind::PackedSrlI16x16Reg
             | MachineSemanticKind::PackedConvertI32x8ToF32x8Reg
             | MachineSemanticKind::PackedWidenLowInLanesU8x32Reg
             | MachineSemanticKind::PackedWidenHighInLanesU8x32Reg

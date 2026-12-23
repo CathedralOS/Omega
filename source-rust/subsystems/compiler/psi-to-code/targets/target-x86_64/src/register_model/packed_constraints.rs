@@ -67,7 +67,8 @@ use crate::register_model::{
     X86_64_PACKED_MIN_I16X8_REG, X86_64_PACKED_MIN_I32X4, X86_64_PACKED_MIN_I32X4_REG,
     X86_64_PACKED_MIN_U8X16, X86_64_PACKED_MIN_U8X16_REG, X86_64_PACKED_MIN_U16X8,
     X86_64_PACKED_MIN_U16X8_REG, X86_64_PACKED_MIN_U32X4, X86_64_PACKED_MIN_U32X4_REG,
-    X86_64_PACKED_MOVEMASK_U8X16, X86_64_PACKED_MOVEMASK_U8X16_REG, X86_64_PACKED_MOVEMASK_U32X4,
+    X86_64_PACKED_MOVEMASK_U8X16, X86_64_PACKED_MOVEMASK_U8X16_REG,
+    X86_64_PACKED_MOVEMASK_U8X32_REG, X86_64_PACKED_MOVEMASK_U32X4,
     X86_64_PACKED_MOVEMASK_U32X4_REG, X86_64_PACKED_MOVEMASK_U64X2,
     X86_64_PACKED_MOVEMASK_U64X2_REG, X86_64_PACKED_MUL_ADD_I16X8_REG,
     X86_64_PACKED_MUL_ADD_WORDS_TO_I32X4, X86_64_PACKED_MUL_ADD_WORDS_TO_I32X4_REG,
@@ -421,6 +422,7 @@ enum PackedRegShape {
     GprToVec128,
     GprVec128Store,
     Vec128ToGpr,
+    Vec256ToGpr,
     GprPairToVec(RegisterClassId),
     GprPairVecStore(RegisterClassId),
     LoadVector512,
@@ -509,6 +511,11 @@ const PACKED_REG_SPECS: &[PackedRegSpec] = &[
     reg(
         X86_64_PACKED_MOVEMASK_U8X16_REG,
         PackedRegShape::Vec128ToGpr,
+        NONE,
+    ),
+    reg(
+        X86_64_PACKED_MOVEMASK_U8X32_REG,
+        PackedRegShape::Vec256ToGpr,
         NONE,
     ),
     reg(
@@ -1393,6 +1400,10 @@ fn shape_operands(shape: PackedRegShape) -> Vec<RegisterOperandConstraint> {
         ],
         PackedRegShape::Vec128ToGpr => vec![
             allocatable(0, Access::Use, VECTOR128),
+            allocatable(1, Access::Def, GPR64),
+        ],
+        PackedRegShape::Vec256ToGpr => vec![
+            allocatable(0, Access::Use, VECTOR256),
             allocatable(1, Access::Def, GPR64),
         ],
         PackedRegShape::GprPairToVec(class) => vec![

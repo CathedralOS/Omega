@@ -1,4 +1,5 @@
 use {omega}/language/core/hardware/x86_64.omg;
+use {omega}/language/core/numeric/integer.omg;
 use x86_64/x86_64.omg as reg;
 
 // Layer 1 x86-64 SSE4.2 vector instructions.
@@ -24,4 +25,18 @@ asm machine vpcmpgtq(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_2) {
     vpcmpgtq $destination, left, right;
     ret;
+}
+
+public machine mm_popcnt_u64(
+    value: u64
+) -> u64
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_2) {
+    |integer|::count_ones_u64(value)
+}
+
+public machine mm_popcnt_u32(
+    value: u32
+) -> u32
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_2) {
+    |integer|::count_ones_u32(value)
 }

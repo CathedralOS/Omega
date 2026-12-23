@@ -218,7 +218,10 @@ impl Selector<'_> {
             | UnaryOp::ShiftRightLogicalI32x8 { .. }
             | UnaryOp::BitcastI32x8ToU8x32
             | UnaryOp::ShiftLeftI16x16 { .. }
+            | UnaryOp::ShiftRightLogicalI16x16 { .. }
             | UnaryOp::BitcastI16x16ToU8x32
+            | UnaryOp::BitcastU8x32ToI16x16
+            | UnaryOp::MovemaskU8x32
             | UnaryOp::AbsI8x32
             | UnaryOp::BitcastI8x32ToU8x32
             | UnaryOp::BitcastU8x32ToI8x32

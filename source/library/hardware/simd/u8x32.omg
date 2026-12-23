@@ -111,11 +111,9 @@ public machine from_slice(
     source: @[u8],
     offset: u64
 ) -> |simd|::Lanes<u8, 32>
-    requires source.length >= 32u64 && offset <= source.length - 32u64
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let lo: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, offset);
-    let hi: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, offset + 16u64);
-    from_halves(@lo, @hi)
+    requires source.length >= 32u64 && offset <= source.length - 32u64 {
+    let raw: @[u8; 32] = @source[offset..(offset + 32u64)] as @[u8; 32];
+    |simd|::Lanes { values: $raw }
 }
 
 public machine store_slice(
@@ -123,12 +121,72 @@ public machine store_slice(
     offset: u64,
     value: @|simd|::Lanes<u8, 32>
 )
-    requires destination.length >= 32u64 && offset <= destination.length - 32u64
+    requires destination.length >= 32u64 && offset <= destination.length - 32u64 {
+    let raw: @mutable [u8; 32] = @mutable destination[offset..(offset + 32u64)] as @mutable [u8; 32];
+    $raw = value.values;
+}
+
+// Extract the sign bit (bit 7) of each of the 32 byte lanes into bits 0..31 of a u32.
+public machine to_bitmask(
+    input: @|simd|::Lanes<u8, 32>
+) -> u32
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let lo: |simd|::Lanes<u8, 16> = low(value);
-    let hi: |simd|::Lanes<u8, 16> = high(value);
-    |u8x16|::store_slice(destination, offset, @lo);
-    |u8x16|::store_slice(destination, offset + 16u64, @hi);
+    mutable bits: [u32; 1];
+    vpmovmskb_u8x32(@write bits, input);
+    bits[0]
+}
+
+asm machine vpmovmskb_u8x32(
+    destination: @write [u32; 1],
+    source: @|simd|::Lanes<u8, 32>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    vpmovmskb_u8x32 $destination, source.values;
+    ret;
+}
+
+// Shift each 16-bit word logically right by `Count` bits (0..16), keeping bytes in a 256-bit register.
+// With `Count = 4` followed by `bit_and(..., splat(15u8))`, extracts the high nibble of every byte in 2 instructions.
+public machine shift_right_words<const Count: u64>(
+    input: @|simd|::Lanes<u8, 32>
+) -> |simd|::Lanes<u8, 32>
+    requires Count < 16u64
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    mutable words: [i16; 16];
+    bitcast_u8x32_to_i16x16(@write words, input);
+    mutable shifted: [i16; 16];
+    vpsrlw_i16x16::<Count>(@write shifted, @words);
+    mutable bytes: [u8; 32];
+    bitcast_i16x16_to_u8x32(@write bytes, @shifted);
+    |simd|::Lanes { values: bytes }
+}
+
+asm machine bitcast_u8x32_to_i16x16(
+    destination: @write [i16; 16],
+    source: @|simd|::Lanes<u8, 32>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    bitcast_u8x32_to_i16x16 $destination, source.values;
+    ret;
+}
+
+asm machine vpsrlw_i16x16<const Count: u64>(
+    destination: @write [i16; 16],
+    source: @[i16; 16]
+)
+    requires Count < 16u64
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    vpsrlw_i16x16 $destination, source, Count;
+    ret;
+}
+
+asm machine bitcast_i16x16_to_u8x32(
+    destination: @write [u8; 32],
+    source: @[i16; 16]
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    bitcast_i16x16_to_u8x32 $destination, source;
+    ret;
 }
 
 public machine wrapping_add(

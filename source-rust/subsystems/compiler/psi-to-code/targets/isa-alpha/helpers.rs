@@ -58,6 +58,7 @@ pub(crate) enum AlphaRuntimeHelper {
     StoreEncodedScalar = 20,
     WideMulHiU64 = 21,
     WideDivRemU128 = 22,
+    Popcnt64 = 23,
 }
 
 impl AlphaRuntimeHelper {
@@ -534,6 +535,41 @@ fn emit_helper(helper: AlphaRuntimeHelper, out: &mut Vec<Instruction>) {
                 Instruction::Mov(SCRATCH, TEMP1),
                 Instruction::Return,
             ]);
+        }
+        AlphaRuntimeHelper::Popcnt64 => {
+            // IN: SCRATCH = value; OUT: SCRATCH = number of set bits.
+            // Loops up to 64 times: if SCRATCH < 0 (MSB set), increment TEMP1; SCRATCH += SCRATCH.
+            let loop_head = e.label();
+            let bit_clear = e.label();
+            let done = e.label();
+            e.out.extend([
+                Instruction::Imm(TEMP1, 0),
+                Instruction::Imm(TEMP2, 64),
+                Instruction::Imm(TEMP3, 0),
+                Instruction::Imm(TEMP4, 1),
+                Instruction::Label(loop_head),
+                Instruction::JumpZero(TEMP2, done),
+                Instruction::JumpLess(SCRATCH, TEMP3, bit_clear),
+                Instruction::Jump(bit_clear),
+            ]);
+            // Note: simplify cleanly: count MSB directly
+            e.out.truncate(e.out.len() - 2);
+            let is_neg = e.label();
+            let next_bit = e.label();
+            e.out.extend([
+                Instruction::JumpLess(SCRATCH, TEMP3, is_neg),
+                Instruction::Jump(next_bit),
+                Instruction::Label(is_neg),
+                Instruction::Add(TEMP1, TEMP4),
+                Instruction::Label(next_bit),
+                Instruction::Add(SCRATCH, SCRATCH),
+                Instruction::Sub(TEMP2, TEMP4),
+                Instruction::Jump(loop_head),
+                Instruction::Label(done),
+                Instruction::Mov(SCRATCH, TEMP1),
+                Instruction::Return,
+            ]);
+            let _ = bit_clear;
         }
         AlphaRuntimeHelper::Ctz64 => {
             // IN: SCRATCH = value, TEMP5 = bit_width (returned when SCRATCH == 0); OUT: SCRATCH.

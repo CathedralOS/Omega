@@ -595,6 +595,8 @@ fn packed_256_forms() {
             PackedMinI16x16Reg,
             PackedMaxI16x16Reg,
             PackedSllI16x16Reg { count: 1 },
+            PackedSrlI16x16Reg { count: 1 },
+            PackedMovemaskU8x32Reg,
             PackedMinF32x8Reg,
             PackedMaxF32x8Reg,
             PackedConvertF32x8ToI32x8SaturatingReg,

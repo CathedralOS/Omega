@@ -71,6 +71,7 @@ fn operation(kind: Kind) -> Option<Operation> {
         }
         Kind::PackedShiftLeftU32x4Reg { count } if count < 32 => Quarters(Unary::LeftDword(count)),
         Kind::PackedSllI16x16Reg { count } if count < 16 => Single(Unary::LeftWord(count)),
+        Kind::PackedSrlI16x16Reg { count } if count < 16 => Single(Unary::RightWord(count)),
         Kind::PackedSraI16x16Reg { count } if count < 16 => {
             Single(Unary::RightArithmeticWord(count))
         }

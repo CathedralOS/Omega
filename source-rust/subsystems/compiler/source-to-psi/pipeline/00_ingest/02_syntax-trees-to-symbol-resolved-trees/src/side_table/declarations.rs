@@ -1070,6 +1070,8 @@ fn core_observation(
             ScalarBitPrimitive::LeadingZerosU64 => CoreObservation::LeadingZeros(64),
             ScalarBitPrimitive::SwapBytesU32 => CoreObservation::SwapBytes(32),
             ScalarBitPrimitive::SwapBytesU64 => CoreObservation::SwapBytes(64),
+            ScalarBitPrimitive::CountOnesU32 => CoreObservation::CountOnes(32),
+            ScalarBitPrimitive::CountOnesU64 => CoreObservation::CountOnes(64),
         },
         _ => return None,
     })

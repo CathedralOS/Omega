@@ -153,3 +153,13 @@ public machine swap_bytes_u32(
     value: u32
 ) -> u32
     reaches none;
+
+public machine count_ones_u64(
+    value: u64
+) -> u64
+    reaches none;
+
+public machine count_ones_u32(
+    value: u32
+) -> u32
+    reaches none;
