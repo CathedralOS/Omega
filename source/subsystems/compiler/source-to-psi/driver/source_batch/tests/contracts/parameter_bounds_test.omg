@@ -2955,3 +2955,39 @@ public machine test_repacked_result_fields()
         @mutable workspace
     );
 }
+
+public machine test_unproved_linear_arguments()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data R [copy] { n: u64; } machine take(a: u64, b: u64, c: u64) requires a == c - b {} machine use_args(r: R) { take(r.n, 0, 0); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { n: u64; } machine take(a: u64, b: u64, c: u64) requires a == c - b {} machine use_args(r: R) { take(0, r.n, 0); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { n: u64; } machine take(a: u64, b: u64, c: u64) requires a == c - b {} machine use_args(r: R) { take(0, 0, r.n); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { n: u64; } machine take(a: u64, b: u64, c: u64) requires a == c - b {} machine use_args(r: R, x: u64) { take(x, r.n, x); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine take(a: u64, b: u64, c: u64) requires a == c - b {} machine use_args() { take(0, 4, 4); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine take(a: u64, b: u64, c: u64) requires a == c - b {} machine use_args(x: u64) { take(x, 0, x); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+}
