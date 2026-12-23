@@ -534,6 +534,140 @@ machine u64_slice_contains_loop(
     }
 }
 
+const ZERO_ARG_HASH_SLOTS: u64 = 512u64;
+const ZERO_ARG_HASH_MASK: u64 = 511u64;
+const ZERO_ARG_HASH_LIMIT: u64 = 256u64;
+const ZERO_ARG_HASH_THRESHOLD: u64 = 12u64;
+
+machine zero_arg_hash_u64(
+    key: u64
+) -> u64
+    ensures result < ZERO_ARG_HASH_SLOTS {
+    let limb0: u64 = key & 65535u64;
+    let limb1: u64 = (key >> 16u64) & 65535u64;
+    let limb2: u64 = (key >> 32u64) & 65535u64;
+    let limb3: u64 = (key >> 48u64) & 65535u64;
+    let folded: u64 = (limb0 + (limb1 * 37u64) + (limb2 * 131u64) + (limb3 * 257u64)) & 65535u64;
+    let mixed: u64 = folded * 40503u64;
+    (mixed ^ (mixed >> 16u64)) & ZERO_ARG_HASH_MASK
+}
+
+machine zero_arg_place_loop(
+    seen_slots: @mutable [u16],
+    entry_index: u64,
+    slot_pos: u64,
+    step: u64
+)
+    requires entry_index < ZERO_ARG_HASH_LIMIT && seen_slots.length >= ZERO_ARG_HASH_SLOTS && slot_pos < ZERO_ARG_HASH_SLOTS && step <= ZERO_ARG_HASH_SLOTS
+    terminates by ZERO_ARG_HASH_SLOTS - step {
+    match step == ZERO_ARG_HASH_SLOTS {
+        true -> {},
+        false ->
+            match seen_slots[slot_pos] == 0u16 {
+                true -> {
+                    seen_slots[slot_pos] = (entry_index + 1u64) as u16;
+                },
+                false -> zero_arg_place_loop(seen_slots, entry_index, (slot_pos + 1u64) & ZERO_ARG_HASH_MASK, step + 1u64)
+            }
+    }
+}
+
+machine zero_arg_fill_loop(
+    values: @[u64],
+    count: u64,
+    index: u64,
+    seen_slots: @mutable [u16]
+)
+    requires count <= values.length && count <= ZERO_ARG_HASH_LIMIT && index <= count && seen_slots.length >= ZERO_ARG_HASH_SLOTS
+    terminates by count - index {
+    match index == count {
+        true -> {},
+        false -> {
+            zero_arg_place_loop(seen_slots, index, zero_arg_hash_u64(values[index]), 0u64);
+            zero_arg_fill_loop(values, count, index + 1u64, seen_slots)
+        }
+    }
+}
+
+machine zero_arg_probe_loop(
+    values: @[u64],
+    count: u64,
+    seen_slots: @[u16],
+    target_value: u64,
+    slot_pos: u64,
+    step: u64
+) -> bool8
+    requires count <= values.length && seen_slots.length >= ZERO_ARG_HASH_SLOTS && slot_pos < ZERO_ARG_HASH_SLOTS && step <= ZERO_ARG_HASH_SLOTS
+    terminates by ZERO_ARG_HASH_SLOTS - step {
+    match step == ZERO_ARG_HASH_SLOTS {
+        true -> false,
+        false -> {
+            let encoded: u64 = seen_slots[slot_pos] as u64;
+            match encoded > 0u64 {
+                false -> false,
+                true -> {
+                    let stored: u64 = encoded - 1u64;
+                    match stored < count && values[stored] == target_value {
+                        true -> true,
+                        false -> zero_arg_probe_loop(values, count, seen_slots, target_value, (slot_pos + 1u64) & ZERO_ARG_HASH_MASK, step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_erased_fields_indexed_loop(
+    erased_fields: @[ErasedFieldEntry],
+    erased_count: u64,
+    erased_index: u64,
+    zero_initialized_arguments: @[u64],
+    zero_count: u64,
+    seen_slots: @[u16]
+) -> u8
+    requires erased_count <= erased_fields.length
+    requires erased_index <= erased_count
+    requires zero_count <= zero_initialized_arguments.length
+    requires seen_slots.length >= ZERO_ARG_HASH_SLOTS
+    terminates by erased_count - erased_index {
+    match erased_index < erased_count {
+        false -> INIT_STATUS_OK,
+        true -> {
+            let field: ErasedFieldEntry = erased_fields[erased_index];
+            match field.path_segment_count == 0u64 || field.carrier_name_length == 0u64 || !zero_arg_probe_loop(
+                    zero_initialized_arguments,
+                    zero_count,
+                    seen_slots,
+                    field.argument_index,
+                    zero_arg_hash_u64(field.argument_index),
+                    0u64
+                ) {
+                true -> INIT_STATUS_ERASED_FIELD_INVALID,
+                false ->
+                    validate_erased_fields_indexed_loop(erased_fields, erased_count, erased_index + 1u64, zero_initialized_arguments, zero_count, seen_slots)
+            }
+        }
+    }
+}
+
+machine validate_erased_fields_dispatch(
+    erased_fields: @[ErasedFieldEntry],
+    erased_count: u64,
+    zero_initialized_arguments: @[u64],
+    zero_count: u64
+) -> u8
+    requires erased_count <= erased_fields.length
+    requires zero_count <= zero_initialized_arguments.length {
+    match zero_count > ZERO_ARG_HASH_THRESHOLD && erased_count > ZERO_ARG_HASH_THRESHOLD && zero_count <= ZERO_ARG_HASH_LIMIT {
+        true -> {
+            mutable seen_slots: [u16; ZERO_ARG_HASH_SLOTS];
+            zero_arg_fill_loop(zero_initialized_arguments, zero_count, 0u64, @mutable seen_slots[..]);
+            validate_erased_fields_indexed_loop(erased_fields, erased_count, 0u64, zero_initialized_arguments, zero_count, @seen_slots[..])
+        },
+        false -> validate_erased_fields_loop(erased_fields, erased_count, 0u64, zero_initialized_arguments, zero_count)
+    }
+}
+
 machine validate_erased_fields_loop(
     erased_fields: @[ErasedFieldEntry],
     erased_count: u64,
@@ -686,7 +820,7 @@ public machine validate_structural_input_initialization(
     requires erased_count <= erased_fields.length
     requires initializer_count <= initializers.length
     requires other_input_count <= other_input_places.length {
-    let erased_status: u8 = validate_erased_fields_loop(erased_fields, erased_count, 0u64, zero_initialized_arguments, zero_count);
+    let erased_status: u8 = validate_erased_fields_dispatch(erased_fields, erased_count, zero_initialized_arguments, zero_count);
     match erased_status == INIT_STATUS_OK {
         false -> erased_status,
         true ->

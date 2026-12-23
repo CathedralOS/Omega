@@ -362,6 +362,91 @@ machine scan_issued_layout_arguments(
     }
 }
 
+const LAYOUT_ARG_HASH_SLOTS: u64 = 512u64;
+const LAYOUT_ARG_HASH_MASK: u64 = 511u64;
+const LAYOUT_ARG_HASH_LIMIT: u64 = 256u64;
+const LAYOUT_ARG_HASH_THRESHOLD: u64 = 12u64;
+
+machine layout_arg_hash_u64(
+    key: u64
+) -> u64
+    ensures result < LAYOUT_ARG_HASH_SLOTS {
+    let limb0: u64 = key & 65535u64;
+    let limb1: u64 = (key >> 16u64) & 65535u64;
+    let limb2: u64 = (key >> 32u64) & 65535u64;
+    let limb3: u64 = (key >> 48u64) & 65535u64;
+    let folded: u64 = (limb0 + (limb1 * 37u64) + (limb2 * 131u64) + (limb3 * 257u64)) & 65535u64;
+    let mixed: u64 = folded * 40503u64;
+    (mixed ^ (mixed >> 16u64)) & LAYOUT_ARG_HASH_MASK
+}
+
+machine layout_arg_insert_if_new(
+    arguments: @[IssuedLayoutArgumentEntry],
+    seen_slots: @mutable [u16],
+    entry_index: u64,
+    identity: u64,
+    slot_pos: u64,
+    step: u64
+) -> bool8
+    requires entry_index < arguments.length
+        && entry_index < LAYOUT_ARG_HASH_LIMIT
+        && seen_slots.length >= LAYOUT_ARG_HASH_SLOTS
+        && slot_pos < LAYOUT_ARG_HASH_SLOTS
+        && step <= LAYOUT_ARG_HASH_SLOTS
+    terminates by LAYOUT_ARG_HASH_SLOTS - step {
+    match step == LAYOUT_ARG_HASH_SLOTS {
+        true -> false,
+        false -> {
+            let encoded: u64 = seen_slots[slot_pos] as u64;
+            match encoded == 0u64 {
+                true -> {
+                    seen_slots[slot_pos] = (entry_index + 1u64) as u16;
+                    false
+                },
+                false -> {
+                    let stored: u64 = encoded - 1u64;
+                    match stored < entry_index && arguments[stored].argument_identity == identity {
+                        true -> true,
+                        false -> layout_arg_insert_if_new(arguments, seen_slots, entry_index, identity, (slot_pos + 1u64) & LAYOUT_ARG_HASH_MASK, step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_issued_layout_arguments_indexed(
+    arguments: @[IssuedLayoutArgumentEntry],
+    entry_index: u64,
+    entry_count: u64,
+    seen_slots: @mutable [u16]
+) -> u32
+    requires entry_index <= entry_count && entry_count <= LAYOUT_ARG_HASH_LIMIT && seen_slots.length >= LAYOUT_ARG_HASH_SLOTS
+    terminates by entry_count - entry_index {
+    match entry_index == entry_count {
+        true -> EXEC_OK,
+        false ->
+            match entry_index >= arguments.length {
+                true -> EXEC_ERR_UNSUPPORTED_VARIANT,
+                false -> {
+                    let entry: IssuedLayoutArgumentEntry = arguments[entry_index];
+                    match !entry.parameter_exists || !entry.input_exists || !entry.declaration_exists || !entry.parameter_is_owned || !entry.shape_is_opaque
+                            || !entry.declaration_is_layout_target || !entry.input_type_matches_parameter || layout_arg_insert_if_new(
+                            arguments,
+                            seen_slots,
+                            entry_index,
+                            entry.argument_identity,
+                            layout_arg_hash_u64(entry.argument_identity),
+                            0u64
+                        ) {
+                        true -> EXEC_ERR_UNSUPPORTED_VARIANT,
+                        false -> scan_issued_layout_arguments_indexed(arguments, entry_index + 1u64, entry_count, seen_slots)
+                    }
+                }
+            }
+    }
+}
+
 public machine validate_issued_layout_target_arguments(
     target_profile_matches: bool8,
     target_layouts_match_facts: bool8,
@@ -370,7 +455,14 @@ public machine validate_issued_layout_target_arguments(
 ) -> u32 {
     match !target_profile_matches || !target_layouts_match_facts || argument_count == 0u64 || argument_count > arguments.length {
         true -> EXEC_ERR_UNSUPPORTED_VARIANT,
-        false -> scan_issued_layout_arguments(arguments, 0u64, argument_count)
+        false ->
+            match argument_count > LAYOUT_ARG_HASH_THRESHOLD && argument_count <= LAYOUT_ARG_HASH_LIMIT {
+                true -> {
+                    mutable seen_slots: [u16; LAYOUT_ARG_HASH_SLOTS];
+                    scan_issued_layout_arguments_indexed(arguments, 0u64, argument_count, @mutable seen_slots[..])
+                },
+                false -> scan_issued_layout_arguments(arguments, 0u64, argument_count)
+            }
     }
 }
 

@@ -40,6 +40,13 @@ public const MAX_PATH_DEPTH: u64 = 8u64;
 public const MAX_TMP_ARGS: u64 = 64u64;
 public const MAX_FIELD_MAP: u64 = |publish|::CANONICAL_MAX_STRUCTURAL_FIELDS;
 public const MAX_ARRAY_MAP: u64 = |publish|::CANONICAL_MAX_STRUCTURAL_TYPES;
+const SMALL_INDEX_THRESHOLD: u64 = 16u64;
+const CELL_INDEX_SLOTS: u64 = 32768u64;
+const CELL_INDEX_MASK: u64 = 32767u64;
+const CASE_INDEX_SLOTS: u64 = 32768u64;
+const CASE_INDEX_MASK: u64 = 32767u64;
+const BYTE_FIELD_INDEX_SLOTS: u64 = 2048u64;
+const BYTE_FIELD_INDEX_MASK: u64 = 2047u64;
 
 public const PLACE_EMPTY: u8 = 0u8;
 public const PLACE_HOME: u8 = 1u8;
@@ -259,12 +266,21 @@ public data InterpreterState {
 
     cells: [LeafCell; MAX_LEAF_CELLS];
     cell_count: u64;
+    cell_slots: [u16; CELL_INDEX_SLOTS];
+    cell_indexed_count: u64;
+    cell_index_dirty: bool8;
 
     cases: [CaseCell; MAX_CASE_CELLS];
     case_count: u64;
+    case_slots: [u16; CASE_INDEX_SLOTS];
+    case_indexed_count: u64;
+    case_index_dirty: bool8;
 
     byte_fields: [ByteFieldCell; MAX_BYTE_FIELDS];
     byte_field_count: u64;
+    byte_field_slots: [u16; BYTE_FIELD_INDEX_SLOTS];
+    byte_field_indexed_count: u64;
+    byte_field_index_dirty: bool8;
 
     byte_arena: [u8; MAX_BYTE_ARENA];
     byte_arena_used: u64;
@@ -521,6 +537,19 @@ public machine field_scan_range(
 // Active frame scalar & place bindings
 // ============================================================================
 
+machine direct_frame_slot(
+    base: u64,
+    cnt: u64,
+    limit: u64,
+    item_id: u64
+) -> u64
+    requires base <= limit && cnt <= limit - base {
+    match item_id > 0u64 && item_id <= cnt {
+        true -> base + (item_id - 1u64),
+        false -> limit
+    }
+}
+
 machine frame_get_scalar_loop(
     vm: @InterpreterState,
     value_id: u64,
@@ -554,7 +583,23 @@ public machine frame_get_scalar(
                 true -> {
                     let end: u64 = base + cnt;
                     transition base <= end && end <= MAX_SCALAR_SLOTS {
-                        true -> frame_get_scalar_loop(vm, value_id, base, end),
+                        true ->
+                            match value_id > 0u64 && value_id <= cnt {
+                                true -> {
+                                    let offset: u64 = value_id - 1u64;
+                                    match offset < cnt && offset < MAX_SCALAR_SLOTS - base {
+                                        true -> {
+                                            let direct: u64 = base + offset;
+                                            match vm.scalar_ids[direct] == value_id {
+                                                true -> ScalarLookupResult { found: true, val: vm.scalar_vals[direct] },
+                                                false -> frame_get_scalar_loop(vm, value_id, base, end)
+                                            }
+                                        },
+                                        false -> frame_get_scalar_loop(vm, value_id, base, end)
+                                    }
+                                },
+                                false -> frame_get_scalar_loop(vm, value_id, base, end)
+                            },
                         false -> ScalarLookupResult { found: false, val: |vals|::zero_val() }
                     }
                 }
@@ -599,7 +644,11 @@ public machine frame_set_scalar(
                     transition base <= end && end <= MAX_SCALAR_SLOTS {
                         false -> false,
                         true -> {
-                            let found: IndexLookupResult = frame_find_scalar_slot(vm, value_id, base, end);
+                            let direct_idx: u64 = direct_frame_slot(base, cnt, MAX_SCALAR_SLOTS, value_id);
+                            let found: IndexLookupResult = match direct_idx < MAX_SCALAR_SLOTS && vm.scalar_ids[direct_idx] == value_id {
+                                true -> IndexLookupResult { found: true, index: direct_idx },
+                                false -> frame_find_scalar_slot(vm, value_id, base, end)
+                            };
                             transition {
                                 found.found && found.index < MAX_SCALAR_SLOTS -> {
                                     vm.scalar_vals[found.index] = val;
@@ -657,7 +706,23 @@ public machine frame_get_place(
                 true -> {
                     let end: u64 = base + cnt;
                     transition base <= end && end <= MAX_PLACE_SLOTS {
-                        true -> frame_get_place_loop(vm, place_id, base, end),
+                        true ->
+                            match place_id > 0u64 && place_id <= cnt {
+                                true -> {
+                                    let offset: u64 = place_id - 1u64;
+                                    match offset < cnt && offset < MAX_PLACE_SLOTS - base {
+                                        true -> {
+                                            let direct: u64 = base + offset;
+                                            match vm.place_ids[direct] == place_id {
+                                                true -> PlaceLookupResult { found: true, binding: vm.place_bindings[direct] },
+                                                false -> frame_get_place_loop(vm, place_id, base, end)
+                                            }
+                                        },
+                                        false -> frame_get_place_loop(vm, place_id, base, end)
+                                    }
+                                },
+                                false -> frame_get_place_loop(vm, place_id, base, end)
+                            },
                         false -> PlaceLookupResult { found: false, binding: empty_place() }
                     }
                 }
@@ -737,7 +802,11 @@ public machine frame_set_place(
                     transition base <= end && end <= MAX_PLACE_SLOTS {
                         false -> false,
                         true -> {
-                            let found: IndexLookupResult = frame_find_place_slot(vm, place_id, base, end);
+                            let direct_idx: u64 = direct_frame_slot(base, cnt, MAX_PLACE_SLOTS, place_id);
+                            let found: IndexLookupResult = match direct_idx < MAX_PLACE_SLOTS && vm.place_ids[direct_idx] == place_id {
+                                true -> IndexLookupResult { found: true, index: direct_idx },
+                                false -> frame_find_place_slot(vm, place_id, base, end)
+                            };
                             transition {
                                 found.found && found.index < MAX_PLACE_SLOTS -> {
                                     vm.place_bindings[found.index] = binding;
@@ -792,6 +861,158 @@ public machine fresh_root_id(
     id
 }
 
+machine mix_u64_limbs(
+    hash: u64,
+    value: u64
+) -> u64 {
+    let limb0: u64 = value & 65535u64;
+    let limb1: u64 = (value >> 16u64) & 65535u64;
+    let limb2: u64 = (value >> 32u64) & 65535u64;
+    let limb3: u64 = (value >> 48u64) & 65535u64;
+    let folded: u64 = limb0 + (limb1 * 37u64) + (limb2 * 131u64) + (limb3 * 257u64);
+    let mixed: u64 = (hash ^ folded) & 65535u64;
+    let stepped: u64 = mixed * 40503u64;
+    stepped ^ (stepped >> 16u64)
+}
+
+machine hash_path_ids_loop(
+    path: PathKey,
+    index: u64,
+    limit: u64,
+    hash: u64
+) -> u64
+    requires index <= limit && limit <= MAX_PATH_DEPTH
+    terminates by limit - index {
+    match index == limit {
+        true -> hash,
+        false -> hash_path_ids_loop(path, index + 1u64, limit, mix_u64_limbs(hash, path.ids[index]))
+    }
+}
+
+machine hash_root_path(
+    root_id: u64,
+    path: PathKey,
+    mask: u64
+) -> u64
+    ensures result <= mask {
+    let limit: u64 = match (path.len as u64) <= MAX_PATH_DEPTH {
+        true -> path.len as u64,
+        false -> MAX_PATH_DEPTH
+    };
+    let seeded: u64 = mix_u64_limbs(mix_u64_limbs(0u64, root_id), path.tags ^ (limit << 8u64));
+    hash_path_ids_loop(path, 0u64, limit, seeded) & mask
+}
+
+machine cell_slots_clear_loop(
+    slots: @mutable [u16],
+    index: u64
+)
+    requires index <= CELL_INDEX_SLOTS && slots.length >= CELL_INDEX_SLOTS
+    terminates by CELL_INDEX_SLOTS - index {
+    match index == CELL_INDEX_SLOTS {
+        true -> {},
+        false -> {
+            slots[index] = 0u16;
+            cell_slots_clear_loop(slots, index + 1u64)
+        }
+    }
+}
+
+machine cell_slot_place_loop(
+    vm: @mutable InterpreterState,
+    entry_index: u64,
+    slot_pos: u64,
+    step: u64
+)
+    requires entry_index < MAX_LEAF_CELLS && slot_pos < CELL_INDEX_SLOTS && step <= CELL_INDEX_SLOTS
+    terminates by CELL_INDEX_SLOTS - step {
+    match step == CELL_INDEX_SLOTS {
+        true -> {},
+        false ->
+            match vm.cell_slots[slot_pos] == 0u16 {
+                true -> {
+                    vm.cell_slots[slot_pos] = (entry_index + 1u64) as u16;
+                },
+                false -> cell_slot_place_loop(vm, entry_index, (slot_pos + 1u64) & CELL_INDEX_MASK, step + 1u64)
+            }
+    }
+}
+
+machine cell_slot_insert_one(
+    vm: @mutable InterpreterState,
+    entry_index: u64,
+    root_id: u64,
+    path: PathKey
+)
+    requires entry_index < MAX_LEAF_CELLS {
+    match root_id == 0u64 {
+        true -> {},
+        false -> {
+            let slot_pos: u64 = hash_root_path(root_id, path, CELL_INDEX_MASK);
+            cell_slot_place_loop(vm, entry_index, slot_pos, 0u64);
+        }
+    }
+}
+
+machine cell_slots_fill_loop(
+    vm: @mutable InterpreterState,
+    index: u64,
+    count: u64
+)
+    requires index <= count && count <= MAX_LEAF_CELLS
+    terminates by count - index {
+    match index == count {
+        true -> {},
+        false -> {
+            let root_id: u64 = vm.cells[index].root_id;
+            match root_id != 0u64 {
+                true -> cell_slot_insert_one(vm, index, root_id, vm.cells[index].path),
+                false -> {}
+            };
+            cell_slots_fill_loop(vm, index + 1u64, count)
+        }
+    }
+}
+
+machine rebuild_cell_slots(
+    vm: @mutable InterpreterState,
+    count: u64
+)
+    requires count <= MAX_LEAF_CELLS {
+    cell_slots_clear_loop(@mutable vm.cell_slots[..], 0u64);
+    cell_slots_fill_loop(vm, 0u64, count);
+    vm.cell_indexed_count = count;
+    vm.cell_index_dirty = false;
+}
+
+machine cell_probe_loop(
+    vm: @InterpreterState,
+    root_id: u64,
+    path: PathKey,
+    count: u64,
+    slot_pos: u64,
+    step: u64
+) -> IndexLookupResult
+    requires count <= MAX_LEAF_CELLS && slot_pos < CELL_INDEX_SLOTS && step <= CELL_INDEX_SLOTS
+    terminates by CELL_INDEX_SLOTS - step {
+    match step == CELL_INDEX_SLOTS {
+        true -> IndexLookupResult { found: false, index: 0u64 },
+        false -> {
+            let encoded: u64 = vm.cell_slots[slot_pos] as u64;
+            match encoded == 0u64 {
+                true -> IndexLookupResult { found: false, index: 0u64 },
+                false -> {
+                    let candidate: u64 = encoded - 1u64;
+                    match candidate < count && vm.cells[candidate].root_id == root_id && path_equal(vm.cells[candidate].path, path) {
+                        true -> IndexLookupResult { found: true, index: candidate },
+                        false -> cell_probe_loop(vm, root_id, path, count, (slot_pos + 1u64) & CELL_INDEX_MASK, step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine cell_find_loop(
     vm: @InterpreterState,
     root_id: u64,
@@ -811,6 +1032,22 @@ machine cell_find_loop(
     }
 }
 
+machine cell_lookup_fast(
+    vm: @InterpreterState,
+    root_id: u64,
+    path: PathKey,
+    count: u64
+) -> IndexLookupResult
+    requires count <= MAX_LEAF_CELLS {
+    match count > SMALL_INDEX_THRESHOLD && root_id != 0u64 && !vm.cell_index_dirty && vm.cell_indexed_count == count {
+        true -> {
+            let slot_pos: u64 = hash_root_path(root_id, path, CELL_INDEX_MASK);
+            cell_probe_loop(vm, root_id, path, count, slot_pos, 0u64)
+        },
+        false -> cell_find_loop(vm, root_id, path, 0u64, count)
+    }
+}
+
 public machine cell_get(
     vm: @InterpreterState,
     root_id: u64,
@@ -820,7 +1057,7 @@ public machine cell_get(
     transition count <= MAX_LEAF_CELLS {
         false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
         true -> {
-            let found: IndexLookupResult = cell_find_loop(vm, root_id, path, 0u64, count);
+            let found: IndexLookupResult = cell_lookup_fast(vm, root_id, path, count);
             transition found.found && found.index < MAX_LEAF_CELLS && vm.cells[found.index].opaque_identity == 0 {
                 true -> ScalarLookupResult { found: true, val: vm.cells[found.index].val },
                 false -> ScalarLookupResult { found: false, val: |vals|::zero_val() }
@@ -873,7 +1110,11 @@ machine write_leaf(
         false -> false,
         true -> {
             let count: u64 = vm.cell_count;
-            let found: IndexLookupResult = cell_find_loop(vm, leaf.root_id, leaf.path, 0u64, count);
+            match count > SMALL_INDEX_THRESHOLD && (vm.cell_index_dirty || vm.cell_indexed_count != count) {
+                true -> rebuild_cell_slots(vm, count),
+                false -> {}
+            };
+            let found: IndexLookupResult = cell_lookup_fast(vm, leaf.root_id, leaf.path, count);
             transition {
                 found.found && (found.index >= MAX_LEAF_CELLS || leaf.opaque_identity != 0 || vm.cells[found.index].opaque_identity != 0) -> false,
                 found.found && found.index < MAX_LEAF_CELLS -> {
@@ -894,8 +1135,20 @@ machine append_leaf(
     transition count < MAX_LEAF_CELLS {
         false -> false,
         true -> {
+            let next_count: u64 = count + 1u64;
             vm.cells[count] = value;
-            vm.cell_count = count + 1;
+            vm.cell_count = next_count;
+            match next_count > SMALL_INDEX_THRESHOLD {
+                true ->
+                    match !vm.cell_index_dirty && vm.cell_indexed_count == count {
+                        true -> {
+                            cell_slot_insert_one(vm, count, value.root_id, value.path);
+                            vm.cell_indexed_count = next_count;
+                        },
+                        false -> rebuild_cell_slots(vm, next_count)
+                    },
+                false -> {}
+            };
             true
         }
     }
@@ -928,15 +1181,7 @@ public machine bind_opaque_result(
                 false -> false,
                 true -> {
                     vm.next_root_id = root;
-                    vm.cells[count] = LeafCell {
-                        root_id: root,
-                        path: empty_path(),
-                        opaque_type: type_id,
-                        opaque_identity: identity,
-                        ..
-                    };
-                    vm.cell_count = count + 1;
-                    true
+                    append_leaf(vm, LeafCell { root_id: root, path: empty_path(), opaque_type: type_id, opaque_identity: identity,.. })
                 }
             }
         }
@@ -963,6 +1208,116 @@ public machine opaque_identity(
     }
 }
 
+machine case_slots_clear_loop(
+    slots: @mutable [u16],
+    index: u64
+)
+    requires index <= CASE_INDEX_SLOTS && slots.length >= CASE_INDEX_SLOTS
+    terminates by CASE_INDEX_SLOTS - index {
+    match index == CASE_INDEX_SLOTS {
+        true -> {},
+        false -> {
+            slots[index] = 0u16;
+            case_slots_clear_loop(slots, index + 1u64)
+        }
+    }
+}
+
+machine case_slot_place_loop(
+    vm: @mutable InterpreterState,
+    entry_index: u64,
+    slot_pos: u64,
+    step: u64
+)
+    requires entry_index < MAX_CASE_CELLS && slot_pos < CASE_INDEX_SLOTS && step <= CASE_INDEX_SLOTS
+    terminates by CASE_INDEX_SLOTS - step {
+    match step == CASE_INDEX_SLOTS {
+        true -> {},
+        false ->
+            match vm.case_slots[slot_pos] == 0u16 {
+                true -> {
+                    vm.case_slots[slot_pos] = (entry_index + 1u64) as u16;
+                },
+                false -> case_slot_place_loop(vm, entry_index, (slot_pos + 1u64) & CASE_INDEX_MASK, step + 1u64)
+            }
+    }
+}
+
+machine case_slot_insert_one(
+    vm: @mutable InterpreterState,
+    entry_index: u64,
+    root_id: u64,
+    path: PathKey
+)
+    requires entry_index < MAX_CASE_CELLS {
+    match root_id == 0u64 {
+        true -> {},
+        false -> {
+            let slot_pos: u64 = hash_root_path(root_id, path, CASE_INDEX_MASK);
+            case_slot_place_loop(vm, entry_index, slot_pos, 0u64);
+        }
+    }
+}
+
+machine case_slots_fill_loop(
+    vm: @mutable InterpreterState,
+    index: u64,
+    count: u64
+)
+    requires index <= count && count <= MAX_CASE_CELLS
+    terminates by count - index {
+    match index == count {
+        true -> {},
+        false -> {
+            let root_id: u64 = vm.cases[index].root_id;
+            match root_id != 0u64 {
+                true -> case_slot_insert_one(vm, index, root_id, vm.cases[index].path),
+                false -> {}
+            };
+            case_slots_fill_loop(vm, index + 1u64, count)
+        }
+    }
+}
+
+machine rebuild_case_slots(
+    vm: @mutable InterpreterState,
+    count: u64
+)
+    requires count <= MAX_CASE_CELLS {
+    case_slots_clear_loop(@mutable vm.case_slots[..], 0u64);
+    case_slots_fill_loop(vm, 0u64, count);
+    vm.case_indexed_count = count;
+    vm.case_index_dirty = false;
+}
+
+machine case_probe_loop(
+    vm: @InterpreterState,
+    root_id: u64,
+    path: PathKey,
+    count: u64,
+    slot_pos: u64,
+    step: u64
+) -> IndexLookupResult
+    requires count <= MAX_CASE_CELLS && slot_pos < CASE_INDEX_SLOTS && step <= CASE_INDEX_SLOTS
+    terminates by CASE_INDEX_SLOTS - step {
+    match step == CASE_INDEX_SLOTS {
+        true -> IndexLookupResult { found: false, index: 0u64 },
+        false -> {
+            let encoded: u64 = vm.case_slots[slot_pos] as u64;
+            match encoded == 0u64 {
+                true -> IndexLookupResult { found: false, index: 0u64 },
+                false -> {
+                    let candidate: u64 = encoded - 1u64;
+                    match candidate < count && vm.cases[candidate].root_id == root_id && path_equal(vm.cases[candidate].path, path) {
+                        true -> IndexLookupResult { found: true, index: candidate },
+                        false -> case_probe_loop(vm, root_id, path, count, (slot_pos + 1u64) & CASE_INDEX_MASK, step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine case_find_loop(
     vm: @InterpreterState,
     root_id: u64,
@@ -982,6 +1337,22 @@ machine case_find_loop(
     }
 }
 
+machine case_lookup_fast(
+    vm: @InterpreterState,
+    root_id: u64,
+    path: PathKey,
+    count: u64
+) -> IndexLookupResult
+    requires count <= MAX_CASE_CELLS {
+    match count > SMALL_INDEX_THRESHOLD && root_id != 0u64 && !vm.case_index_dirty && vm.case_indexed_count == count {
+        true -> {
+            let slot_pos: u64 = hash_root_path(root_id, path, CASE_INDEX_MASK);
+            case_probe_loop(vm, root_id, path, count, slot_pos, 0u64)
+        },
+        false -> case_find_loop(vm, root_id, path, 0u64, count)
+    }
+}
+
 public machine case_get(
     vm: @InterpreterState,
     root_id: u64,
@@ -991,7 +1362,7 @@ public machine case_get(
     transition count <= MAX_CASE_CELLS {
         false -> CaseLookupResult { found: false, case_id: 0u64 },
         true -> {
-            let found: IndexLookupResult = case_find_loop(vm, root_id, path, 0u64, count);
+            let found: IndexLookupResult = case_lookup_fast(vm, root_id, path, count);
             transition found.found && found.index < MAX_CASE_CELLS {
                 true -> CaseLookupResult { found: true, case_id: vm.cases[found.index].case_id },
                 false -> CaseLookupResult { found: false, case_id: 0u64 }
@@ -1010,7 +1381,11 @@ public machine case_set(
         false -> false,
         true -> {
             let count: u64 = vm.case_count;
-            let found: IndexLookupResult = case_find_loop(vm, root_id, path, 0u64, count);
+            match count > SMALL_INDEX_THRESHOLD && (vm.case_index_dirty || vm.case_indexed_count != count) {
+                true -> rebuild_case_slots(vm, count),
+                false -> {}
+            };
+            let found: IndexLookupResult = case_lookup_fast(vm, root_id, path, count);
             transition {
                 found.found && found.index < MAX_CASE_CELLS -> {
                     vm.cases[found.index].case_id = case_id;
@@ -1030,8 +1405,20 @@ machine append_case(
     transition count < MAX_CASE_CELLS {
         false -> false,
         true -> {
+            let next_count: u64 = count + 1u64;
             vm.cases[count] = value;
-            vm.case_count = count + 1;
+            vm.case_count = next_count;
+            match next_count > SMALL_INDEX_THRESHOLD {
+                true ->
+                    match !vm.case_index_dirty && vm.case_indexed_count == count {
+                        true -> {
+                            case_slot_insert_one(vm, count, value.root_id, value.path);
+                            vm.case_indexed_count = next_count;
+                        },
+                        false -> rebuild_case_slots(vm, next_count)
+                    },
+                false -> {}
+            };
             true
         }
     }
@@ -1431,6 +1818,17 @@ machine prepare_cells(
     transition cursor >= count {
         true -> {
             vm.cell_count = kept;
+            match kept < count {
+                true ->
+                    match kept > SMALL_INDEX_THRESHOLD {
+                        true -> rebuild_cell_slots(vm, kept),
+                        false -> {
+                            vm.cell_indexed_count = 0u64;
+                            vm.cell_index_dirty = true;
+                        }
+                    },
+                false -> {}
+            };
             true
         },
         false -> {
@@ -1469,6 +1867,17 @@ machine prepare_cases(
     transition cursor >= count {
         true -> {
             vm.case_count = kept;
+            match kept < count {
+                true ->
+                    match kept > SMALL_INDEX_THRESHOLD {
+                        true -> rebuild_case_slots(vm, kept),
+                        false -> {
+                            vm.case_indexed_count = 0u64;
+                            vm.case_index_dirty = true;
+                        }
+                    },
+                false -> {}
+            };
             true
         },
         false -> {
@@ -1507,6 +1916,17 @@ machine prepare_views(
     transition cursor >= count {
         true -> {
             vm.byte_field_count = kept;
+            match kept < count {
+                true ->
+                    match kept > SMALL_INDEX_THRESHOLD {
+                        true -> rebuild_byte_field_slots(vm, kept),
+                        false -> {
+                            vm.byte_field_indexed_count = 0u64;
+                            vm.byte_field_index_dirty = true;
+                        }
+                    },
+                false -> {}
+            };
             true
         },
         false -> {
@@ -2272,7 +2692,11 @@ public machine lookup_array_shape(
     let cnt: u64 = vm.array_map_count;
     transition cnt <= MAX_ARRAY_MAP {
         false -> ArrayShape { element: 0u64, extent: 0u64 },
-        true -> lookup_array_shape_loop(vm, type_id, 0u64, cnt)
+        true ->
+            match type_id > 0u64 && type_id <= cnt && vm.array_type_ids[type_id - 1u64] == type_id {
+                true -> vm.array_shapes[type_id - 1u64],
+                false -> lookup_array_shape_loop(vm, type_id, 0u64, cnt)
+            }
     }
 }
 
@@ -2894,6 +3318,8 @@ public machine copy_projected_element(
                 },
                 false -> {
                     vm.cell_count = start;
+                    vm.cell_indexed_count = 0u64;
+                    vm.cell_index_dirty = true;
                     false
                 }
             }
@@ -3132,6 +3558,132 @@ public machine descriptor_prefix(
     }
 }
 
+machine byte_field_slots_clear_loop(
+    slots: @mutable [u16],
+    index: u64
+)
+    requires index <= BYTE_FIELD_INDEX_SLOTS && slots.length >= BYTE_FIELD_INDEX_SLOTS
+    terminates by BYTE_FIELD_INDEX_SLOTS - index {
+    match index == BYTE_FIELD_INDEX_SLOTS {
+        true -> {},
+        false -> {
+            slots[index] = 0u16;
+            byte_field_slots_clear_loop(slots, index + 1u64)
+        }
+    }
+}
+
+machine byte_field_slot_place_loop(
+    vm: @mutable InterpreterState,
+    entry_index: u64,
+    slot_pos: u64,
+    step: u64
+)
+    requires entry_index < MAX_BYTE_FIELDS && slot_pos < BYTE_FIELD_INDEX_SLOTS && step <= BYTE_FIELD_INDEX_SLOTS
+    terminates by BYTE_FIELD_INDEX_SLOTS - step {
+    match step == BYTE_FIELD_INDEX_SLOTS {
+        true -> {},
+        false ->
+            match vm.byte_field_slots[slot_pos] == 0u16 {
+                true -> {
+                    vm.byte_field_slots[slot_pos] = (entry_index + 1u64) as u16;
+                },
+                false -> byte_field_slot_place_loop(vm, entry_index, (slot_pos + 1u64) & BYTE_FIELD_INDEX_MASK, step + 1u64)
+            }
+    }
+}
+
+machine byte_field_slot_insert_one(
+    vm: @mutable InterpreterState,
+    entry_index: u64,
+    root_id: u64,
+    path: PathKey
+)
+    requires entry_index < MAX_BYTE_FIELDS {
+    match root_id == 0u64 {
+        true -> {},
+        false -> {
+            let slot_pos: u64 = hash_root_path(root_id, path, BYTE_FIELD_INDEX_MASK);
+            byte_field_slot_place_loop(vm, entry_index, slot_pos, 0u64);
+        }
+    }
+}
+
+machine byte_field_slots_fill_loop(
+    vm: @mutable InterpreterState,
+    index: u64,
+    count: u64
+)
+    requires index <= count && count <= MAX_BYTE_FIELDS
+    terminates by count - index {
+    match index == count {
+        true -> {},
+        false -> {
+            let root_id: u64 = vm.byte_fields[index].root_id;
+            match root_id != 0u64 {
+                true -> byte_field_slot_insert_one(vm, index, root_id, vm.byte_fields[index].path),
+                false -> {}
+            };
+            byte_field_slots_fill_loop(vm, index + 1u64, count)
+        }
+    }
+}
+
+machine rebuild_byte_field_slots(
+    vm: @mutable InterpreterState,
+    count: u64
+)
+    requires count <= MAX_BYTE_FIELDS {
+    byte_field_slots_clear_loop(@mutable vm.byte_field_slots[..], 0u64);
+    byte_field_slots_fill_loop(vm, 0u64, count);
+    vm.byte_field_indexed_count = count;
+    vm.byte_field_index_dirty = false;
+}
+
+machine byte_field_probe_loop(
+    vm: @InterpreterState,
+    root_id: u64,
+    path: PathKey,
+    count: u64,
+    slot_pos: u64,
+    step: u64
+) -> IndexLookupResult
+    requires count <= MAX_BYTE_FIELDS && slot_pos < BYTE_FIELD_INDEX_SLOTS && step <= BYTE_FIELD_INDEX_SLOTS
+    terminates by BYTE_FIELD_INDEX_SLOTS - step {
+    match step == BYTE_FIELD_INDEX_SLOTS {
+        true -> IndexLookupResult { found: false, index: 0u64 },
+        false -> {
+            let encoded: u64 = vm.byte_field_slots[slot_pos] as u64;
+            match encoded == 0u64 {
+                true -> IndexLookupResult { found: false, index: 0u64 },
+                false -> {
+                    let candidate: u64 = encoded - 1u64;
+                    match candidate < count && vm.byte_fields[candidate].root_id == root_id && path_equal(vm.byte_fields[candidate].path, path) {
+                        true -> IndexLookupResult { found: true, index: candidate },
+                        false -> byte_field_probe_loop(vm, root_id, path, count, (slot_pos + 1u64) & BYTE_FIELD_INDEX_MASK, step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine byte_field_lookup_fast(
+    vm: @InterpreterState,
+    root_id: u64,
+    path: PathKey,
+    count: u64
+) -> IndexLookupResult
+    requires count <= MAX_BYTE_FIELDS {
+    match count > SMALL_INDEX_THRESHOLD && root_id != 0u64 && !vm.byte_field_index_dirty && vm.byte_field_indexed_count == count {
+        true -> {
+            let slot_pos: u64 = hash_root_path(root_id, path, BYTE_FIELD_INDEX_MASK);
+            byte_field_probe_loop(vm, root_id, path, count, slot_pos, 0u64)
+        },
+        false -> byte_field_find_loop(vm, root_id, path, false, 0u64, count)
+    }
+}
+
 public machine byte_field_get(
     vm: @InterpreterState,
     root_id: u64,
@@ -3141,7 +3693,7 @@ public machine byte_field_get(
     transition count <= MAX_BYTE_FIELDS {
         false -> PlaceLookupResult { found: false, binding: empty_place() },
         true -> {
-            let found: IndexLookupResult = byte_field_find_loop(vm, root_id, path, false, 0u64, count);
+            let found: IndexLookupResult = byte_field_lookup_fast(vm, root_id, path, count);
             transition found.found && found.index < MAX_BYTE_FIELDS {
                 true -> PlaceLookupResult { found: true, binding: vm.byte_fields[found.index].binding },
                 false -> PlaceLookupResult { found: false, binding: empty_place() }
@@ -3160,7 +3712,11 @@ public machine byte_field_set(
     transition count <= MAX_BYTE_FIELDS {
         false -> false,
         true -> {
-            let found: IndexLookupResult = byte_field_find_loop(vm, root_id, path, false, 0u64, count);
+            match count > SMALL_INDEX_THRESHOLD && (vm.byte_field_index_dirty || vm.byte_field_indexed_count != count) {
+                true -> rebuild_byte_field_slots(vm, count),
+                false -> {}
+            };
+            let found: IndexLookupResult = byte_field_lookup_fast(vm, root_id, path, count);
             transition {
                 found.found && found.index < MAX_BYTE_FIELDS -> {
                     vm.byte_fields[found.index].binding = binding;
@@ -3180,8 +3736,20 @@ machine append_view(
     transition count < MAX_BYTE_FIELDS {
         false -> false,
         true -> {
+            let next_count: u64 = count + 1u64;
             vm.byte_fields[count] = value;
-            vm.byte_field_count = count + 1;
+            vm.byte_field_count = next_count;
+            match next_count > SMALL_INDEX_THRESHOLD {
+                true ->
+                    match !vm.byte_field_index_dirty && vm.byte_field_indexed_count == count {
+                        true -> {
+                            byte_field_slot_insert_one(vm, count, value.root_id, value.path);
+                            vm.byte_field_indexed_count = next_count;
+                        },
+                        false -> rebuild_byte_field_slots(vm, next_count)
+                    },
+                false -> {}
+            };
             true
         }
     }
