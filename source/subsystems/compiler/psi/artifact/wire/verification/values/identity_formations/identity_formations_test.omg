@@ -41,15 +41,16 @@ public machine test_identity_formations_decode_and_source_bound_verify()
     // Term arena:
     // 0: Two, 1: TwoZero, 2: Sort(Type 0), 3: Id(Two, Zero, Zero),
     // 4: Lambda(dom=0, body=3), 5: Pi(dom=0, cod=2)
-    mutable cat: |idf|::IdentityCatalog;
-    cat.proof_evidence_present = 1;
-    cat.level_arity = 0;
-    cat.context_len = 0;
-    cat.root_term = 1;
-    cat.root_expected = 0;
-    cat.kernel_check_ok = 1;
-    cat.term_count = 6;
-    cat.terms[0] = |idf|::TermNode {
+    let header: |idf|::IdentityCatalogHeader = |idf|::IdentityCatalogHeader {
+        proof_evidence_present: 1u64,
+        level_arity: 0u64,
+        context_len: 0u64,
+        root_term: 1u64,
+        root_expected: 0u64,
+        kernel_check_ok: 1u64
+    };
+    mutable terms: [|idf|::TermNode; 6];
+    terms[0] = |idf|::TermNode {
         kind: |idf|::TERM_TWO,
         domain_term: 0,
         body_or_codomain: 0,
@@ -57,7 +58,7 @@ public machine test_identity_formations_decode_and_source_bound_verify()
         sort_valid: 1,
         carrier_key: 11
     };
-    cat.terms[1] = |idf|::TermNode {
+    terms[1] = |idf|::TermNode {
         kind: |idf|::TERM_TWO_ZERO,
         domain_term: 0,
         body_or_codomain: 0,
@@ -65,7 +66,7 @@ public machine test_identity_formations_decode_and_source_bound_verify()
         sort_valid: 1,
         carrier_key: 12
     };
-    cat.terms[2] = |idf|::TermNode {
+    terms[2] = |idf|::TermNode {
         kind: |idf|::TERM_SORT,
         domain_term: 0,
         body_or_codomain: 0,
@@ -73,7 +74,7 @@ public machine test_identity_formations_decode_and_source_bound_verify()
         sort_valid: 1,
         carrier_key: 13
     };
-    cat.terms[3] = |idf|::TermNode {
+    terms[3] = |idf|::TermNode {
         kind: |idf|::TERM_ID,
         domain_term: 0,
         body_or_codomain: 0,
@@ -81,7 +82,7 @@ public machine test_identity_formations_decode_and_source_bound_verify()
         sort_valid: 1,
         carrier_key: 14
     };
-    cat.terms[4] = |idf|::TermNode {
+    terms[4] = |idf|::TermNode {
         kind: |idf|::TERM_LAMBDA,
         domain_term: 0,
         body_or_codomain: 3,
@@ -89,7 +90,7 @@ public machine test_identity_formations_decode_and_source_bound_verify()
         sort_valid: 1,
         carrier_key: 15
     };
-    cat.terms[5] = |idf|::TermNode {
+    terms[5] = |idf|::TermNode {
         kind: |idf|::TERM_PI,
         domain_term: 0,
         body_or_codomain: 2,
@@ -99,73 +100,100 @@ public machine test_identity_formations_decode_and_source_bound_verify()
     };
 
     // Shared prefix decl 0, Id formation decl 1.
-    cat.signature_count = 2;
-    cat.signature[0] = |idf|::KernelDeclaration {
-        level_arity: 0,
-        ty_term: 2,
-        has_body: 1,
-        body_term: 0,
-        decl_hash: 777
-    };
-    cat.signature[1] = |idf|::KernelDeclaration {
-        level_arity: 0,
-        ty_term: 5,
-        has_body: 1,
-        body_term: 4,
-        decl_hash: 888
-    };
+    let signature: [|idf|::KernelDeclaration; 2] = [
+        |idf|::KernelDeclaration {
+            level_arity: 0,
+            ty_term: 2,
+            has_body: 1,
+            body_term: 0,
+            decl_hash: 777
+        },
+        |idf|::KernelDeclaration {
+            level_arity: 0,
+            ty_term: 5,
+            has_body: 1,
+            body_term: 4,
+            decl_hash: 888
+        }
+    ];
 
-    cat.row_count = 1;
-    cat.rows[0].declaration = 1;
-    cat.rows[0].source_owner = 500;
-    cat.rows[0].source_carrier = 501;
-    cat.rows[0].subject_count = 1;
-    cat.rows[0].origin_count = 1;
-    cat.rows[0].subject_carriers[0] = 601;
-    cat.rows[0].subject_origins[0] = |idf|::SubjectOrigin { start: 10, end: 20 };
+    let rows: [|idf|::FlatIdentityFormationRow; 1] = [|idf|::FlatIdentityFormationRow { declaration: 1u64, source_owner: 500u64, source_carrier: 501u64, subject_start: 0u32, subject_count: 1u32, origin_start: 0u32, origin_count: 1u32 }];
+    let subj_carriers: [u64; 1] = [601u64];
+    let subj_origins: [|idf|::SubjectOrigin; 1] = [|idf|::SubjectOrigin { start: 10u64, end: 20u64 }];
 
-    mutable exp: |idf|::ExpectedFormations;
-    exp.signature_hash = 777;
-    exp.row_count = 1;
-    exp.rows[0].source_owner = 500;
-    exp.rows[0].source_carrier = 501;
-    exp.rows[0].subject_count = 1;
-    exp.rows[0].subject_carriers[0] = 601;
-    exp.rows[0].subject_origins[0] = |idf|::SubjectOrigin { start: 10, end: 20 };
     // judgment_hash = level_arity(0) ^ ctx(101) ^ body(104) ^ ty(103) = 101 ^ 104 ^ 103
-    let j_hash: u64 = cat.terms[0].structural_hash ^ cat.terms[3].structural_hash ^ cat.terms[2].structural_hash;
-    exp.rows[0].judgment_hash = j_hash;
+    let j_hash: u64 = terms[0].structural_hash ^ terms[3].structural_hash ^ terms[2].structural_hash;
+    let exp_rows: [|idf|::FlatExpectedFormationRow; 1] = [|idf|::FlatExpectedFormationRow { source_owner: 500u64, source_carrier: 501u64, judgment_hash: j_hash, subject_start: 0u32, subject_count: 1u32 }];
 
     // Decode-time check succeeds and source-bound verification succeeds.
-    require_true(|idf|::validate_identity_formations(@cat) == |idf|::ID_OK);
-    require_true(|idf|::verify_identity_formations(@cat, @exp) == |idf|::ID_OK);
+    require_true(|idf|::validate_identity_formations_flat(@header, @rows[..], @subj_carriers[..], @subj_origins[..], @signature[..], @terms[..]) == |idf|::ID_OK);
+    require_true(|idf|::verify_identity_formations_flat(
+        @header,
+        @rows[..],
+        @subj_carriers[..],
+        @subj_origins[..],
+        @signature[..],
+        @terms[..],
+        777u64,
+        @exp_rows[..],
+        @subj_carriers[..],
+        @subj_origins[..]
+    ) == |idf|::ID_OK);
 
     // Negative twin: non-Id body passes decode-time structural check, fails source-bound kernel check.
-    cat.terms[3].kind = |idf|::TERM_TWO_ZERO;
-    require_true(|idf|::validate_identity_formations(@cat) == |idf|::ID_OK);
-    require_true(|idf|::verify_identity_formations(@cat, @exp) == |idf|::ERR_NOT_KERNEL_ID);
+    terms[3].kind = |idf|::TERM_TWO_ZERO;
+    require_true(|idf|::validate_identity_formations_flat(@header, @rows[..], @subj_carriers[..], @subj_origins[..], @signature[..], @terms[..]) == |idf|::ID_OK);
+    require_true(|idf|::verify_identity_formations_flat(
+        @header,
+        @rows[..],
+        @subj_carriers[..],
+        @subj_origins[..],
+        @signature[..],
+        @terms[..],
+        777u64,
+        @exp_rows[..],
+        @subj_carriers[..],
+        @subj_origins[..]
+    ) == |idf|::ERR_NOT_KERNEL_ID);
 
     // Restore Id kind; test domain tampering refusal.
-    cat.terms[3].kind = |idf|::TERM_ID;
-    cat.terms[5].domain_term = 1;
-    require_true(|idf|::verify_identity_formations(@cat, @exp) == |idf|::ERR_SUBJECT_DOMAIN_CHANGED);
+    terms[3].kind = |idf|::TERM_ID;
+    terms[5].domain_term = 1;
+    require_true(|idf|::verify_identity_formations_flat(
+        @header,
+        @rows[..],
+        @subj_carriers[..],
+        @subj_origins[..],
+        @signature[..],
+        @terms[..],
+        777u64,
+        @exp_rows[..],
+        @subj_carriers[..],
+        @subj_origins[..]
+    ) == |idf|::ERR_SUBJECT_DOMAIN_CHANGED);
 
     // Empty roster with stray proof evidence refused.
-    mutable empty_bad: |idf|::IdentityCatalog;
-    empty_bad.row_count = 0;
-    empty_bad.proof_evidence_present = 1;
-    require_true(|idf|::validate_identity_formations(@empty_bad) == |idf|::ERR_EMPTY_ROSTER_WITH_PROOF);
-
-    // Negative twins: oversized counts fail closed instead of clamping to MAX_ROWS / MAX_DECLS / MAX_TERMS.
-    cat.terms[5].domain_term = 0;
-    cat.row_count = |idf|::MAX_ROWS + 1;
-    require_true(|idf|::validate_identity_formations(@cat) == |idf|::ERR_CAPACITY_EXCEEDED);
-    exp.row_count = |idf|::MAX_ROWS + 2;
-    require_true(|idf|::verify_identity_formations(@cat, @exp) == |idf|::ERR_CAPACITY_EXCEEDED);
-    cat.row_count = 1;
-    exp.row_count = 1;
-    cat.signature_count = |idf|::MAX_DECLS + 1;
-    require_true(|idf|::validate_identity_formations(@cat) == |idf|::ERR_CAPACITY_EXCEEDED);
+    let empty_bad_header: |idf|::IdentityCatalogHeader = |idf|::IdentityCatalogHeader {
+        proof_evidence_present: 1u64,
+        level_arity: 0u64,
+        context_len: 0u64,
+        root_term: 0u64,
+        root_expected: 0u64,
+        kernel_check_ok: 0u64
+    };
+    let empty_rows: [|idf|::FlatIdentityFormationRow; 0] = [];
+    let empty_carriers: [u64; 0] = [];
+    let empty_origins: [|idf|::SubjectOrigin; 0] = [];
+    let empty_sig: [|idf|::KernelDeclaration; 0] = [];
+    let empty_terms: [|idf|::TermNode; 0] = [];
+    require_true(|idf|::validate_identity_formations_flat(
+        @empty_bad_header,
+        @empty_rows[..],
+        @empty_carriers[..],
+        @empty_origins[..],
+        @empty_sig[..],
+        @empty_terms[..]
+    ) == |idf|::ERR_EMPTY_ROSTER_WITH_PROOF);
 }
 
 public machine test_mathematical_application_prepare()
@@ -173,104 +201,123 @@ public machine test_mathematical_application_prepare()
     crashes? Trap
     reaches none {
     // Pi(dom=term 1 [key 201], cod=Pi(dom=term 2 [key 202], cod=term 3 [key 303]))
-    mutable inp: |idf|::MathApplicationInput;
-    inp.level_arity = 0;
-    inp.context_len = 0;
-    inp.expected_root_term = 0;
-    inp.expected_result_key = 303;
-    inp.term_count = 5;
-    inp.terms[0] = |idf|::TermNode {
-        kind: |idf|::TERM_PI,
-        domain_term: 1,
-        body_or_codomain: 4,
-        structural_hash: 1,
-        sort_valid: 1,
-        carrier_key: 0
+    mutable app_header: |idf|::MathApplicationHeader = |idf|::MathApplicationHeader {
+        level_arity: 0u64,
+        context_len: 0u64,
+        expected_root_term: 0u64,
+        expected_result_key: 303u64
     };
-    inp.terms[1] = |idf|::TermNode {
-        kind: |idf|::TERM_SORT,
-        domain_term: 0,
-        body_or_codomain: 0,
-        structural_hash: 2,
-        sort_valid: 1,
-        carrier_key: 201
-    };
-    inp.terms[2] = |idf|::TermNode {
-        kind: |idf|::TERM_SORT,
-        domain_term: 0,
-        body_or_codomain: 0,
-        structural_hash: 3,
-        sort_valid: 1,
-        carrier_key: 202
-    };
-    inp.terms[3] = |idf|::TermNode {
-        kind: |idf|::TERM_SORT,
-        domain_term: 0,
-        body_or_codomain: 0,
-        structural_hash: 4,
-        sort_valid: 1,
-        carrier_key: 303
-    };
-    inp.terms[4] = |idf|::TermNode {
-        kind: |idf|::TERM_PI,
-        domain_term: 2,
-        body_or_codomain: 3,
-        structural_hash: 5,
-        sort_valid: 1,
-        carrier_key: 0
-    };
+    let terms: [|idf|::TermNode; 5] = [
+        |idf|::TermNode {
+            kind: |idf|::TERM_PI,
+            domain_term: 1,
+            body_or_codomain: 4,
+            structural_hash: 1,
+            sort_valid: 1,
+            carrier_key: 0
+        },
+        |idf|::TermNode {
+            kind: |idf|::TERM_SORT,
+            domain_term: 0,
+            body_or_codomain: 0,
+            structural_hash: 2,
+            sort_valid: 1,
+            carrier_key: 201
+        },
+        |idf|::TermNode {
+            kind: |idf|::TERM_SORT,
+            domain_term: 0,
+            body_or_codomain: 0,
+            structural_hash: 3,
+            sort_valid: 1,
+            carrier_key: 202
+        },
+        |idf|::TermNode {
+            kind: |idf|::TERM_SORT,
+            domain_term: 0,
+            body_or_codomain: 0,
+            structural_hash: 4,
+            sort_valid: 1,
+            carrier_key: 303
+        },
+        |idf|::TermNode {
+            kind: |idf|::TERM_PI,
+            domain_term: 2,
+            body_or_codomain: 3,
+            structural_hash: 5,
+            sort_valid: 1,
+            carrier_key: 0
+        }
+    ];
+    let caller: [|idf|::ErasedFormal; 1] = [|idf|::ErasedFormal { type_identity: 40 }];
+    let trusted_caller: [|idf|::ErasedFormal; 1] = [|idf|::ErasedFormal { type_identity: 40 }];
+    let slot_params: [|idf|::ScalarParam; 1] = [|idf|::ScalarParam { value_id: 9, scalar_type: 64 }];
+    let trusted_slot_params: [|idf|::ScalarParam; 1] = [|idf|::ScalarParam { value_id: 9, scalar_type: 64 }];
+    let actual_carriers: [|idf|::CarrierRow; 2] = [
+        |idf|::CarrierRow { type_identity: 40, carrier_key: 201 },
+        |idf|::CarrierRow { type_identity: 41, carrier_key: 202 }
+    ];
+    let expected_carriers: [|idf|::CarrierRow; 2] = [
+        |idf|::CarrierRow { type_identity: 40, carrier_key: 201 },
+        |idf|::CarrierRow { type_identity: 41, carrier_key: 202 }
+    ];
+    let args: [|idf|::MathArg; 2] = [
+        |idf|::MathArg {
+            kind: |idf|::ARG_FORMAL,
+            formal_position: 0,
+            scalar_type_identity: 0,
+            scalar_value_id: 0,
+            scalar_type: 0
+        },
+        |idf|::MathArg {
+            kind: |idf|::ARG_SCALAR,
+            formal_position: 0,
+            scalar_type_identity: 41,
+            scalar_value_id: 9,
+            scalar_type: 64
+        }
+    ];
 
-    inp.caller_count = 1;
-    inp.caller[0] = |idf|::ErasedFormal { type_identity: 40 };
-    inp.trusted_caller_count = 1;
-    inp.trusted_caller[0] = |idf|::ErasedFormal { type_identity: 40 };
-
-    inp.slot_param_count = 1;
-    inp.slot_params[0] = |idf|::ScalarParam { value_id: 9, scalar_type: 64 };
-    inp.trusted_slot_param_count = 1;
-    inp.trusted_slot_params[0] = |idf|::ScalarParam { value_id: 9, scalar_type: 64 };
-
-    inp.actual_carrier_count = 2;
-    inp.actual_carriers[0] = |idf|::CarrierRow { type_identity: 40, carrier_key: 201 };
-    inp.actual_carriers[1] = |idf|::CarrierRow { type_identity: 41, carrier_key: 202 };
-    inp.expected_carrier_count = 2;
-    inp.expected_carriers[0] = |idf|::CarrierRow { type_identity: 40, carrier_key: 201 };
-    inp.expected_carriers[1] = |idf|::CarrierRow { type_identity: 41, carrier_key: 202 };
-
-    inp.arg_count = 2;
-    inp.args[0] = |idf|::MathArg {
-        kind: |idf|::ARG_FORMAL,
-        formal_position: 0,
-        scalar_type_identity: 0,
-        scalar_value_id: 0,
-        scalar_type: 0
-    };
-    inp.args[1] = |idf|::MathArg {
-        kind: |idf|::ARG_SCALAR,
-        formal_position: 0,
-        scalar_type_identity: 41,
-        scalar_value_id: 9,
-        scalar_type: 64
-    };
-
-    require_true(|idf|::prepare_mathematical_application(@inp) == |idf|::APP_OK);
+    require_true(|idf|::prepare_mathematical_application_slice(
+        @app_header,
+        @args[..],
+        @caller[..],
+        @trusted_caller[..],
+        @slot_params[..],
+        @trusted_slot_params[..],
+        @actual_carriers[..],
+        @expected_carriers[..],
+        @terms[..]
+    ) == |idf|::APP_OK);
 
     // Mismatched final result carrier key refused.
-    inp.expected_result_key = 999;
-    require_true(|idf|::prepare_mathematical_application(@inp) == |idf|::ERR_APP_KERNEL_CARRIER_MISMATCH);
+    app_header.expected_result_key = 999;
+    require_true(|idf|::prepare_mathematical_application_slice(
+        @app_header,
+        @args[..],
+        @caller[..],
+        @trusted_caller[..],
+        @slot_params[..],
+        @trusted_slot_params[..],
+        @actual_carriers[..],
+        @expected_carriers[..],
+        @terms[..]
+    ) == |idf|::ERR_APP_KERNEL_CARRIER_MISMATCH);
 
     // Open context refused.
-    inp.expected_result_key = 303;
-    inp.context_len = 1;
-    require_true(|idf|::prepare_mathematical_application(@inp) == |idf|::ERR_APP_OPEN_CONTEXT);
-
-    // Oversized arg_count or term_count fails closed instead of clamping.
-    inp.context_len = 0;
-    inp.arg_count = |idf|::MAX_ARGS + 1;
-    require_true(|idf|::prepare_mathematical_application(@inp) == |idf|::ERR_APP_CAPACITY_EXCEEDED);
-    inp.arg_count = 2;
-    inp.term_count = |idf|::MAX_TERMS + 1;
-    require_true(|idf|::prepare_mathematical_application(@inp) == |idf|::ERR_APP_CAPACITY_EXCEEDED);
+    app_header.expected_result_key = 303;
+    app_header.context_len = 1;
+    require_true(|idf|::prepare_mathematical_application_slice(
+        @app_header,
+        @args[..],
+        @caller[..],
+        @trusted_caller[..],
+        @slot_params[..],
+        @trusted_slot_params[..],
+        @actual_carriers[..],
+        @expected_carriers[..],
+        @terms[..]
+    ) == |idf|::ERR_APP_OPEN_CONTEXT);
 }
 
 machine init_unbounded_catalog_prefix(
@@ -295,13 +342,21 @@ machine init_unbounded_catalog_prefix(
 }
 
 machine init_unbounded_catalog_rows(
-    rows: @mutable [|idf|::IdentityFormationRow],
-    exp_rows: @mutable [|idf|::ExpectedFormationRow],
+    rows: @mutable [|idf|::FlatIdentityFormationRow],
+    exp_rows: @mutable [|idf|::FlatExpectedFormationRow],
+    subj_carriers: @mutable [u64],
+    subj_origins: @mutable [|idf|::SubjectOrigin],
     sig: @mutable [|idf|::KernelDeclaration],
     terms: @mutable [|idf|::TermNode],
     i: u64
 )
-    requires rows.length == 16u64 && exp_rows.length == 16u64 && sig.length == 24u64 && terms.length == 40u64 && i <= 16u64
+    requires rows.length == 16u64
+        && exp_rows.length == 16u64
+        && subj_carriers.length == 16u64
+        && subj_origins.length == 16u64
+        && sig.length == 24u64
+        && terms.length == 40u64
+        && i <= 16u64
     terminates by 16u64 - i {
     transition i < 16u64 {
         true -> {
@@ -331,20 +386,25 @@ machine init_unbounded_catalog_rows(
                 body_term: lam_idx,
                 decl_hash: 2000u64 + i
             };
-            rows[i].declaration = decl_idx;
-            rows[i].source_owner = 500u64 + i;
-            rows[i].source_carrier = 600u64 + i;
-            rows[i].subject_count = 1u64;
-            rows[i].origin_count = 1u64;
-            rows[i].subject_carriers[0u64] = 700u64 + i;
-            rows[i].subject_origins[0u64] = |idf|::SubjectOrigin { start: 10u64 + i, end: 20u64 + i };
-            exp_rows[i].source_owner = 500u64 + i;
-            exp_rows[i].source_carrier = 600u64 + i;
-            exp_rows[i].subject_count = 1u64;
-            exp_rows[i].subject_carriers[0u64] = 700u64 + i;
-            exp_rows[i].subject_origins[0u64] = |idf|::SubjectOrigin { start: 10u64 + i, end: 20u64 + i };
-            exp_rows[i].judgment_hash = 101u64 ^ 104u64 ^ 103u64;
-            init_unbounded_catalog_rows(rows, exp_rows, sig, terms, i + 1u64)
+            subj_carriers[i] = 700u64 + i;
+            subj_origins[i] = |idf|::SubjectOrigin { start: 10u64 + i, end: 20u64 + i };
+            rows[i] = |idf|::FlatIdentityFormationRow {
+                declaration: decl_idx,
+                source_owner: 500u64 + i,
+                source_carrier: 600u64 + i,
+                subject_start: i as u32,
+                subject_count: 1u32,
+                origin_start: i as u32,
+                origin_count: 1u32
+            };
+            exp_rows[i] = |idf|::FlatExpectedFormationRow {
+                source_owner: 500u64 + i,
+                source_carrier: 600u64 + i,
+                judgment_hash: 101u64 ^ 104u64 ^ 103u64,
+                subject_start: i as u32,
+                subject_count: 1u32
+            };
+            init_unbounded_catalog_rows(rows, exp_rows, subj_carriers, subj_origins, sig, terms, i + 1u64)
         },
         _ -> {}
     }
@@ -421,7 +481,7 @@ public machine test_unbounded_identity_formations_slices()
     satisfies IdentityFormationsTests::run
     crashes? Trap
     reaches none {
-    // Part 1: 16 rows (> MAX_ROWS=8), 24 decls (> MAX_DECLS=16), 40 terms (> MAX_TERMS=32).
+    // Part 1: 16 rows, 24 decls, 40 terms over canonical flat-CSR slices.
     let header: |idf|::IdentityCatalogHeader = |idf|::IdentityCatalogHeader {
         proof_evidence_present: 1u64,
         level_arity: 0u64,
@@ -467,68 +527,106 @@ public machine test_unbounded_identity_formations_slices()
     mutable signature: [|idf|::KernelDeclaration; 24];
     init_unbounded_catalog_prefix(@mutable signature[0u64..24u64], 0u64);
 
-    mutable rows: [|idf|::IdentityFormationRow; 16];
-    mutable expected_rows: [|idf|::ExpectedFormationRow; 16];
+    mutable rows: [|idf|::FlatIdentityFormationRow; 16];
+    mutable expected_rows: [|idf|::FlatExpectedFormationRow; 16];
+    mutable subj_carriers: [u64; 16];
+    mutable subj_origins: [|idf|::SubjectOrigin; 16];
     init_unbounded_catalog_rows(
         @mutable rows[0u64..16u64],
         @mutable expected_rows[0u64..16u64],
+        @mutable subj_carriers[0u64..16u64],
+        @mutable subj_origins[0u64..16u64],
         @mutable signature[0u64..24u64],
         @mutable terms[0u64..40u64],
         0u64
     );
     let prefix_hash: u64 = 1000u64 ^ 1001u64 ^ 1002u64 ^ 1003u64 ^ 1004u64 ^ 1005u64 ^ 1006u64 ^ 1007u64;
 
-    require_true(|idf|::validate_identity_formations_slice(@header, @rows[0u64..16u64], @signature[0u64..24u64], @terms[0u64..40u64]) == |idf|::ID_OK);
-    require_true(|idf|::verify_identity_formations_slice(
+    require_true(|idf|::validate_identity_formations_flat(
         @header,
         @rows[0u64..16u64],
+        @subj_carriers[0u64..16u64],
+        @subj_origins[0u64..16u64],
+        @signature[0u64..24u64],
+        @terms[0u64..40u64]
+    ) == |idf|::ID_OK);
+    require_true(|idf|::verify_identity_formations_flat(
+        @header,
+        @rows[0u64..16u64],
+        @subj_carriers[0u64..16u64],
+        @subj_origins[0u64..16u64],
         @signature[0u64..24u64],
         @terms[0u64..40u64],
         prefix_hash,
-        @expected_rows[0u64..16u64]
+        @expected_rows[0u64..16u64],
+        @subj_carriers[0u64..16u64],
+        @subj_origins[0u64..16u64]
     ) == |idf|::ID_OK);
 
     // Negative twin 1: non-Id body passes decode-time structural check but fails source-bound verification.
     terms[3u64].kind = |idf|::TERM_TWO_ZERO;
-    require_true(|idf|::validate_identity_formations_slice(@header, @rows[0u64..16u64], @signature[0u64..24u64], @terms[0u64..40u64]) == |idf|::ID_OK);
-    require_true(|idf|::verify_identity_formations_slice(
+    require_true(|idf|::validate_identity_formations_flat(
         @header,
         @rows[0u64..16u64],
+        @subj_carriers[0u64..16u64],
+        @subj_origins[0u64..16u64],
+        @signature[0u64..24u64],
+        @terms[0u64..40u64]
+    ) == |idf|::ID_OK);
+    require_true(|idf|::verify_identity_formations_flat(
+        @header,
+        @rows[0u64..16u64],
+        @subj_carriers[0u64..16u64],
+        @subj_origins[0u64..16u64],
         @signature[0u64..24u64],
         @terms[0u64..40u64],
         prefix_hash,
-        @expected_rows[0u64..16u64]
+        @expected_rows[0u64..16u64],
+        @subj_carriers[0u64..16u64],
+        @subj_origins[0u64..16u64]
     ) == |idf|::ERR_NOT_KERNEL_ID);
     terms[3u64].kind = |idf|::TERM_ID;
 
-    // Negative twin 2: domain tampering on row 15 (beyond MAX_ROWS=8) is refused.
+    // Negative twin 2: domain tampering on row 15 is refused.
     terms[35u64].domain_term = 1u64;
-    require_true(|idf|::verify_identity_formations_slice(
+    require_true(|idf|::verify_identity_formations_flat(
         @header,
         @rows[0u64..16u64],
+        @subj_carriers[0u64..16u64],
+        @subj_origins[0u64..16u64],
         @signature[0u64..24u64],
         @terms[0u64..40u64],
         prefix_hash,
-        @expected_rows[0u64..16u64]
+        @expected_rows[0u64..16u64],
+        @subj_carriers[0u64..16u64],
+        @subj_origins[0u64..16u64]
     ) == |idf|::ERR_SUBJECT_DOMAIN_CHANGED);
     terms[35u64].domain_term = 0u64;
 
     // Negative twin 3: mismatched shared signature prefix hash and roster length mismatch.
-    require_true(|idf|::verify_identity_formations_slice(
+    require_true(|idf|::verify_identity_formations_flat(
         @header,
         @rows[0u64..16u64],
+        @subj_carriers[0u64..16u64],
+        @subj_origins[0u64..16u64],
         @signature[0u64..24u64],
         @terms[0u64..40u64],
         prefix_hash ^ 1u64,
-        @expected_rows[0u64..16u64]
+        @expected_rows[0u64..16u64],
+        @subj_carriers[0u64..16u64],
+        @subj_origins[0u64..16u64]
     ) == |idf|::ERR_SHARED_SIGNATURE_MISMATCH);
-    require_true(|idf|::verify_identity_formations_slice(
+    require_true(|idf|::verify_identity_formations_flat(
         @header,
         @rows[0u64..16u64],
+        @subj_carriers[0u64..16u64],
+        @subj_origins[0u64..16u64],
         @signature[0u64..24u64],
         @terms[0u64..40u64],
         prefix_hash,
-        @expected_rows[0u64..15u64]
+        @expected_rows[0u64..15u64],
+        @subj_carriers[0u64..16u64],
+        @subj_origins[0u64..16u64]
     ) == |idf|::ERR_ROSTER_LEN_MISMATCH);
 
     // Part 2: 16 args/formals/scalars/carriers (> 8) and 36 terms (> MAX_TERMS=32).
