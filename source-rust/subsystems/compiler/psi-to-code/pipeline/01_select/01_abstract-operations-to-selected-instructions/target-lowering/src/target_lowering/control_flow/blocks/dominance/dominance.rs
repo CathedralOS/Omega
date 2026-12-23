@@ -35,6 +35,20 @@ pub(crate) struct DominatorTree {
 }
 
 impl DominatorTree {
+    #[inline]
+    pub(crate) fn single_block() -> Self {
+        Self {
+            entry: 0,
+            child_offsets: vec![0, 0],
+            child_targets: Vec::new(),
+            tin: vec![0],
+            tout: vec![1],
+            reachable_count: 1,
+            has_backedge: false,
+            preorder: vec![(0, NO_DOMINATOR)],
+        }
+    }
+
     pub(crate) fn compute(
         incoming_offsets: &[usize],
         incoming_targets: &[usize],

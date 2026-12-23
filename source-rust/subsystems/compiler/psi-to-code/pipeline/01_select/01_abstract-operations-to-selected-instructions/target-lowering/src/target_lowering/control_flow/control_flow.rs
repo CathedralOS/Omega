@@ -1078,14 +1078,18 @@ pub(crate) fn lower(
             in_cursors[dst_idx] = slot + 1;
         }
     }
-    let dom_tree = dominance::DominatorTree::compute(
-        &in_offsets,
-        &in_targets,
-        &out_offsets,
-        &out_targets,
-        entry_position,
-    )
-    .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
+    let dom_tree = if block_count == 1 && out_targets.is_empty() && entry_position == 0 {
+        dominance::DominatorTree::single_block()
+    } else {
+        dominance::DominatorTree::compute(
+            &in_offsets,
+            &in_targets,
+            &out_offsets,
+            &out_targets,
+            entry_position,
+        )
+        .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?
+    };
     let mut reference_storage_scope = DominatingStorageScope::new();
     for parameter in &function.structural_parameters {
         reference_storage_scope.record_entry_param(parameter.place);
@@ -1109,9 +1113,30 @@ pub(crate) fn lower(
     } else {
         Vec::new()
     };
-    let mut reference_entries = vec![None; entries.len()];
-    let mut borrowed_entries = vec![None; entries.len()];
-    let mut drained_entries = vec![None; entries.len()];
+    let mut track_entries = dom_tree.has_backedge;
+    let saved_entry_state = if !track_entries {
+        Some((
+            entry_references.clone(),
+            std::sync::Arc::clone(&borrowed_reference_sources),
+        ))
+    } else {
+        None
+    };
+    let mut reference_entries = if track_entries {
+        vec![None; entries.len()]
+    } else {
+        Vec::new()
+    };
+    let mut borrowed_entries = if track_entries {
+        vec![None; entries.len()]
+    } else {
+        Vec::new()
+    };
+    let mut drained_entries = if track_entries {
+        vec![None; entries.len()]
+    } else {
+        Vec::new()
+    };
     let mut lowered = vec![None; entries.len()];
     let mut block_provenance = vec![TerminalPsiProvenance::default(); entries.len()];
     let mut live = LiveDefinitions {
@@ -1174,7 +1199,7 @@ pub(crate) fn lower(
             let children = dom_tree.children(position);
             let mut unchanged = false;
             let arrival = if position == entry_position {
-                if reference_entries[position].is_some() {
+                if track_entries && reference_entries[position].is_some() {
                     unchanged = true;
                 }
                 None
@@ -1238,7 +1263,8 @@ pub(crate) fn lower(
                         .retired_reference_roots
                         .intersect_with(&other.retired_reference_roots);
                 }
-                if reference_entries[position].as_ref() == Some(&arrival.references)
+                if track_entries
+                    && reference_entries[position].as_ref() == Some(&arrival.references)
                     && borrowed_entries[position].as_ref() == Some(&arrival.borrowed_sources)
                     && drained_entries[position].as_ref() == Some(&arrival.retired_reference_roots)
                 {
@@ -1269,9 +1295,11 @@ pub(crate) fn lower(
             }
             live.reference_edge_exits.clear();
             changed = true;
-            reference_entries[position] = Some(live.references.clone());
-            borrowed_entries[position] = Some(live.borrowed_reference_sources.clone());
-            drained_entries[position] = Some(live.retired_reference_roots.clone());
+            if track_entries {
+                reference_entries[position] = Some(live.references.clone());
+                borrowed_entries[position] = Some(live.borrowed_reference_sources.clone());
+                drained_entries[position] = Some(live.retired_reference_roots.clone());
+            }
             if position != entry_position {
                 transfers::enter(&entries[position], &mut live);
                 for parameter in &entries[position].structural_parameters {
@@ -1406,7 +1434,9 @@ pub(crate) fn lower(
                 operations,
                 terminator,
             });
-            reference_exits[position] = Some(live.capture_reference_exit());
+            if out_offsets[position] != out_offsets[position + 1] {
+                reference_exits[position] = Some(live.capture_reference_exit());
+            }
             if dom_tree.has_backedge && !children.is_empty() {
                 block_deltas[position] = Some(live.capture_delta(mark));
             }
@@ -1425,6 +1455,27 @@ pub(crate) fn lower(
         if pass_index == 0 && !deferred && all_predecessors_ready {
             single_pass_complete = true;
             break;
+        }
+        if !track_entries {
+            // Unexpected non-RPO DAG order: restart pass 0 once from the saved
+            // entry state with full entry tracking enabled.
+            track_entries = true;
+            if let Some((refs, borrowed)) = saved_entry_state.as_ref() {
+                live.references = refs.clone();
+                live.borrowed_reference_sources = std::sync::Arc::clone(borrowed);
+            }
+            live.retired_reference_roots = DenseIdSet::new();
+            live.reference_edge_exits.clear();
+            reference_entries = vec![None; entries.len()];
+            borrowed_entries = vec![None; entries.len()];
+            drained_entries = vec![None; entries.len()];
+            for exit in &mut reference_exits {
+                *exit = None;
+            }
+            for slot in &mut lowered {
+                *slot = None;
+            }
+            continue;
         }
         if !dom_tree.has_backedge && deferred {
             return Err(LoweringError::unsupported_control_flow(function.machine));

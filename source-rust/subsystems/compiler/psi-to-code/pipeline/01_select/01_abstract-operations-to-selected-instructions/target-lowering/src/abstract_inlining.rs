@@ -235,6 +235,7 @@ pub(crate) fn inline_acyclic_calls(
         let mut guard_rounds = 0usize;
         let mut cursor_block = 0usize;
         let mut cursor_op = 0usize;
+        let mut id_allocator: Option<IdAllocator> = None;
         let caller_has_probe = function_has_cpu_feature_probe(caller);
         loop {
             guard_rounds += 1;
@@ -264,6 +265,7 @@ pub(crate) fn inline_acyclic_calls(
             let Some(callee_ref) = read_slots[callee_idx].as_ref() else {
                 break;
             };
+            let alloc = id_allocator.get_or_insert_with(|| IdAllocator::from_function(caller));
             if inline_call_site(
                 caller,
                 block_idx,
@@ -271,6 +273,7 @@ pub(crate) fn inline_acyclic_calls(
                 callee_ref,
                 &caller_roots,
                 structural_types,
+                alloc,
             ) {
                 changed = true;
                 cursor_block = block_idx;
@@ -3955,9 +3958,8 @@ fn inline_call_site(
     callee: &AbstractFunction,
     caller_roots: &DenseIdMap<PlaceId, StructuralWindowRoot>,
     structural_types: &[StructuralTypeDeclaration],
+    alloc: &mut IdAllocator,
 ) -> bool {
-    let mut alloc = IdAllocator::from_function(caller);
-
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "only Call and StructuralCall operations can be spliced as inlined calls"
