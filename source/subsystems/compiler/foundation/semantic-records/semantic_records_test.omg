@@ -32,9 +32,11 @@ public data SemanticRecordsTestBufs {
     buf: [u8; 128];
     tags: [u8; 16];
     frags: [|astor|::AuthoredBitFragment; 8];
-    fm_src: |fm|::FloatMeaningClause;
-    fm_dst: |fm|::FloatMeaningClause;
-    fm_scratch: |fm|::FloatMeaningScratch;
+    fm_src_values: [|fm|::FloatMeaningValue; 16];
+    fm_dst_values: [|fm|::FloatMeaningValue; 16];
+    fm_reached: [bool8; 16];
+    fm_pending: [u32; 32];
+    fm_slots: [u32; 16];
     dde: |dde|::DomainDigestEncoder;
     scalars: |pr|::ScalarArena;
     props: |pr|::PropArena;
@@ -310,8 +312,10 @@ public machine test_storage_predicates_paths_and_bit_ranges(
         && bufs.frags[1u64].width == 8u64);
     require_true(bufs.frags[2u64].container_byte_offset == 13u64 && bufs.frags[2u64].destination_lsb == 4u64 && bufs.frags[2u64].source_lsb == 0u64
         && bufs.frags[2u64].width == 4u64);
-    require_true(|astor|::validate_authored_bit_fragments(@bufs.frags[..3u64], 17u64, 16u64));
-    require_true(!|astor|::validate_authored_bit_fragments(@bufs.frags[..2u64], 17u64, 16u64));
+    mutable frag_starts: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable frag_ends: [u64; 3] = [0u64, 0u64, 0u64];
+    require_true(|astor|::validate_authored_bit_fragments_with_scratch(@bufs.frags[..3u64], 17u64, 16u64, @mutable frag_starts[..], @mutable frag_ends[..]));
+    require_true(!|astor|::validate_authored_bit_fragments_with_scratch(@bufs.frags[..2u64], 17u64, 16u64, @mutable frag_starts[..], @mutable frag_ends[..]));
     let env: |astor|::ByteEnvelope = |astor|::fragments_byte_envelope(@bufs.frags[..3u64]);
     require_true(env.ok && env.start == 11u64 && env.len == 3u64);
 
@@ -625,7 +629,7 @@ public machine test_float_meaning_clauses_validation_and_substitution(
     ];
     // Slot 0: Projection(source=1, f64), Slot 1: Projection(source=2, f64),
     // Slot 2: Add(slot 0, slot 1), Slot 3: Projection(result=3, f64). Equation: slot 2 == slot 3.
-    bufs.fm_src.values[0u64] = |fm|::FloatMeaningValue {
+    bufs.fm_src_values[0u64] = |fm|::FloatMeaningValue {
         kind: |fm|::FM_VAL_PROJECTION,
         contract_id: 10u32,
         format: |fm|::FM_FMT_BINARY64,
@@ -634,7 +638,7 @@ public machine test_float_meaning_clauses_validation_and_substitution(
         operand_count: 0u8,
         operands: zero_ops
     };
-    bufs.fm_src.values[1u64] = |fm|::FloatMeaningValue {
+    bufs.fm_src_values[1u64] = |fm|::FloatMeaningValue {
         kind: |fm|::FM_VAL_PROJECTION,
         contract_id: 10u32,
         format: |fm|::FM_FMT_BINARY64,
@@ -643,7 +647,7 @@ public machine test_float_meaning_clauses_validation_and_substitution(
         operand_count: 0u8,
         operands: zero_ops
     };
-    bufs.fm_src.values[2u64] = |fm|::FloatMeaningValue {
+    bufs.fm_src_values[2u64] = |fm|::FloatMeaningValue {
         kind: |fm|::FM_VAL_APPLICATION,
         contract_id: 20u32,
         format: |fm|::FM_FMT_BINARY64,
@@ -657,7 +661,7 @@ public machine test_float_meaning_clauses_validation_and_substitution(
             |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 }
         ]
     };
-    bufs.fm_src.values[3u64] = |fm|::FloatMeaningValue {
+    bufs.fm_src_values[3u64] = |fm|::FloatMeaningValue {
         kind: |fm|::FM_VAL_PROJECTION,
         contract_id: 10u32,
         format: |fm|::FM_FMT_BINARY64,
@@ -666,33 +670,37 @@ public machine test_float_meaning_clauses_validation_and_substitution(
         operand_count: 0u8,
         operands: zero_ops
     };
-    bufs.fm_src.len = 4u64;
-    bufs.fm_src.left = 2u32;
-    bufs.fm_src.right = 3u32;
 
     // Positive twin 1: valid topological connected clause validates cleanly.
-    require_true(|fm|::fm_validate(@bufs.fm_src, @mutable bufs.fm_scratch) == |fm|::FM_OK);
+    require_true(|fm|::fm_validate_slice(@bufs.fm_src_values[0u64..4u64], 2u32, 3u32, @mutable bufs.fm_reached[..], @mutable bufs.fm_pending[..]) == |fm|::FM_OK);
 
     // Positive twin 2: substituting source 2 -> 1 aliases slots 0 and 1 into 1 slot,
     // collapsing len 4 -> 3 and rewriting Add(0, 1) -> Add(0, 0).
-    require_true(|fm|::fm_intern_substituted(@bufs.fm_src, @mutable bufs.fm_dst, @mutable bufs.fm_scratch, 2u32, 1u32) == |fm|::FM_OK);
-    require_true(bufs.fm_dst.len == 3u64);
-    require_true(bufs.fm_dst.left == 1u32 && bufs.fm_dst.right == 2u32);
-    require_true(bufs.fm_dst.values[1u64].operands[0u64].value == 0u32 && bufs.fm_dst.values[1u64].operands[1u64].value == 0u32);
+    let sub_res: |fm|::FloatMeaningInternResult = |fm|::fm_intern_substituted_slice(
+        @bufs.fm_src_values[0u64..4u64],
+        2u32,
+        3u32,
+        @mutable bufs.fm_dst_values[..],
+        @mutable bufs.fm_reached[..],
+        @mutable bufs.fm_pending[..],
+        @mutable bufs.fm_slots[..],
+        2u32,
+        1u32
+    );
+    require_true(sub_res.status == |fm|::FM_OK);
+    require_true(sub_res.len == 3u64);
+    require_true(sub_res.left == 1u32 && sub_res.right == 2u32);
+    require_true(bufs.fm_dst_values[1u64].operands[0u64].value == 0u32 && bufs.fm_dst_values[1u64].operands[1u64].value == 0u32);
 
     // Negative twin 1: unordered roots (left > right) refused.
-    bufs.fm_dst.left = 2u32;
-    bufs.fm_dst.right = 1u32;
-    require_true(|fm|::fm_validate(@bufs.fm_dst, @mutable bufs.fm_scratch) == |fm|::FM_ERR_UNORDERED_ROOTS);
+    require_true(|fm|::fm_validate_slice(@bufs.fm_dst_values[0u64..3u64], 2u32, 1u32, @mutable bufs.fm_reached[..], @mutable bufs.fm_pending[..]) == |fm|::FM_ERR_UNORDERED_ROOTS);
 
     // Negative twin 2: duplicate value refused.
-    bufs.fm_dst.left = 0u32;
-    bufs.fm_dst.right = 1u32;
-    bufs.fm_dst.values[1u64] = bufs.fm_dst.values[0u64];
-    require_true(|fm|::fm_validate(@bufs.fm_dst, @mutable bufs.fm_scratch) == |fm|::FM_ERR_DUPLICATE_VALUE);
+    bufs.fm_dst_values[1u64] = bufs.fm_dst_values[0u64];
+    require_true(|fm|::fm_validate_slice(@bufs.fm_dst_values[0u64..3u64], 0u32, 1u32, @mutable bufs.fm_reached[..], @mutable bufs.fm_pending[..]) == |fm|::FM_ERR_DUPLICATE_VALUE);
 
     // Negative twin 3: disconnected extra value refused.
-    bufs.fm_src.values[4u64] = |fm|::FloatMeaningValue {
+    bufs.fm_src_values[4u64] = |fm|::FloatMeaningValue {
         kind: |fm|::FM_VAL_PROJECTION,
         contract_id: 10u32,
         format: |fm|::FM_FMT_BINARY64,
@@ -701,28 +709,37 @@ public machine test_float_meaning_clauses_validation_and_substitution(
         operand_count: 0u8,
         operands: zero_ops
     };
-    bufs.fm_src.len = 5u64;
-    require_true(|fm|::fm_validate(@bufs.fm_src, @mutable bufs.fm_scratch) == |fm|::FM_ERR_DISCONNECTED_VALUE);
+    require_true(|fm|::fm_validate_slice(@bufs.fm_src_values[0u64..5u64], 2u32, 3u32, @mutable bufs.fm_reached[..], @mutable bufs.fm_pending[..]) == |fm|::FM_ERR_DISCONNECTED_VALUE);
 
     // Negative twin 4: format mismatch refused.
-    bufs.fm_src.len = 4u64;
-    bufs.fm_src.values[3u64].format = |fm|::FM_FMT_BINARY32;
-    require_true(|fm|::fm_validate(@bufs.fm_src, @mutable bufs.fm_scratch) == |fm|::FM_ERR_FORMAT_MISMATCH);
+    bufs.fm_src_values[3u64].format = |fm|::FM_FMT_BINARY32;
+    require_true(|fm|::fm_validate_slice(@bufs.fm_src_values[0u64..4u64], 2u32, 3u32, @mutable bufs.fm_reached[..], @mutable bufs.fm_pending[..]) == |fm|::FM_ERR_FORMAT_MISMATCH);
 
     // Negative twin 5: invalid format tag, unknown value kind, unknown operand kind, and non-topological re-interning refused.
-    bufs.fm_src.values[3u64].format = 2u8;
-    require_true(|fm|::fm_validate(@bufs.fm_src, @mutable bufs.fm_scratch) == |fm|::FM_ERR_FORMAT_MISMATCH);
-    bufs.fm_src.values[3u64].format = |fm|::FM_FMT_BINARY64;
-    bufs.fm_src.values[3u64].kind = 2u8;
-    require_true(|fm|::fm_validate(@bufs.fm_src, @mutable bufs.fm_scratch) == |fm|::FM_ERR_INVALID_KIND);
-    bufs.fm_src.values[3u64].kind = |fm|::FM_VAL_PROJECTION;
-    bufs.fm_src.values[2u64].operands[1u64].kind = 3u8;
-    require_true(|fm|::fm_validate(@bufs.fm_src, @mutable bufs.fm_scratch) == |fm|::FM_ERR_INVALID_KIND);
-    bufs.fm_src.values[2u64].operands[1u64] = |fm|::FloatMeaningOperand { kind: |fm|::FM_OP_MEANING, value: 3u32 };
-    require_true(|fm|::fm_intern_substituted(@bufs.fm_src, @mutable bufs.fm_dst, @mutable bufs.fm_scratch, 2u32, 1u32) == |fm|::FM_ERR_BAD_SLOT_ORDER);
+    bufs.fm_src_values[3u64].format = 2u8;
+    require_true(|fm|::fm_validate_slice(@bufs.fm_src_values[0u64..4u64], 2u32, 3u32, @mutable bufs.fm_reached[..], @mutable bufs.fm_pending[..]) == |fm|::FM_ERR_FORMAT_MISMATCH);
+    bufs.fm_src_values[3u64].format = |fm|::FM_FMT_BINARY64;
+    bufs.fm_src_values[3u64].kind = 2u8;
+    require_true(|fm|::fm_validate_slice(@bufs.fm_src_values[0u64..4u64], 2u32, 3u32, @mutable bufs.fm_reached[..], @mutable bufs.fm_pending[..]) == |fm|::FM_ERR_INVALID_KIND);
+    bufs.fm_src_values[3u64].kind = |fm|::FM_VAL_PROJECTION;
+    bufs.fm_src_values[2u64].operands[1u64].kind = 3u8;
+    require_true(|fm|::fm_validate_slice(@bufs.fm_src_values[0u64..4u64], 2u32, 3u32, @mutable bufs.fm_reached[..], @mutable bufs.fm_pending[..]) == |fm|::FM_ERR_INVALID_KIND);
+    bufs.fm_src_values[2u64].operands[1u64] = |fm|::FloatMeaningOperand { kind: |fm|::FM_OP_MEANING, value: 3u32 };
+    let bad_order_res: |fm|::FloatMeaningInternResult = |fm|::fm_intern_substituted_slice(
+        @bufs.fm_src_values[0u64..4u64],
+        2u32,
+        3u32,
+        @mutable bufs.fm_dst_values[..],
+        @mutable bufs.fm_reached[..],
+        @mutable bufs.fm_pending[..],
+        @mutable bufs.fm_slots[..],
+        2u32,
+        1u32
+    );
+    require_true(bad_order_res.status == |fm|::FM_ERR_BAD_SLOT_ORDER);
 
     // Positive twin 3: dense 16-node 4-ary DAG reaches all slots without overflowing pending worklist.
-    bufs.fm_src.values[0u64] = |fm|::FloatMeaningValue {
+    bufs.fm_src_values[0u64] = |fm|::FloatMeaningValue {
         kind: |fm|::FM_VAL_PROJECTION,
         contract_id: 10u32,
         format: |fm|::FM_FMT_BINARY64,
@@ -731,17 +748,14 @@ public machine test_float_meaning_clauses_validation_and_substitution(
         operand_count: 0u8,
         operands: zero_ops
     };
-    fill_dense_fm_dag(@mutable bufs.fm_src, 1u64);
-    bufs.fm_src.len = 16u64;
-    bufs.fm_src.left = 14u32;
-    bufs.fm_src.right = 15u32;
-    require_true(|fm|::fm_validate(@bufs.fm_src, @mutable bufs.fm_scratch) == |fm|::FM_OK);
+    fill_dense_fm_dag(@mutable bufs.fm_src_values[..], 1u64);
+    require_true(|fm|::fm_validate_slice(@bufs.fm_src_values[..], 14u32, 15u32, @mutable bufs.fm_reached[..], @mutable bufs.fm_pending[..]) == |fm|::FM_OK);
 
     machine fill_dense_fm_dag(
-        clause: @mutable |fm|::FloatMeaningClause,
+        values: @mutable [|fm|::FloatMeaningValue],
         slot_index: u64
     )
-        requires slot_index >= 1u64 && slot_index <= 16u64
+        requires values.length >= 16u64 && slot_index >= 1u64 && slot_index <= 16u64
         terminates by 16u64 - slot_index {
         transition slot_index < 16u64 {
             true -> {
@@ -758,7 +772,7 @@ public machine test_float_meaning_clauses_validation_and_substitution(
                     true -> (slot_index - 4u64) as u32,
                     _ -> 0u32
                 };
-                clause.values[slot_index] = |fm|::FloatMeaningValue {
+                values[slot_index] = |fm|::FloatMeaningValue {
                     kind: |fm|::FM_VAL_APPLICATION,
                     contract_id: 20u32 + (slot_index as u32),
                     format: |fm|::FM_FMT_BINARY64,
@@ -772,7 +786,7 @@ public machine test_float_meaning_clauses_validation_and_substitution(
                         |fm|::FloatMeaningOperand { kind: |fm|::FM_OP_MEANING, value: prev4 }
                     ]
                 };
-                fill_dense_fm_dag(clause, slot_index + 1u64)
+                fill_dense_fm_dag(values, slot_index + 1u64)
             },
             _ -> {}
         }
@@ -1954,65 +1968,76 @@ public machine test_dependency_reach_sorting_subsets_and_deferred_resolution(
     let large_raw: [|reach|::ServiceByteSpan; 3] = [gamma_span, beta_span, alpha_span];
     let disjoint_raw: [|reach|::ServiceByteSpan; 2] = [alpha_span, del_span];
 
-    mutable small_table: |reach|::DependencyReachTable;
-    mutable large_table: |reach|::DependencyReachTable;
-    mutable disjoint_table: |reach|::DependencyReachTable;
-    require_true(|reach|::dependency_reach_from_checked(@service_pool[..], @small_raw[..], @mutable small_table) == |reach|::REACH_OK);
-    require_true(|reach|::dependency_reach_from_checked(@service_pool[..], @large_raw[..], @mutable large_table) == |reach|::REACH_OK);
-    require_true(|reach|::dependency_reach_from_checked(@service_pool[..], @disjoint_raw[..], @mutable disjoint_table) == |reach|::REACH_OK);
+    mutable small_entries: [|reach|::ServiceByteSpan; 8];
+    mutable small_count: u64 = 0u64;
+    mutable large_entries: [|reach|::ServiceByteSpan; 8];
+    mutable large_count: u64 = 0u64;
+    mutable disjoint_entries: [|reach|::ServiceByteSpan; 8];
+    mutable disjoint_count: u64 = 0u64;
+    require_true(|reach|::dependency_reach_from_checked_into(@service_pool[..], @small_raw[..], @mutable small_entries[..], @mutable small_count) == |reach|::REACH_OK);
+    require_true(|reach|::dependency_reach_from_checked_into(@service_pool[..], @large_raw[..], @mutable large_entries[..], @mutable large_count) == |reach|::REACH_OK);
+    require_true(|reach|::dependency_reach_from_checked_into(@service_pool[..], @disjoint_raw[..], @mutable disjoint_entries[..], @mutable disjoint_count) == |reach|::REACH_OK);
 
-    require_true(small_table.entry_count == 2u64);
-    require_true(large_table.entry_count == 3u64);
-    require_true(|reach|::dependency_reach_admits(@small_table, @service_pool[..], @service_pool[69..74]));
-    require_true(!|reach|::dependency_reach_admits(@small_table, @service_pool[..], @service_pool[74..78]));
-    require_true(|reach|::dependency_reach_is_subset_of(@small_table, @service_pool[..], @large_table, @service_pool[..]));
-    require_true(|reach|::dependency_reach_is_subset_of(@large_table, @service_pool[..], @large_table, @service_pool[..]));
-    require_true(!|reach|::dependency_reach_is_subset_of(@large_table, @service_pool[..], @small_table, @service_pool[..]));
-    require_true(!|reach|::dependency_reach_is_subset_of(@disjoint_table, @service_pool[..], @large_table, @service_pool[..]));
+    require_true(small_count == 2u64);
+    require_true(large_count == 3u64);
+    require_true(disjoint_count == 2u64);
+    require_true(|reach|::dependency_reach_admits_slice(@small_entries[0u64..2u64], @service_pool[..], @service_pool[69..74]));
+    require_true(!|reach|::dependency_reach_admits_slice(@small_entries[0u64..2u64], @service_pool[..], @service_pool[74..78]));
+    require_true(|reach|::dependency_reach_is_subset_of_slice(@small_entries[0u64..2u64], @service_pool[..], @large_entries[0u64..3u64], @service_pool[..]));
+    require_true(|reach|::dependency_reach_is_subset_of_slice(@large_entries[0u64..3u64], @service_pool[..], @large_entries[0u64..3u64], @service_pool[..]));
+    require_true(!|reach|::dependency_reach_is_subset_of_slice(@large_entries[0u64..3u64], @service_pool[..], @small_entries[0u64..2u64], @service_pool[..]));
+    require_true(!|reach|::dependency_reach_is_subset_of_slice(@disjoint_entries[0u64..2u64], @service_pool[..], @large_entries[0u64..3u64], @service_pool[..]));
 
     // 3. Fast-path resolution when no deferred entries exist succeeds with empty mappings.
     let empty_mappings: [|reach|::DeferredServiceMapping; 1] = [|reach|::DeferredServiceMapping { deferred_path: deferred_inner_span, resolved_start: 0u64, resolved_count: 2u64 }];
     let resolved_pool_spans: [|reach|::ServiceByteSpan; 2] = [parts_span, parent_span];
-    require_true(!|reach|::dependency_reach_has_deferred(@small_table, @service_pool[..]));
-    mutable unchanged_table: |reach|::DependencyReachTable;
-    require_true(|reach|::dependency_reach_resolve_deferred(
-        @small_table,
+    require_true(!|reach|::dependency_reach_has_deferred_slice(@small_entries[0u64..2u64], @service_pool[..]));
+    mutable unchanged_entries: [|reach|::ServiceByteSpan; 8];
+    mutable unchanged_count: u64 = 0u64;
+    require_true(|reach|::dependency_reach_resolve_deferred_into(
+        @small_entries[0u64..2u64],
         @service_pool[..],
         @empty_mappings[0..0],
         @resolved_pool_spans[0..0],
-        @mutable unchanged_table
+        @mutable unchanged_entries[..],
+        @mutable unchanged_count
     ) == |reach|::REACH_OK);
-    require_true(unchanged_table.entry_count == 2u64);
-    require_true(|reach|::dependency_reach_is_subset_of(@small_table, @service_pool[..], @unchanged_table, @service_pool[..]));
+    require_true(unchanged_count == 2u64);
+    require_true(|reach|::dependency_reach_is_subset_of_slice(@small_entries[0u64..2u64], @service_pool[..], @unchanged_entries[0u64..2u64], @service_pool[..]));
 
     // 4. Deferred resolution replaces deferred entry with mapped identities; unmapped fails closed.
     let deferred_raw: [|reach|::ServiceByteSpan; 2] = [ordinary_span, deferred_span];
-    mutable deferred_table: |reach|::DependencyReachTable;
-    require_true(|reach|::dependency_reach_from_checked(@service_pool[..], @deferred_raw[..], @mutable deferred_table) == |reach|::REACH_OK);
-    require_true(|reach|::dependency_reach_has_deferred(@deferred_table, @service_pool[..]));
-    require_true(!|reach|::dependency_reach_admits(@deferred_table, @service_pool[..], @service_pool[58..63]));
+    mutable deferred_entries: [|reach|::ServiceByteSpan; 8];
+    mutable deferred_count: u64 = 0u64;
+    require_true(|reach|::dependency_reach_from_checked_into(@service_pool[..], @deferred_raw[..], @mutable deferred_entries[..], @mutable deferred_count) == |reach|::REACH_OK);
+    require_true(deferred_count == 2u64);
+    require_true(|reach|::dependency_reach_has_deferred_slice(@deferred_entries[0u64..2u64], @service_pool[..]));
+    require_true(!|reach|::dependency_reach_admits_slice(@deferred_entries[0u64..2u64], @service_pool[..], @service_pool[58..63]));
 
-    mutable resolved_table: |reach|::DependencyReachTable;
-    require_true(|reach|::dependency_reach_resolve_deferred(
-        @deferred_table,
+    mutable resolved_entries: [|reach|::ServiceByteSpan; 8];
+    mutable resolved_count: u64 = 0u64;
+    require_true(|reach|::dependency_reach_resolve_deferred_into(
+        @deferred_entries[0u64..2u64],
         @service_pool[..],
         @empty_mappings[0..0],
         @resolved_pool_spans[..],
-        @mutable resolved_table
+        @mutable resolved_entries[..],
+        @mutable resolved_count
     ) == |reach|::REACH_ERR_UNRESOLVED_DEFERRED);
 
-    require_true(|reach|::dependency_reach_resolve_deferred(
-        @deferred_table,
+    require_true(|reach|::dependency_reach_resolve_deferred_into(
+        @deferred_entries[0u64..2u64],
         @service_pool[..],
         @empty_mappings[..],
         @resolved_pool_spans[..],
-        @mutable resolved_table
+        @mutable resolved_entries[..],
+        @mutable resolved_count
     ) == |reach|::REACH_OK);
-    require_true(resolved_table.entry_count == 3u64);
-    require_true(!|reach|::dependency_reach_has_deferred(@resolved_table, @service_pool[..]));
-    require_true(|reach|::dependency_reach_admits(@resolved_table, @service_pool[..], @service_pool[0..8]));
-    require_true(|reach|::dependency_reach_admits(@resolved_table, @service_pool[..], @service_pool[58..63]));
-    require_true(|reach|::dependency_reach_admits(@resolved_table, @service_pool[..], @service_pool[63..69]));
+    require_true(resolved_count == 3u64);
+    require_true(!|reach|::dependency_reach_has_deferred_slice(@resolved_entries[0u64..3u64], @service_pool[..]));
+    require_true(|reach|::dependency_reach_admits_slice(@resolved_entries[0u64..3u64], @service_pool[..], @service_pool[0..8]));
+    require_true(|reach|::dependency_reach_admits_slice(@resolved_entries[0u64..3u64], @service_pool[..], @service_pool[58..63]));
+    require_true(|reach|::dependency_reach_admits_slice(@resolved_entries[0u64..3u64], @service_pool[..], @service_pool[63..69]));
 
     // 5. Multi-entry deferred resolution across strictly-sorted (binary search) and unsorted/duplicate (linear fallback) mappings.
     // 0..31: "deferred-product-service(svc_a)" (inner 25..30: "svc_a")
@@ -2037,8 +2062,15 @@ public machine test_dependency_reach_sorting_subsets_and_deferred_resolution(
 
     let multi_resolved_spans: [|reach|::ServiceByteSpan; 5] = [res_a, res_b, res_c, res_d, res_x];
     let multi_input_raw: [|reach|::ServiceByteSpan; 3] = [def_c, def_a, def_d];
-    mutable multi_input_table: |reach|::DependencyReachTable;
-    require_true(|reach|::dependency_reach_from_checked(@multi_pool[..], @multi_input_raw[..], @mutable multi_input_table) == |reach|::REACH_OK);
+    mutable multi_input_entries: [|reach|::ServiceByteSpan; 8];
+    mutable multi_input_count: u64 = 0u64;
+    require_true(|reach|::dependency_reach_from_checked_into(
+        @multi_pool[..],
+        @multi_input_raw[..],
+        @mutable multi_input_entries[..],
+        @mutable multi_input_count
+    ) == |reach|::REACH_OK);
+    require_true(multi_input_count == 3u64);
 
     // Strictly sorted mappings: svc_a < svc_b < svc_c < svc_d -> exercises binary search path.
     let sorted_mappings: [|reach|::DeferredServiceMapping; 4] = [
@@ -2063,28 +2095,32 @@ public machine test_dependency_reach_sorting_subsets_and_deferred_resolution(
             resolved_count: 1u64
         }
     ];
-    mutable sorted_output: |reach|::DependencyReachTable;
-    require_true(|reach|::dependency_reach_resolve_deferred(
-        @multi_input_table,
+    mutable sorted_output_entries: [|reach|::ServiceByteSpan; 8];
+    mutable sorted_output_count: u64 = 0u64;
+    require_true(|reach|::dependency_reach_resolve_deferred_into(
+        @multi_input_entries[0u64..3u64],
         @multi_pool[..],
         @sorted_mappings[..],
         @multi_resolved_spans[..],
-        @mutable sorted_output
+        @mutable sorted_output_entries[..],
+        @mutable sorted_output_count
     ) == |reach|::REACH_OK);
-    require_true(sorted_output.entry_count == 3u64);
-    require_true(|reach|::dependency_reach_admits(@sorted_output, @multi_pool[..], @multi_pool[124..129]));
-    require_true(!|reach|::dependency_reach_admits(@sorted_output, @multi_pool[..], @multi_pool[129..134]));
-    require_true(|reach|::dependency_reach_admits(@sorted_output, @multi_pool[..], @multi_pool[134..139]));
-    require_true(|reach|::dependency_reach_admits(@sorted_output, @multi_pool[..], @multi_pool[139..144]));
+    require_true(sorted_output_count == 3u64);
+    require_true(|reach|::dependency_reach_admits_slice(@sorted_output_entries[0u64..3u64], @multi_pool[..], @multi_pool[124..129]));
+    require_true(!|reach|::dependency_reach_admits_slice(@sorted_output_entries[0u64..3u64], @multi_pool[..], @multi_pool[129..134]));
+    require_true(|reach|::dependency_reach_admits_slice(@sorted_output_entries[0u64..3u64], @multi_pool[..], @multi_pool[134..139]));
+    require_true(|reach|::dependency_reach_admits_slice(@sorted_output_entries[0u64..3u64], @multi_pool[..], @multi_pool[139..144]));
 
     // Sorted mappings missing svc_d fail closed with REACH_ERR_UNRESOLVED_DEFERRED.
-    mutable missing_output: |reach|::DependencyReachTable;
-    require_true(|reach|::dependency_reach_resolve_deferred(
-        @multi_input_table,
+    mutable missing_output_entries: [|reach|::ServiceByteSpan; 8];
+    mutable missing_output_count: u64 = 0u64;
+    require_true(|reach|::dependency_reach_resolve_deferred_into(
+        @multi_input_entries[0u64..3u64],
         @multi_pool[..],
         @sorted_mappings[0..3],
         @multi_resolved_spans[..],
-        @mutable missing_output
+        @mutable missing_output_entries[..],
+        @mutable missing_output_count
     ) == |reach|::REACH_ERR_UNRESOLVED_DEFERRED);
 
     // Unsorted mappings: exercises exact linear fallback.
@@ -2110,17 +2146,29 @@ public machine test_dependency_reach_sorting_subsets_and_deferred_resolution(
             resolved_count: 1u64
         }
     ];
-    mutable unsorted_output: |reach|::DependencyReachTable;
-    require_true(|reach|::dependency_reach_resolve_deferred(
-        @multi_input_table,
+    mutable unsorted_output_entries: [|reach|::ServiceByteSpan; 8];
+    mutable unsorted_output_count: u64 = 0u64;
+    require_true(|reach|::dependency_reach_resolve_deferred_into(
+        @multi_input_entries[0u64..3u64],
         @multi_pool[..],
         @unsorted_mappings[..],
         @multi_resolved_spans[..],
-        @mutable unsorted_output
+        @mutable unsorted_output_entries[..],
+        @mutable unsorted_output_count
     ) == |reach|::REACH_OK);
-    require_true(unsorted_output.entry_count == 3u64);
-    require_true(|reach|::dependency_reach_is_subset_of(@sorted_output, @multi_pool[..], @unsorted_output, @multi_pool[..]));
-    require_true(|reach|::dependency_reach_is_subset_of(@unsorted_output, @multi_pool[..], @sorted_output, @multi_pool[..]));
+    require_true(unsorted_output_count == 3u64);
+    require_true(|reach|::dependency_reach_is_subset_of_slice(
+        @sorted_output_entries[0u64..3u64],
+        @multi_pool[..],
+        @unsorted_output_entries[0u64..3u64],
+        @multi_pool[..]
+    ));
+    require_true(|reach|::dependency_reach_is_subset_of_slice(
+        @unsorted_output_entries[0u64..3u64],
+        @multi_pool[..],
+        @sorted_output_entries[0u64..3u64],
+        @multi_pool[..]
+    ));
 
     // Duplicate-key mappings are not strictly sorted -> linear fallback selects the first matching entry.
     let dup_key_mappings: [|reach|::DeferredServiceMapping; 4] = [
@@ -2145,55 +2193,57 @@ public machine test_dependency_reach_sorting_subsets_and_deferred_resolution(
             resolved_count: 1u64
         }
     ];
-    mutable dup_output: |reach|::DependencyReachTable;
-    require_true(|reach|::dependency_reach_resolve_deferred(
-        @multi_input_table,
+    mutable dup_output_entries: [|reach|::ServiceByteSpan; 8];
+    mutable dup_output_count: u64 = 0u64;
+    require_true(|reach|::dependency_reach_resolve_deferred_into(
+        @multi_input_entries[0u64..3u64],
         @multi_pool[..],
         @dup_key_mappings[..],
         @multi_resolved_spans[..],
-        @mutable dup_output
+        @mutable dup_output_entries[..],
+        @mutable dup_output_count
     ) == |reach|::REACH_OK);
-    require_true(|reach|::dependency_reach_admits(@dup_output, @multi_pool[..], @multi_pool[124..129]));
-    require_true(!|reach|::dependency_reach_admits(@dup_output, @multi_pool[..], @multi_pool[144..149]));
+    require_true(dup_output_count == 3u64);
+    require_true(|reach|::dependency_reach_admits_slice(@dup_output_entries[0u64..3u64], @multi_pool[..], @multi_pool[124..129]));
+    require_true(!|reach|::dependency_reach_admits_slice(@dup_output_entries[0u64..3u64], @multi_pool[..], @multi_pool[144..149]));
 
-    // 6. Compact-on-full append + heapsort-dedup handles > MAX_REACH_SERVICES inputs with duplicates.
+    // 6. Compact-on-full append + heapsort-dedup handles inputs exceeding output slice length when duplicates collapse.
     mutable compacted_raw: [|reach|::ServiceByteSpan; 36];
     fill_compacted_spans(@mutable compacted_raw[..], gamma_span, beta_span, alpha_span, del_span, 0u64);
-    mutable compacted_table: |reach|::DependencyReachTable;
-    require_true(|reach|::dependency_reach_from_checked(@service_pool[..], @compacted_raw[..], @mutable compacted_table) == |reach|::REACH_OK);
-    require_true(compacted_table.entry_count == 4u64);
-    require_true(|reach|::dependency_reach_admits(@compacted_table, @service_pool[..], @service_pool[69..74]));
-    require_true(|reach|::dependency_reach_admits(@compacted_table, @service_pool[..], @service_pool[74..78]));
-    require_true(|reach|::dependency_reach_admits(@compacted_table, @service_pool[..], @service_pool[78..83]));
-    require_true(|reach|::dependency_reach_admits(@compacted_table, @service_pool[..], @service_pool[83..86]));
+    mutable compacted_entries: [|reach|::ServiceByteSpan; 8];
+    mutable compacted_count: u64 = 0u64;
+    require_true(|reach|::dependency_reach_from_checked_into(@service_pool[..], @compacted_raw[..], @mutable compacted_entries[..], @mutable compacted_count) == |reach|::REACH_OK);
+    require_true(compacted_count == 4u64);
+    require_true(|reach|::dependency_reach_admits_slice(@compacted_entries[0u64..4u64], @service_pool[..], @service_pool[69..74]));
+    require_true(|reach|::dependency_reach_admits_slice(@compacted_entries[0u64..4u64], @service_pool[..], @service_pool[74..78]));
+    require_true(|reach|::dependency_reach_admits_slice(@compacted_entries[0u64..4u64], @service_pool[..], @service_pool[78..83]));
+    require_true(|reach|::dependency_reach_admits_slice(@compacted_entries[0u64..4u64], @service_pool[..], @service_pool[83..86]));
 
-    // 7. Oversized entry_count and out-of-bounds spans fail closed instead of clamping or copying corrupt spans.
-    mutable oversized_table: |reach|::DependencyReachTable = small_table;
-    oversized_table.entry_count = |reach|::MAX_REACH_SERVICES + 1u64;
-    require_true(!|reach|::dependency_reach_admits(@oversized_table, @service_pool[..], @service_pool[69..74]));
-    require_true(!|reach|::dependency_reach_is_subset_of(@oversized_table, @service_pool[..], @large_table, @service_pool[..]));
-    require_true(|reach|::dependency_reach_has_deferred(@oversized_table, @service_pool[..]));
-    require_true(|reach|::dependency_reach_resolve_deferred(
-        @oversized_table,
+    // 7. Out-of-bounds spans fail closed instead of clamping or copying corrupt spans.
+    mutable corrupt_span_entries: [|reach|::ServiceByteSpan; 8] = small_entries;
+    corrupt_span_entries[0u64] = |reach|::ServiceByteSpan { offset: 9999u64, length: 4u64 };
+    require_true(!|reach|::dependency_reach_admits_slice(@corrupt_span_entries[0u64..2u64], @service_pool[..], @service_pool[69..74]));
+    require_true(!|reach|::dependency_reach_admits_slice(@corrupt_span_entries[0u64..2u64], @service_pool[..], @service_pool[74..78]));
+    require_true(!|reach|::dependency_reach_is_subset_of_slice(
+        @corrupt_span_entries[0u64..2u64],
+        @service_pool[..],
+        @large_entries[0u64..3u64],
+        @service_pool[..]
+    ));
+    require_true(!|reach|::dependency_reach_is_subset_of_slice(
+        @small_entries[0u64..2u64],
+        @service_pool[..],
+        @corrupt_span_entries[0u64..2u64],
+        @service_pool[..]
+    ));
+    require_true(|reach|::dependency_reach_has_deferred_slice(@corrupt_span_entries[0u64..2u64], @service_pool[..]));
+    require_true(|reach|::dependency_reach_resolve_deferred_into(
+        @corrupt_span_entries[0u64..2u64],
         @service_pool[..],
         @empty_mappings[0..0],
         @resolved_pool_spans[0..0],
-        @mutable unchanged_table
-    ) == |reach|::REACH_ERR_CAPACITY_EXCEEDED);
-
-    mutable corrupt_span_table: |reach|::DependencyReachTable = small_table;
-    corrupt_span_table.entries[0u64] = |reach|::ServiceByteSpan { offset: 9999u64, length: 4u64 };
-    require_true(!|reach|::dependency_reach_admits(@corrupt_span_table, @service_pool[..], @service_pool[69..74]));
-    require_true(!|reach|::dependency_reach_admits(@corrupt_span_table, @service_pool[..], @service_pool[74..78]));
-    require_true(!|reach|::dependency_reach_is_subset_of(@corrupt_span_table, @service_pool[..], @large_table, @service_pool[..]));
-    require_true(!|reach|::dependency_reach_is_subset_of(@small_table, @service_pool[..], @corrupt_span_table, @service_pool[..]));
-    require_true(|reach|::dependency_reach_has_deferred(@corrupt_span_table, @service_pool[..]));
-    require_true(|reach|::dependency_reach_resolve_deferred(
-        @corrupt_span_table,
-        @service_pool[..],
-        @empty_mappings[0..0],
-        @resolved_pool_spans[0..0],
-        @mutable unchanged_table
+        @mutable unchanged_entries[..],
+        @mutable unchanged_count
     ) == |reach|::REACH_ERR_INVALID_SPAN);
 
     machine fill_compacted_spans(
@@ -2546,9 +2596,6 @@ public machine test_authored_bit_fragments_with_scratch_above_64(
     mutable starts: [u64; 80];
     mutable ends: [u64; 80];
 
-    // Legacy 64-fragment wrapper fails closed above MAX_VALIDATED_FRAGMENTS.
-    require_true(!|astor|::validate_authored_bit_fragments(@frags[..], 80u64, 10u64));
-
     // Caller-provided 80-entry scratch validates 80 out-of-order 1-bit fragments tiling [0, 80).
     require_true(|astor|::validate_authored_bit_fragments_with_scratch(@frags[..], 80u64, 10u64, @mutable starts[..], @mutable ends[..]));
 
@@ -2576,7 +2623,7 @@ public machine test_dependency_reach_unbounded_slices(
     let def_str: [u8; 28] = "deferred-product-service(k0)";
     copy_28(@mutable pool[192u64..220u64], @def_str[..], 0u64);
 
-    // 1. Feed 60 unsorted spans with duplicates (48 unique, > 32 MAX_REACH_SERVICES) into 48-entry slice:
+    // 1. Feed 60 unsorted spans with duplicates (48 unique) into 48-entry slice:
     mutable raw_60: [|reach|::ServiceByteSpan; 60] = zero_value::<[|reach|::ServiceByteSpan; 60]>();
     init_60_unsorted_spans(@mutable raw_60[..], 0u64);
 
@@ -2584,10 +2631,6 @@ public machine test_dependency_reach_unbounded_slices(
     mutable count_48: u64 = 0u64;
     require_true(|fe|::fe_dependency_reach_from_checked_into(@pool[..], @raw_60[..], @mutable sorted_48[..], @mutable count_48) == |reach|::REACH_OK);
     require_true(count_48 == 48u64);
-
-    // Legacy 32-entry table fails closed with REACH_ERR_CAPACITY_EXCEEDED on 48 unique services:
-    mutable legacy_tbl: |reach|::DependencyReachTable;
-    require_true(|reach|::dependency_reach_from_checked(@pool[..], @raw_60[..], @mutable legacy_tbl) == |reach|::REACH_ERR_CAPACITY_EXCEEDED);
 
     // Undersized 16-entry slice fails closed with REACH_ERR_CAPACITY_EXCEEDED:
     mutable tiny_16: [|reach|::ServiceByteSpan; 16] = zero_value::<[|reach|::ServiceByteSpan; 16]>();
@@ -2754,11 +2797,6 @@ public machine test_float_meaning_clauses_unbounded_slices(
     require_true(|fe|::fe_fm_validate_slice(@src_vals[..], 38u32, 39u32, @mutable reached[0u64..39u64], @mutable pending[..]) == |fm|::FM_ERR_OVERFLOW);
     require_true(|fe|::fe_fm_validate_slice(@src_vals[..], 38u32, 39u32, @mutable reached[..], @mutable pending[0u64..1u64]) == |fm|::FM_ERR_OVERFLOW);
     require_true(|fe|::fe_fm_validate_slice(@src_vals[..], 38u32, 39u32, @mutable reached[..], @mutable pending[0u64..2u64]) == |fm|::FM_ERR_OVERFLOW);
-
-    // Legacy fixed-cap wrapper refuses `len = 17 > FM_MAX_VALUES`.
-    bufs.fm_src.len = 17u64;
-    require_true(|fm|::fm_validate(@bufs.fm_src, @mutable bufs.fm_scratch) == |fm|::FM_ERR_OVERFLOW);
-    require_true(|fm|::fm_intern_substituted(@bufs.fm_src, @mutable bufs.fm_dst, @mutable bufs.fm_scratch, 2u32, 1u32) == |fm|::FM_ERR_OVERFLOW);
 
     // Positive slice substitution: remap source_id 2 -> 1 aliases slots 0 & 1, collapsing 40 -> 39.
     let res: |fm|::FloatMeaningInternResult = |fe|::fe_fm_intern_substituted_slice(

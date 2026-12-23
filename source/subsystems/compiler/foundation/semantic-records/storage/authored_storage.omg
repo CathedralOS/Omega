@@ -36,7 +36,6 @@ public data AuthoredRecordStorage [copy] {
     byte_alignment: u64;
 }
 
-public const MAX_VALIDATED_FRAGMENTS: u64 = 64u64;
 public const MAX_SCRATCH_VALIDATED_FRAGMENTS: u64 = 1073741824u64;
 
 machine empty_interval(
@@ -351,24 +350,6 @@ public machine fragments_byte_envelope(
                     true -> ByteEnvelope { ok: true, start: min_start, len: max_end - min_start },
                     _ -> ByteEnvelope { ok: false, start: 0u64, len: 0u64 }
                 }
-        }
-    }
-}
-
-// Validates that every fragment fits in `record_size` and its container, and that all
-// fragment source ranges tile `[0, source_width)` without gaps or overlaps, using a
-// 64-fragment stack buffer wrapper over `validate_authored_bit_fragments_with_scratch`.
-public machine validate_authored_bit_fragments(
-    fragments: @[AuthoredBitFragment],
-    source_width: u64,
-    record_size: u64
-) -> bool8 {
-    match fragments.length > MAX_VALIDATED_FRAGMENTS {
-        true -> false,
-        _ -> {
-            mutable starts: [u64; 64];
-            mutable ends: [u64; 64];
-            validate_authored_bit_fragments_with_scratch(fragments, source_width, record_size, @mutable starts[..], @mutable ends[..])
         }
     }
 }
