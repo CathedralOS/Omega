@@ -246,13 +246,14 @@ public machine bounded_cursor(
     }
 }
 
-// value <= slice.length, or value <= slice.length - offset when a
-// second field is present. All identities here are in the caller.
+// Either a scalar or the length of a fixed slice view can bound a
+// record field. The offset, when present, is another field of that record.
 data Limit [copy] {
     record: u32;
     value: u32;
+    upper: u32;
+    length: bool8;
     offset: u32;
-    slice: u32;
 }
 
 machine inherited(
@@ -267,12 +268,15 @@ machine inherited(
         true -> {
             let guard: |ir|::EntryGuard = program.guards[remaining - 1];
             let same: bool8 = guard.machine_id == caller && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
+                |ir|::ScalarGuard::Ordered { lower, upper } ->
+                    !limit.length && lower.local == limit.record && lower.field == limit.value && !lower.is_length && upper.local == limit.upper
+                        && upper.field == 0 && !upper.is_length,
                 |ir|::ScalarGuard::LengthBound { value, collection } ->
-                    limit.offset == 0 && value.local == limit.record && value.field == limit.value && !value.is_length && collection.local == limit.slice
+                    limit.length && limit.offset == 0 && value.local == limit.record && value.field == limit.value && !value.is_length && collection.local == limit.upper
                         && collection.field == 0 && !collection.is_length,
                 |ir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
                     limit.offset != 0 && value.local == limit.record && value.field == limit.value && !value.is_length && lower.local == limit.record
-                        && lower.field == limit.offset && !lower.is_length && upper.local == limit.slice && upper.field == 0 && upper.is_length,
+                        && lower.field == limit.offset && !lower.is_length && upper.local == limit.upper && upper.field == 0 && upper.is_length,
                 _ -> false
             };
             transition same {
@@ -295,9 +299,13 @@ machine measured(
         false -> instruction(program, row.arg_a)
     };
     let id: u64 = high as u64;
-    length.op == |ir|::OP_COLLECTION_LENGTH && length.type_id == |types|::TYPE_U64 && |bounds|::stable_local(program, length.arg_a) == limit.slice
-        && (limit.offset == 0 || (id > 0 && id <= verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[id - 1] && row.op == |ir|::OP_SUB
-        && row.type_id == |types|::TYPE_U64 && (row.imm_u64 == 0 || row.imm_u64 == 3) && reads_field(program, row.arg_b, limit.record, limit.offset)))
+    match limit.length {
+        false -> row.type_id == |types|::TYPE_U64 && |bounds|::stable_local(program, high) == limit.upper,
+        true ->
+            length.op == |ir|::OP_COLLECTION_LENGTH && length.type_id == |types|::TYPE_U64 && |bounds|::stable_local(program, length.arg_a) == limit.upper
+                && (limit.offset == 0 || (id > 0 && id <= verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[id - 1] && row.op == |ir|::OP_SUB
+                && row.type_id == |types|::TYPE_U64 && (row.imm_u64 == 0 || row.imm_u64 == 3) && reads_field(program, row.arg_b, limit.record, limit.offset)))
+    }
 }
 
 public machine proves(
@@ -308,19 +316,34 @@ public machine proves(
     record_arg: u32,
     field: u32,
     offset: u32,
-    slice_arg: u32,
+    upper_arg: u32,
+    length: bool8,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
 ) -> bool8 {
     let owner: u32 = stable_record(program, facts, record_arg);
-    let slice: u32 = |bounds|::stable_local(program, slice_arg);
-    let ty: u32 = instruction(program, slice_arg).type_id;
-    let limit: Limit = Limit { record: owner, value: field, offset: offset, slice: slice };
+    let upper: u32 = match length {
+        true -> |bounds|::stable_collection_local(program, facts, upper_arg),
+        false -> |bounds|::stable_local(program, upper_arg)
+    };
+    let ty: u32 = instruction(program, upper_arg).type_id;
+    let access: u32 = |types|::type_data_b(@facts.pool, ty);
+    let valid: bool8 = match length {
+        true ->
+            |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_REFERENCE && (access == |types|::REF_ACCESS_SHARED || access == |types|::REF_ACCESS_MUTABLE)
+                && |types|::type_kind(@facts.pool, |types|::type_data_a(@facts.pool, ty)) == |types|::TY_KIND_SLICE,
+        false -> ty == |types|::TYPE_U64 && offset == 0
+    };
+    let limit: Limit = Limit {
+        record: owner,
+        value: field,
+        upper: upper,
+        length: length,
+        offset: offset
+    };
     transition {
-        caller == 0 || caller > program.machine_count || slice == 0 || owner == 0 || field == offset -> false,
-        |types|::type_kind(@facts.pool, ty) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@facts.pool, ty) != |types|::REF_ACCESS_SHARED || |types|::type_kind(@facts.pool, |types|::type_data_a(@facts.pool, ty)) != |types|::TY_KIND_SLICE ->
-            false,
+        caller == 0 || caller > program.machine_count || upper == 0 || owner == 0 || field == offset || !valid -> false,
         !u64_field(program, facts, owner, field) || (offset != 0 && !u64_field(program, facts, owner, offset)) -> false,
         _ -> scan(program, verdict, limit, branches, positive, negative, 0) || inherited(program, caller, limit, program.guard_count)
     }

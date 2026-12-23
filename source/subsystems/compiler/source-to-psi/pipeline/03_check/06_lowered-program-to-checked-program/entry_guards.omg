@@ -583,7 +583,21 @@ public machine admits(
                 embedded_sum_holds(program, verdict, caller_machine_idx, call, factor, addend, scale, endpoint),
             |ir|::ScalarGuard::Ordered { lower, upper } ->
                 ordered_arguments(program, history, verdict, block, call, guard.carrier, lower, upper) || (guard.carrier == |types|::TYPE_U64
-                    && cursor_argument(program, facts, verdict, caller_machine_idx, call, lower, upper, branches, positive, negative)),
+                    && (cursor_argument(program, facts, verdict, caller_machine_idx, call, lower, upper, branches, positive, negative) || (lower.field != 0
+                    && upper.field == 0 && !lower.is_length && !upper.is_length && |record_limits|::proves(
+                    program,
+                    facts,
+                    verdict,
+                    caller_machine_idx,
+                    actual(program, call, lower),
+                    lower.field,
+                    0,
+                    actual(program, call, upper),
+                    false,
+                    branches,
+                    positive,
+                    negative
+                )))),
             |ir|::ScalarGuard::LengthBound { value, collection } if collection.field == 0 ->
                 guard.carrier == |types|::TYPE_U64 && !value.is_length && !collection.is_length && |record_limits|::proves(
                     program,
@@ -594,6 +608,7 @@ public machine admits(
                     value.field,
                     0,
                     actual(program, call, collection),
+                    true,
                     branches,
                     positive,
                     negative
@@ -609,6 +624,7 @@ public machine admits(
                     value.field,
                     lower.field,
                     actual(program, call, upper),
+                    true,
                     branches,
                     positive,
                     negative

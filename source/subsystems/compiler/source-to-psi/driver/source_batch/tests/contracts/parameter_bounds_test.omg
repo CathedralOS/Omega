@@ -627,6 +627,49 @@ machine identity(
     }
 }
 
+public machine test_forwarded_record_bounds()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let call: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
+    expect(
+        "data Path [copy] { start: u64; count: u64; } machine read(p: Path, end: u64, s: @mutable [u8]) -> u8 requires p.start <= end && p.count <= s.length { 0 } machine run(p: Path, q: Path, end: u64, other: u64, s: @mutable [u8], t: @mutable [u8]) -> u8 requires end >= p.start && p.count <= s.length { read(p, end, s) }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; count: u64; } machine read(p: Path, end: u64, s: @mutable [u8]) -> u8 requires p.start <= end && p.count <= s.length { 0 } machine run(p: Path, q: Path, end: u64, other: u64, s: @mutable [u8], t: @mutable [u8]) -> u8 requires p.count <= s.length { transition p.start > end { true -> 0, false -> read(p, end, s) } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; count: u64; } machine read(p: Path, end: u64, s: @mutable [u8]) -> u8 requires p.start <= end && p.count <= s.length { 0 } machine run(p: Path, q: Path, end: u64, other: u64, s: @mutable [u8], t: @mutable [u8]) -> u8 requires end >= p.start && p.count <= s.length { read(p, other, s) }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; count: u64; } machine read(p: Path, end: u64, s: @mutable [u8]) -> u8 requires p.start <= end && p.count <= s.length { 0 } machine run(p: Path, q: Path, end: u64, other: u64, s: @mutable [u8], t: @mutable [u8]) -> u8 requires end >= p.start && p.count <= s.length { read(q, end, s) }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; count: u64; } machine read(p: Path, end: u64, s: @mutable [u8]) -> u8 requires p.start <= end && p.count <= s.length { 0 } machine run(p: Path, q: Path, end: u64, other: u64, s: @mutable [u8], t: @mutable [u8]) -> u8 requires end >= p.start && p.count <= s.length { read(p, end, t) }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; count: u64; } machine read(p: Path, end: u64, s: @mutable [u8]) -> u8 requires p.start <= end && p.count <= s.length { 0 } machine run(p: Path, q: Path, end: u64, other: u64, s: @mutable [u8], t: @mutable [u8]) -> u8 requires p.count <= end && p.count <= s.length { read(p, end, s) }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; count: u64; } machine read(p: Path, end: u64, s: @mutable [u8]) -> u8 requires p.start <= end && p.count <= s.length { 0 } machine run(p: Path, q: Path, end: u64, other: u64, s: @mutable [u8], t: @mutable [u8]) -> u8 requires p.start <= end && p.start <= s.length { read(p, end, s) }",
+        call,
+        @mutable workspace
+    );
+}
+
 public machine test_record_span_keeps_each_guarded_field()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
