@@ -138,10 +138,42 @@ pub struct SelectedFormEncodedByteSpan {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SelectedFormDecodedFootprintHandle(u32);
 
+/// One-based handle into `SelectedFormEncodedRowStore::addresses` (`0` is absent).
+/// Keeps `SelectedFormEncodingRow` compact (4 bytes instead of an `Arc` pointer)
+/// and eliminates per-instruction heap allocations and atomic refcount traffic.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SelectedFormAddressHandle(u32);
+
+impl SelectedFormAddressHandle {
+    #[inline]
+    pub const fn is_some(self) -> bool {
+        self.0 != 0
+    }
+
+    #[inline]
+    pub const fn is_none(self) -> bool {
+        self.0 == 0
+    }
+
+    #[inline]
+    fn offset_by(self, base: u32) -> Self {
+        if self.0 == 0 {
+            self
+        } else {
+            Self(
+                self.0
+                    .checked_add(base)
+                    .expect("encoded address store exceeds u32"),
+            )
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SelectedFormEncodedRowStore {
     bytes: Vec<u8>, // Contiguous backing buffer indexed by `SelectedFormEncodedByteSpan`.
     footprints: SharedFootprints, // Deduplicated footprints indexed by `SelectedFormDecodedFootprintHandle`.
+    addresses: Vec<ResolvedPhysicalAddress>, // Flat arena indexed by 1-based `SelectedFormAddressHandle`.
 }
 
 impl SelectedFormEncodedRowStore {
@@ -153,6 +185,7 @@ impl SelectedFormEncodedRowStore {
         Self {
             bytes: Vec::with_capacity(row_count.saturating_mul(4)),
             footprints: SharedFootprints::with_initial_capacity(row_count.clamp(16, 4096)),
+            addresses: Vec::with_capacity(row_count / 2),
         }
     }
 
@@ -266,9 +299,46 @@ impl SelectedFormEncodedRowStore {
         self.bytes.reserve(additional);
     }
 
-    pub fn merge_store(&mut self, other: &Self) -> (u32, Vec<SelectedFormDecodedFootprintHandle>) {
+    #[inline]
+    pub fn address_len(&self) -> usize {
+        self.addresses.len()
+    }
+
+    #[inline]
+    pub fn reserve_addresses(&mut self, additional: usize) {
+        self.addresses.reserve(additional);
+    }
+
+    #[inline]
+    pub fn push_address(&mut self, address: ResolvedPhysicalAddress) -> SelectedFormAddressHandle {
+        let index = self.addresses.len();
+        self.addresses.push(address);
+        SelectedFormAddressHandle(u32::try_from(index + 1).expect("address handle exceeds u32"))
+    }
+
+    #[inline]
+    pub fn address(&self, handle: SelectedFormAddressHandle) -> Option<ResolvedPhysicalAddress> {
+        let index = usize::try_from(handle.0.checked_sub(1)?).ok()?;
+        self.addresses.get(index).copied()
+    }
+
+    pub fn address_mut(
+        &mut self,
+        handle: SelectedFormAddressHandle,
+    ) -> Option<&mut ResolvedPhysicalAddress> {
+        let index = usize::try_from(handle.0.checked_sub(1)?).ok()?;
+        self.addresses.get_mut(index)
+    }
+
+    pub fn merge_store(
+        &mut self,
+        other: &Self,
+    ) -> (u32, u32, Vec<SelectedFormDecodedFootprintHandle>) {
         let byte_base = u32::try_from(self.bytes.len()).expect("encoded byte store exceeds u32");
+        let address_base =
+            u32::try_from(self.addresses.len()).expect("encoded address store exceeds u32");
         self.bytes.extend_from_slice(&other.bytes);
+        self.addresses.extend_from_slice(&other.addresses);
         let mut handle_map = Vec::with_capacity(other.footprints.rows.len());
         for footprint in &other.footprints.rows {
             let index = self.footprints.intern_shared_ref(footprint);
@@ -277,12 +347,13 @@ impl SelectedFormEncodedRowStore {
                 u32::try_from(index + 1).expect("footprint handle exceeds u32"),
             ));
         }
-        (byte_base, handle_map)
+        (byte_base, address_base, handle_map)
     }
 
     pub fn remap_rows(
         rows: &mut [SelectedFormEncodingRow],
         byte_base: u32,
+        address_base: u32,
         handle_map: &[SelectedFormDecodedFootprintHandle],
     ) {
         for row in rows {
@@ -293,6 +364,9 @@ impl SelectedFormEncodedRowStore {
                     .checked_add(byte_base)
                     .expect("encoded byte store exceeds u32");
             }
+            if row.address.is_some() {
+                row.address = row.address.offset_by(address_base);
+            }
             if let Some(old_index) = Self::index(row.footprint)
                 && let Some(&mapped) = handle_map.get(old_index)
             {
@@ -302,8 +376,8 @@ impl SelectedFormEncodedRowStore {
     }
 
     pub fn append_from(&mut self, other: &Self, rows: &mut [SelectedFormEncodingRow]) {
-        let (byte_base, handle_map) = self.merge_store(other);
-        Self::remap_rows(rows, byte_base, &handle_map);
+        let (byte_base, address_base, handle_map) = self.merge_store(other);
+        Self::remap_rows(rows, byte_base, address_base, &handle_map);
     }
 
     fn index(handle: SelectedFormDecodedFootprintHandle) -> Option<usize> {
@@ -351,15 +425,9 @@ pub struct SelectedFormEncodingRow {
     pub alternative: MachineAlternativeKey,
     pub machine_disposition: SelectedFormMachineDisposition,
     pub state: SelectedFormEncodingState,
-    pub address: Option<Arc<ResolvedPhysicalAddress>>,
+    pub address: SelectedFormAddressHandle,
     pub code: SelectedFormEncodedByteSpan,
     pub footprint: SelectedFormDecodedFootprintHandle,
-}
-
-impl SelectedFormEncodingRow {
-    pub fn address(&self) -> Option<ResolvedPhysicalAddress> {
-        self.address.as_deref().copied()
-    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

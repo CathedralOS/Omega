@@ -236,7 +236,7 @@ mod tests {
             },
             machine_disposition: SelectedFormMachineDisposition::RetainedV1,
             state: SelectedFormEncodingState::Encoded,
-            address: None,
+            address: machine_code::SelectedFormAddressHandle::default(),
             code,
             footprint: interned,
         }
@@ -404,7 +404,7 @@ mod tests {
                     target::Architecture::Aarch64,
                 )),
             },
-            address: None,
+            address: machine_code::SelectedFormAddressHandle::default(),
             code: machine_code::SelectedFormEncodedByteSpan::default(),
             footprint: machine_code::SelectedFormDecodedFootprintHandle::default(),
         }
@@ -776,7 +776,7 @@ mod tests {
                         target::Architecture::X86_64,
                     )),
                 },
-                address: None,
+                address: machine_code::SelectedFormAddressHandle::default(),
                 code: Default::default(),
                 footprint: Default::default(),
             };

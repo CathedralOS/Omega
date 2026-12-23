@@ -345,11 +345,11 @@ pub fn prepare_non_return(
         instruction,
         kind,
         expected_effects,
-        row.address(),
+        encoded.address(row.address),
     )?;
     Ok(NonReturnRequirements {
         effects: expected,
-        address: row.address.clone(),
+        address: row.address,
     })
 }
 

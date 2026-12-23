@@ -157,7 +157,7 @@ fn place_with_scratch(blocks: &[(&[u32], Exit)], scratch: u32) -> FunctionFragme
                 alternative,
                 machine_disposition: SelectedFormMachineDisposition::RetainedV1,
                 code: Default::default(),
-                address: None,
+                address: machine_code::SelectedFormAddressHandle::default(),
                 footprint: Default::default(),
                 state: SelectedFormEncodingState::DeferredControl {
                     reason: DeferredControlEncodingReason::RequiresResolvedBranchLayout,

@@ -119,7 +119,7 @@ fn make_control_index(
             alternative: alternatives.baseline.alternative,
             machine_disposition: SelectedFormMachineDisposition::RetainedV1,
             code: Default::default(),
-            address: None,
+            address: machine_code::SelectedFormAddressHandle::default(),
             footprint: Default::default(),
             state: SelectedFormEncodingState::DeferredControl {
                 reason: machine_code::DeferredControlEncodingReason::RequiresResolvedBranchLayout,

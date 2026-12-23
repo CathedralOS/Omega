@@ -213,7 +213,7 @@ fn control_rows(
                     }),
                 },
                 machine_disposition: machine_code::SelectedFormMachineDisposition::RetainedV1,
-                address: None,
+                address: machine_code::SelectedFormAddressHandle::default(),
                 code: Default::default(),
                 footprint: Default::default(),
             })

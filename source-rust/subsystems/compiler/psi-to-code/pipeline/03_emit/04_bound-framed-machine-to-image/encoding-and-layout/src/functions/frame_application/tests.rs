@@ -243,7 +243,7 @@ fn fixture_controls(
             state: machine_code::SelectedFormEncodingState::DeferredControl {
                 reason: machine_code::DeferredControlEncodingReason::RequiresResolvedBranchLayout,
                 alternatives: std::sync::Arc::new(forms),
-            }, address: None, code: Default::default(), footprint: Default::default(),
+            }, address: machine_code::SelectedFormAddressHandle::default(), code: Default::default(), footprint: Default::default(),
         })
     }).collect::<Vec<_>>();
     machine_code::EncodedControlIndex::partition(

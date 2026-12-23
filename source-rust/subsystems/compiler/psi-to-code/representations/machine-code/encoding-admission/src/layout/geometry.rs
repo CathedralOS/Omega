@@ -1073,7 +1073,7 @@ mod tests {
             },
             machine_disposition: SelectedFormMachineDisposition::RetainedV1,
             state: SelectedFormEncodingState::Encoded,
-            address: None,
+            address: machine_code::SelectedFormAddressHandle::default(),
             code: machine_code::SelectedFormEncodedByteSpan {
                 offset: 0,
                 byte_count,
@@ -1114,7 +1114,7 @@ mod tests {
                     shortened: None,
                 }),
             },
-            address: None,
+            address: machine_code::SelectedFormAddressHandle::default(),
             code: machine_code::SelectedFormEncodedByteSpan::default(),
             footprint: machine_code::SelectedFormDecodedFootprintHandle::default(),
         };
@@ -1287,7 +1287,7 @@ mod tests {
             },
             machine_disposition: SelectedFormMachineDisposition::RetainedV1,
             state: SelectedFormEncodingState::Encoded,
-            address: None,
+            address: machine_code::SelectedFormAddressHandle::default(),
             code: machine_code::SelectedFormEncodedByteSpan {
                 offset: 0,
                 byte_count,
@@ -1328,7 +1328,7 @@ mod tests {
                     shortened: None,
                 }),
             },
-            address: None,
+            address: machine_code::SelectedFormAddressHandle::default(),
             code: machine_code::SelectedFormEncodedByteSpan::default(),
             footprint: machine_code::SelectedFormDecodedFootprintHandle::default(),
         };

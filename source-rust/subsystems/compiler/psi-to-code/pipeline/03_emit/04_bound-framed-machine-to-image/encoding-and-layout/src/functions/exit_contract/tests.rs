@@ -54,7 +54,7 @@ fn encoded_form_and_layout(
             instruction,
             alternative,
             machine_disposition: SelectedFormMachineDisposition::RetainedV1,
-            address: None,
+            address: machine_code::SelectedFormAddressHandle::default(),
             state: SelectedFormEncodingState::Encoded,
             code,
             footprint,
@@ -162,11 +162,11 @@ fn validated_aarch64_addressed_form_fixture(
         interned_footprint,
         encoded.bytes().to_vec(),
     );
-    encoding.address = Some(std::sync::Arc::new(machine_code::ResolvedPhysicalAddress {
+    encoding.address = store.push_address(machine_code::ResolvedPhysicalAddress {
         symbolic,
         frame_alignment_bytes: 1,
         displacement: 16,
-    }));
+    });
     validate_non_return(
         Architecture::Aarch64,
         instruction,
@@ -932,14 +932,13 @@ fn floating_control_exit_admission_requires_frame_memory_and_unchanged_stack() {
                     }
                 }
                 3 => footprint.encoded.trap = MachineEncodedTrapBehavior::NeverV1,
-                4 => changed_row.address = None,
+                4 => changed_row.address = machine_code::SelectedFormAddressHandle::default(),
                 _ => {
-                    std::sync::Arc::make_mut(changed_row.address.as_mut().unwrap()).symbolic =
-                        if restore {
-                            PhysicalAddressOperation::SaveFloatingControl { slot }
-                        } else {
-                            PhysicalAddressOperation::RestoreFloatingControl { slot }
-                        }
+                    changed.address_mut(changed_row.address).unwrap().symbolic = if restore {
+                        PhysicalAddressOperation::SaveFloatingControl { slot }
+                    } else {
+                        PhysicalAddressOperation::RestoreFloatingControl { slot }
+                    }
                 }
             }
             assert_non_return_refused(
