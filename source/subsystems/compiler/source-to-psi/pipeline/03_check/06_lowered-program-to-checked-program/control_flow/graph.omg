@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // Stage 06 control-flow topology, virtual entries, cycle detection, and dominance.
 // 1:1 port of `06_lowered-program-to-checked-program/src/control_flow/graph/{graph.rs,roots.rs}`
 // using flat CSR successor and predecessor arrays instead of nested per-block vectors.
@@ -372,11 +373,45 @@ machine zero_u8_step(
     requires idx <= count
     requires count <= buf.length
     terminates by count - idx {
-    match idx >= count {
-        true -> {},
-        false -> {
-            buf[idx] = 0u8;
-            zero_u8_step(buf, idx + 1u64, count)
+    transition count >= 32u64 && idx <= count - 32u64 {
+        true -> {
+            |byte_obs|::store_u64_le(buf, idx, 0u64);
+            |byte_obs|::store_u64_le(buf, idx + 8u64, 0u64);
+            |byte_obs|::store_u64_le(buf, idx + 16u64, 0u64);
+            |byte_obs|::store_u64_le(buf, idx + 24u64, 0u64);
+            zero_u8_step(buf, idx + 32u64, count)
+        },
+        false -> zero_u8_tail(buf, idx, count)
+    }
+
+    machine zero_u8_tail(
+        buf: @mutable [u8],
+        idx: u64,
+        count: u64
+    )
+        requires idx <= count
+        requires count <= buf.length
+        terminates by count - idx {
+        transition count >= 8u64 && idx <= count - 8u64 {
+            true -> {
+                |byte_obs|::store_u64_le(buf, idx, 0u64);
+                zero_u8_tail(buf, idx + 8u64, count)
+            },
+            false ->
+                match count >= 4u64 && idx <= count - 4u64 {
+                    true -> {
+                        |byte_obs|::store_u32_le(buf, idx, 0u32);
+                        zero_u8_tail(buf, idx + 4u64, count)
+                    },
+                    false ->
+                        match idx >= count {
+                            true -> {},
+                            false -> {
+                                buf[idx] = 0u8;
+                                zero_u8_tail(buf, idx + 1u64, count)
+                            }
+                        }
+                }
         }
     }
 }
