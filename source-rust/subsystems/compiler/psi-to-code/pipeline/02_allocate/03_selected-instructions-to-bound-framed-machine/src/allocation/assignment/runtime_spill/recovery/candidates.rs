@@ -82,6 +82,44 @@ pub(crate) fn transformations(
     prefix.iter().chain(recorded).cloned().collect()
 }
 
+/// Reusable scratch buffers for rebuilding `BatchFunctionIndex` across spill rounds.
+#[derive(Default)]
+pub(super) struct BatchFunctionIndexScratch {
+    degrees: Vec<u32>,
+    indexed_bits: Vec<u64>,
+    neighbor_offsets: Vec<u32>,
+    cursors: Vec<u32>,
+    neighbor_targets: Vec<VirtualRegisterId>,
+    row_unsorted: Vec<bool>,
+    live_points: Vec<u64>,
+    occurrence_counts: Vec<u32>,
+    zero_relief: Vec<bool>,
+    in_edge_transfer: Vec<bool>,
+    reg_to_range: Vec<u32>,
+    loop_domains: Vec<(LiveRangePoint, LiveRangePoint, u64)>,
+    transfer_loop_uses: Vec<u64>,
+    loop_use_scores: Vec<std::cell::Cell<u64>>,
+}
+
+impl BatchFunctionIndexScratch {
+    pub(super) fn recycle(&mut self, mut index: BatchFunctionIndex) {
+        self.degrees = index.degrees;
+        if let Some(bits) = index.indexed_bits {
+            self.indexed_bits = bits;
+        }
+        self.neighbor_offsets = index.neighbor_offsets;
+        self.neighbor_targets = index.neighbor_targets;
+        self.live_points = index.live_points;
+        self.occurrence_counts = index.occurrence_counts;
+        self.zero_relief = index.zero_relief;
+        self.reg_to_range = index.loop_use_index.reg_to_range;
+        self.loop_domains = index.loop_use_index.loop_domains;
+        self.transfer_loop_uses = index.loop_use_index.transfer_loop_uses;
+        index.loop_use_index.cached.clear();
+        self.loop_use_scores = index.loop_use_index.cached;
+    }
+}
+
 pub(crate) struct BatchFunctionIndex {
     pub(super) components: crate::allocation::assignment::same_home::SameHomeComponents, // Tied-register union-find components for this function.
     degrees: Vec<u32>, // Interference degree indexed by `VirtualRegisterId`.
@@ -102,7 +140,7 @@ pub(crate) struct BatchFunctionIndex {
 /// small neighborhood of the failed component (typically tens of registers)
 /// rather than all virtual registers in the function.
 struct LoopUseIndex {
-    depths: Vec<u32>, // Loop nesting depth indexed by `SelectedBlockId`; empty when function is acyclic.
+    topology: std::sync::Arc<LoopTopology>, // Shared natural + SCC loop depths; empty `depths` when acyclic.
     domains_sorted: bool, // True when `block_domains` are monotonic in `(start, end)` for cursor/binary search.
     loop_domains: Vec<(LiveRangePoint, LiveRangePoint, u64)>, // `(start, end, weight)` for blocks with `depth > 0` when `domains_sorted` holds.
     domain_min: LiveRangePoint, // Lowest point covered by `block_domains` (fast-path guard).
@@ -115,35 +153,37 @@ struct LoopUseIndex {
 impl LoopUseIndex {
     const UNCOMPUTED: u64 = u64::MAX;
 
-    fn new(
+    fn rebuild(
+        mut self,
         ranges: &FunctionLiveRanges,
-        depths: Vec<u32>,
+        topology: std::sync::Arc<LoopTopology>,
         max_reg_id: usize,
         reg_to_range: Vec<u32>,
     ) -> Self {
+        let depths = &topology.depths;
         if depths.is_empty() {
-            return Self {
-                depths,
-                domains_sorted: false,
-                loop_domains: Vec::new(),
-                domain_min: LiveRangePoint(0),
-                domain_max: LiveRangePoint(0),
-                transfer_loop_uses: Vec::new(),
-                reg_to_range: Vec::new(),
-                cached: Vec::new(),
-            };
+            self.topology = topology;
+            self.domains_sorted = false;
+            self.loop_domains.clear();
+            self.domain_min = LiveRangePoint(0);
+            self.domain_max = LiveRangePoint(0);
+            self.transfer_loop_uses.clear();
+            self.reg_to_range = reg_to_range;
+            self.cached.clear();
+            return self;
         }
         let block_domains = &ranges.block_domains;
         let domains_sorted = !block_domains.is_empty()
             && block_domains
                 .windows(2)
                 .all(|w| w[0].start <= w[1].start && w[0].end <= w[1].end);
-        let mut loop_domains = Vec::new();
+        self.loop_domains.clear();
         let (domain_min, domain_max) = if domains_sorted {
             for d in block_domains {
                 let depth = depths.get(d.block.0 as usize).copied().unwrap_or(0);
                 if depth > 0 {
-                    loop_domains.push((d.start, d.end, loop_depth_weight(depth)));
+                    self.loop_domains
+                        .push((d.start, d.end, loop_depth_weight(depth)));
                 }
             }
             (
@@ -153,37 +193,41 @@ impl LoopUseIndex {
         } else {
             (LiveRangePoint(0), LiveRangePoint(0))
         };
-        let mut transfer_loop_uses = vec![0u64; max_reg_id + 1];
+        let len = max_reg_id + 1;
+        self.transfer_loop_uses.clear();
+        self.transfer_loop_uses.resize(len, 0);
         for transfer in &ranges.edge_transfers {
             let src_depth = depths.get(transfer.source.0 as usize).copied().unwrap_or(0);
             if src_depth > 0
-                && let Some(slot) = transfer_loop_uses.get_mut(transfer.argument.0 as usize)
+                && let Some(slot) = self
+                    .transfer_loop_uses
+                    .get_mut(transfer.argument.0 as usize)
             {
                 *slot = slot.saturating_add(loop_depth_weight(src_depth));
             }
             let tgt_depth = depths.get(transfer.target.0 as usize).copied().unwrap_or(0);
             if tgt_depth > 0
-                && let Some(slot) = transfer_loop_uses.get_mut(transfer.parameter.0 as usize)
+                && let Some(slot) = self
+                    .transfer_loop_uses
+                    .get_mut(transfer.parameter.0 as usize)
             {
                 *slot = slot.saturating_add(loop_depth_weight(tgt_depth));
             }
         }
-        let cached = vec![std::cell::Cell::new(Self::UNCOMPUTED); max_reg_id + 1];
-        Self {
-            depths,
-            domains_sorted,
-            loop_domains,
-            domain_min,
-            domain_max,
-            transfer_loop_uses,
-            reg_to_range,
-            cached,
-        }
+        self.cached.clear();
+        self.cached
+            .resize_with(len, || std::cell::Cell::new(Self::UNCOMPUTED));
+        self.topology = topology;
+        self.domains_sorted = domains_sorted;
+        self.domain_min = domain_min;
+        self.domain_max = domain_max;
+        self.reg_to_range = reg_to_range;
+        self
     }
 
     #[inline]
     fn get(&self, ranges: &FunctionLiveRanges, register: VirtualRegisterId) -> u64 {
-        if self.depths.is_empty() {
+        if self.topology.depths.is_empty() {
             return 0;
         }
         let reg_idx = register.0 as usize;
@@ -239,7 +283,7 @@ impl LoopUseIndex {
                                 .fragments
                                 .iter()
                                 .find(|f| f.start <= point && point < f.end)
-                                .and_then(|f| self.depths.get(f.block.0 as usize).copied())
+                                .and_then(|f| self.topology.depths.get(f.block.0 as usize).copied())
                                 .filter(|&depth| depth > 0)
                                 .map_or(0, loop_depth_weight)
                         } else {
@@ -269,7 +313,12 @@ impl LoopUseIndex {
                                 .map(|f| f.block)
                         });
                     if let Some(block) = block {
-                        let depth = self.depths.get(block.0 as usize).copied().unwrap_or(0);
+                        let depth = self
+                            .topology
+                            .depths
+                            .get(block.0 as usize)
+                            .copied()
+                            .unwrap_or(0);
                         if depth > 0 {
                             let access_cost = match occ.access {
                                 RegisterOperandAccess::UseDef => 2,
@@ -1149,6 +1198,27 @@ impl BatchFunctionIndex {
         cached_topology: Option<&std::sync::Arc<LoopTopology>>,
         focus: Option<&[VirtualRegisterId]>,
     ) -> Self {
+        let mut scratch = BatchFunctionIndexScratch::default();
+        Self::build_reusing(
+            ranges,
+            body,
+            legality,
+            physical,
+            cached_topology,
+            focus,
+            &mut scratch,
+        )
+    }
+
+    pub(super) fn build_reusing(
+        ranges: &FunctionLiveRanges,
+        body: Option<&SelectedFunction>,
+        legality: Option<&register_homes::FunctionAllocationLegality>,
+        physical: Option<&register_model::ValidatedPhysicalRegisterModel>,
+        cached_topology: Option<&std::sync::Arc<LoopTopology>>,
+        focus: Option<&[VirtualRegisterId]>,
+        scratch: &mut BatchFunctionIndexScratch,
+    ) -> Self {
         let components =
             crate::allocation::assignment::same_home::SameHomeComponents::from_ranges(ranges);
         let mut max_reg_id = ranges
@@ -1163,7 +1233,9 @@ impl BatchFunctionIndex {
             )
             .max()
             .unwrap_or(0);
-        let mut degrees = vec![0u32; max_reg_id + 1];
+        let mut degrees = std::mem::take(&mut scratch.degrees);
+        degrees.clear();
+        degrees.resize(max_reg_id + 1, 0);
         for pair in &ranges.interference {
             let l_idx = pair.lower.0 as usize;
             let h_idx = pair.higher.0 as usize;
@@ -1176,7 +1248,9 @@ impl BatchFunctionIndex {
             degrees[h_idx] += 1;
         }
         let indexed_bits = focus.map(|regs| {
-            let mut bits = vec![0u64; (max_reg_id + 1).div_ceil(64)];
+            let mut bits = std::mem::take(&mut scratch.indexed_bits);
+            bits.clear();
+            bits.resize((max_reg_id + 1).div_ceil(64), 0);
             for &reg in regs {
                 components.visit_members(reg, |member| {
                     let idx = member.0 as usize;
@@ -1187,7 +1261,9 @@ impl BatchFunctionIndex {
             }
             bits
         });
-        let mut neighbor_offsets = vec![0u32; max_reg_id + 2];
+        let mut neighbor_offsets = std::mem::take(&mut scratch.neighbor_offsets);
+        neighbor_offsets.clear();
+        neighbor_offsets.resize(max_reg_id + 2, 0);
         if let Some(bits) = indexed_bits.as_deref() {
             for i in 0..=max_reg_id {
                 let add = if (bits[i >> 6] & (1u64 << (i & 63))) != 0 {
@@ -1202,10 +1278,18 @@ impl BatchFunctionIndex {
                 neighbor_offsets[i + 1] = neighbor_offsets[i] + degrees[i];
             }
         }
-        let mut cursors = neighbor_offsets.clone();
-        let mut neighbor_targets =
-            vec![VirtualRegisterId(0); neighbor_offsets[max_reg_id + 1] as usize];
-        let mut row_unsorted = vec![false; max_reg_id + 1];
+        let cursors = &mut scratch.cursors;
+        cursors.clear();
+        cursors.extend_from_slice(&neighbor_offsets);
+        let mut neighbor_targets = std::mem::take(&mut scratch.neighbor_targets);
+        neighbor_targets.clear();
+        neighbor_targets.resize(
+            neighbor_offsets[max_reg_id + 1] as usize,
+            VirtualRegisterId(0),
+        );
+        let row_unsorted = &mut scratch.row_unsorted;
+        row_unsorted.clear();
+        row_unsorted.resize(max_reg_id + 1, false);
         let mut any_row_unsorted = false;
         if let Some(bits) = indexed_bits.as_deref() {
             for pair in &ranges.interference {
@@ -1271,19 +1355,27 @@ impl BatchFunctionIndex {
             .cloned()
             .unwrap_or_else(|| std::sync::Arc::new(compute_loop_topology(ranges, body)));
         let depths = &topology.depths;
-        let mut live_points = vec![0u64; max_reg_id + 1];
-        let mut occurrence_counts = vec![0u32; max_reg_id + 1];
-        let mut zero_relief = vec![false; max_reg_id + 1];
-        let mut in_edge_transfer = vec![false; max_reg_id + 1];
+        let mut live_points = std::mem::take(&mut scratch.live_points);
+        live_points.clear();
+        live_points.resize(max_reg_id + 1, 0);
+        let mut occurrence_counts = std::mem::take(&mut scratch.occurrence_counts);
+        occurrence_counts.clear();
+        occurrence_counts.resize(max_reg_id + 1, 0);
+        let mut zero_relief = std::mem::take(&mut scratch.zero_relief);
+        zero_relief.clear();
+        zero_relief.resize(max_reg_id + 1, false);
+        let in_edge_transfer = &mut scratch.in_edge_transfer;
+        in_edge_transfer.clear();
+        in_edge_transfer.resize(max_reg_id + 1, false);
         for transfer in &ranges.edge_transfers {
             in_edge_transfer[transfer.argument.0 as usize] = true;
             in_edge_transfer[transfer.parameter.0 as usize] = true;
         }
-        let mut reg_to_range = if depths.is_empty() {
-            Vec::new()
-        } else {
-            vec![u32::MAX; max_reg_id + 1]
-        };
+        let mut reg_to_range = std::mem::take(&mut scratch.reg_to_range);
+        reg_to_range.clear();
+        if !depths.is_empty() {
+            reg_to_range.resize(max_reg_id + 1, u32::MAX);
+        }
         for (range_idx, range) in ranges.virtual_registers.iter().enumerate() {
             let reg_idx = range.virtual_register.0 as usize;
             let points: u64 = range
@@ -1307,7 +1399,22 @@ impl BatchFunctionIndex {
                 reg_to_range[reg_idx] = range_idx as u32;
             }
         }
-        let loop_use_index = LoopUseIndex::new(ranges, depths.clone(), max_reg_id, reg_to_range);
+        let loop_use_index = LoopUseIndex {
+            topology: std::sync::Arc::clone(&topology),
+            domains_sorted: false,
+            loop_domains: std::mem::take(&mut scratch.loop_domains),
+            domain_min: LiveRangePoint(0),
+            domain_max: LiveRangePoint(0),
+            transfer_loop_uses: std::mem::take(&mut scratch.transfer_loop_uses),
+            reg_to_range: Vec::new(),
+            cached: std::mem::take(&mut scratch.loop_use_scores),
+        }
+        .rebuild(
+            ranges,
+            std::sync::Arc::clone(&topology),
+            max_reg_id,
+            reg_to_range,
+        );
         let component_unit_masks = match (legality, physical) {
             (Some(function_legality), Some(physical_model)) => compute_component_unit_masks(
                 function_legality,

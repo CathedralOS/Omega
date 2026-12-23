@@ -144,7 +144,10 @@ impl TerminalExecution<'_> {
                 ),
             )],
         )?;
-        let mut value_row = RuntimeRows::from_rows(self.account.as_ref(), [(result.place, value)])?;
+        let mut value_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+            self.local_account.as_ref(),
+            [(result.place, value)],
+        )?;
         self.reference_referents.validate_append(&ref_row)?;
         self.structural_host_atoms.validate_append(&atom_row)?;
         self.structural_values.validate_append(&value_row)?;
@@ -494,10 +497,6 @@ impl TerminalExecution<'_> {
             !(field.relevance.is_erased()
                 && matches!(field.field_type, StructuralFieldType::Erased { .. }))
         });
-        let roster_len = common_active.clone().count() + payload_active.clone().count();
-        if roster_len != fields.len() {
-            return Err(malformed());
-        }
         let roster = common_active
             .map(|declaration| (declaration, StructuralFieldNamespace::Member))
             .chain(
@@ -514,9 +513,11 @@ impl TerminalExecution<'_> {
         let member_root = StructuralRuntimePlace::from(&value);
         let mut storage = ConstructorStorage::new(self.account.as_ref());
         let mut consumed = Vec::new();
-        let mut frontier = self.live_affine_frontier.clone();
+        let mut frontier = None;
         let mut claim_operands = Vec::new();
-        for ((declaration, namespace), binding) in roster.zip(fields) {
+        let mut field_iter = fields.iter();
+        for (declaration, namespace) in roster {
+            let binding = field_iter.next().ok_or(malformed())?;
             if binding.field != declaration.id || declaration.relevance.is_erased() {
                 return Err(malformed());
             }
@@ -562,11 +563,13 @@ impl TerminalExecution<'_> {
                     };
                     let child = ConstructorValue::resolve(self, argument)?;
                     child.append_memberships(&member.path, &mut value.projected_qualifications);
+                    let frontier_mut =
+                        frontier.get_or_insert_with(|| self.live_affine_frontier.clone());
                     if let Some(bytes) = self.prepare_constructor_byte_field(
                         declaration,
                         argument,
                         &child,
-                        &mut frontier,
+                        frontier_mut,
                         &mut consumed,
                     )? {
                         claim_operands.push((argument, member.path));
@@ -581,7 +584,7 @@ impl TerminalExecution<'_> {
                         continue;
                     }
                     let transfers_custody =
-                        self.stage_constructor_operand(argument, &mut frontier, &mut consumed)?;
+                        self.stage_constructor_operand(argument, frontier_mut, &mut consumed)?;
                     if declaration.field_type.atomic_cell_type().is_some() {
                         storage.stage_atomic_field(
                             self,
@@ -607,6 +610,9 @@ impl TerminalExecution<'_> {
                 }
             }
         }
+        if field_iter.next().is_some() {
+            return Err(malformed());
+        }
         storage.stage_case(member_root, result.structural_type, result_case)?;
         if value.projected_qualifications.len() > 1 {
             if !value.projected_qualifications.is_sorted() {
@@ -630,7 +636,15 @@ impl TerminalExecution<'_> {
                 )
             }),
         )?;
-        storage.publish_construction(self, result, value, &claim_operands, frontier, &consumed)?;
+        storage.publish_construction(
+            self,
+            result,
+            value,
+            &claim_operands,
+            frontier,
+            &consumed,
+            Some((Some(result_case), fields)),
+        )?;
         self.local_structural_identities.commit_cursor(cursor);
         Ok(())
     }
@@ -773,8 +787,10 @@ impl TerminalExecution<'_> {
             projected_qualifications: result.projected_qualifications.clone(),
             path: Vec::new(),
         };
-        let mut value_row =
-            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, value.clone())])?;
+        let mut value_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+            self.local_account.as_ref(),
+            [(result.place, value.clone())],
+        )?;
         self.structural_values.validate_append(&value_row)?;
         self.materialize_zeroed_structural_storage(result.place, &value)?;
         self.structural_values.append(&mut value_row)?;

@@ -17,6 +17,45 @@ const MAX_MACHINE_EDGES: u64 = MAX_MACHINE_BLOCKS * 2u64;
 // Each machine reuses the same exit storage. Pack one row of its own
 // locals per block so short machines can spend the budget on wider rows.
 const MAX_BLOCK_LOCAL_SLOTS: u64 = 16384u64;
+public const MAX_ESTABLISHED_NO_WRAP: u64 = 128u64;
+
+public data EstablishedNoWrap [copy] {
+    block_slot: u64;
+    left_value: u32;
+    left_local: u32;
+    right_value: u32;
+    right_local: u32;
+    strict_u64: bool8;
+}
+
+public const MAX_ESTABLISHED_EMBEDS: u64 = 128u64;
+public const VAL_ATOM_NONE: u8 = 0u8;
+public const VAL_ATOM_LOCAL: u8 = 1u8;
+public const VAL_ATOM_VALUE: u8 = 2u8;
+public const VAL_ATOM_SIZE_OF: u8 = 3u8;
+public const VAL_ATOM_ALIGN_OF: u8 = 4u8;
+
+public data ValAtom [copy] {
+    kind: u8;
+    id: u32;
+    field: u32;
+}
+
+public data ValMonomial [copy] {
+    coeff: i128;
+    first: ValAtom;
+    second: ValAtom;
+}
+
+public data EstablishedEmbed [copy] {
+    block_slot: u64;
+    relation: u8;
+    guard_kind: u8;
+    guard_value: u32;
+    guard_field: u32;
+    term_count: u8;
+    terms: [ValMonomial; |lpir|::MAX_EMBED_TERMS];
+}
 
 // Loan handles are one-based positions in registration order. A loan
 // refers to the checked origin of its target, including inherited borrows
@@ -107,6 +146,10 @@ public data MachineCheckWorkspace {
     value_dirty: [bool8; |lpir|::MAX_LOWERED_INSTS];
     touched_count: u64;
     val_retired_dirty: bool8;
+    established_no_wraps: [EstablishedNoWrap; MAX_ESTABLISHED_NO_WRAP];
+    established_no_wrap_count: u64;
+    established_embeds: [EstablishedEmbed; MAX_ESTABLISHED_EMBEDS];
+    established_embed_count: u64;
 }
 
 machine mark_val_dirty(
@@ -178,6 +221,8 @@ machine reset_machine_workspace(
     requires block_count <= MAX_MACHINE_BLOCKS {
     clear_active_loans(workspace);
     workspace.history.latest = 0;
+    workspace.established_no_wrap_count = 0u64;
+    workspace.established_embed_count = 0u64;
     // Clear the previous CFG, even when the next machine is smaller.
     // SCC construction itself initializes out_cyclic for the new CFG.
     let dirty_end: u64 = workspace.block_dirty_end;

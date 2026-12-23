@@ -605,7 +605,7 @@ impl<T: Record + Ord> Record for BTreeSet<T> {
 // renumbering in a single pass and sort by those encoded key spans only when
 // out of order. Distinct key encodings give a stable order across hash seeds.
 // The reader inserts each entry and rejects duplicates.
-fn write_in_canonical_key_order<'value, K: Record + 'value, Entry>(
+pub fn write_in_canonical_key_order<'value, K: Record + 'value, Entry>(
     entries: impl Iterator<Item = (&'value K, Entry)>,
     output: &mut RecordWriter,
     mut write_entry: impl FnMut(&'value K, Entry, &mut RecordWriter) -> Result<(), RecordError>,

@@ -1881,7 +1881,7 @@ public machine test_clamped_record_field_distance()
     let scan: @[u8] = "data Row [copy] { end: u64; } machine scan(row: Row, i: u64) terminates by row.end -| i { transition { i >= row.end -> {}, _ -> scan(row, i + 1) } }";
     let result: |envelope|::ParseThroughCheckResult = |envelope|::parse_through_check_text(scan, @mutable work);
     check(work.lowered.rank_component_count == 1 && work.lowered.rank_components[0].bounded_distance);
-    check(work.lowered.rank_components[0].rank_upper_field_symbol != 0);
+    check(work.lowered.rank_components[0].rank_upper_path.field != 0 && work.lowered.rank_components[0].rank_upper_path.prefix == 0);
     check(result in |envelope|::ParseThroughCheckResult::Complete);
     let other: @[u8] = "data Row [copy] { end: u64; other: u64; } machine scan(row: Row, i: u64) terminates by row.end -| i { transition { i < row.other -> scan(row, i + 1), _ -> {} } }";
     check(|envelope|::parse_through_check_text(other, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
@@ -3624,6 +3624,85 @@ public machine test_publish_numbered_cases_from_an_installed_module()
     satisfies ImportedApplicationTests::run
     crashes? Trap {
     check_package_batch(BatchCase::Installed);
+}
+
+public machine test_imported_record_array_keeps_field_and_case_order()
+    satisfies ImportedApplicationTests::run
+    crashes? Trap {
+    let entry: @[u8] = "use helper.omg; use {leaf}/buffers/buffers.omg; use {omega}/core/math.omg; machine main() { let rows: [|buffers|::Row; 2] = |buffers|::Rows; }";
+    let supplier: @[u8] = "public data Tag [copy] { case First; case Second; } public data Row [copy] { tag: Tag; code: u8; } public const Rows: [Row; 2] = [Row { code: 17u8, tag: Tag::Second }, Row { tag: Tag::First, code: 42u8 }];";
+    mutable pool: [u8; 2048];
+    mutable files: [|custody|::SourceFile; 5];
+    _ = capture_imported_files(entry, supplier, @mutable pool[..], @mutable files[..]);
+    // The nominal rows exported by the supplier need a package identity at publication.
+    files[2].has_package_identity = true;
+    files[2].package_identity.digest[0] = 17;
+    mutable work: MultiFileLowerWorkspace;
+    check(publish_imported_files(entry, @files[..], @pool[..], 17u32, @mutable work) in |lower|::PublishedBatchResult::Complete);
+    check_rows(@work.program, 0);
+
+    machine check_rows(
+        program: @|ir|::LoweredProgram,
+        index: u64
+    )
+        crashes? Trap
+        requires index <= program.insts.length
+        terminates by program.insts.length - index {
+        transition {
+            index >= program.insts.length || index >= program.inst_count as u64 -> {
+                crash Trap;
+            },
+            program.insts[index].op == |ir|::OP_ARRAY_INIT -> {
+                let start: u64 = program.insts[index].arg_a as u64;
+                check(program.insts[index].arg_b == 2);
+                let second: u64 = check_row(program, start, 17);
+                let first: u64 = check_row(program, start + 1, 42);
+                check(first != 0 && second != 0 && first != second);
+            },
+            _ -> check_rows(program, index + 1)
+        }
+    }
+
+    machine check_row(
+        program: @|ir|::LoweredProgram,
+        slot: u64,
+        code: u64
+    ) -> u64
+        crashes? Trap {
+        let row: |ir|::LoweredInst = argument(program, slot);
+        check(row.op == |ir|::OP_STRUCT_INIT && row.arg_b == 2);
+        let start: u64 = row.arg_a as u64;
+        let tag: |ir|::LoweredInst = argument(program, start);
+        check(tag.op == |ir|::OP_CASE_INIT && tag.arg_b == 0);
+        check(argument(program, start + 1).imm_u64 == code);
+        tag.imm_u64
+    }
+
+    machine argument(
+        program: @|ir|::LoweredProgram,
+        slot: u64
+    ) -> |ir|::LoweredInst
+        crashes? Trap {
+        transition slot < program.arg_count as u64 && slot < program.args.length {
+            true -> instruction(program, program.args[slot]),
+            false -> {
+                crash Trap;
+            }
+        }
+    }
+
+    machine instruction(
+        program: @|ir|::LoweredProgram,
+        id: u32
+    ) -> |ir|::LoweredInst
+        crashes? Trap {
+        transition id != 0 && id <= program.inst_count && id as u64 <= program.insts.length {
+            true -> program.insts[(id - 1) as u64],
+            false -> {
+                crash Trap;
+            }
+        }
+    }
 }
 
 public machine test_publish_array_constant_through_an_imported_alias()

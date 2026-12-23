@@ -154,8 +154,10 @@ impl TerminalExecution<'_> {
                     &StructuralRuntimePlace::from(&copied),
                     false,
                 )?;
-                let mut result_row =
-                    RuntimeRows::from_rows(self.account.as_ref(), [(result.place, copied)])?;
+                let mut result_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+                    self.local_account.as_ref(),
+                    [(result.place, copied)],
+                )?;
                 self.structural_values.validate_append(&result_row)?;
                 storage.publish(self)?;
                 self.structural_values.append(&mut result_row)?;
@@ -437,7 +439,7 @@ impl TerminalExecution<'_> {
                 StructuralAccess::SharedBorrow,
             )?;
             (
-                Some(RuntimeRows::from_rows(
+                Some(crate::storage::runtime_rows::DensePlaceRows::from_rows(
                     self.account.as_ref(),
                     [(result.place, bytes.with_descriptor_home(copied.clone()))],
                 )?),
@@ -459,7 +461,7 @@ impl TerminalExecution<'_> {
             let descriptor = descriptor.clone().with_descriptor_home(copied.clone());
             (
                 None,
-                Some(RuntimeRows::from_rows(
+                Some(crate::storage::runtime_rows::DensePlaceRows::from_rows(
                     self.account.as_ref(),
                     [(result.place, descriptor)],
                 )?),
@@ -467,8 +469,10 @@ impl TerminalExecution<'_> {
         } else {
             (None, None)
         };
-        let mut result_row =
-            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, copied.clone())])?;
+        let mut result_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+            self.local_account.as_ref(),
+            [(result.place, copied.clone())],
+        )?;
         if let Some(byte_row) = &byte_row {
             self.byte_sequence_values.validate_append(byte_row)?;
         }
@@ -564,8 +568,10 @@ impl TerminalExecution<'_> {
             };
             storage.stage_scalar_endpoint(&endpoint, scalar)?;
         }
-        let mut result_row =
-            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, copied)])?;
+        let mut result_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+            self.local_account.as_ref(),
+            [(result.place, copied)],
+        )?;
         self.structural_values.validate_append(&result_row)?;
         storage.publish(self)?;
         self.structural_values.append(&mut result_row)?;

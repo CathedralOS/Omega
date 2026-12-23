@@ -306,7 +306,7 @@ pub fn token_wait_failure(
 }
 
 impl Snapshot {
-    fn map_paths(&mut self, map: impl Fn(&PlacePath) -> PlacePath) {
+    fn map_paths(&mut self, mut map: impl FnMut(&PlacePath) -> PlacePath) {
         for held in &mut self.live {
             held.resource = map(&held.resource);
         }

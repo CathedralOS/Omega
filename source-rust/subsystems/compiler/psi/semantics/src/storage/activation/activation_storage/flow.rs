@@ -819,8 +819,8 @@ fn run_flow(
     entry: semantic_vocabulary::BlockId,
     blocks: &[terminal_psi::Block],
     claim_types: &[StructuralTypeId],
-    may_suspend: &dyn Fn(OperationId) -> bool,
-    machine_may_suspend: &dyn Fn(MachineId) -> bool,
+    may_suspend: &(impl Fn(OperationId) -> bool + ?Sized),
+    machine_may_suspend: &(impl Fn(MachineId) -> bool + ?Sized),
     record_lifetimes: bool,
 ) -> Result<(u64, MachineActivationFlow), &'static str> {
     let mut visiting = Vec::new();

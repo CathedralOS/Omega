@@ -257,7 +257,10 @@ impl VectorSsaPlan {
         publication: Option<&target_vocabulary::NativeFunctionPublication>,
         byte_slice_aliases: &super::aggregates::scalar_array::ByteSliceArrayAliasPlan,
     ) -> Self {
-        if source.structural.is_none() || place_aliasing.has_opaque_sites() {
+        if source.structural.is_none()
+            || !place_aliasing.has_mention_index()
+            || place_aliasing.has_opaque_sites()
+        {
             return Self::default();
         }
         let architecture = target_env.architecture;

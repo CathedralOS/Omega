@@ -231,6 +231,7 @@ public data ExpressionTable {
     arm_count: u32;
     pending_arms: u64;
     lifetime_count: u32;
+    has_description_call: bool8;
 }
 
 public machine record_qualifier(
@@ -265,6 +266,7 @@ public data ExpressionCheckpoint [copy] {
     pending_arms: u64;
     lifetime_count: u32;
     owned_len: u64;
+    has_description_call: bool8;
 }
 
 public machine checkpoint(
@@ -284,7 +286,8 @@ public machine checkpoint(
         arm_count: table.arm_count,
         pending_arms: table.pending_arms,
         lifetime_count: table.lifetime_count,
-        owned_len: table.path_text.owned_len
+        owned_len: table.path_text.owned_len,
+        has_description_call: table.has_description_call
     }
 }
 
@@ -306,6 +309,7 @@ public machine rewind(
     table.pending_arms = saved.pending_arms;
     table.lifetime_count = saved.lifetime_count;
     table.path_text.owned_len = saved.owned_len;
+    table.has_description_call = saved.has_description_call;
 }
 
 // Keep the expression and its span in the same slot. A full page returns

@@ -254,13 +254,13 @@ impl<'a> DefaultRequirements<'a> {
 
     /// Visit the existing storage `operation` changes, resolved through each
     /// captured address to the lender that actually holds it.
-    pub(super) fn changed_storage<'operation>(
+    pub(super) fn changed_storage(
         &self,
         module: &TerminalModule,
-        operation: &'operation Operation,
+        operation: &Operation,
         before: crate::descriptor_lifetimes::DescriptorPosition,
         references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
-        visit: &mut dyn FnMut(Changed<'_>) -> Judged<()>,
+        visit: &mut (impl FnMut(Changed<'_>) -> Judged<()> + ?Sized),
     ) -> Judged<()> {
         use terminal_psi::StructuralStorageUse;
         // A plain view can still lend storage whose owner has a domain. Keep
@@ -615,7 +615,7 @@ impl<'a> DefaultRequirements<'a> {
         write: WindowWrite<'_>,
         before: crate::descriptor_lifetimes::DescriptorPosition,
         references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
-        visit: &mut dyn FnMut(Changed<'_>) -> Judged<()>,
+        visit: &mut (impl FnMut(Changed<'_>) -> Judged<()> + ?Sized),
     ) -> Judged<Vec<(PlaceId, Vec<StructuralPathSegment>)>> {
         use crate::descriptor_results::DescriptorCallOrigin;
         let ty = self

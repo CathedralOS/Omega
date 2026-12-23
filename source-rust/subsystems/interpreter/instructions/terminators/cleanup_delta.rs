@@ -12,8 +12,8 @@ use terminal_psi::StructuralAffineDiscard;
 /// an owned call can transfer the structural value before a packed home retires.
 pub(super) struct CleanupHomes<'a, 'program> {
     execution: &'a TerminalExecution<'program>, // Live frame state read through the delta without mutating it.
-    removed: RuntimeRows<PlaceId, ()>, // Structural or linear homes retired during preflight; charged against the invocation account.
-    retired_arrays: RuntimeRows<PlaceId, ()>, // Packed scalar-array homes retired during preflight, tracked separately from `removed`.
+    removed: crate::storage::runtime_rows::DensePlaceRows<()>, // Structural or linear homes retired during preflight; charged against the invocation account.
+    retired_arrays: crate::storage::runtime_rows::DensePlaceRows<()>, // Packed scalar-array homes retired during preflight, tracked separately from `removed`.
 }
 
 impl<'a, 'program> CleanupHomes<'a, 'program> {
@@ -36,8 +36,12 @@ impl<'a, 'program> CleanupHomes<'a, 'program> {
         }
         Ok(Self {
             execution,
-            removed: RuntimeRows::new(execution.account.as_ref()),
-            retired_arrays: RuntimeRows::new(execution.account.as_ref()),
+            removed: crate::storage::runtime_rows::DensePlaceRows::new_local(
+                execution.local_account.as_ref(),
+            ),
+            retired_arrays: crate::storage::runtime_rows::DensePlaceRows::new_local(
+                execution.local_account.as_ref(),
+            ),
         })
     }
 

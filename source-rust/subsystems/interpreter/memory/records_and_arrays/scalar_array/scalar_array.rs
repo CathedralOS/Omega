@@ -305,18 +305,26 @@ impl TerminalExecution<'_> {
             .ok_or(malformed())?;
         if u64::try_from(elements.len()).ok() != Some(count)
             || elements.any(|element_type| element_type != scalar_type)
-            || qualifications.iter().any(|domain| {
-                !self
-                    .program
-                    .catalogs
-                    .types
-                    .structural_domains
-                    .iter()
-                    .any(|declaration| {
-                        declaration.id == *domain && declaration.carrier == structural_type
-                    })
-            })
         {
+            return Err(malformed());
+        }
+        self.validate_structural_array_qualifications(structural_type, qualifications)
+    }
+
+    fn validate_structural_array_qualifications(
+        &self,
+        structural_type: StructuralTypeId,
+        qualifications: &[semantic_vocabulary::StructuralDomainId],
+    ) -> Result<(), TerminalInterpretError> {
+        if qualifications.is_empty() {
+            return Ok(());
+        }
+        let domains = &self.program.catalogs.types.structural_domains;
+        if qualifications.iter().any(|domain| {
+            !domains.iter().any(|declaration| {
+                declaration.id == *domain && declaration.carrier == structural_type
+            })
+        }) {
             return Err(malformed());
         }
         Ok(())
@@ -3986,9 +3994,8 @@ impl TerminalExecution<'_> {
             self.account.as_ref(),
         )?;
         packed.projected_qualifications = result.projected_qualifications.clone();
-        self.validate_scalar_array_contents_qualifications(
+        self.validate_structural_array_qualifications(
             packed.structural_type,
-            packed.cells().iter().map(ScalarCell::scalar_type),
             &result.qualifications,
         )?;
         self.scalar_array_values

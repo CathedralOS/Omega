@@ -956,6 +956,38 @@ fn root_multiplicity(root: &StructuralWindowRoot) -> terminal_psi::StructuralMul
     }
 }
 
+fn root_access(
+    root: &StructuralWindowRoot,
+    structural_types: &[StructuralTypeDeclaration],
+) -> Option<StructuralAccess> {
+    match root {
+        StructuralWindowRoot::Parameter(param) => Some(param.access),
+        StructuralWindowRoot::OwnedResult { result, .. } => {
+            terminal_semantics::descriptor_results::descriptor_value_access(
+                structural_types.iter(),
+                result.structural_type,
+                result.multiplicity,
+            )
+        }
+        StructuralWindowRoot::OwnedBlockParameter { parameter, .. } => Some(parameter.access),
+    }
+}
+
+fn arg_path_crosses_canonical_view(
+    structural_types: &[StructuralTypeDeclaration],
+    root_type: StructuralTypeId,
+    path: &[StructuralPathSegment],
+) -> bool {
+    (0..path.len()).any(|position| {
+        terminal_semantics::runtime_structural_path_tip(
+            structural_types.iter(),
+            root_type,
+            &path[..position],
+        )
+        .is_some_and(|decl| decl.shape.is_canonical_view_descriptor())
+    })
+}
+
 fn callee_place_multiplicity(
     callee: &AbstractFunction,
     place: PlaceId,
@@ -998,6 +1030,51 @@ fn call_site_arguments_compatible(
         (&StructuralParameterDeclaration, &StructuralArgument),
     > = DenseIdMap::new();
     for (param, arg) in callee.structural_parameters.iter().zip(structural_args) {
+        // `RuntimeIndex { obligation }` in a caller structural argument is
+        // owned by `(caller_machine, call_op)`. `InlinedProvenanceOrigins` maps
+        // each spliced operation to `(callee_machine, callee_op)`, so splicing
+        // `arg.path` into callee operations breaks `obligations::retained_fact`
+        // with `SourceCustodyMismatch`.
+        if arg
+            .path
+            .iter()
+            .any(|seg| matches!(seg, StructuralPathSegment::RuntimeIndex { .. }))
+        {
+            return false;
+        }
+        if let Some(param_decl) = find_structural_type(structural_types, param.structural_type)
+            && param_decl.shape.is_view_descriptor()
+        {
+            // View-descriptor parameters may cross a call boundary with a
+            // different descriptor `StructuralTypeId` or occurrence access
+            // (see `structural_actual_matches`). Inlining substitutes `param`
+            // directly into operations whose lowering re-reads the enclosing
+            // function's `StructuralTypeId` and occurrence access, so only
+            // inline when the caller argument preserves the exact descriptor
+            // type (and occurrence access whenever the descriptor omits one).
+            let descriptor_has_access = matches!(
+                param_decl.shape,
+                StructuralTypeShape::ElementView {
+                    access: Some(_),
+                    ..
+                } | StructuralTypeShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView { access: Some(_) }
+                        | terminal_psi::ByteSequenceCarrier::BoundedView {
+                            access: Some(_),
+                            ..
+                        }
+                )
+            );
+            let same_descriptor = arg.path.is_empty()
+                && caller_roots.get(&arg.place).is_some_and(|root| {
+                    root.structural_type() == param.structural_type
+                        && (descriptor_has_access
+                            || root_access(root, structural_types) == Some(param.access))
+                });
+            if !same_descriptor {
+                return false;
+            }
+        }
         if param.access == StructuralAccess::Owned {
             let byte_size = callee
                 .place_facts
@@ -1059,27 +1136,23 @@ fn call_site_arguments_compatible(
                     package_storage_type,
                     ..
                 } => {
-                    if let Some((_, arg)) = param_arg_by_place.get(source)
-                        && !arg.path.is_empty()
-                        && package_storage_type.is_some()
-                    {
-                        return false;
-                    }
-                    if let Some((_, arg)) = param_arg_by_place.get(source)
-                        && !arg.path.is_empty()
-                        && matches!(path, StructuralCopyPath::Case(_))
-                    {
-                        let Some(root) = caller_roots.get(&arg.place) else {
+                    if let Some((_, arg)) = param_arg_by_place.get(source) {
+                        if !arg.path.is_empty() && package_storage_type.is_some() {
                             return false;
-                        };
-                        if try_convert_path_to_canonical(
-                            structural_types,
-                            root.structural_type(),
-                            &arg.path,
-                        )
-                        .is_none()
-                        {
-                            return false;
+                        }
+                        if !arg.path.is_empty() && matches!(path, StructuralCopyPath::Case(_)) {
+                            let Some(root) = caller_roots.get(&arg.place) else {
+                                return false;
+                            };
+                            if try_convert_path_to_canonical(
+                                structural_types,
+                                root.structural_type(),
+                                &arg.path,
+                            )
+                            .is_none()
+                            {
+                                return false;
+                            }
                         }
                     }
                 }
@@ -1223,11 +1296,24 @@ fn call_site_arguments_compatible(
                 | AbstractOperation::ReadTaskRegister { .. }
                 | AbstractOperation::GlobalDescriptorTable { .. }
                 | AbstractOperation::FxState { .. }
-                | AbstractOperation::ObserveStorageLocation { .. }
-                | AbstractOperation::EstablishScalarArray { .. }
+                | AbstractOperation::ObserveStorageLocation { .. } => {}
+                AbstractOperation::PrimitiveScalarRead { source, .. } => {
+                    if let Some((_, arg)) = param_arg_by_place.get(source)
+                        && !arg.path.is_empty()
+                        && caller_roots.get(&arg.place).is_none_or(|root| {
+                            arg_path_crosses_canonical_view(
+                                structural_types,
+                                root.structural_type(),
+                                &arg.path,
+                            )
+                        })
+                    {
+                        return false;
+                    }
+                }
+                AbstractOperation::EstablishScalarArray { .. }
                 | AbstractOperation::EstablishStructuralArray { .. }
                 | AbstractOperation::EstablishPrimitiveLocal { .. }
-                | AbstractOperation::PrimitiveScalarRead { .. }
                 | AbstractOperation::StructuralCaseMembership { .. }
                 | AbstractOperation::ByteSequenceSubslice { .. }
                 | AbstractOperation::ByteSequenceRead { .. }
@@ -4944,5 +5030,248 @@ fn merge_trivial_jump_blocks(function: &mut AbstractFunction) {
         // Pop the unconditional Jump and append succ_ops directly.
         function.blocks[adj_pred_idx].operations.pop();
         function.blocks[adj_pred_idx].operations.extend(succ_ops);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support;
+
+    fn element_view_decl(
+        names: &mut terminal_psi::TerminalIdentityTableBuilder,
+        id: StructuralTypeId,
+        element: StructuralTypeId,
+        access: Option<StructuralAccess>,
+    ) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id,
+            identity: names.intern("view"),
+            owns_linear_claim: false,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+            shape: StructuralTypeShape::ElementView { element, access },
+        }
+    }
+
+    fn primitive_decl(
+        names: &mut terminal_psi::TerminalIdentityTableBuilder,
+        id: StructuralTypeId,
+        scalar: semantic_vocabulary::ScalarType,
+    ) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id,
+            identity: names.intern("elem"),
+            owns_linear_claim: false,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+            shape: StructuralTypeShape::PrimitiveScalar(scalar),
+        }
+    }
+
+    #[test]
+    fn call_site_view_descriptor_requires_exact_type_and_access_match() {
+        let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
+        let elem_ty = test_support::ty(1);
+        let shared_view_ty = test_support::ty(2);
+        let mutable_view_ty = test_support::ty(3);
+        let canonical_view_ty = test_support::ty(4);
+        let types = vec![
+            primitive_decl(
+                &mut names,
+                elem_ty,
+                semantic_vocabulary::ScalarType::Integer(test_support::u32_type()),
+            ),
+            element_view_decl(
+                &mut names,
+                shared_view_ty,
+                elem_ty,
+                Some(StructuralAccess::SharedBorrow),
+            ),
+            element_view_decl(
+                &mut names,
+                mutable_view_ty,
+                elem_ty,
+                Some(StructuralAccess::MutableBorrow),
+            ),
+            element_view_decl(&mut names, canonical_view_ty, elem_ty, None),
+        ];
+
+        let make_callee = |param_ty: StructuralTypeId, param_access: StructuralAccess| {
+            let mut param = test_support::parameter_at(1, param_ty);
+            param.access = param_access;
+            test_support::function_with_body(
+                vec![param],
+                vec![test_support::entry(
+                    1,
+                    vec![
+                        AbstractOperation::StructuralLeafCopy {
+                            psi_operation: test_support::op(1),
+                            result: test_support::structural_result(
+                                test_support::place(2),
+                                shared_view_ty,
+                            ),
+                            source: test_support::place(1),
+                            path: StructuralCopyPath::Ordinary(Vec::new()),
+                            package_storage_type: None,
+                        },
+                        AbstractOperation::ReturnUnit {
+                            psi_edge: test_support::edge(1),
+                            cleanup_actions: Vec::new(),
+                        },
+                    ],
+                )],
+            )
+        };
+        let make_roots = |caller_ty: StructuralTypeId, caller_access: StructuralAccess| {
+            let mut param = test_support::parameter_at(10, caller_ty);
+            param.access = caller_access;
+            let mut roots = DenseIdMap::new();
+            roots.insert(
+                test_support::place(10),
+                StructuralWindowRoot::Parameter(param),
+            );
+            roots
+        };
+        let arg = StructuralArgument {
+            place: test_support::place(10),
+            path: Vec::new(),
+            access: StructuralAccess::SharedBorrow,
+        };
+
+        // Positive: matching descriptor `StructuralTypeId` and access allows inlining.
+        let shared_callee = make_callee(shared_view_ty, StructuralAccess::SharedBorrow);
+        assert!(call_site_arguments_compatible(
+            &shared_callee,
+            std::slice::from_ref(&arg),
+            None,
+            &make_roots(shared_view_ty, StructuralAccess::SharedBorrow),
+            &types,
+        ));
+
+        // Negative 1: mutable `ElementView { access: None }` passed to shared view parameter.
+        assert!(!call_site_arguments_compatible(
+            &shared_callee,
+            std::slice::from_ref(&arg),
+            None,
+            &make_roots(canonical_view_ty, StructuralAccess::MutableBorrow),
+            &types,
+        ));
+
+        // Negative 2: `ElementView { access: Some(MutableBorrow) }` passed to shared view parameter.
+        assert!(!call_site_arguments_compatible(
+            &shared_callee,
+            std::slice::from_ref(&arg),
+            None,
+            &make_roots(mutable_view_ty, StructuralAccess::MutableBorrow),
+            &types,
+        ));
+
+        // Negative 3: canonical `ElementView { access: None }` with mismatched occurrence access.
+        let canonical_callee = make_callee(canonical_view_ty, StructuralAccess::SharedBorrow);
+        assert!(!call_site_arguments_compatible(
+            &canonical_callee,
+            std::slice::from_ref(&arg),
+            None,
+            &make_roots(canonical_view_ty, StructuralAccess::MutableBorrow),
+            &types,
+        ));
+    }
+
+    #[test]
+    fn call_site_rejects_runtime_index_caller_path_and_canonical_view_scalar_read() {
+        let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
+        let elem_ty = test_support::ty(1);
+        let canonical_view_ty = test_support::ty(2);
+        let types = vec![
+            primitive_decl(
+                &mut names,
+                elem_ty,
+                semantic_vocabulary::ScalarType::Integer(test_support::u32_type()),
+            ),
+            element_view_decl(&mut names, canonical_view_ty, elem_ty, None),
+        ];
+
+        let mut param = test_support::parameter_at(1, elem_ty);
+        param.access = StructuralAccess::SharedBorrow;
+        let callee = test_support::function_with_body(
+            vec![param],
+            vec![test_support::entry(
+                1,
+                vec![
+                    AbstractOperation::PrimitiveScalarRead {
+                        storage_scalar: semantic_vocabulary::ScalarType::Integer(
+                            test_support::u32_type(),
+                        ),
+                        psi_operation: test_support::op(1),
+                        result: AbstractResult {
+                            value: test_support::val(1),
+                            scalar_type: semantic_vocabulary::ScalarType::Integer(
+                                test_support::u32_type(),
+                            ),
+                        },
+                        source: test_support::place(1),
+                        path: Vec::new(),
+                    },
+                    AbstractOperation::ReturnUnit {
+                        psi_edge: test_support::edge(1),
+                        cleanup_actions: Vec::new(),
+                    },
+                ],
+            )],
+        );
+
+        let mut caller_param = test_support::parameter_at(10, canonical_view_ty);
+        caller_param.access = StructuralAccess::SharedBorrow;
+        let mut roots = DenseIdMap::new();
+        roots.insert(
+            test_support::place(10),
+            StructuralWindowRoot::Parameter(caller_param),
+        );
+
+        // Negative 1: `RuntimeIndex` in caller argument path owns a caller obligation.
+        let runtime_arg = StructuralArgument {
+            place: test_support::place(10),
+            path: vec![StructuralPathSegment::RuntimeIndex {
+                index: test_support::val(9),
+                obligation: semantic_vocabulary::ObligationId::new(3).unwrap(),
+            }],
+            access: StructuralAccess::SharedBorrow,
+        };
+        assert!(!call_site_arguments_compatible(
+            &callee,
+            &[runtime_arg],
+            None,
+            &roots,
+            &types,
+        ));
+
+        // Negative 2: `FixedIndex` crossing canonical `ElementView { access: None }`.
+        let fixed_arg = StructuralArgument {
+            place: test_support::place(10),
+            path: vec![StructuralPathSegment::FixedIndex(0)],
+            access: StructuralAccess::SharedBorrow,
+        };
+        assert!(!call_site_arguments_compatible(
+            &callee,
+            &[fixed_arg],
+            None,
+            &roots,
+            &types,
+        ));
     }
 }

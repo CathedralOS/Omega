@@ -10,7 +10,6 @@ use crate::engine::execution::{
 use crate::frame_store::ParkedFrames;
 use crate::storage::runtime_rows::RuntimeRows;
 use crate::storage::structural_storage::RetainedStorage;
-use build_model::accounting::EvaluationInvocationAccount;
 use terminal_psi::{
     BoundaryMachineDeclaration, ClaimTransfer, Operation, OperationKind,
     TerminalPreparedActivationEntry,
@@ -51,9 +50,10 @@ pub(crate) struct OwnedActivations {
 }
 
 impl OwnedActivations {
-    pub(crate) fn new(account: Option<&EvaluationInvocationAccount>) -> Self {
+    #[inline]
+    pub(crate) fn new_local(account: Option<&crate::storage::runtime_rows::LocalAccount>) -> Self {
         Self {
-            parked: RuntimeRows::new(account),
+            parked: RuntimeRows::new_local(account),
             running: Vec::new(),
             next_token: 0,
         }

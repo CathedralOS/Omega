@@ -1,8 +1,11 @@
+use {omega}/build/dependency.omg;
 use source_evaluated_bindings_test.omg as sebtest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "provider_admission_source_evaluated_bindings" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../same-stack" }));
     _ = builder.tests.group::<|sebtest|::SourceEvaluatedBindingsTests::run, |sebtest|::run_source_evaluated_bindings_test>();
 }

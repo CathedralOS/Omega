@@ -117,6 +117,9 @@ pub struct ModuleSummaries<'m> {
     /// The bundle row family this table serves, or `None` for a table that
     /// serves caller-built rows.
     family: Option<RowFamilyIdentity>,
+    /// True only when serving `for_native_returned_views` analyses; keeps
+    /// returned-view summaries/states isolated from `ModuleAnalyses`.
+    returned_views: bool,
     /// Sorted, unique: an entry's index is its machine's rank here.
     machines: Vec<MachineId>,
     /// Sorted: machines whose bodies make a dynamic call.
@@ -198,6 +201,7 @@ impl<'m> ModuleSummaries<'m> {
             types,
             nominal_calls,
             family: None,
+            returned_views: false,
             machines,
             dynamic,
             tables: SummaryTables {
@@ -219,6 +223,52 @@ impl<'m> ModuleSummaries<'m> {
         let mut summaries = Self::borrowed_storage(module, &[]);
         summaries.family = Some(family);
         summaries
+    }
+
+    /// Scoped table shared across workers during native returned-view resolution.
+    /// Every machine retains its prepared states for the duration of that single pass.
+    pub(crate) fn for_returned_views(
+        types: &'m [StructuralTypeDeclaration],
+        machines: impl IntoIterator<Item = MachineId>,
+    ) -> Self {
+        let mut machines = machines.into_iter().collect::<Vec<_>>();
+        if machines.len() > 1 && machines.windows(2).any(|pair| pair[0] >= pair[1]) {
+            machines.sort_unstable();
+            machines.dedup();
+        }
+        let published = machines.iter().map(|_| OnceLock::new()).collect();
+        let validated_graphs = machines.iter().map(|_| OnceLock::new()).collect();
+        let precise_write_frames = machines.iter().map(|_| OnceLock::new()).collect();
+        let prepared_flows = machines.iter().map(|_| OnceLock::new()).collect();
+        let retained_states = machines.iter().map(|_| OnceLock::new()).collect();
+        let typed_storage_status = (0..machines.len())
+            .map(|_| std::sync::atomic::AtomicU8::new(0))
+            .collect();
+        let empty_interface_body_status = (0..machines.len())
+            .map(|_| std::sync::atomic::AtomicU8::new(0))
+            .collect();
+        Self {
+            types,
+            nominal_calls: &[],
+            family: None,
+            returned_views: true,
+            machines,
+            dynamic: Vec::new(),
+            tables: SummaryTables {
+                published,
+                validated_graphs,
+                precise_write_frames,
+                prepared_flows,
+                retained_states,
+                remaining_state_positions: std::sync::atomic::AtomicUsize::new(usize::MAX),
+                typed_storage_status,
+                empty_interface_body_status,
+            },
+        }
+    }
+
+    pub(crate) const fn follows_current_returns(&self) -> bool {
+        self.returned_views
     }
 
     /// Detach the lifetime-free summary cache before editing specific machine
@@ -375,6 +425,7 @@ impl<'m> ModuleSummaries<'m> {
             types: &module.types.structural_types,
             nominal_calls: &[],
             family: Some(family),
+            returned_views: false,
             machines: carried.machines,
             dynamic: carried.dynamic,
             tables: carried.tables,
@@ -537,7 +588,9 @@ impl<'m> ModuleSummaries<'m> {
         &self,
         machine: MachineId,
     ) -> Option<&Arc<super::engine::PreparedStates>> {
-        self.family?;
+        if self.family.is_none() && !self.returned_views {
+            return None;
+        }
         if self.tables.retained_states.is_empty()
             || (!self.dynamic.is_empty() && self.dynamic.binary_search(&machine).is_ok())
         {
@@ -556,7 +609,7 @@ impl<'m> ModuleSummaries<'m> {
         positions: usize,
         states: Arc<super::engine::PreparedStates>,
     ) {
-        if self.family.is_none()
+        if (self.family.is_none() && !self.returned_views)
             || self.tables.retained_states.is_empty()
             || (!self.dynamic.is_empty() && self.dynamic.binary_search(&machine).is_ok())
         {

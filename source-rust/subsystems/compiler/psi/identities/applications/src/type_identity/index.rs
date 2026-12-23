@@ -9,9 +9,9 @@ use super::vocabulary::{
 use super::{Error, Result, TypeIdentityPackageOwnerVisitor, framing::Reader, scoped, unadmitted};
 use numerics::arithmetic::ArithmeticDomain;
 
-pub(super) fn array_length(
+pub(super) fn array_length<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
 ) -> Result {
     match reader.production::<ArrayLengthForm>()? {
         ArrayLengthForm::Literal => reader.leaf_opaque(visitor),
@@ -23,9 +23,9 @@ pub(super) fn array_length(
     }
 }
 
-pub(super) fn expression(
+pub(super) fn expression<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
 ) -> Result {
     match reader.production::<IndexForm>()? {
         IndexForm::ConstName => grammar::name_value(reader, visitor),
@@ -251,9 +251,9 @@ pub(super) fn expression(
     }
 }
 
-fn static_arguments_group(
+fn static_arguments_group<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
 ) -> Result {
     compound(reader, visitor, |reader, visitor| {
         static_argument(reader, visitor)?;
@@ -265,7 +265,10 @@ fn static_arguments_group(
     })
 }
 
-fn pattern(reader: &mut Reader<'_>, visitor: &mut dyn TypeIdentityPackageOwnerVisitor) -> Result {
+fn pattern<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
+    reader: &mut Reader<'_>,
+    visitor: &mut V,
+) -> Result {
     match reader.peek::<PatternForm>() {
         None => expression(reader, visitor),
         Some(form) => {
@@ -306,10 +309,10 @@ fn pattern(reader: &mut Reader<'_>, visitor: &mut dyn TypeIdentityPackageOwnerVi
     }
 }
 
-fn group(
+fn group<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
-    member: fn(&mut Reader<'_>, &mut dyn TypeIdentityPackageOwnerVisitor) -> Result,
+    visitor: &mut V,
+    member: fn(&mut Reader<'_>, &mut V) -> Result,
 ) -> Result {
     if reader.next(b')') {
         return Ok(());
@@ -322,9 +325,9 @@ fn group(
     Ok(())
 }
 
-fn destructured_field(
+fn destructured_field<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
 ) -> Result {
     reader.expect_tag(Label::Field)?;
     compound(reader, visitor, |reader, visitor| {
@@ -340,9 +343,9 @@ fn destructured_field(
     })
 }
 
-fn proof_selector(
+fn proof_selector<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
 ) -> Result {
     reader.expect_tag(Label::ProofSelector)?;
     compound(reader, visitor, |reader, visitor| {
@@ -352,9 +355,9 @@ fn proof_selector(
     })
 }
 
-pub(super) fn static_argument(
+pub(super) fn static_argument<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
 ) -> Result {
     if reader
         .expect_tag(CoordinateTag::RuntimeValueCarrier)

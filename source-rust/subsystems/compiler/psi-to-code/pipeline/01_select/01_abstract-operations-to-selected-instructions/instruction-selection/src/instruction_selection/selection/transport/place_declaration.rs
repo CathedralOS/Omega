@@ -1,9 +1,115 @@
 // Queries legalized structural place declarations and block-parameter arrival
 // sites for transport planning.
 
+use std::cell::Cell;
+
 use legalized_operations::LegalizedStructuralContract;
 use semantic_vocabulary::{BlockId, OperationId, PlaceId, StructuralPlaceKind, StructuralTypeId};
 use terminal_psi::StructuralParameterDeclaration;
+
+#[derive(Clone, Copy)]
+struct VerifiedFunctionPlaces {
+    function: *const legalized_operations::LegalizedScalarFunction,
+    contract: *const LegalizedStructuralContract,
+    places_unique: bool,
+    parameters_unique: bool,
+}
+
+thread_local! {
+    static VERIFIED_FUNCTION_PLACES: Cell<Option<VerifiedFunctionPlaces>> = const { Cell::new(None) };
+}
+
+/// Scoped RAII witness asserting whether the active function's
+/// `structural_places` and structural parameter rosters contain duplicate IDs,
+/// turning per-operand uniqueness scans inside `select_function` into O(1).
+pub(crate) struct ScopedVerifiedFunctionPlaces {
+    previous: Option<VerifiedFunctionPlaces>,
+}
+
+impl Drop for ScopedVerifiedFunctionPlaces {
+    fn drop(&mut self) {
+        VERIFIED_FUNCTION_PLACES.with(|cell| cell.set(self.previous));
+    }
+}
+
+pub(crate) fn verify_function_places(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+) -> ScopedVerifiedFunctionPlaces {
+    let previous = VERIFIED_FUNCTION_PLACES.with(|cell| cell.get());
+    let next = source.structural.as_ref().map(|contract| {
+        let places_unique = are_places_unique(
+            contract.structural_places.iter().map(|row| row.id),
+            contract.structural_places.len(),
+        );
+        let has_block_params = source
+            .blocks
+            .iter()
+            .any(|block| !block.structural_parameters.is_empty());
+        let parameters_unique = if !has_block_params {
+            are_places_unique(
+                contract.parameters.iter().map(|row| row.semantic.place),
+                contract.parameters.len(),
+            )
+        } else {
+            let total = contract.parameters.len()
+                + source
+                    .blocks
+                    .iter()
+                    .map(|block| block.structural_parameters.len())
+                    .sum::<usize>();
+            are_places_unique(
+                contract
+                    .parameters
+                    .iter()
+                    .map(|row| row.semantic.place)
+                    .chain(source.block_structural_parameters().map(|row| row.place)),
+                total,
+            )
+        };
+        VerifiedFunctionPlaces {
+            function: std::ptr::from_ref(&**source),
+            contract: std::ptr::from_ref(contract),
+            places_unique,
+            parameters_unique,
+        }
+    });
+    VERIFIED_FUNCTION_PLACES.with(|cell| cell.set(next));
+    ScopedVerifiedFunctionPlaces { previous }
+}
+
+fn are_places_unique(iter: impl Iterator<Item = PlaceId>, expected_len: usize) -> bool {
+    if expected_len <= 1 {
+        return true;
+    }
+    let mut ids = Vec::with_capacity(expected_len);
+    let mut strictly_ascending = true;
+    let mut prev: Option<PlaceId> = None;
+    for id in iter {
+        if prev.is_some_and(|p| id <= p) {
+            strictly_ascending = false;
+        }
+        prev = Some(id);
+        ids.push(id);
+    }
+    if strictly_ascending {
+        return true;
+    }
+    ids.sort_unstable();
+    ids.windows(2).all(|pair| pair[0] != pair[1])
+}
+
+/// Returns `(places_unique, parameters_unique)` if `source` is the active
+/// function guarded by `verify_function_places`.
+#[inline]
+pub(crate) fn active_place_uniqueness(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+) -> Option<(bool, bool)> {
+    let contract = source.structural.as_ref()?;
+    let active = VERIFIED_FUNCTION_PLACES.with(|cell| cell.get())?;
+    (std::ptr::eq(active.function, std::ptr::from_ref(&**source))
+        && std::ptr::eq(active.contract, std::ptr::from_ref(contract)))
+    .then_some((active.places_unique, active.parameters_unique))
+}
 
 pub(crate) fn declares_operation_result(
     contract: &LegalizedStructuralContract,

@@ -244,6 +244,113 @@ impl CallingProgram {
         }
     }
 
+    /// Evaluate multiple declarations against the same calling policy, target, and
+    /// provider admission, hoisting `prepare_terminal_calling_policy` once across the
+    /// batch and running per-declaration evaluation in parallel via `worker_budget`.
+    pub fn evaluate_batch(
+        &self,
+        analysis: &terminal_interpreter::TerminalCallableAnalysis<'_, '_>,
+        policy: &terminal_psi::CallingPolicyInstance,
+        target: target::TargetProfile,
+        declarations: &[semantic_vocabulary::CallingSignatureId],
+        providers: &[build_providers::plans::ProviderPlan],
+        admission: &super::TerminalCallingPolicyAdmission,
+    ) -> Result<Vec<BoundaryCallingApplication>, String> {
+        if declarations.is_empty() {
+            return Ok(Vec::new());
+        }
+        if declarations.len() == 1 {
+            return Ok(vec![self.evaluate(
+                analysis,
+                policy,
+                target,
+                declarations[0],
+                providers,
+                admission.clone(),
+            )?]);
+        }
+        let owner = self
+            .artifact
+            .semantic_module()
+            .identities
+            .text(policy.declaring_application)
+            .ok_or("calling policy lost its exact declaring application")?;
+        let policy = *policy.policy.as_ref().map_err(Clone::clone)?;
+        let measurement = EvaluationMeasurementIdentity::TerminalPsi {
+            work_schedule: terminal_work::WorkSchedule::CURRENT.identity(),
+            storage_schedule: TerminalStorageScheduleIdentity::CURRENT,
+        };
+        let limits = BuildEvaluationSponsorLimits::new(
+            CALLING_EVALUATION_WORK,
+            1,
+            1,
+            1,
+            1_000_000,
+            1_000_000,
+            1_000_000,
+            1_000_000,
+        )
+        .ok_or("invalid compiler calling-policy resource limits")?;
+        let new_account =
+            || -> Result<build_model::accounting::EvaluationInvocationAccount, String> {
+                let sponsor = BuildEvaluationSponsor::new_with_measurement(limits, measurement)
+                    .map_err(|error| error.to_string())?;
+                sponsor
+                    .begin_invocation(measurement, limits.work_budget())
+                    .map_err(|error| error.to_string())
+            };
+        let setup_account = new_account()?;
+        let mut setup_meter = build_model::work::sponsored_meter(setup_account, None)
+            .map_err(|error| format!("calling policy work: {error:?}"))?;
+        let selected =
+            psi_target_layouts::terminal_target_context(self.artifact.view(), target.target_name());
+        let selected_entry = selected
+            .entry(
+                selected.terminal_psi(),
+                self.artifact.semantic_module(),
+                policy,
+            )
+            .map_err(|error| format!("calling policy canonical selection: {error}"))?;
+        let prepared = super::execution::prepare_terminal_calling_policy(
+            &self.artifact,
+            analysis,
+            policy,
+            target,
+            admission,
+            &mut setup_meter,
+        )?;
+        let run_one = |declaration: semantic_vocabulary::CallingSignatureId| -> Result<BoundaryCallingApplication, String> {
+            let account = new_account()?;
+            let abi = self
+                .artifact
+                .semantic_module()
+                .calling_abi_signature(declaration)
+                .ok_or("calling policy lost its exact declaration ABI")?
+                .identity(&self.artifact.semantic_module().identities)?;
+            let canonical = self.materialize_storage(
+                &abi,
+                target,
+                CallingStorageScope::Policy {
+                    entry: selected_entry,
+                    account: &account,
+                    admission,
+                },
+                providers,
+            )?;
+            let mut meter = build_model::work::sponsored_meter(account.clone(), None)
+                .map_err(|error| format!("calling policy work: {error:?}"))?;
+            let (plan, dispatch_only) = prepared.execute(&canonical.policy, account, &mut meter)?;
+            canonical.validate_opaque_movements(&plan, dispatch_only)?;
+            canonical.native_application_with_owner(&plan, dispatch_only, owner)
+        };
+        if worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            declarations.par_iter().map(|&decl| run_one(decl)).collect()
+        } else {
+            declarations.iter().map(|&decl| run_one(decl)).collect()
+        }
+    }
+
     pub(crate) fn materialize_default(
         &self,
         declaration: &semantic_vocabulary::CallingAbiIdentity,

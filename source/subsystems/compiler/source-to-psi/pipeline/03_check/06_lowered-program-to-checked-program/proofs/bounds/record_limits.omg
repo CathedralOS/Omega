@@ -26,26 +26,158 @@ public machine u64_field(
     owner_local: u32,
     field: u32
 ) -> bool8 {
-    let id: u64 = owner_local as u64;
-    transition {
-        field == 0 || id == 0 || id >(program.local_count as u64) || id > program.locals.length || program.locals[id - 1].is_mutable -> false,
-        _ -> {
-            let ty: u32 = program.locals[id - 1].type_id;
-            match |ir|::record_for(program, |types|::type_data_a(@facts.pool, ty)) {
-                |ir|::SourceRecord::Fields { first, count } -> {
-                    let slot: u64 = (first as u64) + ((field - 1) as u64);
-                    transition |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_DATA && field <= count && slot < program.field_count && slot < program.fields.length {
-                        false -> false,
-                        true -> {
-                            let row: |ir|::SourceField = program.fields[slot];
-                            let symbol: u64 = row.symbol as u64;
-                            !row.erased && row.type_id == |types|::TYPE_U64 && symbol > 0 && symbol <= facts.sym_types.length && facts.sym_types[symbol - 1] == row.type_id
-                        }
-                    }
-                },
-                _ -> false
+    valid_field(program, facts, owner_local, |ir|::FieldPath { field: field,.. }, |types|::TYPE_U64)
+}
+
+public machine unsigned_cursor(
+    carrier: u32
+) -> bool8 {
+    carrier == |types|::TYPE_U8 || carrier == |types|::TYPE_U16 || carrier == |types|::TYPE_U32 || carrier == |types|::TYPE_U64
+}
+
+public machine valid_field(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    owner: u32,
+    path: |ir|::FieldPath,
+    carrier: u32
+) -> bool8 {
+    let id: u64 = owner as u64;
+    id > 0 && id <= program.locals.length && owner <= program.local_count && !program.locals[id - 1].is_mutable && unsigned_cursor(carrier) && leaf_type(
+        program,
+        facts,
+        root_type(facts, program.locals[id - 1]),
+        path,
+        program.field_prefix_count as u64
+    ) == carrier
+
+    // An immutable value or a shared input is fixed for the call.
+    // Do not unwrap writable references or local aliases.
+    machine root_type(
+        facts: @|types|::LoweredTypes,
+        row: |ir|::LoweredLocal
+    ) -> u32 {
+        let ty: u32 = row.type_id;
+        match row.is_param && |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, ty) == |types|::REF_ACCESS_SHARED {
+            true -> |types|::reference_carrier(@facts.pool, ty),
+            false -> ty
+        }
+    }
+
+    // Visit declaration types from the root, in insertion order.
+    machine leaf_type(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        root: u32,
+        path: |ir|::FieldPath,
+        limit: u64
+    ) -> u32 {
+        let end: u64 = path.prefix as u64;
+        transition {
+            end > limit || end > program.field_prefixes.length -> 0,
+            end == 0 -> member_type(program, facts, root, path.field),
+            _ -> {
+                let start: u64 = first(program, end);
+                transition start == 0 || start > end {
+                    true -> 0,
+                    false -> descend(program, facts, root, start - 1, end, path.field)
+                }
             }
         }
+    }
+
+    machine first(
+        program: @|ir|::LoweredProgram,
+        end: u64
+    ) -> u64
+        terminates by end {
+        transition {
+            end == 0 || end > program.field_prefixes.length -> 0,
+            program.field_prefixes[end - 1].prefix == 0 -> end,
+            program.field_prefixes[end - 1].prefix != end - 1 -> 0,
+            _ -> first(program, end - 1)
+        }
+    }
+
+    machine descend(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        ty: u32,
+        slot: u64,
+        end: u64,
+        leaf: u32
+    ) -> u32
+        requires slot <= end && end <= program.field_prefixes.length
+        terminates by end - slot {
+        transition {
+            ty == 0 -> 0,
+            slot == end -> member_type(program, facts, ty, leaf),
+            _ -> descend(program, facts, member_type(program, facts, ty, program.field_prefixes[slot].field), slot + 1, end, leaf)
+        }
+    }
+
+    machine member_type(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        ty: u32,
+        field: u32
+    ) -> u32 {
+        transition field == 0 || |types|::type_kind(@facts.pool, ty) != |types|::TY_KIND_DATA {
+            true -> 0,
+            false ->
+                match |ir|::record_for(program, |types|::type_data_a(@facts.pool, ty)) {
+                    |ir|::SourceRecord::Fields { first, count } -> {
+                        let slot: u64 = (first as u64) + ((field - 1) as u64);
+                        transition field <= count && slot < program.field_count && slot < program.fields.length {
+                            false -> 0,
+                            true -> {
+                                let row: |ir|::SourceField = program.fields[slot];
+                                let symbol: u64 = row.symbol as u64;
+                                match !row.erased && symbol > 0 && symbol <= facts.sym_types.length && facts.sym_types[symbol - 1] == row.type_id {
+                                    true -> row.type_id,
+                                    false -> 0
+                                }
+                            }
+                        }
+                    },
+                    _ -> 0
+                }
+        }
+    }
+}
+
+// Compare the full owner-relative path. Each prefix must point backward.
+public machine same_path(
+    program: @|ir|::LoweredProgram,
+    a: |ir|::FieldPath,
+    b: |ir|::FieldPath,
+    limit: u64
+) -> bool8
+    terminates by limit {
+    let x: u64 = a.prefix as u64;
+    let y: u64 = b.prefix as u64;
+    transition {
+        a.field != b.field || x > limit || y > limit || x > program.field_prefixes.length || y > program.field_prefixes.length -> false,
+        x == 0 || y == 0 -> x == y,
+        _ -> same_path(program, program.field_prefixes[x - 1], program.field_prefixes[y - 1], limit - 1)
+    }
+}
+
+public machine reads_path(
+    program: @|ir|::LoweredProgram,
+    value: u32,
+    record: u32,
+    path: |ir|::FieldPath,
+    limit: u64
+) -> bool8
+    terminates by limit {
+    let row: |ir|::LoweredInst = instruction(program, value);
+    let parent: u64 = path.prefix as u64;
+    transition {
+        path.field == 0 || row.op != |ir|::OP_FIELD_READ || row.imm_u64 != 0 || row.arg_b != path.field - 1 -> false,
+        parent == 0 -> record != 0 && |bounds|::stable_local(program, row.arg_a) == record,
+        parent > limit || parent > program.field_prefixes.length -> false,
+        _ -> reads_path(program, row.arg_a, record, program.field_prefixes[parent - 1], parent - 1)
     }
 }
 
@@ -96,7 +228,9 @@ machine comparison(
 // A sum or a forwarded cursor may reach its endpoint. Indexing and
 // incrementing need a strict bound. Only the increment can use any field.
 public data CursorLimit [copy] {
-    case Field(record: u32, field: u32, strict: bool8);
+    case Field(record: u32, path: |ir|::FieldPath, strict: bool8);
+    // An SSA read of the upper field named in the entry contract.
+    case Read(value: u32);
     case Step;
 }
 
@@ -117,17 +251,28 @@ public machine bounded_cursor(
 ) -> bool8 {
     let id: u64 = cursor as u64;
     transition {
-        id == 0 || id > program.locals.length || cursor > program.local_count || program.locals[id - 1].is_mutable || program.locals[id - 1].type_id != |types|::TYPE_U64 ->
+        id == 0 || id > program.locals.length || cursor > program.local_count || program.locals[id - 1].is_mutable || !unsigned_cursor(program.locals[id - 1].type_id) ->
             false,
         _ -> {
             let direct: bool8 = match goal {
-                CursorLimit::Field { record, field, strict } -> {
+                CursorLimit::Field { record, path, strict } -> {
                     let test: CursorTest = match strict {
                         true -> CursorTest::Below,
                         false -> CursorTest::AtMost
                     };
-                    u64_field(program, @program.types, record, field) && on_path(program, cursor, record, field, test, branches, positive, negative, 0)
+                    valid_field(program, @program.types, record, path, program.locals[id - 1].type_id) && on_path(
+                        program,
+                        cursor,
+                        record,
+                        path,
+                        test,
+                        branches,
+                        positive,
+                        negative,
+                        0
+                    )
                 },
+                CursorLimit::Read { .. } -> false,
                 CursorLimit::Step -> false
             };
             let indexed: bool8 = |ir|::guard_index_ready(program);
@@ -167,22 +312,28 @@ public machine bounded_cursor(
             slot == 0 || slot > program.guard_count || slot > program.guards.length || remaining == 0 -> false,
             _ -> {
                 let guard: |ir|::EntryGuard = program.guards[slot - 1];
-                let found: bool8 = guard.machine_id == caller && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
-                    |ir|::ScalarGuard::Ordered { lower, upper } -> {
+                let found: bool8 = guard.machine_id == caller && cursor != 0 && cursor <= program.locals.length && guard.carrier == program.locals[cursor - 1].type_id
+                    && match guard.predicate {
+                    |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } -> {
+                        let endpoint: |ir|::FieldPath = |ir|::FieldPath { field: upper.field, prefix: upper_prefix };
                         let same: bool8 = match goal {
-                            CursorLimit::Field { record, field,.. } -> upper.local == record && upper.field == field,
+                            CursorLimit::Field { record, path,.. } ->
+                                upper.local == record && same_path(program, path, endpoint, program.field_prefix_count as u64),
+                            CursorLimit::Read { value } -> reads_path(program, value, upper.local, endpoint, program.field_prefix_count as u64),
                             CursorLimit::Step -> true
                         };
                         let strict: bool8 = match goal {
                             CursorLimit::Field { strict as required,.. } -> required,
+                            CursorLimit::Read { .. } -> false,
                             CursorLimit::Step -> true
                         };
-                        same && lower.local == cursor && lower.field == 0 && !lower.is_length && !upper.is_length && u64_field(
+                        same && lower.local == cursor && lower.field == 0 && !lower.is_length && !upper.is_length && valid_field(
                             program,
                             @program.types,
                             upper.local,
-                            upper.field
-                        ) && (!strict || on_path(program, cursor, upper.local, upper.field, CursorTest::ExcludesEndpoint, branches, positive, negative, 0))
+                            endpoint,
+                            guard.carrier
+                        ) && (!strict || on_path(program, cursor, upper.local, endpoint, CursorTest::ExcludesEndpoint, branches, positive, negative, 0))
                     },
                     _ -> false
                 };
@@ -204,7 +355,7 @@ public machine bounded_cursor(
         program: @|ir|::LoweredProgram,
         cursor: u32,
         record: u32,
-        field: u32,
+        path: |ir|::FieldPath,
         test: CursorTest,
         branches: @[|bounds|::Branch],
         positive: @|bounds|::BlockSet,
@@ -219,17 +370,19 @@ public machine bounded_cursor(
                 let yes: bool8 = |bounds|::has_block(positive, slot);
                 let no: bool8 = |bounds|::has_block(negative, slot);
                 let branch: |bounds|::Branch = branches[slot];
-                let forward: bool8 = yes != no && |bounds|::stable_local(program, branch.left_value) == cursor && reads_field(
+                let forward: bool8 = yes != no && |bounds|::stable_local(program, branch.left_value) == cursor && reads_path(
                     program,
                     branch.right_value,
                     record,
-                    field
+                    path,
+                    program.field_prefix_count as u64
                 );
-                let reverse: bool8 = yes != no && |bounds|::stable_local(program, branch.right_value) == cursor && reads_field(
+                let reverse: bool8 = yes != no && |bounds|::stable_local(program, branch.right_value) == cursor && reads_path(
                     program,
                     branch.left_value,
                     record,
-                    field
+                    path,
+                    program.field_prefix_count as u64
                 );
                 let edge: |bounds|::Order = |bounds|::order(branch.op, yes, forward);
                 let fits: bool8 = match test {
@@ -239,7 +392,7 @@ public machine bounded_cursor(
                 };
                 transition (forward || reverse) && fits {
                     true -> true,
-                    false -> on_path(program, cursor, record, field, test, branches, positive, negative, slot + 1)
+                    false -> on_path(program, cursor, record, path, test, branches, positive, negative, slot + 1)
                 }
             }
         }
@@ -268,7 +421,7 @@ machine inherited(
         true -> {
             let guard: |ir|::EntryGuard = program.guards[remaining - 1];
             let same: bool8 = guard.machine_id == caller && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
-                |ir|::ScalarGuard::Ordered { lower, upper } ->
+                |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } if upper_prefix == 0 ->
                     !limit.length && lower.local == limit.record && lower.field == limit.value && !lower.is_length && upper.local == limit.upper
                         && upper.field == 0 && !upper.is_length,
                 |ir|::ScalarGuard::LengthBound { value, collection } ->

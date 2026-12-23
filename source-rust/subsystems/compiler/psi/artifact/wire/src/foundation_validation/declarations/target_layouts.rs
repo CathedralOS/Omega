@@ -40,41 +40,12 @@ fn has_realization_field(
         .is_ok()
 }
 
-fn insert_sorted_unique<T: Copy + Ord>(values: &mut Vec<T>, value: T) -> bool {
-    if let Some(&last) = values.last() {
-        match last.cmp(&value) {
-            std::cmp::Ordering::Less => {
-                values.push(value);
-                return true;
-            }
-            std::cmp::Ordering::Equal => return false,
-            std::cmp::Ordering::Greater => {}
-        }
-    } else {
-        values.push(value);
-        return true;
+fn has_duplicate<T: Ord>(values: &mut [T]) -> bool {
+    if values.len() <= 1 {
+        return false;
     }
-    let first = values[0];
-    match value.cmp(&first) {
-        std::cmp::Ordering::Less => {
-            values.insert(0, value);
-            return true;
-        }
-        std::cmp::Ordering::Equal => return false,
-        std::cmp::Ordering::Greater => {}
-    }
-    let last_index = values.len() - 1;
-    if last_index <= 1 {
-        values.insert(1, value);
-        return true;
-    }
-    match values[1..last_index].binary_search(&value) {
-        Ok(_) => false,
-        Err(offset) => {
-            values.insert(1 + offset, value);
-            true
-        }
-    }
+    values.sort_unstable();
+    values.windows(2).any(|pair| pair[0] == pair[1])
 }
 
 pub(crate) fn validate(
@@ -101,10 +72,10 @@ pub(crate) fn validate(
                 .text(application.policy_identity)
                 .is_none()
             || module.identities.text(application.plan_identity).is_none()
-            || !insert_sorted_unique(&mut records, application.record)
         {
             return malformed("layout application has absent or duplicate identity");
         }
+        records.push(application.record);
         let Some(record) = module.structural_type(application.record) else {
             return malformed("layout application has no record");
         };
@@ -274,7 +245,6 @@ pub(crate) fn validate(
                             return malformed("layout case ordinal is outside its schema");
                         };
                         if row.key == 0
-                            || !insert_sorted_unique(&mut keys, row.key)
                             || (!numbered && ordinal != position)
                             || row
                                 .identity
@@ -294,6 +264,7 @@ pub(crate) fn validate(
                                 "tagged layout case differs from its semantic declaration",
                             );
                         }
+                        keys.push(row.key);
                         validate_scope(
                             module,
                             realization,
@@ -305,6 +276,9 @@ pub(crate) fn validate(
                                 retired: &row.retired_payload_identities,
                             },
                         )?;
+                    }
+                    if has_duplicate(&mut keys) {
+                        return malformed("layout schema argument has duplicate key");
                     }
                     realization
                         .sum_geometry(fields, represented)
@@ -335,6 +309,9 @@ pub(crate) fn validate(
                 }
                 _ => return malformed("layout schema ABI differs from its structural shape"),
             }
+            if has_duplicate(&mut keys) {
+                return malformed("layout schema argument has duplicate key");
+            }
             let mut resolved = record.clone();
             let StructuralTypeShape::Record { fields, storage } = &mut resolved.shape else {
                 unreachable!()
@@ -358,6 +335,9 @@ pub(crate) fn validate(
                 Some(realization),
             )?;
         }
+    }
+    if has_duplicate(&mut records) {
+        return malformed("layout application has absent or duplicate identity");
     }
     for declaration in &module.types.structural_types {
         if let StructuralTypeShape::Record {
@@ -443,10 +423,10 @@ fn validate_scope(
             || (!numbered && position != ordinal)
             || input.schema_field != source.id
             || input.key == 0
-            || !insert_sorted_unique(keys, input.key)
         {
             return malformed("layout schema argument has stale field correspondence");
         }
+        keys.push(input.key);
         captured_mask |= bit;
         let geometry = if let Some(scalar) = source.field_type.scalar_type() {
             terminal_semantics::scalar_field_storage_geometry(scalar, Some(carriers))

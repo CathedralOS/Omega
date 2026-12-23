@@ -466,7 +466,7 @@ fn prepare(
 /// machine guarantee is recorded as a [`WithheldGuaranteeFact`] so Stage 06->07
 /// accounting never loses it silently. An entry requirement is never dropped,
 /// because a consumer must still establish it.
-fn withhold_unpublishable_guarantees(
+pub fn withhold_unpublishable_guarantees(
     module: &mut terminal_psi::TerminalModule,
     record_withheld: bool,
 ) -> (Vec<WithheldGuaranteeFact>, bool) {

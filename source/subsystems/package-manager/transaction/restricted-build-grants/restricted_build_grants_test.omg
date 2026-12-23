@@ -85,13 +85,13 @@ public machine test_upsert_and_blake3_phase_keys(
     mutable k3: [u8; 32];
     k3[0] = 20u8;
 
-    let u1: |rbg|::UpsertResult = |rbg|::upsert_request(@mutable bufs.rows, 0u64, k1, 100u64);
+    let u1: |rbg|::UpsertResult = |rbg|::upsert_request_slice(@mutable bufs.rows[..], 0u64, k1, 100u64);
     require_true(u1.err == |rbg|::GRANT_OK && u1.new_len == 1u64);
-    let u2: |rbg|::UpsertResult = |rbg|::upsert_request(@mutable bufs.rows, 1u64, k2, 300u64);
+    let u2: |rbg|::UpsertResult = |rbg|::upsert_request_slice(@mutable bufs.rows[..], 1u64, k2, 300u64);
     require_true(u2.err == |rbg|::GRANT_OK && u2.new_len == 2u64);
-    let u3: |rbg|::UpsertResult = |rbg|::upsert_request(@mutable bufs.rows, 2u64, k3, 200u64);
+    let u3: |rbg|::UpsertResult = |rbg|::upsert_request_slice(@mutable bufs.rows[..], 2u64, k3, 200u64);
     require_true(u3.err == |rbg|::GRANT_OK && u3.new_len == 3u64);
-    let u4: |rbg|::UpsertResult = |rbg|::upsert_request(@mutable bufs.rows, 3u64, k3, 250u64);
+    let u4: |rbg|::UpsertResult = |rbg|::upsert_request_slice(@mutable bufs.rows[..], 3u64, k3, 250u64);
     require_true(u4.err == |rbg|::GRANT_OK && u4.new_len == 3u64);
 
     require_true(bufs.rows[0].key[0] == 10u8 && bufs.rows[0].text_hash == 100u64 && bufs.rows[1].key[0] == 20u8 && bufs.rows[1].text_hash == 250u64
@@ -121,7 +121,7 @@ public machine test_occurrence_build_grants(
         has_occurrence: true,
         accepted_row_mask: 5u64 // bits 0 and 2
     };
-    let sel: |rbg|::SelectGrantsResult = |rbg|::select_occurrence_build_grants(@bufs.sections[..], 2u64, @mutable bufs.dep_masks);
+    let sel: |rbg|::SelectGrantsResult = |rbg|::select_occurrence_build_grants_into(@bufs.sections[..], 2u64, @mutable bufs.dep_masks[..]);
     require_true(sel.selected && sel.deployment_count == 2u64);
 
     // Bit 0 accepted by both deployments -> admitted; bit 1 only in deployment 0 -> denied unless phase admits!
@@ -138,13 +138,13 @@ public machine test_occurrence_build_grants(
     bufs.dep_masks[0] = 0xAAu64;
     bufs.dep_masks[1] = 0xBBu64;
     bufs.sections[1].package_name_id = 8;
-    let bad_name: |rbg|::SelectGrantsResult = |rbg|::select_occurrence_build_grants(@bufs.sections[..], 2u64, @mutable bufs.dep_masks);
+    let bad_name: |rbg|::SelectGrantsResult = |rbg|::select_occurrence_build_grants_into(@bufs.sections[..], 2u64, @mutable bufs.dep_masks[..]);
     require_true(!bad_name.selected && bufs.dep_masks[0] == 0xAAu64 && bufs.dep_masks[1] == 0xBBu64);
 
     // Ambiguous origin match (match_count == 2) refuses selection without mutating out_masks.
     bufs.sections[1].package_name_id = 7;
     bufs.sections[1].match_count = 2;
-    let ambig: |rbg|::SelectGrantsResult = |rbg|::select_occurrence_build_grants(@bufs.sections[..], 2u64, @mutable bufs.dep_masks);
+    let ambig: |rbg|::SelectGrantsResult = |rbg|::select_occurrence_build_grants_into(@bufs.sections[..], 2u64, @mutable bufs.dep_masks[..]);
     require_true(!ambig.selected && bufs.dep_masks[0] == 0xAAu64 && bufs.dep_masks[1] == 0xBBu64);
 }
 
@@ -207,7 +207,7 @@ public machine test_merge_sorted_requests(
         |rbg|::RequestRow { key: k3, text_hash: 350u64 },
         |rbg|::RequestRow { key: k4, text_hash: 400u64 }
     ];
-    let merged: |rbg|::UpsertResult = |rbg|::merge_sorted_requests(@existing[..], 2u64, @incoming[..], 3u64, @mutable bufs.rows);
+    let merged: |rbg|::UpsertResult = |rbg|::merge_sorted_requests_into(@existing[..], 2u64, @incoming[..], 3u64, @mutable bufs.rows[..]);
     require_true(merged.err == |rbg|::GRANT_OK && merged.new_len == 4u64);
     require_true(bufs.rows[0].key[0] == 1u8 && bufs.rows[0].text_hash == 100u64);
     require_true(bufs.rows[1].key[0] == 2u8 && bufs.rows[1].text_hash == 200u64);
@@ -219,14 +219,14 @@ public machine test_merge_sorted_requests(
         |rbg|::RequestRow { key: k3, text_hash: 300u64 },
         |rbg|::RequestRow { key: k1, text_hash: 100u64 }
     ];
-    let bad_merge: |rbg|::UpsertResult = |rbg|::merge_sorted_requests(@unsorted[..], 2u64, @incoming[..], 1u64, @mutable bufs.rows);
+    let bad_merge: |rbg|::UpsertResult = |rbg|::merge_sorted_requests_into(@unsorted[..], 2u64, @incoming[..], 1u64, @mutable bufs.rows[..]);
     require_true(bad_merge.err == |rbg|::ERR_INVALID_ORDER && bufs.rows[0].key[0] == 1u8);
     require_true(!|rbg|::build_phase_admits_target(@unsorted[..], 2u64, @k3, 300u64));
 
-    // Unsorted table passed to upsert_request fails closed without mutating rows.
+    // Unsorted table passed to upsert_request_slice fails closed without mutating rows.
     bufs.rows[0] = |rbg|::RequestRow { key: k3, text_hash: 300u64 };
     bufs.rows[1] = |rbg|::RequestRow { key: k1, text_hash: 100u64 };
-    let bad_upsert: |rbg|::UpsertResult = |rbg|::upsert_request(@mutable bufs.rows, 2u64, k4, 400u64);
+    let bad_upsert: |rbg|::UpsertResult = |rbg|::upsert_request_slice(@mutable bufs.rows[..], 2u64, k4, 400u64);
     require_true(bad_upsert.err == |rbg|::ERR_INVALID_ORDER && bad_upsert.new_len == 2u64 && bufs.rows[0].key[0] == 3u8);
 }
 

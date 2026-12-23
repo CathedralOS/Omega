@@ -68,8 +68,8 @@ impl FoldedTargetProgram {
         let artifact = CanonicalTerminalArtifact::from_closed_parts(closed, record, debug.as_ref())
             .map_err(|error| error.to_string())?;
         let artifact = match original.publication_metadata() {
-            Some(metadata) => artifact
-                .with_publication(Arc::clone(metadata), evidence)
+            Some(_) => artifact
+                .with_publication_from_prior(original, evidence)
                 .map_err(|error| error.to_string())?,
             None => artifact,
         };

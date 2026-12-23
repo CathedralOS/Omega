@@ -1,0 +1,236 @@
+// Canonical physical binding for one admitted requirement. Settlement constructs
+// this value, and independent verification reconstructs it from the same plan.
+use bindings.omg as bd;
+use function_field.omg as field;
+use {target_vocabulary}/calling/boundary.omg;
+use {backend_target}/target_profile.omg as tp;
+use {backend_calling_conventions}/vocabulary.omg as cc;
+use {backend_calling_conventions}/plans.omg;
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg as plan;
+use {backend_calling_conventions}/plans/plan_identity.omg as pi;
+use {compiler_foundation}/language-core/machine/native_arch.omg as na;
+
+public data InstalledCalling [copy] {
+    application: |bd|::CallingApplication;
+    call: |plan|::CallPlanSummary;
+    parameter_start: u64;
+}
+
+public data Mechanism [copy] {
+    case BuildImport(locator: u64, stack: |boundary|::NativeBindingStack);
+    case Table(byte_offset: u32, table_operand: u32, dispatch_only: bool8, stack: |boundary|::NativeBindingStack);
+    case SystemCall(number: u64);
+}
+
+public data NativeRealization [copy] {
+    profile: u8;
+    requirement_id: u64;
+    execution: |boundary|::NativeBindingExecution;
+    entry_plan: [u8; 32];
+    mechanism: Mechanism;
+}
+
+public data Outcome [copy] {
+    case RefusedCalling(reason: u8);
+    case InvalidPlan;
+    case InvalidStack;
+    case InvalidDispatch;
+    case UnsupportedTarget;
+    case InsufficientStorage;
+    case Admitted(value: NativeRealization);
+}
+
+public machine realize(
+    row: |bd|::RetainedNativeBinding,
+    profile: u8,
+    installed: InstalledCalling,
+    retained: @[|bd|::RetainedCallingAppEntry],
+    parameters: @[|cc|::ValueShape],
+    placements: @mutable [|pi|::PlacementRef]
+) -> Outcome {
+    let unresolved: |tp|::NativeTarget = |tp|::native_target(255, 255, 0, 0);
+    let native: |tp|::NativeTarget = |tp|::profile_native_target(profile, unresolved);
+    let app: |bd|::CallingApplication = installed.application;
+    let admitted: |bd|::CallingResult = |bd|::validate_native_calling(row, native, app, retained);
+    let call: |plan|::CallPlanSummary = installed.call;
+    let start: u64 = installed.parameter_start;
+    transition {
+        |tp|::native_target_eq(native, unresolved) -> Outcome::UnsupportedTarget,
+        admitted.status != |bd|::CALL_OK -> Outcome::RefusedCalling { reason: admitted.status },
+        call.error != |plan|::PLAN_OK || |boundary|::digest32_is_zero(@app.entry.promise) -> Outcome::InvalidPlan,
+        start > parameters.length || call.param_count > parameters.length - start -> Outcome::InvalidPlan,
+        _ -> {
+            let value: NativeRealization = NativeRealization {
+                profile: profile,
+                requirement_id: row.requirement_id,
+                execution: admitted.execution,
+                entry_plan: app.entry.promise,
+                ..
+            };
+            transition row.binding {
+                |bd|::EvaluatedNativeBinding::Syscall { number } ->
+                    system_call(value, number, installed, @parameters[start..start + call.param_count], placements),
+                |bd|::EvaluatedNativeBinding::Import { .. } -> user_call(value, row, installed),
+                |bd|::EvaluatedNativeBinding::FunctionField { .. } -> user_call(value, row, installed)
+            }
+        }
+    }
+}
+
+machine user_call(
+    value: NativeRealization,
+    row: |bd|::RetainedNativeBinding,
+    installed: InstalledCalling
+) -> Outcome {
+    let app: |bd|::CallingApplication = installed.application;
+    let policy: u8 = |cc|::policy_native_for_target(app.target);
+    let stack: |boundary|::NativeBindingStack = |boundary|::native_binding_stack_for_requirement(value.profile, value.execution, row.caller_stack_bytes);
+    transition {
+        policy == |cc|::POLICY_NONE || installed.call.policy != policy || installed.call.entry_control.kind != |cc|::ENTRY_CTRL_CALL_RETURN ->
+            Outcome::InvalidPlan,
+        !|boundary|::native_binding_stack_permits(stack, value.profile, @value.execution.receipt) -> Outcome::InvalidStack,
+        _ -> {
+            mutable out: NativeRealization = value;
+            match row.binding {
+                |bd|::EvaluatedNativeBinding::Syscall { .. } -> Outcome::InvalidPlan,
+                |bd|::EvaluatedNativeBinding::Import { locator } -> {
+                    out.mechanism = Mechanism::BuildImport { locator: locator, stack: stack };
+                    Outcome::Admitted { value: out }
+                },
+                |bd|::EvaluatedNativeBinding::FunctionField { formal, byte_offset, table_operand } -> {
+                    let dispatch: |field|::FunctionFieldDispatchResult = |field|::compute_function_field_dispatch(
+                        formal,
+                        byte_offset,
+                        table_operand,
+                        app.has_dispatch_only_formal,
+                        app.dispatch_only_formal
+                    );
+                    let operand: u64 = table_operand as u64;
+                    match dispatch.status != |field|::DISPATCH_OK || operand > installed.call.param_count || (operand == installed.call.param_count
+                            && !dispatch.dispatch_only) {
+                        true -> Outcome::InvalidDispatch,
+                        false -> {
+                            out.mechanism = Mechanism::Table {
+                                byte_offset: dispatch.byte_offset,
+                                table_operand: dispatch.table_operand,
+                                dispatch_only: dispatch.dispatch_only,
+                                stack: stack
+                            };
+                            Outcome::Admitted { value: out }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine system_call(
+    value: NativeRealization,
+    number: u64,
+    installed: InstalledCalling,
+    parameters: @[|cc|::ValueShape],
+    placements: @mutable [|pi|::PlacementRef]
+) -> Outcome {
+    let policy: u8 = |cc|::policy_native_syscall_for_target(installed.application.target);
+    let call: |plan|::CallPlanSummary = installed.call;
+    transition {
+        policy == |cc|::POLICY_NONE -> Outcome::UnsupportedTarget,
+        number > 9223372036854775807u64 || call.policy != policy || call.entry_control.kind != |cc|::ENTRY_CTRL_SUPERVISOR_CALL -> Outcome::InvalidPlan,
+        parameters.length > placements.length -> Outcome::InsufficientStorage,
+        _ -> {
+            // The kernel ABI has six argument words, one result register and
+            // no stack locations. Zero-size parameters still get placements.
+            mutable locations: [|cc|::ValueLocation; 7];
+            mutable clobbers: [|na|::MachineRegister; 42];
+            mutable ranges: [|plan|::ByteInterval; 7];
+            mutable stack: [|plan|::ByteInterval; 0];
+            let entry: |plans|::BoundaryEntryResult = |plans|::evaluate_ordinary_boundary_entry_plan(
+                policy,
+                parameters,
+                call.has_result,
+                call.result.shape,
+                placements,
+                @mutable locations[..],
+                @mutable clobbers[..],
+                @mutable ranges[..],
+                @mutable stack[..]
+            );
+            let expected: |plan|::CallPlanSummary = entry.call;
+            transition {
+                call.entry_control.immediate != expected.entry_control.immediate || !|cc|::reg_eq(call.entry_control.number_register, expected.entry_control.number_register) || call.stack_alignment != expected.stack_alignment || call.shadow_bytes != expected.shadow_bytes || call.loc_count != expected.loc_count || call.clobber_count != expected.clobber_count || (call.has_result && (call.result.locations.start != expected.result.locations.start || call.result.locations.end != expected.result.locations.end)) ->
+                    Outcome::InvalidPlan,
+                entry.error != 0 || expected.param_count != parameters.length || expected.loc_count > locations.length || expected.clobber_count > clobbers.length ->
+                    Outcome::InvalidPlan,
+                _ -> {
+                    mutable hasher: |pi|::PlanHasher;
+                    let callbacks: [|pi|::CallbackMatRef; 0] = [];
+                    let slots: [u64; 0] = [];
+                    let promise: [u8; 32] = |plans|::boundary_contract_commitment_digest(
+                        @mutable hasher,
+                        expected,
+                        entry.state,
+                        @placements[..parameters.length],
+                        @locations[..expected.loc_count],
+                        @clobbers[..expected.clobber_count],
+                        @callbacks[..],
+                        @slots[..]
+                    );
+                    transition |bd|::compare_digest(@promise, @value.entry_plan) == 0 {
+                        false -> Outcome::InvalidPlan,
+                        true -> {
+                            mutable out: NativeRealization = value;
+                            out.mechanism = Mechanism::SystemCall { number: number };
+                            Outcome::Admitted { value: out }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine same_execution(
+    a: |boundary|::NativeBindingExecution,
+    b: |boundary|::NativeBindingExecution
+) -> bool8 {
+    a.valid && b.valid && |bd|::compare_digest(@a.receipt, @b.receipt) == 0 && |bd|::compare_digest(@a.contract, @b.contract) == 0 && |bd|::compare_digest(
+        @a.calling,
+        @b.calling
+    ) == 0
+}
+
+machine
+    same_stack(a: |boundary|::NativeBindingStack, b: |boundary|::NativeBindingStack)
+    -> bool8 {
+    a.valid && b.valid && a.kind == b.kind && a.bytes == b.bytes && same_execution(a.execution, b.execution)
+}
+
+public machine same_realization(
+    expected: NativeRealization,
+    actual: NativeRealization
+) -> bool8 {
+    transition expected.profile == actual.profile && expected.requirement_id == actual.requirement_id && same_execution(expected.execution, actual.execution)
+            && |bd|::compare_digest(@expected.entry_plan, @actual.entry_plan) == 0 {
+        false -> false,
+        true ->
+            match expected.mechanism {
+                Mechanism::BuildImport { locator, stack } ->
+                    match actual.mechanism {
+                        Mechanism::BuildImport { locator as other, stack as used } -> locator == other && same_stack(stack, used),
+                        _ -> false
+                    },
+                Mechanism::Table { byte_offset, table_operand, dispatch_only, stack } ->
+                    match actual.mechanism {
+                        Mechanism::Table { byte_offset as offset, table_operand as operand, dispatch_only as only, stack as used } ->
+                            byte_offset == offset && table_operand == operand && dispatch_only == only && same_stack(stack, used),
+                        _ -> false
+                    },
+                Mechanism::SystemCall { number } ->
+                    match actual.mechanism {
+                        Mechanism::SystemCall { number as other } -> number == other,
+                        _ -> false
+                    }
+            }
+    }
+}

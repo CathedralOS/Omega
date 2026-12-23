@@ -124,6 +124,12 @@ public machine lex_unit_reusing(
                 span_end: 0u64
             }
         },
+        |x86|::cpu_supports(|x86|::Feature::Avx2) && |x86|::cpu_supports(|x86|::Feature::Sse4_2) && |x86|::cpu_supports(|x86|::Feature::Bmi1) -> {
+            |tokens_ir|::stream_init(tokens, source.length as u32);
+            let pair_kind: @[u8; 4096] = @|prefixes|::PAIR_KIND;
+            let result: LexResult = fill_tokens_avx2(source, first_token_offset(source), tokens, 0u64, 0u64, pair_kind);
+            finish_lexing(tokens, result)
+        },
         _ -> {
             |tokens_ir|::stream_init(tokens, source.length as u32);
             let run_tables: |scan|::RunEndsTables = |scan|::run_ends_tables();
@@ -276,6 +282,162 @@ public machine lex_unit_reusing(
                                     false -> 0u64
                                 };
                                 fill_tokens(source, after, tokens, count, rest, run_tables, pair_kind)
+                            },
+                            _ -> LexResult {
+                                    status: OUTSIDE_LEXICAL_PROFILE,
+                                    span_start: position,
+                                    span_end: position + 1u64
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Each successful step publishes at least one token, even when a
+    // complex literal consumes the rest of the window. Keep index local
+    // and synchronize token_len only at the scalar scanner and EOF.
+    machine fill_tokens_avx2(
+        source: @[u8],
+        position: u64,
+        tokens: @mutable |tokens_ir|::CompactTokenStream,
+        index: u64,
+        ends: u64,
+        pair_kind: @[u8; 4096]
+    ) -> LexResult
+        requires position <= source.length, source.length <= 4294967295u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Avx2)
+            && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+            && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
+        transition {
+            source.length >= 128u64 && position <= source.length - 128u64 && index < |tokens_ir|::COMPACT_MAX_TOKENS && source[position] != 34u8 && source[position] != 39u8 -> {
+                let packed: u64 = fill_tokens_fast_avx2(source, position, @mutable tokens.kinds, @mutable tokens.starts, index, ends, pair_kind);
+                let stop_pos: u64 = packed & 4294967295u64;
+                let new_index: u64 = (packed >> 32u64) & 16777215u64;
+                let status: u64 = (packed >> 56u64) & 3u64;
+                transition {
+                    status == 2u64 && stop_pos + 2u64 <= source.length && new_index >= index && new_index < |tokens_ir|::COMPACT_MAX_TOKENS -> {
+                        let line_stop: u64 = |scan|::find_nl_avx2(source, stop_pos + 2u64, source.length);
+                        tokens.kinds[new_index] = |tokens_ir|::KIND_COMMENT_LINE;
+                        tokens.starts[new_index] = stop_pos as u32;
+                        let next_idx: u64 = new_index + 1u64;
+                        transition next_idx > index && next_idx <= |tokens_ir|::COMPACT_MAX_TOKENS {
+                            true -> fill_tokens_avx2(source, line_stop, tokens, next_idx, 0u64, pair_kind),
+                            false -> slow_avx2(source, position, tokens, index, 0u64, pair_kind)
+                        }
+                    },
+                    stop_pos < source.length && new_index > index && new_index <= |tokens_ir|::COMPACT_MAX_TOKENS ->
+                        slow_avx2(source, stop_pos, tokens, new_index, 0u64, pair_kind),
+                    stop_pos < source.length && new_index == index -> slow_avx2(source, stop_pos, tokens, index, 0u64, pair_kind),
+                    stop_pos == source.length && new_index <= |tokens_ir|::COMPACT_MAX_TOKENS -> {
+                        tokens.token_len = new_index;
+                        LexResult { status: OK, span_start: 0u64, span_end: stop_pos }
+                    },
+                    _ -> slow_avx2(source, position, tokens, index, 0u64, pair_kind)
+                }
+            },
+            position < source.length -> slow_avx2(source, position, tokens, index, ends, pair_kind),
+            _ -> {
+                tokens.token_len = index;
+                LexResult { status: OK, span_start: 0u64, span_end: position }
+            }
+        }
+    }
+
+    // Handle tails, ambiguous prefixes, long identifiers and literals.
+    // Here the mask is relative to position, as in fill_tokens.
+    machine slow_avx2(
+        source: @[u8],
+        position: u64,
+        tokens: @mutable |tokens_ir|::CompactTokenStream,
+        index: u64,
+        ends: u64,
+        pair_kind: @[u8; 4096]
+    ) -> LexResult
+        requires position < source.length, source.length <= 4294967295u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Avx2)
+            && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+            && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
+        let first: u8 = source[position];
+        let base: u8 = |prefixes|::FIRST_KIND[first as u64];
+        let mask: u64 = match ends == 0u64 && first != 34u8 && first != 39u8 && first < 128u8 && source.length - position >= 64u64 {
+            true -> |scan|::run_ends_avx2(source, position),
+            false -> ends
+        };
+        // Without a boundary mask, scan only runs. FIRST_KIND already
+        // identifies single-byte punctuation. Ambiguous prefixes, including
+        // raw quotes starting with r, still need the full scanner.
+        let width: u64 = match mask == 0u64 {
+            true -> 0u64,
+            false -> (|int_ops|::trailing_zeros_u64(mask) +% 1u64) % 64u64
+        };
+        let next: u64 = match {
+            mask != 0u64 -> position + width,
+            base == |tokens_ir|::KIND_WHITESPACE -> whitespace_end(source, position + 1u64),
+            base == |tokens_ir|::KIND_IDENTIFIER || base == |prefixes|::CHECK_KEYWORD -> |identifiers|::identifier_end(source, position + 1u64),
+            _ -> position + 1u64
+        };
+        let kind: u8 = match mask != 0u64 && base == |tokens_ir|::TAG_INVALID && position + 1u64 < source.length {
+            true -> secondary_kind(source, position, first, source[position + 1u64], width),
+            false -> base
+        };
+        transition kind != |tokens_ir|::TAG_INVALID && index < |tokens_ir|::COMPACT_MAX_TOKENS && next <= source.length {
+            true -> {
+                let code: u8 = match {
+                    kind != |prefixes|::CHECK_KEYWORD -> kind,
+                    mask == 0u64 -> identifier_kind(@source[position..next]),
+                    _ ->
+                        match width <= 8u64 && source.length >= 8u64 && position <= source.length - 8u64 {
+                            true -> {
+                                let word: u64 = |bytes|::load_u64_le(source, position);
+                                |prefixes|::short_identifier_kind(word, width)
+                            },
+                            false -> identifier_kind(@source[position..next])
+                        }
+                };
+                tokens.kinds[index] = code;
+                tokens.starts[index] = position as u32;
+                fill_tokens_avx2(source, next, tokens, index + 1u64, mask >> width, pair_kind)
+            },
+            false -> {
+                // These operators have no longer spelling. All other
+                // candidates use the ordinary longest-match scanner.
+                let punctuation_kind: u8 = match index < |tokens_ir|::COMPACT_MAX_TOKENS && position + 1u64 < source.length {
+                    true -> {
+                        let pair: u64 = ((first as u64) <<% 8u64) | (source[position + 1u64] as u64);
+                        match pair {
+                            0x2d3eu64 -> |punctuation|::PUNCT_ARROW,
+                            0x3a3au64 -> |punctuation|::PUNCT_COLON_COLON,
+                            0x3d3du64 -> |punctuation|::PUNCT_EQUAL_EQUAL,
+                            0x2626u64 -> |punctuation|::PUNCT_AND_AND,
+                            0x7c7cu64 -> |punctuation|::PUNCT_PIPE_PIPE,
+                            0x3c3du64 -> |punctuation|::PUNCT_LESS_EQUAL,
+                            0x3e3du64 -> |punctuation|::PUNCT_GREATER_EQUAL,
+                            _ -> |tokens_ir|::TAG_INVALID
+                        }
+                    },
+                    false -> |tokens_ir|::TAG_INVALID
+                };
+                transition punctuation_kind < |punctuation|::PUNCT_COUNT && index < |tokens_ir|::COMPACT_MAX_TOKENS && position + 2u64 <= source.length {
+                    true -> {
+                        tokens.kinds[index] = |tokens_ir|::PUNCT_BASE + punctuation_kind;
+                        tokens.starts[index] = position as u32;
+                        fill_tokens_avx2(source, position + 2u64, tokens, index + 1u64, mask >> 2u64, pair_kind)
+                    },
+                    false -> {
+                        tokens.token_len = index;
+                        let step: LexResult = scan_token_avx2(source, position, tokens);
+                        let after: u64 = step.span_end;
+                        let count: u64 = tokens.token_len;
+                        transition {
+                            step.status != OK -> step,
+                            after > position && after <= source.length && count > index && count <= |tokens_ir|::COMPACT_MAX_TOKENS && |tokens_ir|::COMPACT_MAX_TOKENS - count < |tokens_ir|::COMPACT_MAX_TOKENS - index -> {
+                                let rest: u64 = match after - position < 64u64 {
+                                    true -> mask >>(after - position),
+                                    false -> 0u64
+                                };
+                                fill_tokens_avx2(source, after, tokens, count, rest, pair_kind)
                             },
                             _ -> LexResult {
                                     status: OUTSIDE_LEXICAL_PROFILE,
@@ -614,6 +776,330 @@ machine fill_tokens_fast(
 // digits (`0..99999999` not followed by `.`) and `u`/`i`-suffixed decimals
 // (`0u64`, `255u8`, `16u64`, `1i32`, ...). Hex/bin/oct/float/underscore fall back.
 // Unambiguous 2-byte operators (no 3-byte extension) from little-endian 16-bit pair.
+// Call-free, zero-spill fast-path loop taking disjoint `kinds` and `starts` array borrows
+// so every token store compiles to 1-insn `strb [x_kinds, x_idx]` + 1-insn `str [x_starts, x_idx, lsl #2]`,
+// and NEON chunk loops run back-to-back without `slow`/`scalar_token` register pressure.
+// Returns packed u64: bits 0..31 = stop_pos, bits 32..55 = new_index, bits 56..57 = status (0=tail/full, 1=slow, 2=line_comment).
+machine fill_tokens_fast_avx2(
+    source: @[u8],
+    position: u64,
+    kinds: @mutable [u8; |tokens_ir|::COMPACT_MAX_TOKENS],
+    starts: @mutable [u32; |tokens_ir|::COMPACT_MAX_STARTS],
+    index: u64,
+    ends: u64,
+    pair_kind: @[u8; 4096]
+) -> u64
+    requires position <= source.length, source.length <= 4294967295u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Avx2)
+        && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+        && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+    terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
+    transition source.length >= 128u64 && position <= source.length - 128u64 && index < |tokens_ir|::COMPACT_MAX_TOKENS {
+        false -> position | (index <<% 32u64),
+        true -> {
+            let bits: u64 = match ends == 0u64 {
+                true -> |scan|::run_ends_avx2(source, position),
+                false -> ends
+            };
+            transition bits == 0u64 {
+                true -> position | (index <<% 32u64) | (1u64 <<% 56u64),
+                false -> window(source, position + 1u64, position, kinds, starts, index, bits, pair_kind)
+            }
+        }
+    }
+
+    machine window(
+        source: @[u8],
+        origin: u64,
+        position: u64,
+        kinds: @mutable [u8; |tokens_ir|::COMPACT_MAX_TOKENS],
+        starts: @mutable [u32; |tokens_ir|::COMPACT_MAX_STARTS],
+        index: u64,
+        ends: u64,
+        pair_kind: @[u8; 4096]
+    ) -> u64
+        requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 127u64, origin + 64u64 <= source.length - 8u64, position <= source.length - 8u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Avx2)
+            && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+            && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
+        transition {
+            index >= |tokens_ir|::COMPACT_MAX_TOKENS - 1u64 -> position | (index <<% 32u64),
+            _ -> {
+                let next: u64 = origin + |int_ops|::trailing_zeros_u64(ends);
+                let word: u64 = |bytes|::load_u64_le(source, position);
+                let direct: u8 = pair_kind[word & 4095u64];
+                transition direct >= |prefixes|::CHECK_KEYWORD {
+                    true -> {
+                        transition direct == |prefixes|::CHECK_KEYWORD {
+                            true -> {
+                                let width: u64 = next -% position;
+                                let code: u8 = match {
+                                    width <= 8u64 -> |prefixes|::short_identifier_kind(word, width),
+                                    width == 10u64 && word == 7598814415774904948u64 ->
+                                        match position + 8u64 < source.length && position + 9u64 < source.length && source[position + 8u64] == 111u8
+                                                && source[position + 9u64] == 110u8 {
+                                            true -> |tokens_ir|::KEYWORD_BASE + |keywords|::KW_TRANSITION,
+                                            false -> |tokens_ir|::KIND_IDENTIFIER
+                                        },
+                                    width == 10u64 && word == 7596562542729650531u64 ->
+                                        match position + 8u64 < source.length && position + 9u64 < source.length && source[position + 8u64] == 116u8
+                                                && source[position + 9u64] == 121u8 {
+                                            true -> |tokens_ir|::KEYWORD_BASE + |keywords|::KW_CAPABILITY,
+                                            false -> |tokens_ir|::KIND_IDENTIFIER
+                                        },
+                                    width == 18u64 && word == 6874584755274015075u64 -> |tokens_ir|::TAG_INVALID,
+                                    _ -> |tokens_ir|::KIND_IDENTIFIER
+                                };
+                                transition code == |tokens_ir|::TAG_INVALID {
+                                    true -> position | (index <<% 32u64) | (1u64 <<% 56u64),
+                                    false -> {
+                                        kinds[index] = code;
+                                        starts[index] = position as u32;
+                                        let rest: u64 = ends & (ends -% 1u64);
+                                        transition rest != 0u64 {
+                                            true -> window(source, origin, next, kinds, starts, index + 1u64, rest, pair_kind),
+                                            false -> fill_tokens_fast_avx2(source, next, kinds, starts, index + 1u64, 0u64, pair_kind)
+                                        }
+                                    }
+                                }
+                            },
+                            false -> window_special(source, origin, position, next, word, kinds, starts, index, ends, pair_kind)
+                        }
+                    },
+                    false -> {
+                        kinds[index] = direct;
+                        starts[index] = position as u32;
+                        let rest: u64 = ends & (ends -% 1u64);
+                        transition rest != 0u64 {
+                            true -> window_second(source, origin, next, kinds, starts, index + 1u64, rest, pair_kind),
+                            false -> fill_tokens_fast_avx2(source, next, kinds, starts, index + 1u64, 0u64, pair_kind)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Unrolled second-token state: `index < COMPACT_MAX_TOKENS` and `position <= source.length - 8`
+    // are proved at entry (zero bounds check in this state), cutting branch/bounds overhead in half!
+    machine window_second(
+        source: @[u8],
+        origin: u64,
+        position: u64,
+        kinds: @mutable [u8; |tokens_ir|::COMPACT_MAX_TOKENS],
+        starts: @mutable [u32; |tokens_ir|::COMPACT_MAX_STARTS],
+        index: u64,
+        ends: u64,
+        pair_kind: @[u8; 4096]
+    ) -> u64
+        requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 127u64, origin + 64u64 <= source.length - 8u64, position <= source.length - 8u64, index < |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Avx2)
+            && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+            && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
+        let next: u64 = origin + |int_ops|::trailing_zeros_u64(ends);
+        let word: u64 = |bytes|::load_u64_le(source, position);
+        let direct: u8 = pair_kind[word & 4095u64];
+        transition direct < |prefixes|::CHECK_KEYWORD {
+            true -> {
+                kinds[index] = direct;
+                starts[index] = position as u32;
+                let rest: u64 = ends & (ends -% 1u64);
+                transition rest != 0u64 {
+                    true -> window(source, origin, next, kinds, starts, index + 1u64, rest, pair_kind),
+                    false -> fill_tokens_fast_avx2(source, next, kinds, starts, index + 1u64, 0u64, pair_kind)
+                }
+            },
+            false -> {
+                transition direct == |prefixes|::CHECK_KEYWORD {
+                    true -> {
+                        let width: u64 = next -% position;
+                        let code: u8 = match {
+                            width <= 8u64 -> |prefixes|::short_identifier_kind(word, width),
+                            width == 10u64 && word == 7598814415774904948u64 ->
+                                match position + 8u64 < source.length && position + 9u64 < source.length && source[position + 8u64] == 111u8 && source[position + 9u64] == 110u8 {
+                                    true -> |tokens_ir|::KEYWORD_BASE + |keywords|::KW_TRANSITION,
+                                    false -> |tokens_ir|::KIND_IDENTIFIER
+                                },
+                            width == 10u64 && word == 7596562542729650531u64 ->
+                                match position + 8u64 < source.length && position + 9u64 < source.length && source[position + 8u64] == 116u8 && source[position + 9u64] == 121u8 {
+                                    true -> |tokens_ir|::KEYWORD_BASE + |keywords|::KW_CAPABILITY,
+                                    false -> |tokens_ir|::KIND_IDENTIFIER
+                                },
+                            width == 18u64 && word == 6874584755274015075u64 -> |tokens_ir|::TAG_INVALID,
+                            _ -> |tokens_ir|::KIND_IDENTIFIER
+                        };
+                        transition code == |tokens_ir|::TAG_INVALID {
+                            true -> position | (index <<% 32u64) | (1u64 <<% 56u64),
+                            false -> {
+                                kinds[index] = code;
+                                starts[index] = position as u32;
+                                let rest: u64 = ends & (ends -% 1u64);
+                                transition rest != 0u64 {
+                                    true -> window(source, origin, next, kinds, starts, index + 1u64, rest, pair_kind),
+                                    false -> fill_tokens_fast_avx2(source, next, kinds, starts, index + 1u64, 0u64, pair_kind)
+                                }
+                            }
+                        }
+                    },
+                    false -> window_special(source, origin, position, next, word, kinds, starts, index, ends, pair_kind)
+                }
+            }
+        }
+    }
+
+    machine window_special(
+        source: @[u8],
+        origin: u64,
+        position: u64,
+        next: u64,
+        word: u64,
+        kinds: @mutable [u8; |tokens_ir|::COMPACT_MAX_TOKENS],
+        starts: @mutable [u32; |tokens_ir|::COMPACT_MAX_STARTS],
+        index: u64,
+        ends: u64,
+        pair_kind: @[u8; 4096]
+    ) -> u64
+        requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 127u64, origin + 64u64 <= source.length - 8u64, position <= source.length - 8u64, next <= source.length - 8u64, index < |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Avx2)
+            && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+            && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
+        let first_byte: u64 = word & 255u64;
+        let second_byte: u64 = (word >> 8u64) & 255u64;
+        let pair_le: u64 = word & 65535u64;
+        transition {
+            (first_byte -% 48u64) < 10u64 -> {
+                let width: u64 = next -% position;
+                let after_byte: u8 = match source[next] == 46u8 && source[next + 1u64] == 46u8 {
+                    true -> 32u8,
+                    false -> source[next]
+                };
+                let num_code: u8 = match width >= 1u64 && width <= 8u64 {
+                    true -> fast_decimal_kind(word, width, after_byte),
+                    false -> |tokens_ir|::TAG_INVALID
+                };
+                transition num_code == |tokens_ir|::TAG_INVALID {
+                    true -> position | (index <<% 32u64) | (1u64 <<% 56u64),
+                    false -> {
+                        kinds[index] = num_code;
+                        starts[index] = position as u32;
+                        let rest: u64 = ends & (ends -% 1u64);
+                        transition rest != 0u64 {
+                            true -> window(source, origin, next, kinds, starts, index + 1u64, rest, pair_kind),
+                            false -> fill_tokens_fast_avx2(source, next, kinds, starts, index + 1u64, 0u64, pair_kind)
+                        }
+                    }
+                }
+            },
+            first_byte == 114u64 && second_byte != 34u64 && second_byte != 35u64 -> {
+                kinds[index] = |tokens_ir|::KIND_IDENTIFIER;
+                starts[index] = position as u32;
+                let rest: u64 = ends & (ends -% 1u64);
+                transition rest != 0u64 {
+                    true -> window(source, origin, next, kinds, starts, index + 1u64, rest, pair_kind),
+                    false -> fill_tokens_fast_avx2(source, next, kinds, starts, index + 1u64, 0u64, pair_kind)
+                }
+            },
+            pair_le == 0x2f2fu64 -> position | (index <<% 32u64) | (2u64 <<% 56u64),
+            pair_le == 0x2e2eu64 -> {
+                let third_byte: u64 = (word >> 16u64) & 255u64;
+                let is_eq: bool8 = third_byte == 61u64;
+                kinds[index] = match is_eq {
+                    true -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT_EQUAL,
+                    false -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT
+                };
+                starts[index] = position as u32;
+                let a1: u64 = ends & (ends -% 1u64);
+                let a2: u64 = match a1 != 0u64 {
+                    true -> a1 & (a1 -% 1u64),
+                    false -> 0u64
+                };
+                let after_bits: u64 = match is_eq && a2 != 0u64 {
+                    true -> a2 & (a2 -% 1u64),
+                    false -> a2
+                };
+                let after_pos: u64 = match is_eq {
+                    true -> position + 3u64,
+                    false -> position + 2u64
+                };
+                transition after_bits != 0u64 && after_pos <= source.length - 8u64 {
+                    true -> window(source, origin, after_pos, kinds, starts, index + 1u64, after_bits, pair_kind),
+                    false -> fill_tokens_fast_avx2(source, after_pos, kinds, starts, index + 1u64, 0u64, pair_kind)
+                }
+            },
+            pair_le == 0x3c3cu64 -> {
+                let third_byte: u64 = (word >> 16u64) & 255u64;
+                let tri_code: u8 = match third_byte {
+                    37u64 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LESS_LESS_WRAPPING,
+                    124u64 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LESS_LESS_SATURATING,
+                    33u64 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LESS_LESS_TRAPPING,
+                    _ -> |tokens_ir|::TAG_INVALID
+                };
+                let is_tri: bool8 = tri_code != |tokens_ir|::TAG_INVALID;
+                kinds[index] = match is_tri {
+                    true -> tri_code,
+                    false -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LESS_LESS
+                };
+                starts[index] = position as u32;
+                let a1: u64 = ends & (ends -% 1u64);
+                let a2: u64 = match a1 != 0u64 {
+                    true -> a1 & (a1 -% 1u64),
+                    false -> 0u64
+                };
+                let after_bits: u64 = match is_tri && a2 != 0u64 {
+                    true -> a2 & (a2 -% 1u64),
+                    false -> a2
+                };
+                let after_pos: u64 = match is_tri {
+                    true -> position + 3u64,
+                    false -> position + 2u64
+                };
+                transition after_bits != 0u64 && after_pos <= source.length - 8u64 {
+                    true -> window(source, origin, after_pos, kinds, starts, index + 1u64, after_bits, pair_kind),
+                    false -> fill_tokens_fast_avx2(source, after_pos, kinds, starts, index + 1u64, 0u64, pair_kind)
+                }
+            },
+            _ -> {
+                let pair_code: u8 = window_pair_kind(pair_le);
+                transition pair_code != |tokens_ir|::TAG_INVALID {
+                    true -> {
+                        kinds[index] = pair_code;
+                        starts[index] = position as u32;
+                        let after_first: u64 = ends & (ends -% 1u64);
+                        let after_second: u64 = match after_first != 0u64 {
+                            true -> after_first & (after_first -% 1u64),
+                            false -> 0u64
+                        };
+                        let after_pos: u64 = position + 2u64;
+                        transition after_second != 0u64 && after_pos <= source.length - 8u64 {
+                            true -> window(source, origin, after_pos, kinds, starts, index + 1u64, after_second, pair_kind),
+                            false -> fill_tokens_fast_avx2(source, after_pos, kinds, starts, index + 1u64, 0u64, pair_kind)
+                        }
+                    },
+                    false -> {
+                        let single_code: u8 = window_single_kind(first_byte, second_byte);
+                        transition single_code == |tokens_ir|::TAG_INVALID {
+                            true -> position | (index <<% 32u64) | (1u64 <<% 56u64),
+                            false -> {
+                                kinds[index] = single_code;
+                                starts[index] = position as u32;
+                                let rest: u64 = ends & (ends -% 1u64);
+                                transition rest != 0u64 {
+                                    true -> window(source, origin, next, kinds, starts, index + 1u64, rest, pair_kind),
+                                    false -> fill_tokens_fast_avx2(source, next, kinds, starts, index + 1u64, 0u64, pair_kind)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Fast in-register classification of decimal integer runs (1..=8 bytes) from an
+// 8-byte little-endian word. Matches `numbers::scan_number` for plain decimal
+// digits (`0..99999999` not followed by `.`) and `u`/`i`-suffixed decimals
+// (`0u64`, `255u8`, `16u64`, `1i32`, ...). Hex/bin/oct/float/underscore fall back.
+// Unambiguous 2-byte operators (no 3-byte extension) from little-endian 16-bit pair.
 machine window_pair_kind(
     pair_le: u64
 ) -> u8 {
@@ -799,6 +1285,38 @@ machine push(
         span_start: start,
         span_end: end
     }
+}
+
+machine scan_token_avx2(
+    source: @[u8],
+    start: u64,
+    tokens: @mutable |tokens_ir|::CompactTokenStream
+) -> LexResult
+    requires start < source.length, source.length <= 4294967295u64, |x86|::cpu_supports(|x86|::Feature::Avx2)
+        && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+        && |x86|::cpu_supports(|x86|::Feature::Bmi1) {
+    let first: u8 = source[start];
+    let position: u64 = start + 1u64;
+    transition {
+        first == 47u8 && position < source.length && source[position] == 47u8 ->
+            push(tokens, |tokens_ir|::KIND_COMMENT_LINE, start, |scan|::find_nl_avx2(source, position + 1u64, source.length)),
+        first == 47u8 && position < source.length && source[position] == 42u8 -> {
+            let after: u64 = block_comment_end_avx2(source, position + 1u64);
+            push_block(tokens, start, after, source.length)
+        },
+        _ -> ordinary_token(source, start, tokens)
+    }
+}
+
+machine block_comment_end_avx2(
+    source: @[u8],
+    position: u64
+) -> u64
+    requires position >= 2u64, position <= source.length, |x86|::cpu_supports(|x86|::Feature::Avx2)
+        && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+        && |x86|::cpu_supports(|x86|::Feature::Bmi1) {
+    let hit: u64 = |scan|::find_blk_cmt_stop_avx2(source, position, source.length);
+    nested_comment_end(source, hit, 1u64)
 }
 
 machine scan_token(

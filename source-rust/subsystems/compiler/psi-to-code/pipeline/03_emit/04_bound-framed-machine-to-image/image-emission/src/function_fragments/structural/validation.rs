@@ -4,18 +4,17 @@
 
 use super::{
     Error, MachineId, ObjectBoundarySettlement, ObjectEmissionInput, ObjectFunction,
-    SemanticCodeAttribution, SemanticCodeSite, StructuralSourceLocation, attribution,
-    boundary_settlements, byte_output, fragment, placed_text_offset, process_exit,
-    semantic_code_site, source,
+    SemanticCodeAttribution, SemanticCodeSite, StructuralSourceLocation, attribution, byte_output,
+    fragment, placed_text_offset, process_exit, semantic_code_site, source,
 };
 use calling_conventions::{IndirectPointerLocation, ValueLocation, ValuePlacement};
 pub(in crate::function_fragments) fn validate_function(
-    source: &ObjectEmissionInput,
+    rosters: &source::FunctionRosters<'_>,
     function: &ObjectFunction,
     rows: &[SemanticCodeAttribution],
     audit_abi: bool,
 ) -> Result<(), Error> {
-    let plan = super::super::internal_calls::publication(source, function.machine)?;
+    let plan = super::super::internal_calls::publication(rosters, function.machine)?;
     let invalid = || Error::Mismatch("structural object differs from current ABI or call evidence");
     let (records, homes, unused, unused_homes) = if function.mixed_structural_scalar_abi.is_some() {
         (
@@ -47,7 +46,7 @@ pub(in crate::function_fragments) fn validate_function(
             }
         }
     }
-    let fragment = fragment(source, function.machine)?;
+    let fragment = fragment(rosters, function.machine)?;
     let calls = super::super::internal_calls::place_calls(plan, fragment, rows)?;
     if function.internal_unit_calls != calls {
         return Err(invalid());
@@ -173,16 +172,17 @@ fn validate_incoming_location(
 
 pub(in crate::function_fragments) fn validate_settlements(
     source: &ObjectEmissionInput,
+    rosters: &source::FunctionRosters<'_>,
     rows: &[ObjectBoundarySettlement],
 ) -> Result<(), Error> {
     let mut cursor = 0;
     let mut frames = None;
     for placed in &source.text_section().functions {
-        let settlements = boundary_settlements(source, placed.machine)?;
+        let settlements = rosters.boundary_settlements(placed.machine)?;
         if settlements.is_empty() {
             continue;
         }
-        let fragment = fragment(source, placed.machine)?;
+        let fragment = fragment(rosters, placed.machine)?;
         let mut publication_fn = None;
         for located in settlements {
             let actual = rows
@@ -196,7 +196,7 @@ pub(in crate::function_fragments) fn validate_settlements(
                 selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
                     ..
                 } => {
-                    process_exit::validate(source, placed.machine, located, actual)?;
+                    process_exit::validate(source, fragment, placed.machine, located, actual)?;
                     continue;
                 }
                 selected_instructions::SelectedBoundarySettlementPayload::HostedWriteByteI32 {
@@ -208,7 +208,14 @@ pub(in crate::function_fragments) fn validate_settlements(
                             placed.machine,
                             "shared frame has no unique function geometry",
                         )?;
-                    byte_output::validate(source, placed.machine, frame, located, actual)?;
+                    byte_output::validate(
+                        source,
+                        fragment,
+                        placed.machine,
+                        frame,
+                        located,
+                        actual,
+                    )?;
                     continue;
                 }
             };
@@ -368,14 +375,15 @@ impl SiteRowIndex {
 
 pub(in crate::function_fragments) fn validate_settlement_attributions(
     source: &ObjectEmissionInput,
+    rosters: &source::FunctionRosters<'_>,
     machine: MachineId,
     rows: &[SemanticCodeAttribution],
 ) -> Result<Vec<SemanticCodeAttribution>, Error> {
-    let settlements = boundary_settlements(source, machine)?;
+    let settlements = rosters.boundary_settlements(machine)?;
     if settlements.is_empty() {
         return Ok(rows.to_vec());
     }
-    let fragment = fragment(source, machine)?;
+    let fragment = fragment(rosters, machine)?;
     let publication = source::publication_function(source, machine)?;
     let invalid = || Error::Mismatch("settlement attribution differs from admitted operation");
     let site_index = SiteRowIndex::build(rows, settlements.len());

@@ -40,13 +40,15 @@ enum Contents {
 impl Expected {
     pub(super) fn trace(
         &self,
-        profile: TargetProfile,
+        target: ScalarTarget,
         program: &PostAllocationMachineProgram,
         selected: &SelectedFunction,
         bindings: &[PostAllocationMachineInstruction],
     ) -> Result<Vec<SelectedInstructionId>, &'static str> {
         let model = program.physical().model();
-        let abi = call_abi(profile).map(|(name, _)| model.view_named(name).unwrap());
+        let abi = target
+            .registers
+            .map(|(name, _)| model.view_named(name).unwrap());
         if selected.blocks.len() != 1 {
             return Err("entry block");
         }

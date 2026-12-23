@@ -9,6 +9,7 @@ use package_compilation::{
 pub(crate) struct PackageCompilationScope<'closure> {
     closure: &'closure ResolvedPackageSourceClosure,
     root: &'closure crate::declarations::PackageKey,
+    reachable_mask: Vec<bool>, // Indexed by `closure.graph().packages()` slot.
     reachable: Vec<crate::declarations::PackageKey>, // Sorted; includes Product edges from all nodes and Build edges from `root` only.
 }
 
@@ -20,14 +21,16 @@ impl<'closure> PackageCompilationScope<'closure> {
         closure: &'closure ResolvedPackageSourceClosure,
         root: &'closure crate::declarations::PackageKey,
     ) -> Self {
+        let (reachable_mask, reachable) = crate::resolution::graph::reachable_package_mask(
+            closure.graph(),
+            root,
+            |requester, dependency| dependency.purpose().is_product() || requester == root,
+        );
         Self {
             closure,
             root,
-            reachable: crate::resolution::graph::reachable_packages(
-                root,
-                |key| closure.graph().package(key),
-                |requester, dependency| dependency.purpose().is_product() || requester == root,
-            ),
+            reachable_mask,
+            reachable,
         }
     }
 
@@ -53,11 +56,13 @@ impl<'closure> PackageCompilationScope<'closure> {
         let root = self.root;
         let reachable = &self.reachable;
         let mut packages = Vec::with_capacity(reachable.len());
-        for custody in closure
-            .custodies()
-            .iter()
-            .filter(|custody| contains_sorted_key(reachable, custody.key()))
-        {
+        let custodies = closure.custodies();
+        let graph_packages = closure.graph().packages();
+        debug_assert_eq!(custodies.len(), graph_packages.len());
+        for (slot, custody) in custodies.iter().enumerate() {
+            if !self.reachable_mask.get(slot).copied().unwrap_or(false) {
+                continue;
+            }
             let binding = PackageSourceBinding::new(
                 custody.key().identity(),
                 custody.key().name().as_str(),
@@ -101,19 +106,12 @@ impl<'closure> PackageCompilationScope<'closure> {
             packages.push(resolved);
         }
         let mut dependencies = Vec::with_capacity(reachable.len());
-        for package in closure
-            .graph()
-            .packages()
-            .iter()
-            .filter(|package| contains_sorted_key(reachable, package.source().key()))
-        {
+        for (slot, package) in graph_packages.iter().enumerate() {
+            if !self.reachable_mask.get(slot).copied().unwrap_or(false) {
+                continue;
+            }
             let requester = package.source().key().identity();
-            let custody = closure.custody(package.source().key()).ok_or_else(|| {
-                vec![PackageCompilationInputError::InvalidDependencyAcquisition {
-                    root: requester,
-                    reason: "dependency requester has no captured source".into(),
-                }]
-            })?;
+            let custody = &custodies[slot];
             for edge in package
                 .dependencies()
                 .iter()
@@ -181,29 +179,6 @@ impl<'closure> PackageCompilationScope<'closure> {
 }
 
 // Checks endpoints first so out-of-range keys and 1–2 element scopes skip binary search.
-fn contains_sorted_key<T: Ord>(sorted: &[T], target: &T) -> bool {
-    let Some(first) = sorted.first() else {
-        return false;
-    };
-    match first.cmp(target) {
-        std::cmp::Ordering::Equal => return true,
-        std::cmp::Ordering::Greater => return false,
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = sorted.len() - 1;
-    if last_index == 0 {
-        return false;
-    }
-    match sorted[last_index].cmp(target) {
-        std::cmp::Ordering::Equal => return true,
-        std::cmp::Ordering::Less => return false,
-        std::cmp::Ordering::Greater => {}
-    }
-    if last_index == 1 {
-        return false;
-    }
-    sorted[1..last_index].binary_search(target).is_ok()
-}
 
 fn binding_with_canonical_source_metadata(
     custody: &crate::resolution::source::PackageSourceCustody,

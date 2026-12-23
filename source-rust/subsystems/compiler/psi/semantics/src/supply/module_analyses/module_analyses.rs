@@ -1174,6 +1174,16 @@ impl<'m> ModuleAnalyses<'m> {
             .is_some_and(|descriptor_summaries| descriptor_summaries.get(machine).is_some())
     }
 
+    /// Returns `true` only when this bundle already holds a complete published
+    /// borrowed-storage summary for `machine` proving zero stored reference
+    /// effects. Missing or incomplete summaries fail closed (`false`).
+    pub fn callee_has_no_stored_effects(&self, machine: MachineId) -> bool {
+        self.descriptor_summaries
+            .get()
+            .and_then(|descriptor_summaries| descriptor_summaries.get(machine))
+            .is_some_and(|entry| entry.summary.effects.observed().is_some_and(Vec::is_empty))
+    }
+
     /// The module's callable values, built on first use, with a failure's
     /// structured context kept.
     pub fn callable_values(&self) -> Result<CallableValueView<'_>, &CallableValuePreparationError> {
@@ -1562,9 +1572,10 @@ impl<'m> ModuleAnalyses<'m> {
     /// `DescriptorSlotKind::BorrowedStorage` produce identical write frames).
     pub(crate) fn borrowed_storage_write_frame_rows(
         &self,
-        unreadable: &dyn Fn(
-            DescriptorGraphError,
-        ) -> Result<(), crate::borrowed_storage::WriteFrameError>,
+        unreadable: &(
+             impl Fn(DescriptorGraphError) -> Result<(), crate::borrowed_storage::WriteFrameError>
+             + ?Sized
+         ),
     ) -> Result<DescriptorRows<'_>, crate::borrowed_storage::WriteFrameError> {
         let kind = DescriptorSlotKind::BorrowedStorage;
         let family = self.family(kind);
@@ -1631,6 +1642,97 @@ impl<'m> ModuleAnalyses<'m> {
                 machine: Some(id),
                 detail: "write frame has no unique machine",
             });
+        }
+        Ok(DescriptorRows::Shared {
+            family,
+            machine_slots: &self.machine_slots,
+            members,
+        })
+    }
+
+    /// Borrowed-storage write-frame rows scoped strictly to the transitive call
+    /// closure of `included_slots`. Uncalled excluded machines (such as already
+    /// finished closed prelude helpers) are never adapted.
+    pub(crate) fn borrowed_storage_write_frame_rows_for(
+        &self,
+        included_slots: &[usize],
+        unreadable: &(
+             impl Fn(DescriptorGraphError) -> Result<(), crate::borrowed_storage::WriteFrameError>
+             + ?Sized
+         ),
+    ) -> Result<DescriptorRows<'_>, crate::borrowed_storage::WriteFrameError> {
+        let kind = DescriptorSlotKind::BorrowedStorage;
+        let family = self.family(kind);
+        let machine_count = self.module.machines.len();
+        let max_id = machine_count as u64;
+        let mut visited = vec![false; machine_count];
+        let mut worklist = Vec::with_capacity(included_slots.len());
+        for &slot in included_slots {
+            if slot < machine_count && !visited[slot] {
+                visited[slot] = true;
+                worklist.push(slot);
+            }
+        }
+        let mut members = Vec::with_capacity(worklist.len());
+        let mut missing: Option<MachineId> = None;
+        let mut cursor = 0usize;
+        while cursor < worklist.len() {
+            let slot = worklist[cursor];
+            cursor += 1;
+            match self.shared_row(kind, family, slot) {
+                Ok(shared) => {
+                    for (_, call) in shared.machine.as_ref().known_invocations() {
+                        let mut enqueue_target = |id: MachineId| {
+                            if id.get() > max_id {
+                                missing = Some(missing.map_or(id, |old| old.min(id)));
+                                return;
+                            }
+                            if let Some(callee_slot) = self.machine_slots.slot(id)
+                                && !visited[callee_slot]
+                            {
+                                visited[callee_slot] = true;
+                                worklist.push(callee_slot);
+                            }
+                        };
+                        match &call.target {
+                            DescriptorInvocationTarget::Machine(id) => enqueue_target(*id),
+                            DescriptorInvocationTarget::PrepareWorker { worker, .. } => {
+                                enqueue_target(*worker)
+                            }
+                            DescriptorInvocationTarget::Public {
+                                effects_machine,
+                                realizations,
+                                ..
+                            } => {
+                                for &id in effects_machine.iter().chain(realizations) {
+                                    enqueue_target(id);
+                                }
+                            }
+                            DescriptorInvocationTarget::Provider { .. } => {}
+                        }
+                    }
+                    members.push(slot);
+                }
+                Err(
+                    error @ (DescriptorGraphError::IncompleteMachine { .. }
+                    | DescriptorGraphError::InexactReferenceBacking { .. }),
+                ) => unreadable(*error)?,
+                Err(DescriptorGraphError::MissingOrAmbiguousMachine(machine)) => {
+                    return Err(crate::borrowed_storage::WriteFrameError {
+                        machine: Some(*machine),
+                        detail: "write frame has no unique machine",
+                    });
+                }
+            }
+        }
+        if let Some(id) = missing {
+            return Err(crate::borrowed_storage::WriteFrameError {
+                machine: Some(id),
+                detail: "write frame has no unique machine",
+            });
+        }
+        if members.len() > 1 && !members.is_sorted() {
+            members.sort_unstable();
         }
         Ok(DescriptorRows::Shared {
             family,

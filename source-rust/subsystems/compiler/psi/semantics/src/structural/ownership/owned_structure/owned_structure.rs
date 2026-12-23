@@ -405,7 +405,7 @@ pub fn validate_accounted_descendants(
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
     accounted: &[Vec<StructuralPathSegment>],
-    selected: &dyn Fn(&[StructuralPathSegment], StructuralCaseId) -> bool,
+    selected: &(impl Fn(&[StructuralPathSegment], StructuralCaseId) -> bool + ?Sized),
 ) -> Result<(), &'static str> {
     fn visit(
         types: &[(StructuralTypeId, &StructuralTypeDeclaration)],
@@ -413,7 +413,7 @@ pub fn validate_accounted_descendants(
         current: StructuralTypeId,
         path: &[StructuralPathSegment],
         accounted: &[Vec<StructuralPathSegment>],
-        selected: &dyn Fn(&[StructuralPathSegment], StructuralCaseId) -> bool,
+        selected: &(impl Fn(&[StructuralPathSegment], StructuralCaseId) -> bool + ?Sized),
         cache: &mut Vec<(StructuralTypeId, bool)>,
         active: &mut Vec<StructuralTypeId>,
         scratch_active: &mut Vec<StructuralTypeId>,
@@ -595,7 +595,7 @@ pub fn validate_owned_claim_frontier<'claims>(
     selected_type: StructuralTypeId,
     path: &[StructuralPathSegment],
     accounted: impl IntoIterator<Item = &'claims [StructuralPathSegment]>,
-    selected: &dyn Fn(&[StructuralPathSegment], StructuralCaseId) -> bool,
+    selected: &(impl Fn(&[StructuralPathSegment], StructuralCaseId) -> bool + ?Sized),
 ) -> Result<(), &'static str> {
     for (index, segment) in path.iter().enumerate() {
         if let StructuralPathSegment::Case(case) = segment
@@ -750,7 +750,7 @@ fn selected_children(
     structural_type: StructuralTypeId,
     path: &[StructuralPathSegment],
     limit: usize,
-    selected: &dyn Fn(&[StructuralPathSegment], StructuralCaseId) -> bool,
+    selected: &(impl Fn(&[StructuralPathSegment], StructuralCaseId) -> bool + ?Sized),
     case_payload_required: bool,
 ) -> Option<Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>> {
     let mut children = Vec::new();

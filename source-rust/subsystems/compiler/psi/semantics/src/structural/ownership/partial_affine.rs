@@ -33,7 +33,7 @@ pub(crate) fn structural_region_is_vacant(
     root: StructuralTypeId,
     missing: &[Vec<StructuralPathSegment>],
     region: &[StructuralPathSegment],
-    admitted_case: &dyn Fn(&[StructuralPathSegment], StructuralCaseId) -> bool,
+    admitted_case: &impl Fn(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> bool {
     let Some(selected) = crate::runtime_structural_path_tip(types.iter(), root, region) else {
         return false;
@@ -122,7 +122,7 @@ pub(crate) fn partial_affine_residuals_in_regions_with_cases(
     moved_paths: &[Vec<StructuralPathSegment>],
     regions: &[Vec<StructuralPathSegment>],
     max_residuals: usize,
-    admitted_case: &mut dyn FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
+    admitted_case: &mut impl FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Option<Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>> {
     partition_slices(
         types,
@@ -146,7 +146,7 @@ fn partition_slices(
     regions: Option<&StructuralPaths>,
     root_path: &[StructuralPathSegment],
     max_residuals: usize,
-    admitted_case: &mut dyn FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
+    admitted_case: &mut impl FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Option<Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>> {
     find_structural_type(types, root_type)?;
     let valid = |paths: &StructuralPaths, allow_root: bool| {
@@ -266,7 +266,7 @@ fn visit(
     max_residuals: usize,
     residuals: &mut Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>,
     emit: bool,
-    admitted_case: &mut dyn FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
+    admitted_case: &mut impl FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Option<usize> {
     if regions.is_some_and(<[_]>::is_empty) {
         return Some(0);
@@ -475,7 +475,7 @@ fn fields_residuals(
     max_residuals: usize,
     residuals: &mut Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>,
     emit: bool,
-    admitted_case: &mut dyn FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
+    admitted_case: &mut impl FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Option<usize> {
     let mut count = 0_usize;
     for field in fields.iter().rev() {
@@ -562,7 +562,7 @@ fn child(
     max_residuals: usize,
     residuals: &mut Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>,
     emit: bool,
-    admitted_case: &mut dyn FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
+    admitted_case: &mut impl FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Option<usize> {
     let regions = region_children(regions, prefix.len(), &segment);
     if regions.is_some_and(<[_]>::is_empty) {
@@ -592,7 +592,7 @@ fn child_with_regions(
     max_residuals: usize,
     residuals: &mut Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>,
     emit: bool,
-    admitted_case: &mut dyn FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
+    admitted_case: &mut impl FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Option<usize> {
     let descendants = child_paths(moved, prefix.len(), &segment);
     if descendants

@@ -2,7 +2,7 @@
 // range separators) and static argument / name-selection parsing.
 
 use crate::errors::parse_error::ParseError;
-use crate::expressions::operators::lookup_arithmetic_operator;
+use crate::expressions::operators::is_arithmetic_infix_punctuation;
 use crate::expressions::primary::{RequirementHead, applied_requirement_member};
 use crate::token_input::cursor::{FieldSite, Input, ParseResult};
 use crate::types::references::parse_cast_target_type_reference_handle;
@@ -626,8 +626,7 @@ fn application_starts_value(after: Input<'_, '_>) -> bool {
         Some(RequirementHead::Called { .. }) => true,
         Some(RequirementHead::Uninvoked { rest }) => rest
             .first_punctuation()
-            .and_then(lookup_arithmetic_operator)
-            .is_some(),
+            .is_some_and(is_arithmetic_infix_punctuation),
         None => false,
     }
 }

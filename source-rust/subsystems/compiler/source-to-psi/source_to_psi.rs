@@ -24,10 +24,6 @@ pub use driver::compile_build::{
     ProductDeclarationSource, ResolvedBuildProviderBacking, SideTableBuildInterval,
     SideTableBuildInvocation, SideTableBuildJudgment,
 };
-pub use driver::core_store::{
-    CoreArtifactBackend, backend as core_artifact_backend, compiler_binary_identity,
-    core_artifact_digest, register_core_artifact_backend,
-};
 pub use driver::declaration_usage::DeclarationUsageAdvisories;
 pub use driver::frontend_stats::{
     FrontendStageStats, LoweredPsiStageCounts, PreparedStageCounts, ResolvedStageCounts,
@@ -36,8 +32,9 @@ pub use driver::frontend_stats::{
 pub use driver::interface_summary_store::{
     InterfaceStoreMissReason, RetainedUpstreamInterface, UpstreamInterfaceLoadOutcome,
     UpstreamSourceUnit, admit_section6_interface_bytes, clear_in_process_interface_summaries,
-    load_or_compile_upstream_interface, load_retained_upstream_interface,
-    package_interface_source_key, store_retained_upstream_interface,
+    compiler_binary_identity, core_artifact_digest, load_or_compile_upstream_interface,
+    load_retained_upstream_interface, package_interface_source_key,
+    store_retained_upstream_interface,
 };
 pub use driver::package_handoff::{InterpretedProviderSelections, PackageHandoffDeclarations};
 pub use driver::parse_source_batch::{
@@ -75,7 +72,7 @@ pub use lowered_program_to_checked_program::{AutomaticDischargeMode, warm_intege
 pub use source_declarations::source_selections::RootBinding;
 pub use source_declarations::source_selections::WireCompatibilityDemand;
 
-use representations::{declaration_selection, source_inputs, source_state, source_symbols};
+use representations::{declaration_selection, source_inputs, source_symbols};
 
 use compile_product::{ProductEntry, ProductSourceInputs};
 use diagnostics::{Diagnostic, DriverRefusalKind};
@@ -242,7 +239,7 @@ pub struct CheckedDeployment {
 /// refusals belong to their target even when a sibling can be prepared.
 pub struct CheckedDeployments {
     source: CheckedDeployment,
-    admissions: std::collections::BTreeMap<String, Result<(), Vec<Diagnostic>>>,
+    admissions: Arc<[(String, Result<(), Vec<Diagnostic>>)]>,
 }
 
 impl CheckedDeployments {
@@ -251,12 +248,14 @@ impl CheckedDeployments {
     }
 
     pub fn contains(&self, target: &str) -> bool {
-        self.admissions.contains_key(target)
+        self.admissions.iter().any(|(name, _)| name == target)
     }
 
     pub fn for_target(&self, target: &str) -> Result<CheckedDeployment, Vec<Diagnostic>> {
         self.admissions
-            .get(target)
+            .iter()
+            .find(|(name, _)| name == target)
+            .map(|(_, result)| result)
             .ok_or_else(|| unselected_deployment(target))?
             .as_ref()
             .map_err(Clone::clone)?;

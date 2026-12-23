@@ -4,7 +4,6 @@ use platform_custody::capability::{
     ambient_authority,
     fs::{Dir as CapabilityDir, FollowSymlinks, OpenOptions as CapabilityOpenOptions},
 };
-use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -303,6 +302,27 @@ struct RecoveryEntry<'manifest> {
     target: PathBuf,
 }
 
+fn first_duplicate<'value, T: Ord + ?Sized>(
+    items: impl IntoIterator<Item = &'value T>,
+) -> Option<(usize, &'value T)> {
+    let mut indexed: Vec<(&'value T, usize)> = items
+        .into_iter()
+        .enumerate()
+        .map(|(index, item)| (item, index))
+        .collect();
+    indexed.sort_unstable_by(|left, right| left.0.cmp(right.0).then_with(|| left.1.cmp(&right.1)));
+    let mut first: Option<(usize, &'value T)> = None;
+    for pair in indexed.windows(2) {
+        if pair[0].0 == pair[1].0 {
+            let duplicate_index = pair[1].1;
+            if first.is_none_or(|(best, _)| duplicate_index < best) {
+                first = Some((duplicate_index, pair[1].0));
+            }
+        }
+    }
+    first
+}
+
 fn recovery_entries<'manifest>(
     manifest: &'manifest str,
     manifest_path: &Path,
@@ -318,7 +338,6 @@ fn recovery_entries<'manifest>(
         ));
     }
     let mut entries = Vec::with_capacity(count);
-    let mut seen_backups = HashSet::with_capacity(count);
     for line in lines {
         let Some((backup_name, target_path)) = parse_manifest_entry(line) else {
             return Err(format!(
@@ -326,12 +345,6 @@ fn recovery_entries<'manifest>(
                 manifest_path.display()
             ));
         };
-        if !seen_backups.insert(backup_name) {
-            return Err(format!(
-                "corrupted rewrite recovery manifest entry in {}: duplicate backup {backup_name}",
-                manifest_path.display()
-            ));
-        }
         // Committed journals use absolute paths. Resolve relative rows from the
         // same writable root even when recovery runs from another directory.
         let path = Path::new(target_path);
@@ -354,18 +367,18 @@ fn recovery_entries<'manifest>(
             target,
         });
     }
-    drop(seen_backups);
-
-    // Borrow the canonical paths once the rows have their final storage.
-    let mut seen_targets = HashSet::with_capacity(count);
-    for entry in &entries {
-        if !seen_targets.insert(&entry.target) {
-            return Err(format!(
-                "corrupted rewrite recovery manifest entry in {}: duplicate target {}",
-                manifest_path.display(),
-                entry.target.display()
-            ));
-        }
+    if let Some((_, backup_name)) = first_duplicate(entries.iter().map(|entry| entry.backup_name)) {
+        return Err(format!(
+            "corrupted rewrite recovery manifest entry in {}: duplicate backup {backup_name}",
+            manifest_path.display()
+        ));
+    }
+    if let Some((_, target)) = first_duplicate(entries.iter().map(|entry| entry.target.as_path())) {
+        return Err(format!(
+            "corrupted rewrite recovery manifest entry in {}: duplicate target {}",
+            manifest_path.display(),
+            target.display()
+        ));
     }
     Ok(entries)
 }
@@ -494,7 +507,6 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
     // Validate manifest-safe paths, containment, uniqueness, and check every file
     // for intervening concurrent edits before creating the recovery journal on disk.
     let mut validated_targets: Vec<PathBuf> = Vec::with_capacity(commits.len());
-    let mut seen_targets: HashSet<PathBuf> = HashSet::with_capacity(commits.len());
     let mut manifest_byte_capacity = 0usize;
     let mut scratch = [0u8; 8192];
     for file_edit in commits {
@@ -502,12 +514,6 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
         let canonical_target =
             resolve_target_within_root(&canonical_root, &canonical_journal, &file_edit.path, true)?;
         let canonical_target_text = validate_manifest_target_path(&canonical_target)?;
-        if !seen_targets.insert(canonical_target.clone()) {
-            return Err(format!(
-                "duplicate rewrite target path {} in commit batch",
-                file_edit.path.display()
-            ));
-        }
         let unchanged =
             matches_original(&canonical_target, &file_edit.original_bytes, &mut scratch).map_err(
                 |error| {
@@ -527,6 +533,14 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
             .saturating_add(20)
             .saturating_add(canonical_target_text.len());
         validated_targets.push(canonical_target);
+    }
+    if let Some((duplicate_index, _)) =
+        first_duplicate(validated_targets.iter().map(PathBuf::as_path))
+    {
+        return Err(format!(
+            "duplicate rewrite target path {} in commit batch",
+            commits[duplicate_index].path.display()
+        ));
     }
 
     let journal_dir = canonical_journal;

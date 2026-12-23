@@ -78,7 +78,7 @@ impl TargetScalarRange {
 pub fn target_scalar_ranges(
     module: &TerminalModule,
     machine: &TerminalMachine,
-    types: &dyn ValueTypes,
+    types: &(impl ValueTypes + ?Sized),
 ) -> Result<Vec<TargetScalarRange>, &'static str> {
     target_scalar_ranges_from(&DescriptorRowSource::new(module), machine, types)
 }
@@ -89,7 +89,7 @@ pub fn target_scalar_ranges(
 pub fn target_scalar_ranges_in(
     analyses: &crate::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
-    types: &dyn ValueTypes,
+    types: &(impl ValueTypes + ?Sized),
 ) -> Result<Vec<TargetScalarRange>, &'static str> {
     target_scalar_ranges_from(&DescriptorRowSource::of(analyses), machine, types)
 }
@@ -97,7 +97,7 @@ pub fn target_scalar_ranges_in(
 fn target_scalar_ranges_from(
     rows: &DescriptorRowSource<'_, '_>,
     machine: &TerminalMachine,
-    types: &dyn ValueTypes,
+    types: &(impl ValueTypes + ?Sized),
 ) -> Result<Vec<TargetScalarRange>, &'static str> {
     let module = rows.module();
     if module.scalars.scalar_applications.declarations().is_empty() {

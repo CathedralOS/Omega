@@ -4,9 +4,8 @@ use super::{bind_structural_arguments, transfer_claims};
 use crate::boundary::errors::TerminalInterpretError;
 use crate::boundary::values::TerminalStructuralValue;
 use crate::engine::execution::LiveClaim;
-use crate::storage::runtime_rows::RuntimeRows;
+use crate::storage::flat_ordered_map::FlatOrderedMap;
 use semantic_vocabulary::{ClaimId, PlaceId, StructuralTypeId};
-use std::collections::BTreeMap;
 use terminal_psi::{
     ClaimTransfer, EntryClaim, StructuralAccess, StructuralArgument, StructuralMultiplicity,
     StructuralParameterDeclaration, StructuralPathSegment,
@@ -415,14 +414,15 @@ fn projected_case_tags_follow_the_nested_storage_home() {
         structural_type: structural_type(identity),
         case,
     };
-    let mut cases = BTreeMap::from([
+    let mut cases = FlatOrderedMap::from([
         (outer.clone(), tag(1, wide)),
         (inner.clone(), tag(2, first)),
     ]);
-    let active =
-        |cases: &BTreeMap<_, _>| case_projection_in_value_is_active(&types, &root, cases, &path);
+    let active = |cases: &FlatOrderedMap<_, _>| {
+        case_projection_in_value_is_active(&types, &root, cases, &path)
+    };
     let stored =
-        |cases: &BTreeMap<_, _>| stored_case_at_projection(&types, &root, cases, &path[..2]);
+        |cases: &FlatOrderedMap<_, _>| stored_case_at_projection(&types, &root, cases, &path[..2]);
 
     assert_eq!(stored(&cases), Some(first));
     assert!(active(&cases).unwrap());
@@ -498,14 +498,16 @@ fn check_omitted_member_cleanup(authored_layout: bool) {
         structural_type: structural_type(1),
     };
     let home = value(77, 1, vec![]);
-    let cases = BTreeMap::from([(
+    let cases = FlatOrderedMap::from([(
         crate::boundary::values::StructuralRuntimePlace::from(&home),
         crate::boundary::structural_inputs::case_membership::StructuralCaseContents {
             structural_type: root.structural_type,
             case,
         },
     )]);
-    let values = RuntimeRows::from_rows(None, [(root.place, home)]).unwrap();
+    let values =
+        crate::storage::runtime_rows::DensePlaceRows::from_rows(None, [(root.place, home)])
+            .unwrap();
     for omit_payload in [false, true] {
         let members = [!omit_payload, omit_payload].map(|omitted| RecordFieldInitializer {
             field: member_id,
@@ -598,7 +600,9 @@ fn decomposition_partitions_custody_without_moving_its_home() {
     ];
     let types = crate::embedding::program::ProgramDeclarations::new(&declarations);
     let home = value(77, 1, Vec::new());
-    let values = RuntimeRows::from_rows(None, [(place(1), home.clone())]).unwrap();
+    let values =
+        crate::storage::runtime_rows::DensePlaceRows::from_rows(None, [(place(1), home.clone())])
+            .unwrap();
     let subject = StructuralArgument {
         place: place(1),
         path: Vec::new(),
@@ -610,8 +614,8 @@ fn decomposition_partitions_custody_without_moving_its_home() {
         structural_type: structural_type(1),
     };
     let mut frontier = crate::SortedIdSet::from([wrapper.clone()]);
-    let empty_refs = BTreeMap::new();
-    let empty_cases = BTreeMap::new();
+    let empty_refs = FlatOrderedMap::new();
+    let empty_cases = FlatOrderedMap::new();
     let decompose = |types: &crate::embedding::program::ProgramDeclarations<'_, _>,
                      frontier: &mut crate::SortedIdSet<StructuralAffineDiscard>,
                      claims: &mut crate::SortedIdMap<ClaimId, LiveClaim>| {
@@ -790,7 +794,11 @@ fn entry_content_follows_the_active_argument_claim() {
     let types = [sum, leaf];
     let value = value(9, 1, Vec::new());
     let param = parameter(2, 0, 1, StructuralMultiplicity::Linear);
-    let values = RuntimeRows::from_rows(None, [(param.place, value.clone())]).unwrap();
+    let values = crate::storage::runtime_rows::DensePlaceRows::from_rows(
+        None,
+        [(param.place, value.clone())],
+    )
+    .unwrap();
     let home = StructuralRuntimePlace::from(&value);
     let path = vec![StructuralPathSegment::Case(case(2)), field("left")];
     let ordinary = EntryClaim {
@@ -887,7 +895,7 @@ fn entry_content_follows_the_active_argument_claim() {
         };
         let (_, received) = transfer_claims(
             &crate::embedding::program::ProgramDeclarations::new(&types),
-            &BTreeMap::from([(
+            &FlatOrderedMap::from([(
                 home.clone(),
                 StructuralCaseContents {
                     structural_type: structural_type(1),
@@ -921,11 +929,14 @@ fn pair_transfer(
     TerminalInterpretError,
 > {
     let callee = parameter(2, 0, 1, StructuralMultiplicity::Affine);
-    let callee_values =
-        RuntimeRows::from_rows(None, [(callee.place, value(9, 1, Vec::new()))]).unwrap();
+    let callee_values = crate::storage::runtime_rows::DensePlaceRows::from_rows(
+        None,
+        [(callee.place, value(9, 1, Vec::new()))],
+    )
+    .unwrap();
     transfer_claims(
         &crate::embedding::program::ProgramDeclarations::new(&[]),
-        &BTreeMap::new(),
+        &FlatOrderedMap::new(),
         caller_claims,
         &[StructuralArgument {
             place: place(5),
@@ -1201,7 +1212,7 @@ fn primitive_binding_uses_structural_slots_and_preserves_error_order() {
         ),
     ];
     let types = crate::embedding::program::ProgramDeclarations::new(&declarations);
-    let mut values = RuntimeRows::new(None);
+    let mut values = crate::storage::runtime_rows::DensePlaceRows::new(None);
     for id in [1, 3] {
         values.insert(place(id), value(id, 2, Vec::new())).unwrap();
     }
@@ -1314,7 +1325,10 @@ fn mutable_lender_pair(
     root_shape: terminal_psi::StructuralTypeShape,
     child_path: Vec<StructuralPathSegment>,
     admitted_parent_access: StructuralAccess,
-) -> Result<RuntimeRows<PlaceId, TerminalStructuralValue>, TerminalInterpretError> {
+) -> Result<
+    crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
+    TerminalInterpretError,
+> {
     let declarations = [
         terminal_psi::StructuralTypeDeclaration {
             declaration_identity: Default::default(),
@@ -1387,7 +1401,7 @@ fn mutable_lender_pair(
             crate::boundary::structural_inputs::case_membership::case_projection_in_value_is_active(
                 &types,
                 &values[argument_index],
-                &BTreeMap::new(),
+                &FlatOrderedMap::new(),
                 path,
             )
         },

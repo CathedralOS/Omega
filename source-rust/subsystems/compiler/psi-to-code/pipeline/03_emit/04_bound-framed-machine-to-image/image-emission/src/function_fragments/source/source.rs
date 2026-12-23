@@ -8,6 +8,8 @@
 // `MachineId`: `unique()` probes `machine.get() - 1` first for dense 1-based
 // IDs and falls back to binary search. When unsorted, it builds a sorted
 // `(MachineId, row_index)` indirection table and rejects duplicate IDs.
+// `FunctionRosters` holds one such index per physical roster, built once per
+// object and shared by every function's projection.
 //
 // `FlatUniqueSet` stays table-free while instruction IDs arrive in strictly
 // ascending order, switching to an open-addressed linear-probing table
@@ -25,17 +27,18 @@ pub(super) fn profile(
 
 use super::Error;
 use crate::object_input::ObjectEmissionInput;
+use machine_code::boundary_settlements::{
+    PhysicalBoundarySettlement, PhysicalBoundarySettlementFunction,
+};
+use machine_code::call_origins::PhysicalFunctionCallOrigins;
 use machine_code::function_metadata::FunctionTemporaryStack;
-use machine_code::{FunctionFragmentEmissionPlan, FunctionTargetFrameLayout};
+use machine_code::internal_call_plans::PhysicalFunctionInternalCalls;
+use machine_code::{FunctionFragment, FunctionTargetFrameLayout};
 use semantic_vocabulary::MachineId;
 
 mod stack_calls;
 
 pub(super) use stack_calls::{CallStackEdge, InternalCallIndex, stack_calls_indexed};
-
-pub(super) fn fragments(source: &ObjectEmissionInput) -> &FunctionFragmentEmissionPlan {
-    source.fragments()
-}
 
 pub(super) struct MachineRowIndex<'input, T> {
     rows: &'input [T],
@@ -66,36 +69,127 @@ impl<'input, T> MachineRowIndex<'input, T> {
         }
     }
 
-    pub(super) fn unique(
-        &self,
-        machine: MachineId,
-        mismatch: &'static str,
-    ) -> Result<&'input T, Error> {
+    fn locate(&self, machine: MachineId) -> MachineRows<'input, T> {
         let Some(order) = self.sorted_order.as_deref() else {
             let probe_index = machine.get().saturating_sub(1) as usize;
             if let Some(row) = self.rows.get(probe_index)
                 && (self.machine_of)(row) == machine
             {
-                return Ok(row);
+                return MachineRows::One(row);
             }
-            return self
-                .rows
-                .binary_search_by_key(&machine, self.machine_of)
-                .map(|row_index| &self.rows[row_index])
-                .map_err(|_| Error::Mismatch(mismatch));
+            return match self.rows.binary_search_by_key(&machine, self.machine_of) {
+                Ok(row_index) => MachineRows::One(&self.rows[row_index]),
+                Err(_) => MachineRows::Absent,
+            };
         };
-        let pos = order.partition_point(|&(candidate, _)| candidate < machine);
-        match order.get(pos) {
-            Some(&(candidate, row_index)) if candidate == machine => {
-                if order
-                    .get(pos + 1)
-                    .is_some_and(|&(next_machine, _)| next_machine == machine)
-                {
-                    return Err(Error::Mismatch(mismatch));
-                }
-                Ok(&self.rows[row_index])
+        let position = order.partition_point(|&(candidate, _)| candidate < machine);
+        let Some(&(_, row_index)) = order
+            .get(position)
+            .filter(|&&(candidate, _)| candidate == machine)
+        else {
+            return MachineRows::Absent;
+        };
+        // Equal machines sort by row index, so the first entry is the first row.
+        let first = &self.rows[row_index];
+        if order
+            .get(position + 1)
+            .is_some_and(|&(next_machine, _)| next_machine == machine)
+        {
+            MachineRows::Repeated { first }
+        } else {
+            MachineRows::One(first)
+        }
+    }
+
+    pub(super) fn unique(
+        &self,
+        machine: MachineId,
+        mismatch: &'static str,
+    ) -> Result<&'input T, Error> {
+        match self.locate(machine) {
+            MachineRows::One(row) => Ok(row),
+            MachineRows::Absent | MachineRows::Repeated { .. } => Err(Error::Mismatch(mismatch)),
+        }
+    }
+}
+
+/// The rows a roster holds for one machine. Callers decide whether a repeated
+/// machine is refused.
+enum MachineRows<'input, T> {
+    Absent,
+    One(&'input T),
+    Repeated { first: &'input T },
+}
+
+/// Machine lookups shared by every function projected from one object. The
+/// physical rosters check uniqueness on each call by scanning every row, which
+/// costs one full scan per function; these indexes answer the same questions
+/// without repeating that scan.
+pub(super) struct FunctionRosters<'input> {
+    fragments: MachineRowIndex<'input, FunctionFragment>,
+    call_origins: MachineRowIndex<'input, PhysicalFunctionCallOrigins>,
+    internal_calls: MachineRowIndex<'input, PhysicalFunctionInternalCalls>,
+    boundary_settlements: MachineRowIndex<'input, PhysicalBoundarySettlementFunction>,
+}
+
+impl<'input> FunctionRosters<'input> {
+    pub(super) fn build(source: &'input ObjectEmissionInput) -> Self {
+        let physical = &source.emission_facts().physical;
+        Self {
+            fragments: MachineRowIndex::build(&source.fragments().functions, |row| row.machine),
+            call_origins: MachineRowIndex::build(&physical.calls.functions, |row| row.machine),
+            internal_calls: MachineRowIndex::build(&physical.internal_calls.functions, |row| {
+                row.machine
+            }),
+            boundary_settlements: MachineRowIndex::build(
+                &physical.boundary_settlements.functions,
+                |row| row.machine,
+            ),
+        }
+    }
+
+    pub(super) fn fragment(&self, machine: MachineId) -> Option<&'input FunctionFragment> {
+        match self.fragments.locate(machine) {
+            MachineRows::One(fragment) | MachineRows::Repeated { first: fragment } => {
+                Some(fragment)
             }
-            _ => Err(Error::Mismatch(mismatch)),
+            MachineRows::Absent => None,
+        }
+    }
+
+    fn call_origins(&self, machine: MachineId) -> Option<&'input PhysicalFunctionCallOrigins> {
+        match self.call_origins.locate(machine) {
+            MachineRows::One(origins) => Some(origins),
+            MachineRows::Absent | MachineRows::Repeated { .. } => None,
+        }
+    }
+
+    pub(super) fn internal_calls(
+        &self,
+        machine: MachineId,
+    ) -> Result<&'input PhysicalFunctionInternalCalls, Error> {
+        match self.internal_calls.locate(machine) {
+            MachineRows::One(calls) => Ok(calls),
+            MachineRows::Absent => Err(Error::Mismatch("calls have no physical function")),
+            MachineRows::Repeated { .. } => {
+                Err(Error::Mismatch("calls have duplicate physical functions"))
+            }
+        }
+    }
+
+    pub(super) fn boundary_settlements(
+        &self,
+        machine: MachineId,
+    ) -> Result<&'input [PhysicalBoundarySettlement], Error> {
+        match self.boundary_settlements.locate(machine) {
+            MachineRows::One(function) => function
+                .rows
+                .as_deref()
+                .map_err(|reason| Error::Mismatch(reason)),
+            MachineRows::Absent => Err(Error::Mismatch("settlements have no physical function")),
+            MachineRows::Repeated { .. } => Err(Error::Mismatch(
+                "settlements have duplicate physical functions",
+            )),
         }
     }
 }
@@ -484,6 +578,15 @@ mod machine_row_index_tests {
             *dup_index.unique(MachineId::new(2).unwrap(), "dup").unwrap(),
             MachineId::new(2).unwrap()
         );
-        assert!(dup_index.unique(MachineId::new(5).unwrap(), "dup").is_err());
+        let repeated = MachineId::new(5).unwrap();
+        assert!(dup_index.unique(repeated, "dup").is_err());
+        assert!(matches!(
+            dup_index.locate(repeated),
+            MachineRows::Repeated { first } if std::ptr::eq(first, &unsorted_dup[0])
+        ));
+        assert!(matches!(
+            dup_index.locate(MachineId::new(3).unwrap()),
+            MachineRows::Absent
+        ));
     }
 }

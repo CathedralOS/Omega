@@ -41,6 +41,38 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/float_spelling.omg as floats;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 
+machine applied_variant_type(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    sym: u32,
+    sym_ty: u32,
+    application: |exprs|::StaticSymbolApplication,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let owner: u32 = |tside|::type_data_a(@typed.pool, sym_ty);
+    transition |tside|::is_variant(typed, sym) && application.arguments.count > 0u32 && application.member.arena_index != 0u32 && |tside|::type_kind(
+            @typed.pool,
+            sym_ty
+        ) == |tside|::TY_KIND_DATA && owner != |rside|::SYMBOL_NONE {
+        true -> |type_declarations|::lower_type_or_application(tables, resolved, |rel|::PageHandle { .. }, owner, application.arguments, typed),
+        false -> sym_ty
+    }
+}
+
+machine is_address_bound_symbol(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    sym: u32
+) -> bool8 {
+    let address_sym: u32 = |rside|::lookup_lexical(resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "address"), |rside|::NS_TYPE);
+    let bound_sym: u32 = |rside|::find_direct_child_in_namespace(
+        resolved,
+        address_sym,
+        |rside|::lookup_name_id(@resolved.names, "Bound"),
+        |rside|::NS_MATHEMATICAL
+    );
+    bound_sym != |rside|::SYMBOL_NONE && sym == bound_sym
+}
+
 machine record_expression_result(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     slot: u64,
@@ -153,7 +185,7 @@ machine finish_expression_type(
                             |type_declarations|::lower_type_reference(tables, resolved, type_reference, typed),
                         |exprs|::ExpressionNode::TypeExpression { type_reference } ->
                             |type_declarations|::lower_type_reference(tables, resolved, type_reference, typed),
-                        |exprs|::ExpressionNode::Name { members,.. } -> {
+                        |exprs|::ExpressionNode::Name { members, application,.. } -> {
                             let raw_sym: u32 = resolved.expr_syms[slot];
                             let sym: u32 = match raw_sym != |rside|::SYMBOL_NONE {
                                 true -> raw_sym,
@@ -174,6 +206,8 @@ machine finish_expression_type(
                                     |tside|::type_data_c(@typed.pool, |type_declarations|::get_sym_type(typed, resolved.result_owner[slot])),
                                 local_lookup.found -> local_lookup.type_ref,
                                 |rside|::root_builtin_named(resolved, sym, "address_of") -> |tside|::TYPE_ADDRESS,
+                                sym != |rside|::SYMBOL_NONE && is_address_bound_symbol(resolved, sym) ->
+                                    |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0u32, 0u32, 0u32),
                                 sym != |rside|::SYMBOL_NONE && |type_declarations|::lookup_symbol_kind(resolved, sym) == |rside|::KIND_BUILTIN_FUNCTION ->
                                     |tside|::TYPE_U64,
                                 _ -> |type_declarations|::get_sym_type(typed, sym)
@@ -192,10 +226,12 @@ machine finish_expression_type(
                                         },
                                         false -> {
                                             match work.kind != |work|::WORK_PATTERN_FINISH && |tside|::is_variant(typed, sym) {
-                                                true -> |calls|::check_case_arity(sym, 0, false, span_start, span_end, typed),
-                                                false -> {}
-                                            };
-                                            sym_ty
+                                                true -> {
+                                                    |calls|::check_case_arity(sym, 0, false, span_start, span_end, typed);
+                                                    applied_variant_type(tables, resolved, sym, sym_ty, application, typed)
+                                                },
+                                                false -> sym_ty
+                                            }
                                         }
                                     }
                             }

@@ -633,6 +633,7 @@ machine clear_member_fields(
     typed: @mutable TypedSyntaxSideTable
 ) {
     typed.member_fields = zero_value::<[u32; MAX_EXPR_TYPES]>();
+    typed.initializer_fields = zero_value::<[u32; MAX_EXPR_TYPES]>();
 }
 
 machine clear_selection_ids(
@@ -846,6 +847,8 @@ public data TypedSyntaxSideTable {
     // member_binding.rs retains the selected declaration on each member
     // occurrence. An instantiated receiver need not spell the field name.
     member_fields: [u32; MAX_EXPR_TYPES];
+    // Destination of a record initializer, indexed by its value expression.
+    initializer_fields: [u32; MAX_EXPR_TYPES];
     // Stage 03 selects a concrete symbol for each overloaded direct call.
     call_targets: [u32; MAX_EXPR_TYPES];
     // An application completed from value arguments belongs to this page.

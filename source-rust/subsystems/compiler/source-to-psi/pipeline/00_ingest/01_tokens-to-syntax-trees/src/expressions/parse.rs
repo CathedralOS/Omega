@@ -184,9 +184,14 @@ fn with_machine<'tokens, 'source, Output>(
         None => Box::new(Machine::default()),
     };
     machine.inline_parent = InlineParent::None;
+    machine.inline_depth = 0;
     let result = parse(&mut machine)?;
     if let Some(file) = input.file {
-        debug_assert!(machine.frames.is_empty() && machine.inline_parent == InlineParent::None);
+        debug_assert!(
+            machine.frames.is_empty()
+                && machine.inline_parent == InlineParent::None
+                && machine.inline_depth == 0
+        );
         debug_assert!(machine.operators.is_empty() && machine.prefixes.is_empty());
         debug_assert!(machine.pending_subjects.is_empty() && machine.pending_arms.is_empty());
         debug_assert!(machine.pending_patterns.is_empty() && machine.pending_fields.is_empty());
@@ -554,13 +559,38 @@ pub(crate) struct Machine {
     pending_arms: Vec<TableMatchArm>,
     error: Option<ParseError>,
     inline_parent: InlineParent,
+    inline_depth: u8,
 }
 
+const MAX_INLINE_DEPTH: u8 = 16;
 const FLAG_RESTORE_CONSTANT: u8 = 1 << 0;
 const FLAG_SAVED_CONSTANT: u8 = 1 << 1;
 const FLAG_ONLY_LOGICAL: u8 = 1 << 2;
 
 impl Machine {
+    pub(crate) fn clear_scratch(&mut self) {
+        self.frames.clear();
+        self.operators.clear();
+        self.prefixes.clear();
+        self.pending_values.clear();
+        self.pending_calls.clear();
+        self.pending_indexes.clear();
+        self.pending_structs.clear();
+        self.pending_matches.clear();
+        self.pending_destructure_members.clear();
+        self.inline_op_base = 0;
+        self.pending_fields.clear();
+        self.pending_match_fields.clear();
+        self.match_has_rest = false;
+        self.pending_subjects.clear();
+        self.pending_patterns.clear();
+        self.pending_bindings.clear();
+        self.pending_arms.clear();
+        self.error = None;
+        self.inline_parent = InlineParent::None;
+        self.inline_depth = 0;
+    }
+
     #[cold]
     #[inline(never)]
     fn fail(&mut self, error: ParseError) -> InlineStep {
@@ -926,6 +956,7 @@ impl Machine {
                 || (context.allows_type_expression()
                     && (next_code == Some(LESS)
                         || (next_code == Some(CompactTokenKind::IDENTIFIER)
+                            && after_first.first_token_len() == 2
                             && after_first.first_spelling_bytes() == Some(b"in"))))
             {
                 return self.descend_postfix_slow(
@@ -993,8 +1024,8 @@ impl Machine {
                     ));
                 }
             }
-        } else if code.0 == LEFT_PAREN && self.inline_parent == InlineParent::None {
-            // O(1)-stack inline fast path for flat parenthesized expressions `(a + b)`.
+        } else if code.0 == LEFT_PAREN && self.inline_depth < MAX_INLINE_DEPTH {
+            // Bounded-stack inline fast path for parenthesized expressions `(a + b)`.
             let inner = start_input.after_raw_prefix(1);
             let inner_depth = inner.depth();
             let mut deepened = match inner.deepen() {
@@ -1002,9 +1033,12 @@ impl Machine {
                 Err(error) => return self.fail(error),
             };
             let frame_base = self.frames.len();
+            let prev_inline_parent = self.inline_parent;
+            let prev_inline_depth = self.inline_depth;
             self.inline_parent = InlineParent::Group {
                 outer_op_base: self.inline_op_base,
             };
+            self.inline_depth = prev_inline_depth + 1;
             let step = self.parse_expr_inline(
                 syntax_trees,
                 ExprMode::Full,
@@ -1013,7 +1047,8 @@ impl Machine {
                 inner_depth,
                 &mut deepened,
             );
-            self.inline_parent = InlineParent::None;
+            self.inline_parent = prev_inline_parent;
+            self.inline_depth = prev_inline_depth;
             match step {
                 InlineStep::Value(inner_expr) => {
                     const RIGHT_PAREN: u8 =
@@ -1515,12 +1550,15 @@ impl Machine {
                             input,
                         );
                     }
-                    if self.inline_parent == InlineParent::None {
+                    if self.inline_depth < MAX_INLINE_DEPTH {
                         let index_depth = input.depth();
                         let mut cursor = input.deepen()?;
                         let frame_base = self.frames.len();
                         let index_base = self.pending_indexes.len();
+                        let prev_inline_parent = self.inline_parent;
+                        let prev_inline_depth = self.inline_depth;
                         self.inline_parent = InlineParent::Isolated;
+                        self.inline_depth = prev_inline_depth + 1;
                         let step = self.parse_expr_inline(
                             syntax_trees,
                             ExprMode::Full,
@@ -1529,7 +1567,8 @@ impl Machine {
                             index_depth,
                             &mut cursor,
                         );
-                        self.inline_parent = InlineParent::None;
+                        self.inline_parent = prev_inline_parent;
+                        self.inline_depth = prev_inline_depth;
                         match step {
                             InlineStep::Value(index_value) => {
                                 if let Some(end_inclusive) = range_separator(&cursor) {
@@ -1695,14 +1734,17 @@ impl Machine {
         let context = context.value();
         // O(1)-stack inline fast path for flat calls `foo(a, b, c)` whose arguments
         // do not suspend onto the heap frame stack.
-        if self.inline_parent == InlineParent::None {
+        if self.inline_depth < MAX_INLINE_DEPTH {
             let argument_context = context.boolean();
             loop {
                 let argument_depth = input.depth();
                 let mut cursor = input.deepen()?;
                 let frame_base = self.frames.len();
                 let call_base = self.pending_calls.len();
+                let prev_inline_parent = self.inline_parent;
+                let prev_inline_depth = self.inline_depth;
                 self.inline_parent = InlineParent::Isolated;
+                self.inline_depth = prev_inline_depth + 1;
                 let step = self.parse_expr_inline(
                     syntax_trees,
                     ExprMode::Full,
@@ -1711,7 +1753,8 @@ impl Machine {
                     argument_depth,
                     &mut cursor,
                 );
-                self.inline_parent = InlineParent::None;
+                self.inline_parent = prev_inline_parent;
+                self.inline_depth = prev_inline_depth;
                 match step {
                     InlineStep::Value(argument_value) => {
                         self.pending_values.push(argument_value);
@@ -2387,7 +2430,7 @@ impl Machine {
                 CompactTokenKind::encode_punctuation(PunctuationKind::RightBrace);
             const COMMA: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Comma);
 
-            if self.inline_parent == InlineParent::None {
+            if self.inline_depth < MAX_INLINE_DEPTH {
                 let field_context = frame.context.boolean();
                 loop {
                     let (qualifier, name, rest) = input.take_field_name(FieldSite::Literal)?;
@@ -2402,7 +2445,10 @@ impl Machine {
                     });
                     let frame_base = self.frames.len();
                     let struct_base = self.pending_structs.len();
+                    let prev_inline_parent = self.inline_parent;
+                    let prev_inline_depth = self.inline_depth;
                     self.inline_parent = InlineParent::Isolated;
+                    self.inline_depth = prev_inline_depth + 1;
                     let step = self.parse_expr_inline(
                         syntax_trees,
                         ExprMode::Full,
@@ -2411,7 +2457,8 @@ impl Machine {
                         value_depth,
                         &mut cursor,
                     );
-                    self.inline_parent = InlineParent::None;
+                    self.inline_parent = prev_inline_parent;
+                    self.inline_depth = prev_inline_depth;
                     match step {
                         InlineStep::Value(field_value) => {
                             debug_assert_eq!(self.pending_fields.len(), field_index + 1);

@@ -46,7 +46,6 @@ use crate::engine::execution::{
     OperationFlow, SuspendedCall, SuspendedCallResult, TerminalExecution, dispatched_operation,
     operation_kind,
 };
-use crate::storage::runtime_rows::RuntimeRows;
 use terminal_psi::{
     ClaimTransfer, OperationKind, StructuralAccess, StructuralMultiplicity, TerminalMachineResult,
 };
@@ -286,7 +285,7 @@ impl<'artifact> TerminalExecution<'artifact> {
         &mut self,
         operation: &terminal_psi::Operation,
         handler: &mut impl TerminalEffectHandler,
-        meter: &mut dyn terminal_work::ExecutionMeter,
+        meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
         components: &mut crate::embedding::instance::ComponentBindings<'_, 'artifact>,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         if let Some(pending) = self.awaiting_effect.as_mut() {
@@ -407,99 +406,115 @@ impl<'artifact> TerminalExecution<'artifact> {
             Some(crate::boundary::effects::AdmittedBoundarySupply::CheckedProvider(_))
         ) || (supply.is_none() && self.program.has_provider(&boundary))
         {
-            let types = self.structural_types();
-            let mut owned_arrays = Vec::new();
-            for (position, parameter) in boundary_declaration
+            let (owned_arrays, opaque_positions, boundary_arguments) = if boundary_declaration
                 .structural_parameters
-                .iter()
-                .enumerate()
+                .is_empty()
             {
-                if parameter.access == StructuralAccess::Owned
-                    && types
-                        .scalar_array_leaf_shape(parameter.structural_type)
-                        .is_some()
-                {
-                    owned_arrays.push(position);
+                if !structural_arguments.is_empty() {
+                    return Err(malformed());
                 }
-            }
-            let opaque_positions = if owned_arrays.is_empty() {
-                Vec::new()
+                validate_boundary_requirements(boundary_declaration, |_| None)?;
+                (
+                    Vec::new(),
+                    Vec::new(),
+                    self.prepare_boundary_arguments(&[], &[])?,
+                )
             } else {
-                let mut positions = Vec::with_capacity(
-                    boundary_declaration.structural_parameters.len() - owned_arrays.len(),
-                );
-                let mut owned_cursor = 0usize;
-                for position in 0..boundary_declaration.structural_parameters.len() {
-                    if owned_arrays.get(owned_cursor) == Some(&position) {
-                        owned_cursor += 1;
-                    } else {
-                        positions.push(position);
+                let types = self.structural_types();
+                let mut owned_arrays = Vec::new();
+                for (position, parameter) in boundary_declaration
+                    .structural_parameters
+                    .iter()
+                    .enumerate()
+                {
+                    if parameter.access == StructuralAccess::Owned
+                        && types
+                            .scalar_array_leaf_shape(parameter.structural_type)
+                            .is_some()
+                    {
+                        owned_arrays.push(position);
                     }
                 }
-                positions
-            };
-            let cases = self.array_initialization.cases(&self.structural_cases);
-            let boundary_arguments = if owned_arrays.is_empty() {
-                let args = self.prepare_boundary_arguments(
-                    &boundary_declaration.structural_parameters,
-                    structural_arguments,
-                )?;
-                validate_active_structural_arguments(
-                    &boundary_declaration.structural_parameters,
-                    &args.values,
-                    &types,
-                    &cases,
-                )?;
-                validate_boundary_requirements(boundary_declaration, |index| {
-                    args.values.get(index)
-                })?;
-                args
-            } else {
-                let opaque_parameters = select_positions(
-                    &boundary_declaration.structural_parameters,
-                    &opaque_positions,
-                )?;
-                let args = self.prepare_boundary_arguments(
-                    &opaque_parameters,
-                    &select_positions(structural_arguments, &opaque_positions)?,
-                )?;
-                validate_active_structural_arguments(
-                    &opaque_parameters,
-                    &args.values,
-                    &types,
-                    &cases,
-                )?;
-                validate_boundary_requirements(boundary_declaration, |index| {
-                    let first = *opaque_positions.first()?;
-                    let position = if index < first {
-                        return None;
-                    } else if index == first {
-                        0
-                    } else {
-                        let last_index = opaque_positions.len() - 1;
-                        if last_index == 0 {
-                            return None;
-                        }
-                        let last = opaque_positions[last_index];
-                        if index > last {
-                            return None;
-                        } else if index == last {
-                            last_index
-                        } else if last_index <= 1 {
-                            return None;
-                        } else if last - first == last_index {
-                            index - first
-                        } else if let Some(&candidate) = opaque_positions.get(index - first)
-                            && candidate == index
-                        {
-                            index - first
+                let opaque_positions = if owned_arrays.is_empty() {
+                    Vec::new()
+                } else {
+                    let mut positions = Vec::with_capacity(
+                        boundary_declaration.structural_parameters.len() - owned_arrays.len(),
+                    );
+                    let mut owned_cursor = 0usize;
+                    for position in 0..boundary_declaration.structural_parameters.len() {
+                        if owned_arrays.get(owned_cursor) == Some(&position) {
+                            owned_cursor += 1;
                         } else {
-                            1 + opaque_positions[1..last_index].binary_search(&index).ok()?
+                            positions.push(position);
                         }
-                    };
-                    args.values.get(position)
-                })?;
-                args
+                    }
+                    positions
+                };
+                let cases = self.array_initialization.cases(&self.structural_cases);
+                let boundary_arguments = if owned_arrays.is_empty() {
+                    let args = self.prepare_boundary_arguments(
+                        &boundary_declaration.structural_parameters,
+                        structural_arguments,
+                    )?;
+                    validate_active_structural_arguments(
+                        &boundary_declaration.structural_parameters,
+                        &args.values,
+                        &types,
+                        &cases,
+                    )?;
+                    validate_boundary_requirements(boundary_declaration, |index| {
+                        args.values.get(index)
+                    })?;
+                    args
+                } else {
+                    let opaque_parameters = select_positions(
+                        &boundary_declaration.structural_parameters,
+                        &opaque_positions,
+                    )?;
+                    let args = self.prepare_boundary_arguments(
+                        &opaque_parameters,
+                        &select_positions(structural_arguments, &opaque_positions)?,
+                    )?;
+                    validate_active_structural_arguments(
+                        &opaque_parameters,
+                        &args.values,
+                        &types,
+                        &cases,
+                    )?;
+                    validate_boundary_requirements(boundary_declaration, |index| {
+                        let first = *opaque_positions.first()?;
+                        let position = if index < first {
+                            return None;
+                        } else if index == first {
+                            0
+                        } else {
+                            let last_index = opaque_positions.len() - 1;
+                            if last_index == 0 {
+                                return None;
+                            }
+                            let last = opaque_positions[last_index];
+                            if index > last {
+                                return None;
+                            } else if index == last {
+                                last_index
+                            } else if last_index <= 1 {
+                                return None;
+                            } else if last - first == last_index {
+                                index - first
+                            } else if let Some(&candidate) = opaque_positions.get(index - first)
+                                && candidate == index
+                            {
+                                index - first
+                            } else {
+                                1 + opaque_positions[1..last_index].binary_search(&index).ok()?
+                            }
+                        };
+                        args.values.get(position)
+                    })?;
+                    args
+                };
+                (owned_arrays, opaque_positions, boundary_arguments)
             };
             let Some(crate::boundary::effects::AdmittedBoundarySupply::CheckedProvider(callee_id)) =
                 supply
@@ -534,14 +549,18 @@ impl<'artifact> TerminalExecution<'artifact> {
                     self.prepare_scalar_array_argument(callee, formal, argument)?,
                 )?;
             }
-            let claim_transfers = completion_receipts
-                .iter()
-                .map(|receipt| ClaimTransfer {
-                    claim: receipt.claim,
-                    argument_index: receipt.argument_index,
-                    path: receipt.path.clone(),
-                })
-                .collect::<Vec<_>>();
+            let claim_transfers = if completion_receipts.is_empty() {
+                Vec::new()
+            } else {
+                completion_receipts
+                    .iter()
+                    .map(|receipt| ClaimTransfer {
+                        claim: receipt.claim,
+                        argument_index: receipt.argument_index,
+                        path: receipt.path.clone(),
+                    })
+                    .collect::<Vec<_>>()
+            };
             match &operation.result {
                 terminal_psi::OperationResult::Unit => self.begin_unit_call(
                     callee_id,
@@ -633,13 +652,15 @@ impl<'artifact> TerminalExecution<'artifact> {
                 original_storage,
             )
             .map_err(|error| error.in_argument_preparation("resolve host argument tuple"))?;
-        validate_active_structural_arguments(
-            &boundary_declaration.structural_parameters,
-            &boundary_arguments.values,
-            &self.structural_types(),
-            &self.array_initialization.cases(&self.structural_cases),
-        )
-        .map_err(|error| error.in_argument_preparation("bind host argument declarations"))?;
+        if !boundary_declaration.structural_parameters.is_empty() {
+            validate_active_structural_arguments(
+                &boundary_declaration.structural_parameters,
+                &boundary_arguments.values,
+                &self.structural_types(),
+                &self.array_initialization.cases(&self.structural_cases),
+            )
+            .map_err(|error| error.in_argument_preparation("bind host argument declarations"))?;
+        }
         validate_boundary_requirements(boundary_declaration, |index| {
             boundary_arguments.values.get(index)
         })?;
@@ -1243,7 +1264,8 @@ impl<'artifact> TerminalExecution<'artifact> {
             recycled_slab,
         )?;
         self.suspend_with_values(SuspendedCallResult::Scalar(result.id), Vec::new(), values)?;
-        self.structural_values = RuntimeRows::new(self.account.as_ref());
+        self.structural_values =
+            crate::storage::runtime_rows::DensePlaceRows::new_local(self.local_account.as_ref());
         self.live_affine_frontier = crate::SortedIdSet::new();
         self.live_claims = crate::SortedIdMap::new();
         self.current_machine = callee_id;

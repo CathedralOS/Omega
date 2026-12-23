@@ -1,9 +1,7 @@
 // Binds host-supplied scalar and boolean record fields at entry, applies
 // zero-initialized scalar overrides, and checks required scalar-field evidence.
 
-use crate::storage::runtime_rows::RuntimeRows;
-
-use semantic_vocabulary::{PlaceId, StructuralFieldId, StructuralTypeId};
+use semantic_vocabulary::{StructuralFieldId, StructuralTypeId};
 use terminal_psi::{OperationKind, StructuralPathSegment, StructuralTypeDeclaration};
 
 use crate::boundary::errors::{TerminalInterpretError, malformed};
@@ -19,11 +17,10 @@ use terminal_psi::TerminalMachine;
 pub(crate) mod entry {
     use crate::boundary::errors::malformed;
     use crate::boundary::structural_inputs::scalar_fields::{
-        PlaceId, StructuralScalarRuntimeField, StructuralTypeDeclaration, StructuralTypeId,
+        StructuralScalarRuntimeField, StructuralTypeDeclaration, StructuralTypeId,
         TerminalInterpretError, TerminalMachine, TerminalStructuralValue,
     };
     use crate::boundary::values::StructuralRuntimePlace;
-    use crate::storage::runtime_rows::RuntimeRows;
     use terminal_psi::StructuralPathSegment;
     use terminal_psi::{StructuralFieldType, StructuralTypeShape};
     use terminal_semantics::scalar_field_requires_evidence;
@@ -31,7 +28,7 @@ pub(crate) mod entry {
     pub(crate) fn validate(
         machine: &TerminalMachine,
         types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
-        roots: &RuntimeRows<PlaceId, TerminalStructuralValue>,
+        roots: &crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
         values: &crate::storage::scalar_storage::ScalarStorageRows<StructuralScalarRuntimeField>,
         zero_initialized_arguments: &[u32],
     ) -> Result<(), TerminalInterpretError> {
@@ -389,7 +386,7 @@ pub(crate) fn bind(
         '_,
         StructuralTypeDeclaration,
     >,
-    structural_values: &RuntimeRows<PlaceId, TerminalStructuralValue>,
+    structural_values: &crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
     arguments: &[TerminalStructuralScalarFieldValue],
     mut values: crate::storage::scalar_storage::ScalarStorageRows<StructuralScalarRuntimeField>,
     zero_initialized_arguments: &[u32],
@@ -596,7 +593,7 @@ pub(crate) fn apply_zero_initialized_overrides(
         '_,
         StructuralTypeDeclaration,
     >,
-    structural_values: &RuntimeRows<PlaceId, TerminalStructuralValue>,
+    structural_values: &crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
     overrides: &[TerminalStructuralScalarFieldValue],
     values: &mut crate::storage::scalar_storage::ScalarStorageRows<StructuralScalarRuntimeField>,
     zero_initialized_arguments: &[u32],
@@ -680,7 +677,7 @@ mod tests {
                 scalar_restriction: None,
                 requires: Vec::new(),
             });
-        let place = PlaceId::new(1).unwrap();
+        let place = semantic_vocabulary::PlaceId::new(1).unwrap();
         module.machines[0].contract.structural_parameters = vec![StructuralParameterDeclaration {
             position: 0,
             place,
@@ -693,7 +690,7 @@ mod tests {
         }];
         let structural_types =
             crate::embedding::program::ProgramDeclarations::new(&module.types.structural_types);
-        let mut structural_values = RuntimeRows::new(None);
+        let mut structural_values = crate::storage::runtime_rows::DensePlaceRows::new(None);
         structural_values
             .insert(
                 place,

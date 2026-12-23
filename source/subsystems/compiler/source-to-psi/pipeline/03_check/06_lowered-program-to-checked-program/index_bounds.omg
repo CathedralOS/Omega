@@ -1,3 +1,4 @@
+use proofs/bounds/difference_bounds.omg as difference;
 use scalar_facts.omg;
 use proofs/bounds/parameter_order.omg as order_proof;
 use proofs/bounds/branch_bounds.omg;
@@ -787,6 +788,7 @@ machine guarded_index_below_length(
         program.insts[b - 1].type_id != |lowered_types|::TYPE_U64 -> false,
         _ -> {
             let ty: u32 = program.insts[a - 1].type_id;
+            let capacity: |cverdict|::Interval = declared_length(facts, ty);
             let slice: u32 = |lowered_types|::type_data_a(@facts.pool, ty);
             let access: u32 = |lowered_types|::type_data_b(@facts.pool, ty);
             let receiver: u32 = |branch_bounds|::stable_collection_local(program, facts, collection);
@@ -815,11 +817,13 @@ machine guarded_index_below_length(
                 false -> |lpir|::VALUE_NONE
             };
             transition {
+                width > 0 && capacity.known && capacity.minimum > 0 && capacity.minimum <= 18446744073709551615i128 && (directly_below(@workspace.branches[..], @workspace.dominators[block], index_op, capacity) || |order_proof|::below(program, machine_idx, |lowered_types|::TYPE_U64, index_op, |order_proof|::Limit::Constant { maximum: capacity.minimum as u64 }, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative)) ->
+                    true,
                 receiver == 0 || width == 0 -> false,
                 |lowered_types|::type_kind(@facts.pool, ty) != |lowered_types|::TY_KIND_REFERENCE || (access != |lowered_types|::REF_ACCESS_SHARED && access != |lowered_types|::REF_ACCESS_MUTABLE) ->
                     false,
                 |lowered_types|::type_kind(@facts.pool, slice) != |lowered_types|::TY_KIND_SLICE -> false,
-                below_limit(program, facts, workspace, verdict, block, sum, index_op, field_index, receiver, true) -> true,
+                below_limit(program, facts, workspace, verdict, machine_idx, block, sum, index_op, field_index, receiver, true) -> true,
                 width == 1 && |order_proof|::below(program, machine_idx, |lowered_types|::TYPE_U64, index_op, |order_proof|::Limit::Parameter { local: receiver, length: true }, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) ->
                     true,
                 width == 1 && |record_index|::bounded_sum(program, facts, machine_idx, sum, |record_index|::Use::Index { receiver: receiver }, @workspace.branches[..], @workspace.dominators[block]) ->
@@ -837,7 +841,7 @@ machine guarded_index_below_length(
                         facts,
                         workspace,
                         verdict,
-                        owner,
+                        machine_idx,
                         block,
                         sum,
                         index_op,
@@ -850,6 +854,22 @@ machine guarded_index_below_length(
                 }
             }
         }
+    }
+
+    machine directly_below(
+        branches: @[|branch_bounds|::Branch],
+        dominators: @|check_workspace|::Dominators,
+        value: |branch_bounds|::Operand,
+        capacity: |cverdict|::Interval
+    ) -> bool8 {
+        let order: |branch_bounds|::Order = |branch_bounds|::relative(
+            branches,
+            @dominators.positive,
+            @dominators.negative,
+            value,
+            |branch_bounds|::Operand { range: capacity, .. }
+        );
+        order.less && !order.equal && !order.greater
     }
 
     // Resolve the producer once, before considering any intermediate limits.
@@ -878,6 +898,7 @@ machine guarded_index_below_length(
         facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         verdict: @|cverdict|::CheckedProgramVerdict,
+        machine_idx: u32,
         block: u64,
         sum: |lpir|::LoweredInst,
         index_op: |branch_bounds|::Operand,
@@ -899,11 +920,12 @@ machine guarded_index_below_length(
                 order.less && !order.equal && !order.greater
             }
         };
-        let by_sum_diff: bool8 = sum.op == |lpir|::OP_ADD && |branch_bounds|::branch_difference_bound(
+        let by_sum_diff: bool8 = sum.op == |lpir|::OP_ADD && |difference|::branch_difference_bound(
             program,
             facts,
             verdict,
             |lowered_types|::TYPE_U64,
+            machine_idx,
             @workspace.branches[..],
             @workspace.dominators[block].positive,
             @workspace.dominators[block].negative,
@@ -949,7 +971,7 @@ machine guarded_index_below_length(
         facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         verdict: @|cverdict|::CheckedProgramVerdict,
-        owner: u64,
+        machine_idx: u32,
         block: u64,
         sum: |lpir|::LoweredInst,
         index_op: |branch_bounds|::Operand,
@@ -971,7 +993,7 @@ machine guarded_index_below_length(
                 };
                 let reversed: bool8 = pair.left_length && pair.left == receiver && pair.relation in |lpir|::ParameterRelation::Equal;
                 let peer: u32 = match {
-                    pair.owner != owner || pair.carrier != |lowered_types|::TYPE_U64 -> 0,
+                    machine_idx == 0 || pair.owner != ((machine_idx -| 1) as u64) || pair.carrier != |lowered_types|::TYPE_U64 -> 0,
                     reversed -> pair.right,
                     pair.right_length && pair.right == receiver -> pair.left,
                     _ -> 0
@@ -985,6 +1007,7 @@ machine guarded_index_below_length(
                         facts,
                         workspace,
                         verdict,
+                        machine_idx,
                         block,
                         sum,
                         index_op,
@@ -994,7 +1017,21 @@ machine guarded_index_below_length(
                     ) {
                     true -> true,
                     false ->
-                        guarded_via_limit(program, facts, workspace, verdict, owner, block, sum, index_op, field_index, receiver, indexed, next, remaining - 1)
+                        guarded_via_limit(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            machine_idx,
+                            block,
+                            sum,
+                            index_op,
+                            field_index,
+                            receiver,
+                            indexed,
+                            next,
+                            remaining - 1
+                        )
                 }
             }
         }
@@ -1042,7 +1079,13 @@ machine check_index_bounds(
                     let relative: bool8 = width == 1 && !bounded && (param_index_below_length(program, facts, machine_idx, collection_val, index_val)
                         || midpoint_below(program, facts, machine_idx, block_idx, workspace, verdict, collection_val, true, index_val) || (length.minimum >= 1i128
                         && index_proved_below_length(program, facts, block_idx, workspace, verdict, collection_val, index_val)));
-                    let in_bounds: bool8 = bounded || relative;
+                    let in_bounds: bool8 = bounded || relative || (width > 0 && |collection_bounds|::fits_window(
+                        program,
+                        machine_idx,
+                        |branch_bounds|::affine_operand(program, facts, verdict, index_val),
+                        |branch_bounds|::stable_collection_local(program, facts, collection_val),
+                        width
+                    ));
                     let site: u64 = inst_id as u64;
                     let guarded: bool8 = !in_bounds && site > 0 && site <= program.insts.length && guarded_index_below_length(
                         program,

@@ -73,23 +73,9 @@ public data DirectoryTableHeader [copy] {
     binary_search_hits: u64;
 }
 
-public data DirectoryTable [copy] {
-    slots: [DirectorySlot; 8];
-    len: u64;
-    fast_append_hits: u64;
-    fast_parent_hits: u64;
-    binary_search_hits: u64;
-}
-
 public data SliceInsertOutcome [copy] {
     err: u64;
     header: DirectoryTableHeader;
-    found_index: u64;
-}
-
-public data InsertOutcome [copy] {
-    err: u64;
-    table: DirectoryTable;
     found_index: u64;
 }
 
@@ -203,29 +189,6 @@ public machine verify_exact_git_revision_slice(
                         false -> REV_ERR_MISMATCH
                     }
                 }
-            }
-        }
-    }
-}
-
-// 1:1 port of `verify_exact_git_revision` (legacy fixed-64 wrapper).
-public machine verify_exact_git_revision(
-    requested_rev: @[u8; 64],
-    requested_len: u64,
-    selected_commit: @[u8; 64],
-    selected_len: u64
-) -> u64 {
-    transition (requested_len != 40u64 && requested_len != 64u64) {
-        true -> AUTH_OK,
-        false -> {
-            transition (selected_len > 64u64) {
-                true -> {
-                    transition (classify_oid_slice(@requested_rev[0u64..requested_len]) == ALG_INVALID) {
-                        true -> AUTH_OK,
-                        false -> REV_ERR_MISMATCH
-                    }
-                },
-                false -> verify_exact_git_revision_slice(@requested_rev[0u64..requested_len], @selected_commit[0u64..selected_len])
             }
         }
     }
@@ -405,70 +368,6 @@ public machine validate_commit_payload_header_slice(
     }
 }
 
-// 1:1 port of the header parsing and algorithm/edge checks in `authenticate_git_commit_payload`
-// (legacy fixed-64/80 wrapper).
-public machine validate_commit_payload_header(
-    commit_oid: @[u8; 64],
-    commit_len: u64,
-    has_reported_tree: bool8,
-    reported_tree: @[u8; 64],
-    reported_tree_len: u64,
-    payload: @[u8; 80],
-    raw_payload_len: u64
-) -> CommitHeaderResult {
-    transition (commit_len > 64u64) {
-        true -> CommitHeaderResult {
-                err: COMMIT_ERR_INVALID_COMMIT_OID,
-                algorithm: ALG_INVALID,
-                tree_oid_start: 0u64,
-                tree_oid_len: 0u64
-            },
-        false -> {
-            let alg: u64 = classify_oid_slice(@commit_oid[0u64..commit_len]);
-            transition (alg == ALG_INVALID) {
-                true -> CommitHeaderResult {
-                        err: COMMIT_ERR_INVALID_COMMIT_OID,
-                        algorithm: ALG_INVALID,
-                        tree_oid_start: 0u64,
-                        tree_oid_len: 0u64
-                    },
-                false -> {
-                    transition (raw_payload_len > 80u64) {
-                        true -> CommitHeaderResult {
-                                err: COMMIT_ERR_INVALID_TREE_OID,
-                                algorithm: alg,
-                                tree_oid_start: 0u64,
-                                tree_oid_len: 0u64
-                            },
-                        false -> {
-                            transition (has_reported_tree && reported_tree_len > 64u64) {
-                                true -> CommitHeaderResult {
-                                        err: COMMIT_ERR_REPORTED_TREE_INVALID,
-                                        algorithm: alg,
-                                        tree_oid_start: 0u64,
-                                        tree_oid_len: 0u64
-                                    },
-                                false -> {
-                                    let rep_len: u64 = match has_reported_tree {
-                                        true -> reported_tree_len,
-                                        false -> 0u64
-                                    };
-                                    validate_commit_payload_header_slice(
-                                        @commit_oid[0u64..commit_len],
-                                        has_reported_tree,
-                                        @reported_tree[0u64..rep_len],
-                                        @payload[0u64..raw_payload_len]
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 // Canonical Git tree object mode byte length ("40000" for Tree; 6 bytes for leaves).
 public machine git_tree_mode_length(
     kind: TreeEntryKind
@@ -512,27 +411,6 @@ public machine git_tree_entry_wire_bytes(
 public machine empty_directory_header(
 ) -> DirectoryTableHeader {
     DirectoryTableHeader {
-        len: 0u64,
-        fast_append_hits: 0u64,
-        fast_parent_hits: 0u64,
-        binary_search_hits: 0u64
-    }
-}
-
-public machine empty_directory_table(
-) -> DirectoryTable {
-    let empty_slot: DirectorySlot = DirectorySlot { key: 0u64, is_tree: false };
-    DirectoryTable {
-        slots: [
-            empty_slot,
-            empty_slot,
-            empty_slot,
-            empty_slot,
-            empty_slot,
-            empty_slot,
-            empty_slot,
-            empty_slot
-        ],
         len: 0u64,
         fast_append_hits: 0u64,
         fast_parent_hits: 0u64,
@@ -782,33 +660,6 @@ public machine insert_directory_entry_in_slice(
                         false -> insert_directory_entry_in_slice_trusted(slots, header, key, is_tree)
                     }
             }
-    }
-}
-
-// 1:1 port of leaf/tree insertion in `insert_authenticated_git_entry` (legacy fixed-8 wrapper).
-public machine insert_directory_entry(
-    table: DirectoryTable,
-    key: u64,
-    is_tree: bool8
-) -> InsertOutcome {
-    mutable next_slots: [DirectorySlot; 8] = table.slots;
-    let hdr: DirectoryTableHeader = DirectoryTableHeader {
-        len: table.len,
-        fast_append_hits: table.fast_append_hits,
-        fast_parent_hits: table.fast_parent_hits,
-        binary_search_hits: table.binary_search_hits
-    };
-    let out: SliceInsertOutcome = insert_directory_entry_in_slice(@mutable next_slots[..], hdr, key, is_tree);
-    InsertOutcome {
-        err: out.err,
-        table: DirectoryTable {
-            slots: next_slots,
-            len: out.header.len,
-            fast_append_hits: out.header.fast_append_hits,
-            fast_parent_hits: out.header.fast_parent_hits,
-            binary_search_hits: out.header.binary_search_hits
-        },
-        found_index: out.found_index
     }
 }
 
@@ -1095,31 +946,6 @@ public machine resolve_parent_directory_in_slice(
                         false -> resolve_parent_directory_in_slice_trusted(slots, header, parent_key)
                     }
             }
-    }
-}
-
-// 1:1 port of parent-component descent in `insert_authenticated_git_entry` (legacy fixed-8 wrapper).
-public machine resolve_parent_directory(
-    table: DirectoryTable,
-    parent_key: u64
-) -> InsertOutcome {
-    let hdr: DirectoryTableHeader = DirectoryTableHeader {
-        len: table.len,
-        fast_append_hits: table.fast_append_hits,
-        fast_parent_hits: table.fast_parent_hits,
-        binary_search_hits: table.binary_search_hits
-    };
-    let out: SliceInsertOutcome = resolve_parent_directory_in_slice(@table.slots[..], hdr, parent_key);
-    InsertOutcome {
-        err: out.err,
-        table: DirectoryTable {
-            slots: table.slots,
-            len: out.header.len,
-            fast_append_hits: out.header.fast_append_hits,
-            fast_parent_hits: out.header.fast_parent_hits,
-            binary_search_hits: out.header.binary_search_hits
-        },
-        found_index: out.found_index
     }
 }
 

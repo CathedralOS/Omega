@@ -4,6 +4,7 @@
 // `symbol_table` representation package so numbered pipeline stages never
 // import each other (`check-boundary`).
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use source_selection.omg as sources;
 use boundary_primitives.omg as primitives;
@@ -158,7 +159,8 @@ public data NamePool {
     starts: [u32; MAX_NAMES];
     lengths: [u16; MAX_NAMES];
     hashes: [u32; MAX_NAMES];
-    // Open-addressed hash table storing `(epoch << 32) | name_id` (`0` or stale epoch = empty).
+    // Open-addressed hash table storing `(epoch << 48) | ((hash & 0xffff) << 32) | ((len & 0xfff) << 20) | name_id`
+    // (`0` or stale epoch = empty). Inline hash/length tags reject collisions without loading parallel name arrays.
     buckets: [u64; NAME_HASH_BUCKETS];
     count: u32;
     byte_len: u32;
@@ -412,6 +414,12 @@ public data ResolvedSyntaxSideTable {
     parent_child_first: [u64; MAX_SYMBOLS];
     parent_child_last: [u32; MAX_SYMBOLS];
     parent_child_next: [u32; MAX_SYMBOLS];
+    // 64-bit two-bit-per-name Bloom filter over direct named children of each scope.
+    // L1/L2-resident for active symbols so lexical misses skip the 16 MiB `parent_name_first` table.
+    symbol_child_bloom: [u64; MAX_SYMBOLS];
+    // High-water mark of symbols ever populated in this table (never reset by `init_side_table`).
+    // Fresh slots at `>= high_water_symbol_count` rely on Omega zero-initialization instead of faulting cold columns.
+    high_water_symbol_count: u32;
     indexed_symbol_count: u32;
     symbol_epoch: u16;
     module_is_toolchain: [bool8; MAX_SYMBOLS];
@@ -442,6 +450,7 @@ public data ResolvedSyntaxSideTable {
     // which nested `data` declarations do not inherit across a `KIND_DATA` scope boundary.
     non_inheritable_data_value_params: [u32; 1024];
     non_inheritable_data_value_param_count: u64;
+    symbol_non_inheritable_data_value_param: [bool8; MAX_SYMBOLS];
     generic_binders: [GenericBinders; MAX_SYMBOLS];
     // Per binder symbol, independent of the caller's syntax page.
     parameter_role: [u8; MAX_SYMBOLS];
@@ -694,39 +703,27 @@ public machine isa_module_prefix(
     }
 }
 
-machine bytes_equal_slice(
-    pool_bytes: @[u8],
-    start: u64,
-    target: @[u8],
-    offset: u64
-) -> bool8
-    requires offset <= target.length && start <= pool_bytes.length && target.length <= pool_bytes.length - start
-    terminates by target.length - offset {
-    transition offset < target.length {
-        true -> {
-            transition pool_bytes[start + offset] == target [offset] {
-                true -> bytes_equal_slice(pool_bytes, start, target, offset + 1u64),
-                false -> false
-            }
-        },
-        false -> true
-    }
-}
-
-machine copy_slice_into_pool(
-    pool_bytes: @mutable [u8],
-    base: u64,
+machine copy_slice_into_slice(
+    dst: @mutable [u8],
     source: @[u8],
     offset: u64
 )
-    requires offset <= source.length && base <= pool_bytes.length && source.length <= pool_bytes.length - base
+    requires dst.length == source.length && offset <= source.length
     terminates by source.length - offset {
-    transition offset < source.length {
-        true -> {
-            pool_bytes[base + offset] = source[offset];
-            copy_slice_into_pool(pool_bytes, base, source, offset + 1u64)
+    transition {
+        source.length - offset >= 8u64 -> {
+            |byte_obs|::store_u64_le(dst, offset, |byte_obs|::load_u64_le(source, offset));
+            copy_slice_into_slice(dst, source, offset + 8u64)
         },
-        false -> {}
+        source.length - offset >= 4u64 -> {
+            |byte_obs|::store_u32_le(dst, offset, |byte_obs|::load_u32_le(source, offset));
+            copy_slice_into_slice(dst, source, offset + 4u64)
+        },
+        offset == source.length -> {},
+        _ -> {
+            dst[offset] = source[offset];
+            copy_slice_into_slice(dst, source, offset + 1u64)
+        }
     }
 }
 
@@ -743,8 +740,9 @@ public machine name_equals(
                 true -> {
                     let start: u64 = pool.starts[slot] as u64;
                     let length: u64 = pool.lengths[slot] as u64;
-                    transition length == target.length && start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - start {
-                        true -> bytes_equal_slice(@pool.bytes[..], start, target, 0u64),
+                    let end: u64 = start + length;
+                    transition length == target.length && start <= end && end <= MAX_NAME_BYTES {
+                        true -> spelling_equals(@pool.bytes[start..end], target),
                         false -> false
                     }
                 },
@@ -758,35 +756,57 @@ machine mix_u64(
     value: u64
 ) -> u64 {
     let a: u64 = (value ^ (value >> 33u64)) *% 18397679294719823053u64;
-    let b: u64 = (a ^ (a >> 33u64)) *% 14181476777654086739u64;
-    b ^ (b >> 33u64)
+    a ^ (a >> 33u64)
 }
 
 machine hash_name_bytes(
     bytes: @[u8]
 ) -> u32 {
-    let h: u64 = mix_u64(fnv(bytes, 0u64, 14695981039346656037u64));
-    ((h ^ (h >> 32u64)) & 4294967295u64) as u32
+    let seed: u64 = bytes.length *% 5871781006564002453u64;
+    let h: u64 = mix_u64(hash_words(bytes, 0u64, seed));
+    (h & 4294967295u64) as u32
 
-    machine fnv(
+    machine hash_words(
         bytes: @[u8],
         offset: u64,
         acc: u64
     ) -> u64
         requires offset <= bytes.length
         terminates by bytes.length - offset {
-        transition offset < bytes.length {
-            true -> fnv(bytes, offset + 1u64, (acc ^ (bytes[offset] as u64)) *% 1099511628211u64),
-            false -> acc
+        let mixed: u64 = acc ^ (acc >> 29u64);
+        transition {
+            bytes.length - offset >= 8u64 -> {
+                let word: u64 = |byte_obs|::load_u64_le(bytes, offset);
+                hash_words(bytes, offset + 8u64, (mixed ^ word) *% 5871781006564002453u64)
+            },
+            bytes.length - offset >= 4u64 -> {
+                let word: u64 = |byte_obs|::load_u32_le(bytes, offset) as u64;
+                hash_words(bytes, offset + 4u64, (mixed ^ word) *% 5871781006564002453u64)
+            },
+            offset < bytes.length -> {
+                hash_words(bytes, offset + 1u64, (mixed ^ (bytes[offset] as u64)) *% 5871781006564002453u64)
+            },
+            _ -> acc
         }
     }
+}
+
+machine name_bloom_mask(
+    name_id: u32
+) -> u64 {
+    let bit1: u64 = (name_id & 63u32) as u64;
+    let bit2: u64 = ((name_id *% 2654435761u32) >> 26u32) as u64;
+    (1u64 << bit1) | (1u64 << bit2)
 }
 
 machine hash_parent_name(
     parent_symbol: u32,
     name_id: u32
 ) -> u64 {
-    mix_u64(((parent_symbol as u64) << 32u64) | (name_id as u64))
+    let p: u64 = (parent_symbol as u64) *% 11400714819323198487u64;
+    let n: u64 = (name_id as u64) *% 14029467366897019727u64;
+    let mixed: u64 = p ^ n;
+    mixed ^ (mixed >> 32u64)
 }
 
 machine hash_parent_decl_kind(
@@ -794,8 +814,10 @@ machine hash_parent_decl_kind(
     decl_index: u32,
     kind: u8
 ) -> u64 {
-    let h0: u64 = mix_u64(((parent_symbol as u64) << 32u64) | (decl_index as u64));
-    mix_u64(h0 ^ (kind as u64))
+    let p: u64 = (parent_symbol as u64) *% 11400714819323198487u64;
+    let d: u64 = (((decl_index as u64) << 8u64) | (kind as u64)) *% 14029467366897019727u64;
+    let mixed: u64 = p ^ d;
+    mixed ^ (mixed >> 32u64)
 }
 
 machine name_index_fresh(
@@ -813,32 +835,8 @@ machine name_slot_matches(
     let start: u64 = pool.starts[slot] as u64;
     let length: u64 = pool.lengths[slot] as u64;
     transition length == text.length && start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - start {
-        true -> bytes_equal_slice(@pool.bytes[..], start, text, 0u64),
+        true -> spelling_equals(@pool.bytes[start..start + length], text),
         false -> false
-    }
-}
-
-machine pool_slices_equal(
-    pool_bytes: @[u8],
-    start_a: u64,
-    start_b: u64,
-    len: u64,
-    offset: u64
-) -> bool8
-    requires offset <= len
-        && start_a <= pool_bytes.length
-        && len <= pool_bytes.length - start_a
-        && start_b <= pool_bytes.length
-        && len <= pool_bytes.length - start_b
-    terminates by len - offset {
-    transition offset < len {
-        true -> {
-            transition pool_bytes[start_a + offset] == pool_bytes[start_b + offset] {
-                true -> pool_slices_equal(pool_bytes, start_a, start_b, len, offset + 1u64),
-                false -> false
-            }
-        },
-        false -> true
     }
 }
 
@@ -848,16 +846,24 @@ data NameProbeResult [copy] {
     bucket: u64;
 }
 
-machine name_bucket_entry(
-    pool: @NamePool,
-    bucket: u64
-) -> u32
-    requires bucket < NAME_HASH_BUCKETS {
-    let word: u64 = pool.buckets[bucket];
-    transition (word >> 32u64) == (pool.epoch as u64) {
-        true -> (word & 4294967295u64) as u32,
-        false -> 0u32
-    }
+const NAME_BUCKET_ID_MASK: u64 = 1048575u64;
+const NAME_BUCKET_TAG_MASK: u64 = 18446744073708503040u64;
+
+machine pack_name_bucket(
+    epoch: u16,
+    hash: u32,
+    length: u64,
+    name_id: u32
+) -> u64 {
+    ((epoch as u64) << 48u64) | (((hash & 65535u32) as u64) << 32u64) | (((length & 4095u64) << 20u64) | ((name_id as u64) & NAME_BUCKET_ID_MASK))
+}
+
+machine pack_name_tag(
+    epoch: u16,
+    hash: u32,
+    length: u64
+) -> u64 {
+    ((epoch as u64) << 48u64) | (((hash & 65535u32) as u64) << 32u64) | ((length & 4095u64) << 20u64)
 }
 
 // These short columns fit together in a small frame.
@@ -943,12 +949,16 @@ machine probe_name_text(
     limit: u64
 ) -> NameProbeResult
     requires limit <= MAX_NAMES {
-    probe(pool, text, hash, limit, (hash as u64) & NAME_HASH_MASK, 0u64)
+    let want_tag: u64 = pack_name_tag(pool.epoch, hash, text.length);
+    let epoch_u64: u64 = pool.epoch as u64;
+    probe(pool, text, hash, want_tag, epoch_u64, limit, (hash as u64) & NAME_HASH_MASK, 0u64)
 
     machine probe(
         pool: @NamePool,
         text: @[u8],
         hash: u32,
+        want_tag: u64,
+        epoch_u64: u64,
         limit: u64,
         bucket: u64,
         steps: u64
@@ -958,14 +968,18 @@ machine probe_name_text(
         transition steps == NAME_HASH_BUCKETS {
             true -> NameProbeResult { found: false, name_id: 0u32, bucket: NAME_HASH_BUCKETS },
             false -> {
-                let entry: u32 = name_bucket_entry(pool, bucket);
+                let word: u64 = pool.buckets[bucket];
+                let entry: u32 = match (word >> 48u64) == epoch_u64 {
+                    true -> (word & NAME_BUCKET_ID_MASK) as u32,
+                    false -> 0u32
+                };
                 transition entry == 0u32 {
                     true -> NameProbeResult { found: false, name_id: 0u32, bucket: bucket },
                     false -> {
                         let slot: u64 = (entry as u64) - 1u64;
-                        transition slot < limit && pool.hashes[slot] == hash && name_slot_matches(pool, slot, text) {
+                        transition (word & NAME_BUCKET_TAG_MASK) == want_tag && slot < limit && pool.hashes[slot] == hash && name_slot_matches(pool, slot, text) {
                             true -> NameProbeResult { found: true, name_id: entry, bucket: bucket },
-                            false -> probe(pool, text, hash, limit, (bucket + 1u64) & NAME_HASH_MASK, steps + 1u64)
+                            false -> probe(pool, text, hash, want_tag, epoch_u64, limit, (bucket + 1u64) & NAME_HASH_MASK, steps + 1u64)
                         }
                     }
                 }
@@ -1028,18 +1042,29 @@ public machine rebuild_name_index(
         transition steps == NAME_HASH_BUCKETS {
             true -> {},
             false -> {
-                let entry: u32 = name_bucket_entry(pool, bucket);
+                let word: u64 = pool.buckets[bucket];
+                let entry: u32 = match (word >> 48u64) == (pool.epoch as u64) {
+                    true -> (word & NAME_BUCKET_ID_MASK) as u32,
+                    false -> 0u32
+                };
                 transition entry == 0u32 {
                     true -> {
-                        pool.buckets[bucket] = ((pool.epoch as u64) << 32u64) | (slot + 1u64);
+                        pool.buckets[bucket] = pack_name_bucket(pool.epoch, hash, length, (slot + 1u64) as u32);
                     },
                     false -> {
                         let existing_slot: u64 = (entry as u64) - 1u64;
                         let duplicate: bool8 = match existing_slot < MAX_NAMES && pool.hashes[existing_slot] == hash && (pool.lengths[existing_slot] as u64) == length {
                             true -> {
                                 let existing_start: u64 = pool.starts[existing_slot] as u64;
-                                match existing_start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - existing_start {
-                                    true -> pool_slices_equal(@pool.bytes[..], existing_start, start, length, 0u64),
+                                match existing_start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - existing_start {
+                                    true -> {
+                                        let existing_end: u64 = existing_start + length;
+                                        let end: u64 = start + length;
+                                        match existing_start <= existing_end && existing_end <= MAX_NAME_BYTES && start <= end && end <= MAX_NAME_BYTES {
+                                            true -> spelling_equals(@pool.bytes[existing_start..existing_end], @pool.bytes[start..end]),
+                                            false -> false
+                                        }
+                                    },
                                     false -> false
                                 }
                             },
@@ -1117,12 +1142,12 @@ public machine intern_name(
                     transition slot < MAX_NAMES && base <= MAX_NAME_BYTES && text.length <= 65535u64 && text.length <= MAX_NAME_BYTES - base && probe.bucket < NAME_HASH_BUCKETS {
                         false -> 0u32,
                         true -> {
-                            copy_slice_into_pool(@mutable pool.bytes[..], base, text, 0u64);
+                            copy_slice_into_slice(@mutable pool.bytes[base..base + text.length], text, 0u64);
                             pool.starts[slot] = base as u32;
                             pool.lengths[slot] = text.length as u16;
                             pool.hashes[slot] = hash;
                             let new_id: u32 = (slot + 1u64) as u32;
-                            pool.buckets[probe.bucket] = ((pool.epoch as u64) << 32u64) | (new_id as u64);
+                            pool.buckets[probe.bucket] = pack_name_bucket(pool.epoch, hash, text.length, new_id);
                             pool.count = new_id;
                             pool.byte_len = (base + text.length) as u32;
                             pool.indexed_count = new_id;
@@ -1140,16 +1165,45 @@ public machine kind_in_namespace(
     kind: u8,
     namespace_mask: u32
 ) -> bool8 {
-    let is_type: bool8 = kind == KIND_DATA || kind == KIND_TRAIT || kind == KIND_BUILTIN_TYPE || kind == KIND_TYPE_ALIAS || kind == KIND_CAPABILITY
-        || kind == KIND_GENERIC_PARAM;
-    let is_value: bool8 = kind == KIND_MACHINE || kind == KIND_STATE || kind == KIND_CONSTANT || kind == KIND_PARAMETER || kind == KIND_LOCAL
-        || kind == KIND_PATTERN_BINDING || kind == KIND_VARIANT || kind == KIND_GENERIC_PARAM || kind == KIND_DATA;
-    let is_domain: bool8 = kind == KIND_DOMAIN;
-    let is_mathematical: bool8 = kind == KIND_MATHEMATICAL_DEFINITION || kind == KIND_PROPOSITION;
-    ((namespace_mask & NS_CONSTANT) != 0u32 && kind == KIND_CONSTANT) || ((namespace_mask & NS_MEASURE) != 0u32 && kind == KIND_MEASURE) || ((namespace_mask & NS_CONFORMANCE) != 0u32
-        && kind == KIND_CONFORMANCE) || ((namespace_mask & NS_BUILTIN_FUNCTION) != 0u32 && kind == KIND_BUILTIN_FUNCTION) || ((namespace_mask & NS_MATHEMATICAL) != 0u32
-        && is_mathematical) || ((namespace_mask & NS_TYPE) != 0u32 && is_type) || ((namespace_mask & NS_VALUE) != 0u32 && is_value) || ((namespace_mask & NS_DOMAIN) != 0u32
-        && is_domain)
+    transition kind < 32u8 {
+        false -> false,
+        true -> {
+            let bit: u32 = 1u32 << (kind as u32);
+            let allowed_type: u32 = match (namespace_mask & NS_TYPE) != 0u32 {
+                true -> 6960u32,
+                false -> 0u32
+            };
+            let allowed_value: u32 = match (namespace_mask & NS_VALUE) != 0u32 {
+                true -> 586780u32,
+                false -> 0u32
+            };
+            let allowed_domain: u32 = match (namespace_mask & NS_DOMAIN) != 0u32 {
+                true -> 128u32,
+                false -> 0u32
+            };
+            let allowed_math: u32 = match (namespace_mask & NS_MATHEMATICAL) != 0u32 {
+                true -> 6291456u32,
+                false -> 0u32
+            };
+            let allowed_builtin: u32 = match (namespace_mask & NS_BUILTIN_FUNCTION) != 0u32 {
+                true -> 16777216u32,
+                false -> 0u32
+            };
+            let allowed_conf: u32 = match (namespace_mask & NS_CONFORMANCE) != 0u32 {
+                true -> 33554432u32,
+                false -> 0u32
+            };
+            let allowed_measure: u32 = match (namespace_mask & NS_MEASURE) != 0u32 {
+                true -> 67108864u32,
+                false -> 0u32
+            };
+            let allowed_const: u32 = match (namespace_mask & NS_CONSTANT) != 0u32 {
+                true -> 1024u32,
+                false -> 0u32
+            };
+            (bit & (allowed_type | allowed_value | allowed_domain | allowed_math | allowed_builtin | allowed_conf | allowed_measure | allowed_const)) != 0u32
+        }
+    }
 }
 
 machine symbol_index_fresh(
@@ -1324,7 +1378,21 @@ machine lookup_parent_name_bucket(
     parent_symbol: u32,
     name_id: u32
 ) -> u64 {
-    probe(resolved, parent_symbol, name_id, hash_parent_name(parent_symbol, name_id) & SYMBOL_HASH_MASK, 0u64)
+    lookup_parent_name_bucket_with_bloom(resolved, parent_symbol, name_id, name_bloom_mask(name_id))
+}
+
+machine lookup_parent_name_bucket_with_bloom(
+    resolved: @ResolvedSyntaxSideTable,
+    parent_symbol: u32,
+    name_id: u32,
+    bloom_mask: u64
+) -> u64 {
+    let parent_slot: u64 = (parent_symbol as u64) -| 1u64;
+    let bloom_miss: bool8 = parent_symbol > 0u32 && parent_slot < MAX_SYMBOLS && (resolved.symbol_child_bloom[parent_slot] & bloom_mask) != bloom_mask;
+    transition bloom_miss {
+        true -> SYMBOL_HASH_BUCKETS,
+        false -> probe(resolved, parent_symbol, name_id, hash_parent_name(parent_symbol, name_id) & SYMBOL_HASH_MASK, 0u64)
+    }
 
     machine probe(
         resolved: @ResolvedSyntaxSideTable,
@@ -1431,6 +1499,13 @@ machine link_symbol_child(
     };
 }
 
+machine kind_needs_decl_index(
+    kind: u8
+) -> bool8 {
+    kind != KIND_BLOCK_SCOPE && kind != KIND_PATTERN_BINDING && kind != KIND_BUILTIN_TYPE && kind != KIND_BUILTIN_FUNCTION && kind != KIND_MODULE
+        && kind != KIND_ROOT
+}
+
 machine link_symbol_into_index(
     resolved: @mutable ResolvedSyntaxSideTable,
     slot: u64,
@@ -1444,9 +1519,21 @@ machine link_symbol_into_index(
     resolved.parent_name_prev[slot] = 0u32;
     match name_id == 0u32 {
         true -> {},
-        false -> place(resolved, slot, parent_symbol, name_id, hash_parent_name(parent_symbol, name_id) & SYMBOL_HASH_MASK, 0u64)
+        false -> {
+            let parent_slot: u64 = (parent_symbol as u64) -| 1u64;
+            match parent_symbol > 0u32 && parent_slot < MAX_SYMBOLS {
+                true -> {
+                    resolved.symbol_child_bloom[parent_slot] = resolved.symbol_child_bloom[parent_slot] | name_bloom_mask(name_id);
+                },
+                false -> {}
+            };
+            place(resolved, slot, parent_symbol, name_id, hash_parent_name(parent_symbol, name_id) & SYMBOL_HASH_MASK, 0u64)
+        }
     };
-    link_symbol_decl_kind(resolved, slot, parent_symbol, decl_index, kind);
+    match kind_needs_decl_index(kind) && decl_index != NO_ROOT_DECLARATION {
+        true -> link_symbol_decl_kind(resolved, slot, parent_symbol, decl_index, kind),
+        false -> {}
+    };
     link_symbol_child(resolved, slot, parent_symbol);
 
     machine place(
@@ -1501,8 +1588,31 @@ public machine rebuild_symbol_index(
         true -> raw_count,
         false -> MAX_SYMBOLS
     };
+    match resolved.symbol_count > resolved.high_water_symbol_count {
+        true -> {
+            resolved.high_water_symbol_count = resolved.symbol_count;
+        },
+        false -> {}
+    };
+    clear_blooms(resolved, 0u64, limit);
     link_all(resolved, 0u64, limit);
     resolved.indexed_symbol_count = resolved.symbol_count;
+
+    machine clear_blooms(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= MAX_SYMBOLS
+        terminates by limit - slot {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                resolved.symbol_child_bloom[slot] = 0u64;
+                clear_blooms(resolved, slot + 1u64, limit)
+            }
+        }
+    }
 
     machine link_all(
         resolved: @mutable ResolvedSyntaxSideTable,
@@ -1650,6 +1760,13 @@ public machine record_non_inheritable_data_value_param(
         true -> {
             resolved.non_inheritable_data_value_params[count] = symbol;
             resolved.non_inheritable_data_value_param_count = count + 1u64;
+            let slot: u64 = (symbol as u64) -| 1u64;
+            match symbol > 0u32 && slot < MAX_SYMBOLS {
+                true -> {
+                    resolved.symbol_non_inheritable_data_value_param[slot] = true;
+                },
+                false -> {}
+            };
             true
         }
     }
@@ -1659,36 +1776,15 @@ public machine is_non_inheritable_data_value_param(
     resolved: @ResolvedSyntaxSideTable,
     symbol: u32
 ) -> bool8 {
-    let count: u64 = resolved.non_inheritable_data_value_param_count;
-    transition count == 0u64 || count > resolved.non_inheritable_data_value_params.length {
-        true -> false,
-        false -> scan_non_inheritable(resolved, symbol, 0u64, count)
-    }
-
-    machine scan_non_inheritable(
-        resolved: @ResolvedSyntaxSideTable,
-        symbol: u32,
-        entry_index: u64,
-        count: u64
-    ) -> bool8
-        requires entry_index <= count && count <= resolved.non_inheritable_data_value_params.length
-        terminates by count - entry_index {
-        transition entry_index == count {
-            true -> false,
-            false -> {
-                transition resolved.non_inheritable_data_value_params[entry_index] == symbol {
-                    true -> true,
-                    false -> scan_non_inheritable(resolved, symbol, entry_index + 1u64, count)
-                }
-            }
-        }
-    }
+    let slot: u64 = (symbol as u64) -| 1u64;
+    resolved.non_inheritable_data_value_param_count != 0u64 && symbol > 0u32 && slot < MAX_SYMBOLS && resolved.symbol_non_inheritable_data_value_param[slot]
 }
 
 machine find_lexical_child_in_scope(
     resolved: @ResolvedSyntaxSideTable,
     parent_symbol: u32,
     name_id: u32,
+    bloom_mask: u64,
     namespace_mask: u32,
     allow_runtime: bool8,
     crossed_data_boundary: bool8
@@ -1697,7 +1793,7 @@ machine find_lexical_child_in_scope(
     transition {
         limit == 0u64 || limit > MAX_SYMBOLS || name_id == 0u32 -> SYMBOL_NONE,
         symbol_index_fresh(resolved) -> {
-            let bucket: u64 = lookup_parent_name_bucket(resolved, parent_symbol, name_id);
+            let bucket: u64 = lookup_parent_name_bucket_with_bloom(resolved, parent_symbol, name_id, bloom_mask);
             transition bucket < SYMBOL_HASH_BUCKETS {
                 true -> walk_reverse(resolved, resolved.parent_name_last[bucket], namespace_mask, allow_runtime, crossed_data_boundary, limit, limit),
                 false -> SYMBOL_NONE
@@ -1785,7 +1881,7 @@ public machine live_binding(
     let count: u64 = resolved.symbol_count as u64;
     transition {
         count > MAX_SYMBOLS || scope == SYMBOL_NONE || scope > resolved.symbol_count -> SYMBOL_NONE,
-        symbol_index_fresh(resolved) && name_id != 0u32 -> walk_blocks(resolved, scope, name_id, count + 1u64, count, count),
+        symbol_index_fresh(resolved) && name_id != 0u32 -> walk_blocks(resolved, scope, name_id, name_bloom_mask(name_id), count + 1u64, count, count),
         _ -> scan(resolved, scope, name_id, count)
     }
 
@@ -1793,6 +1889,7 @@ public machine live_binding(
         resolved: @ResolvedSyntaxSideTable,
         cur_scope: u32,
         name_id: u32,
+        bloom_mask: u64,
         upper: u64,
         count: u64,
         fuel: u64
@@ -1802,7 +1899,7 @@ public machine live_binding(
         transition fuel == 0u64 || cur_scope == SYMBOL_NONE || (cur_scope as u64) > count {
             true -> SYMBOL_NONE,
             false -> {
-                let bucket: u64 = lookup_parent_name_bucket(resolved, cur_scope, name_id);
+                let bucket: u64 = lookup_parent_name_bucket_with_bloom(resolved, cur_scope, name_id, bloom_mask);
                 let found: u32 = match bucket < SYMBOL_HASH_BUCKETS {
                     true -> walk_chain(resolved, resolved.parent_name_last[bucket], cur_scope as u64, upper, count, count),
                     false -> SYMBOL_NONE
@@ -1816,7 +1913,7 @@ public machine live_binding(
                             true -> {
                                 let parent: u32 = resolved.symbol_parent[scope_slot];
                                 transition parent < cur_scope {
-                                    true -> walk_blocks(resolved, parent, name_id, cur_scope as u64, count, fuel - 1u64),
+                                    true -> walk_blocks(resolved, parent, name_id, bloom_mask, cur_scope as u64, count, fuel - 1u64),
                                     false -> scan(resolved, parent, name_id, scope_slot)
                                 }
                             }
@@ -1918,12 +2015,16 @@ public machine lexical_candidate(
     name_id: u32,
     namespace_mask: u32
 ) -> u32 {
-    walk_scopes(resolved, scope_symbol, name_id, namespace_mask, true, false, MAX_WALK_DEPTH)
+    transition name_id == 0u32 {
+        true -> SYMBOL_NONE,
+        false -> walk_scopes(resolved, scope_symbol, name_id, name_bloom_mask(name_id), namespace_mask, true, false, MAX_WALK_DEPTH)
+    }
 
     machine walk_scopes(
         resolved: @ResolvedSyntaxSideTable,
         current_scope: u32,
         name_id: u32,
+        bloom_mask: u64,
         namespace_mask: u32,
         allow_runtime: bool8,
         crossed_data_boundary: bool8,
@@ -1933,7 +2034,7 @@ public machine lexical_candidate(
         transition fuel == 0u64 || current_scope == SYMBOL_NONE {
             true -> SYMBOL_NONE,
             false -> {
-                let found: u32 = find_lexical_child_in_scope(resolved, current_scope, name_id, namespace_mask, allow_runtime, crossed_data_boundary);
+                let found: u32 = find_lexical_child_in_scope(resolved, current_scope, name_id, bloom_mask, namespace_mask, allow_runtime, crossed_data_boundary);
                 transition found != SYMBOL_NONE {
                     true -> found,
                     false -> {
@@ -1963,6 +2064,7 @@ public machine lexical_candidate(
                                             resolved,
                                             resolved.symbol_parent[scope_index],
                                             name_id,
+                                            bloom_mask,
                                             namespace_mask,
                                             inherit_runtime,
                                             next_crossed_data,
@@ -2228,61 +2330,70 @@ public machine insert_symbol_raw(
         },
         true -> {
             sync_symbol_index(resolved);
+            let new_id: u32 = (slot + 1u64) as u32;
             resolved.symbol_kind[slot] = kind;
             resolved.symbol_parent[slot] = parent_symbol;
             resolved.symbol_name[slot] = name_id;
             resolved.symbol_is_public[slot] = is_public;
-            resolved.symbol_is_boundary_trait[slot] = false;
-            resolved.has_applied_boundary_parent[slot] = false;
-            resolved.generic_binders[slot] = GenericBinders { .. };
-            resolved.parameter_role[slot] = PARAMETER_TYPE;
-            resolved.width_parameter[slot] = false;
-            resolved.type_field[slot] = false;
-            resolved.erased_field[slot] = false;
-            resolved.implementation_heads[slot] = ImplementationHead { .. };
-            resolved.provider_aliases[slot] = ProviderAlias { .. };
-            resolved.module_is_toolchain[slot] = false;
-            resolved.module_is_foundation[slot] = false;
-            resolved.module_intrinsic_file[slot] = 0;
-            resolved.module_filename[slot] = 0;
-            resolved.module_contract[slot] = false;
-            resolved.build_prelude_data[slot] = false;
-            resolved.module_in_build_scope[slot] = false;
             resolved.symbol_decl_index[slot] = decl_index;
+            resolved.symbol_child_bloom[slot] = 0u64;
+            resolved.multiplicity[slot] = |semantics|::MULTIPLICITY_AFFINE;
+            // Cold columns are zero-initialized on first allocation (`slot >= high_water_symbol_count`);
+            // only clear them when reusing a previously populated slot.
+            match slot < (resolved.high_water_symbol_count as u64) {
+                true -> {
+                    resolved.symbol_is_boundary_trait[slot] = false;
+                    resolved.has_applied_boundary_parent[slot] = false;
+                    resolved.symbol_non_inheritable_data_value_param[slot] = false;
+                    resolved.generic_binders[slot] = GenericBinders { .. };
+                    resolved.parameter_role[slot] = PARAMETER_TYPE;
+                    resolved.width_parameter[slot] = false;
+                    resolved.type_field[slot] = false;
+                    resolved.erased_field[slot] = false;
+                    resolved.implementation_heads[slot] = ImplementationHead { .. };
+                    resolved.provider_aliases[slot] = ProviderAlias { .. };
+                    resolved.module_is_toolchain[slot] = false;
+                    resolved.module_is_foundation[slot] = false;
+                    resolved.module_intrinsic_file[slot] = 0;
+                    resolved.module_filename[slot] = 0;
+                    resolved.module_contract[slot] = false;
+                    resolved.build_prelude_data[slot] = false;
+                    resolved.module_in_build_scope[slot] = false;
+                    resolved.type_parameters[slot] = |rel|::PageHandleSpan { .. };
+                    resolved.data_lifetime_count[slot] = 0;
+                    resolved.stored_view_owner[slot] = SYMBOL_NONE;
+                    resolved.installed_machine_header[slot] = false;
+                    resolved.core_vocabulary[slot] = |vocabulary|::CoreVocabularyResult { found: false, .. };
+                    resolved.machine_attached_data[slot] = SYMBOL_NONE;
+                    resolved.machine_bodies[slot] = MachineBody::Complete;
+                    resolved.call_demanded[slot] = false;
+                    resolved.expression_references[slot] = false;
+                    resolved.invoked_requirements[slot] = false;
+                    resolved.machine_overloads[slot] = MachineOverload { .. };
+                    resolved.checked_termination_kind[slot] = |contracts|::TERM_NO_GUARANTEE;
+                    resolved.ranking_views[slot] = RankingViewSelection::Unresolved;
+                    resolved.natural_ranking_view[slot] = 0;
+                    resolved.machine_name_spans[slot] = |rel|::SyntaxSourceSpan { .. };
+                    resolved.alias_targets[slot] = AliasTarget { .. };
+                    resolved.layout_types[slot] = LAYOUT_TYPE_NONE;
+                    resolved.callable_alias[slot] = false;
+                },
+                false -> {
+                    resolved.high_water_symbol_count = new_id;
+                }
+            };
             match kind == KIND_LOCAL {
                 true -> {
                     let statement: u64 = decl_index as u64;
                     match statement < resolved.local_syms.length {
                         true -> {
-                            resolved.local_syms[statement] = (slot + 1u64) as u32;
+                            resolved.local_syms[statement] = new_id;
                         },
                         false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span_start, span_end, 0, 0)
                     };
                 },
                 false -> {}
             };
-            resolved.type_parameters[slot] = |rel|::PageHandleSpan { .. };
-            resolved.data_lifetime_count[slot] = 0;
-            resolved.stored_view_owner[slot] = SYMBOL_NONE;
-            resolved.installed_machine_header[slot] = false;
-            resolved.core_vocabulary[slot] = |vocabulary|::CoreVocabularyResult { found: false, .. };
-            resolved.machine_attached_data[slot] = SYMBOL_NONE;
-            resolved.machine_bodies[slot] = MachineBody::Complete;
-            resolved.call_demanded[slot] = false;
-            resolved.expression_references[slot] = false;
-            resolved.invoked_requirements[slot] = false;
-            resolved.machine_overloads[slot] = MachineOverload { .. };
-            // The published interface and ranking witness stay on the
-            // declaration. A new machine has no checked summary yet.
-            resolved.checked_termination_kind[slot] = |contracts|::TERM_NO_GUARANTEE;
-            resolved.ranking_views[slot] = RankingViewSelection::Unresolved;
-            resolved.natural_ranking_view[slot] = 0;
-            resolved.machine_name_spans[slot] = |rel|::SyntaxSourceSpan { .. };
-            resolved.multiplicity[slot] = |semantics|::MULTIPLICITY_AFFINE;
-            resolved.alias_targets[slot] = AliasTarget { .. };
-            resolved.layout_types[slot] = LAYOUT_TYPE_NONE;
-            resolved.callable_alias[slot] = false;
-            let new_id: u32 = (slot + 1u64) as u32;
             resolved.symbol_count = new_id;
             link_symbol_into_index(resolved, slot, parent_symbol, name_id, decl_index, kind);
             resolved.indexed_symbol_count = new_id;
@@ -2383,6 +2494,27 @@ machine seed_builtin_types(
     }
 }
 
+machine clear_non_inheritable_flags(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    remaining: u64
+)
+    terminates by remaining {
+    transition remaining > 0u64 && remaining <= resolved.non_inheritable_data_value_params.length {
+        true -> {
+            let sym: u32 = resolved.non_inheritable_data_value_params[remaining - 1u64];
+            let slot: u64 = (sym as u64) -| 1u64;
+            match sym > 0u32 && slot < MAX_SYMBOLS {
+                true -> {
+                    resolved.symbol_non_inheritable_data_value_param[slot] = false;
+                },
+                false -> {}
+            };
+            clear_non_inheritable_flags(resolved, remaining - 1u64)
+        },
+        false -> {}
+    }
+}
+
 public machine init_side_table(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
@@ -2390,6 +2522,7 @@ public machine init_side_table(
     resolved.active_module = ROOT_SYMBOL;
     resolved.file_alias_count = 0;
     resolved.indexed_file_alias_count = 0;
+    clear_non_inheritable_flags(resolved, resolved.non_inheritable_data_value_param_count);
     resolved.non_inheritable_data_value_param_count = 0u64;
     resolved.deferred_bodies = |sources|::DeferredBodies::None;
     resolved.outstanding_bodies = 0;
@@ -2429,15 +2562,13 @@ public machine init_side_table(
         related_symbol: 0u32,
         ..
     };
-    // SYMBOL_NONE is zero. Clear each page in bulk, including slots left
-    // over from a larger file, without a Psi transition per unused slot.
-    clear_syntax_columns(resolved);
+    // SYMBOL_NONE is zero. Clear only the proved active prefix when known,
+    // falling back to a full column clear when extent is unknown.
     resolved.occurrence_count = 0;
+    clear_syntax(resolved);
+    clear_expressions(resolved);
     resolved.expression_extent = ExpressionExtent::Unknown;
     resolved.syntax_extent = SyntaxExtent::Unknown;
-    clear_result_owner(resolved);
-    clear_expr_syms(resolved);
-    clear_call_routes(resolved);
 
     let root_name: u32 = intern_name(@mutable resolved.names, "<root>");
     _ = insert_symbol_raw(resolved, KIND_ROOT, SYMBOL_NONE, root_name, true, 0u32, 0u64, 0u64);
@@ -2681,9 +2812,19 @@ public machine spelling_equals(
         requires left.length == right.length && byte_index <= left.length
         reaches none
         terminates by left.length - byte_index {
-        transition byte_index < left.length {
-            false -> true,
-            true ->
+        transition {
+            left.length - byte_index >= 8u64 ->
+                match |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) {
+                    true -> compare_bytes(left, right, byte_index + 8u64),
+                    false -> false
+                },
+            left.length - byte_index >= 4u64 ->
+                match |byte_obs|::load_u32_le(left, byte_index) == |byte_obs|::load_u32_le(right, byte_index) {
+                    true -> compare_bytes(left, right, byte_index + 4u64),
+                    false -> false
+                },
+            byte_index == left.length -> true,
+            _ ->
                 match left[byte_index] == right[byte_index] {
                     true -> compare_bytes(left, right, byte_index + 1u64),
                     false -> false

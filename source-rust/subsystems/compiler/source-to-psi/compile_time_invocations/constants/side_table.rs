@@ -2,7 +2,6 @@
 
 use diagnostics::{CheckingRefusalKind, Diagnostic, DriverRefusalKind, RefusalKind};
 use prepared_source::side_table::{PreparedConstValue, PreparedSideTable};
-use std::collections::BTreeSet;
 use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::item::Item;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
@@ -16,7 +15,7 @@ use crate::compile_time_invocations::side_table::{
 // callable records selected during provider resolution, not folded data.
 fn validate_constants(
     context: &SideTableContext<'_>,
-    boundary_traits: &BTreeSet<u32>,
+    boundary_traits: &[u32],
 ) -> Result<(), Vec<Diagnostic>> {
     let mut diagnostics = Vec::new();
 
@@ -27,7 +26,7 @@ fn validate_constants(
         if let Some(const_type_sym) = context
             .resolved
             .type_symbol(context.dense_index, constant.declaration.type_reference)
-            && boundary_traits.contains(&const_type_sym.raw())
+            && boundary_traits.binary_search(&const_type_sym.raw()).is_ok()
         {
             continue;
         }
@@ -685,11 +684,13 @@ pub fn prepare_constants_from_side_tables(
 ) -> Result<(), Vec<Diagnostic>> {
     validate_constant_domain_issuance(syntax, dense_index, resolved)?;
 
-    let boundary_traits: BTreeSet<u32> = syntax.root_item_handles().iter()
+    let mut boundary_traits: Vec<u32> = syntax.root_item_handles().iter()
         .copied()
         .filter(|&item| matches!(syntax.root_item(item), Item::Trait(trait_def) if trait_def.is_boundary))
         .filter_map(|item| resolved.item_symbol(dense_index, item).map(|symbol| symbol.raw()))
         .collect();
+    boundary_traits.sort_unstable();
+    boundary_traits.dedup();
 
     let mut demands = discover_type_arg_call_demands(syntax, dense_index, resolved, prepared);
     for &item_handle in &syntax.roots.items {

@@ -6,14 +6,14 @@ use super::*;
 /// One term of a clause under substitution.
 pub fn substitute_clause_term<Error: From<&'static str>>(
     term: &ScalarTerm,
-    bindings: &mut dyn ClauseBindings<Error = Error>,
+    bindings: &mut (impl ClauseBindings<Error = Error> + ?Sized),
 ) -> Result<ScalarTerm, Error> {
     bound_term(term, bindings, &[])
 }
 
 pub(super) fn bound_term<Error: From<&'static str>>(
     term: &ScalarTerm,
-    bindings: &mut dyn ClauseBindings<Error = Error>,
+    bindings: &mut (impl ClauseBindings<Error = Error> + ?Sized),
     computation_names: &[(ScalarTerm, ScalarTerm)],
 ) -> Result<ScalarTerm, Error> {
     if !computation_names.is_empty()
@@ -177,7 +177,7 @@ pub(super) fn bound_term<Error: From<&'static str>>(
 /// integers and cannot overflow").
 pub(super) fn bound_mathematical<Error: From<&'static str>>(
     term: &IntegerMathTerm,
-    bindings: &mut dyn ClauseBindings<Error = Error>,
+    bindings: &mut (impl ClauseBindings<Error = Error> + ?Sized),
     computation_names: &[(ScalarTerm, ScalarTerm)],
 ) -> Result<IntegerMathTerm, Error> {
     let embedded = |term: ScalarTerm| {
@@ -307,7 +307,7 @@ pub(super) fn equal_observations(alternatives: &[Proposition]) -> Option<Proposi
 /// connective's unit and is dropped.
 pub(super) fn connective<Error: From<&'static str>>(
     parts: &[Proposition],
-    bindings: &mut dyn ClauseBindings<Error = Error>,
+    bindings: &mut (impl ClauseBindings<Error = Error> + ?Sized),
     computation_names: &[(ScalarTerm, ScalarTerm)],
     conjunction: bool,
 ) -> Result<Proposition, Error> {

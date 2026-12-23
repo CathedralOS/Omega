@@ -392,15 +392,19 @@ pub(crate) fn lower(
                 }
                 _ => (path.as_slice(), None),
             };
-            let mut runtime_path = terminal_semantics::canonical_structural_storage_path(
+            let runtime_path = terminal_semantics::canonical_structural_storage_path(
                 types.declarations(),
                 structural_type,
                 carrier_path,
             )
             .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
-            if through_reference {
-                runtime_path.insert(0, terminal_psi::StructuralPathSegment::Referent);
-            }
+            let runtime_path = if through_reference {
+                std::iter::once(terminal_psi::StructuralPathSegment::Referent)
+                    .chain(runtime_path)
+                    .collect()
+            } else {
+                runtime_path
+            };
             retain_result(psi_operation, result, live)?;
             (
                 psi_operation,

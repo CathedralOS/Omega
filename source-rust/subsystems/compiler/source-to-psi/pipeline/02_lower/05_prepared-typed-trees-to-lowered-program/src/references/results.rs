@@ -129,6 +129,7 @@ pub(crate) fn publish(
         )?;
         let mut successor_loans = publish_successor_loans(
             module,
+            analyses.type_index(),
             &mut elaboration.tables,
             &mut elaboration.sources,
             finished_slots,
@@ -312,10 +313,11 @@ fn publish_retained_call_loans(
         }
         operation.declared_invocation().is_some_and(|call| {
             matches!(
-                            call.callee,
-                            terminal_psi::TargetMachineCallable::Machine(callee)
-            if module.machine_position(callee).is_some_and(may_store)
-                        )
+                call.callee,
+                terminal_psi::TargetMachineCallable::Machine(callee)
+                    if module.machine_position(callee).is_some_and(may_store)
+                        && !analyses.callee_has_no_stored_effects(callee)
+            )
         })
     };
     let mut callers = arena::IdSet::<MachineId>::default();
@@ -608,6 +610,7 @@ struct SuccessorLoan {
 
 fn publish_successor_loans(
     module: &TerminalModule,
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     check_tables: &mut terminal_check_tables::CheckTables,
     all_sources: &mut arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
     finished_slots: &[bool],
@@ -627,9 +630,6 @@ fn publish_successor_loans(
     }
     let tables_ref = &check_tables.machines;
     let sources_ref = &*all_sources;
-    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
-        &module.types.structural_types,
-    );
     let scan_machine = |(slot, machine): (usize, &terminal_psi::TerminalMachine)| -> Checked<(MachineId, Vec<PendingSuccessorLoan>)> {
         if finished_slots.get(slot).copied().unwrap_or(false) {
             return Ok((machine.id, Vec::new()));
@@ -691,7 +691,7 @@ fn publish_successor_loans(
                         })?;
                     if authority == parameter.access
                         && terminal_semantics::projection_stays_in_inline_storage(
-                            &type_index,
+                            type_index,
                             root,
                             &argument.path,
                         )
@@ -759,7 +759,7 @@ fn publish_successor_loans(
             )
         })?;
         for item in pending {
-            let captured = capture_argument(machine, &type_index, tables, &item.argument)?;
+            let captured = capture_argument(machine, type_index, tables, &item.argument)?;
             let obligation = tables.obligations.push(ObligationRow {
                 kind: ObligationKind::Loan {
                     captured,
@@ -2185,7 +2185,17 @@ mod tests {
             .push(super::super::empty_machine(machine_id));
         let mut tables = terminal_check_tables::CheckTables::default();
         let mut sources = arena::IdTable::default();
-        let err = match publish_successor_loans(&module, &mut tables, &mut sources, &[], false) {
+        let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+            &module.types.structural_types,
+        );
+        let err = match publish_successor_loans(
+            &module,
+            &type_index,
+            &mut tables,
+            &mut sources,
+            &[],
+            false,
+        ) {
             Ok(_) => panic!("missing machine tables must be refused"),
             Err(err) => err,
         };

@@ -35,7 +35,6 @@ use crate::engine::execution::TerminalExecution;
 use crate::storage::byte_sequences::ByteSequenceView;
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;
 use crate::storage::byte_sequences::storage::ByteSequenceStorage;
-use crate::storage::runtime_rows::RuntimeRows;
 use crate::storage::structural_identities::LocalStructuralIdentities;
 use terminal_psi::ByteSequenceCarrier;
 use terminal_psi::StructuralAccess;
@@ -155,14 +154,14 @@ impl BoundaryArguments {
         }
         .map_err(|error| error.in_argument_preparation("bind source memberships"))?;
         let aggregate_backings =
-            RuntimeRows::from_rows(
+            crate::storage::runtime_rows::DensePlaceRows::from_rows(
                 account,
                 parameters.iter().zip(self.aggregate_backings).filter_map(
                     |(parameter, backing)| backing.map(|backing| (parameter.place, backing)),
                 ),
             )?;
-        let mut byte_sequences = RuntimeRows::new(account);
-        let mut primitive_loans = RuntimeRows::new(account);
+        let mut byte_sequences = crate::storage::runtime_rows::DensePlaceRows::new(account);
+        let mut primitive_loans = crate::storage::runtime_rows::DensePlaceRows::new(account);
         for (parameter, loan) in parameters.iter().zip(self.primitive_loans) {
             if let Some(loan) = loan
                 && (values.get(&parameter.place) != Some(&loan.referent)
@@ -172,7 +171,7 @@ impl BoundaryArguments {
                 return Err(malformed());
             }
         }
-        let mut element_views = RuntimeRows::new(account);
+        let mut element_views = crate::storage::runtime_rows::DensePlaceRows::new(account);
         for (parameter, view) in parameters.iter().zip(self.element_views) {
             let Some(view) = view else {
                 continue;
@@ -583,7 +582,7 @@ impl TerminalExecution<'_> {
             element_views: Vec::with_capacity(arguments.len()),
         };
         let mut local_array_roots: Option<
-            RuntimeRows<semantic_vocabulary::PlaceId, TerminalStructuralValue>,
+            crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
         > = None;
         for (parameter, argument) in parameters.iter().zip(arguments) {
             self.require_owned_value_claims(argument)?;
@@ -623,8 +622,11 @@ impl TerminalExecution<'_> {
                 }
                 StructuralTypeShape::FixedArray { .. } => {
                     resolved.primitive_loans.push(None);
-                    let roots = local_array_roots
-                        .get_or_insert_with(|| RuntimeRows::new(self.account.as_ref()));
+                    let roots = local_array_roots.get_or_insert_with(|| {
+                        crate::storage::runtime_rows::DensePlaceRows::new_local(
+                            self.local_account.as_ref(),
+                        )
+                    });
                     if let Some((referent, loan)) = self
                         .prepare_scalar_array_loan(
                             parameter,
@@ -652,8 +654,11 @@ impl TerminalExecution<'_> {
                 }
                 StructuralTypeShape::ElementView { .. } => {
                     resolved.primitive_loans.push(None);
-                    let roots = local_array_roots
-                        .get_or_insert_with(|| RuntimeRows::new(self.account.as_ref()));
+                    let roots = local_array_roots.get_or_insert_with(|| {
+                        crate::storage::runtime_rows::DensePlaceRows::new_local(
+                            self.local_account.as_ref(),
+                        )
+                    });
                     if let Some((referent, loan)) = self
                         .prepare_scalar_array_loan(
                             parameter,
@@ -686,8 +691,11 @@ impl TerminalExecution<'_> {
                 }
                 StructuralTypeShape::ByteSequence(_) => {
                     resolved.primitive_loans.push(None);
-                    let roots = local_array_roots
-                        .get_or_insert_with(|| RuntimeRows::new(self.account.as_ref()));
+                    let roots = local_array_roots.get_or_insert_with(|| {
+                        crate::storage::runtime_rows::DensePlaceRows::new_local(
+                            self.local_account.as_ref(),
+                        )
+                    });
                     if let Some((referent, binding)) = self
                         .prepare_byte_sequence_loan(
                             parameter,
@@ -718,8 +726,11 @@ impl TerminalExecution<'_> {
                 }
                 StructuralTypeShape::Reference { .. } => {
                     resolved.primitive_loans.push(None);
-                    let roots = local_array_roots
-                        .get_or_insert_with(|| RuntimeRows::new(self.account.as_ref()));
+                    let roots = local_array_roots.get_or_insert_with(|| {
+                        crate::storage::runtime_rows::DensePlaceRows::new_local(
+                            self.local_account.as_ref(),
+                        )
+                    });
                     if let Some((referent, binding)) = self
                         .prepare_byte_sequence_loan(
                             parameter,
@@ -755,7 +766,9 @@ impl TerminalExecution<'_> {
         parameter: &StructuralParameterDeclaration,
         argument: &StructuralArgument,
         identity_cursor: &mut Option<u64>,
-        local_array_roots: &mut RuntimeRows<semantic_vocabulary::PlaceId, TerminalStructuralValue>,
+        local_array_roots: &mut crate::storage::runtime_rows::DensePlaceRows<
+            TerminalStructuralValue,
+        >,
     ) -> Result<Option<(TerminalStructuralValue, ByteSequenceBinding)>, TerminalInterpretError>
     {
         let types = self.structural_types();

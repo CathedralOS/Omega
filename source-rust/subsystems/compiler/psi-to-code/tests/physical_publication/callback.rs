@@ -455,13 +455,8 @@ fn check_callback_publication(retain_body_source: bool) {
     let coverage =
         boundary_applications::TerminalBoundaryApplicationCoverage::new(demands, realizations)
             .unwrap();
-    let prepared = prepare_source_evaluated_bindings(
-        fixture.selected.plans(),
-        &[REGISTRAR.to_owned()],
-        &[],
-        fixture.selected.identities(),
-    )
-    .expect("derive selected foreign execution and stack custody");
+    let prepared = prepare_source_evaluated_bindings(&fixture.selected, &[REGISTRAR.to_owned()])
+        .expect("derive selected foreign execution and stack custody");
     let settlements = prepared.settlements();
     let policy = current_terminal_authority_policy();
     let exclusions = native_behavior_exclusions::BehaviorExclusions::default();

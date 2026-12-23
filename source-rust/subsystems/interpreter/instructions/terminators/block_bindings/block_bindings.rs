@@ -176,11 +176,15 @@ pub(super) enum CleanupExit<'a> {
 
 pub(crate) struct BlockBindings {
     scalars: crate::storage::scalar_slots::SparseScalarBindings, // Staged successor scalar parameters; installed simultaneously on commit.
-    structural: RuntimeRows<PlaceId, TerminalStructuralValue>, // Staged successor structural descriptors keyed by target parameter place.
-    aggregate_backings: RuntimeRows<PlaceId, crate::storage::reference::AggregateBacking>, // Aggregate view backings for presented borrowed parameters.
-    byte_sequences: RuntimeRows<PlaceId, ByteSequenceBinding>, // Byte-sequence descriptors and loans bound to successor parameters.
-    primitive_loans: RuntimeRows<PlaceId, crate::storage::primitive_storage::PrimitiveLoan>, // Primitive scalar loans captured for borrowed primitive parameters.
-    element_views: RuntimeRows<PlaceId, crate::storage::element_views::ElementView>, // Element-view descriptors and scalar-array loans bound to successor parameters.
+    structural: crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>, // Staged successor structural descriptors keyed by target parameter place.
+    aggregate_backings:
+        crate::storage::runtime_rows::DensePlaceRows<crate::storage::reference::AggregateBacking>, // Aggregate view backings for presented borrowed parameters.
+    byte_sequences: crate::storage::runtime_rows::DensePlaceRows<ByteSequenceBinding>, // Byte-sequence descriptors and loans bound to successor parameters.
+    primitive_loans: crate::storage::runtime_rows::DensePlaceRows<
+        crate::storage::primitive_storage::PrimitiveLoan,
+    >, // Primitive scalar loans captured for borrowed primitive parameters.
+    element_views:
+        crate::storage::runtime_rows::DensePlaceRows<crate::storage::element_views::ElementView>, // Element-view descriptors and scalar-array loans bound to successor parameters.
     owned_sources: crate::SortedIdSet<PlaceId>, // Whole owned places moved into the successor; retired on commit.
     claims: crate::SortedIdMap<ClaimId, LiveClaim>, // Rebound linear/affine claims entering the successor block.
     pub(crate) projected_sources: crate::SortedIdSet<PlaceId>, // Owned places with a projected subpath transferred out before cleanup runs.
@@ -193,11 +197,11 @@ impl Default for BlockBindings {
     fn default() -> Self {
         Self {
             scalars: crate::storage::scalar_slots::SparseScalarBindings::default(),
-            structural: RuntimeRows::new(None),
-            aggregate_backings: RuntimeRows::new(None),
-            byte_sequences: RuntimeRows::new(None),
-            primitive_loans: RuntimeRows::new(None),
-            element_views: RuntimeRows::new(None),
+            structural: crate::storage::runtime_rows::DensePlaceRows::new(None),
+            aggregate_backings: crate::storage::runtime_rows::DensePlaceRows::new(None),
+            byte_sequences: crate::storage::runtime_rows::DensePlaceRows::new(None),
+            primitive_loans: crate::storage::runtime_rows::DensePlaceRows::new(None),
+            element_views: crate::storage::runtime_rows::DensePlaceRows::new(None),
             owned_sources: crate::SortedIdSet::new(),
             claims: crate::SortedIdMap::new(),
             projected_sources: crate::SortedIdSet::new(),
@@ -216,11 +220,11 @@ impl BlockBindings {
     ) -> Self {
         Self {
             scalars,
-            structural: RuntimeRows::new(account),
-            aggregate_backings: RuntimeRows::new(account),
-            byte_sequences: RuntimeRows::new(account),
-            primitive_loans: RuntimeRows::new(account),
-            element_views: RuntimeRows::new(account),
+            structural: crate::storage::runtime_rows::DensePlaceRows::new(account),
+            aggregate_backings: crate::storage::runtime_rows::DensePlaceRows::new(account),
+            byte_sequences: crate::storage::runtime_rows::DensePlaceRows::new(account),
+            primitive_loans: crate::storage::runtime_rows::DensePlaceRows::new(account),
+            element_views: crate::storage::runtime_rows::DensePlaceRows::new(account),
             owned_sources: crate::SortedIdSet::new(),
             claims: crate::SortedIdMap::new(),
             projected_sources: crate::SortedIdSet::new(),
@@ -742,17 +746,22 @@ impl TerminalExecution<'_> {
         let get_cases =
             || cases_cell.get_or_init(|| self.array_initialization.cases(&self.structural_cases));
         let mut resolved_arguments = Vec::with_capacity(structural_arguments.len());
-        let mut aggregate_backings = RuntimeRows::new(self.account.as_ref());
+        let mut aggregate_backings =
+            crate::storage::runtime_rows::DensePlaceRows::new_local(self.local_account.as_ref());
         let contains_payloads = structural_arguments
             .iter()
             .any(|argument| self.scalar_array_values.contains_key(&argument.place));
         let mut descriptor_parameters = Vec::new();
         let mut descriptor_arguments = Vec::new();
         let mut packed_arguments = Vec::new();
-        let mut primitive_loans = RuntimeRows::new(self.account.as_ref());
-        let mut array_loans = RuntimeRows::new(self.account.as_ref());
-        let mut byte_loans = RuntimeRows::new(self.account.as_ref());
-        let mut local_array_roots = RuntimeRows::new(self.account.as_ref());
+        let mut primitive_loans =
+            crate::storage::runtime_rows::DensePlaceRows::new_local(self.local_account.as_ref());
+        let mut array_loans =
+            crate::storage::runtime_rows::DensePlaceRows::new_local(self.local_account.as_ref());
+        let mut byte_loans =
+            crate::storage::runtime_rows::DensePlaceRows::new_local(self.local_account.as_ref());
+        let mut local_array_roots =
+            crate::storage::runtime_rows::DensePlaceRows::new_local(self.local_account.as_ref());
         let mut identity_cursor = self.local_structural_identities.cursor();
         let mut owned_sources = crate::SortedIdSet::new();
         let mut claims = crate::SortedIdMap::new();
@@ -1369,7 +1378,9 @@ impl TerminalExecution<'_> {
         &self,
         argument: &StructuralArgument,
         parameter: &StructuralParameterDeclaration,
-        aggregate_backings: &mut RuntimeRows<PlaceId, crate::storage::reference::AggregateBacking>,
+        aggregate_backings: &mut crate::storage::runtime_rows::DensePlaceRows<
+            crate::storage::reference::AggregateBacking,
+        >,
     ) -> Result<TerminalStructuralValue, TerminalInterpretError> {
         let (view, backing) =
             self.present_structural_argument(argument, parameter.structural_type)?;

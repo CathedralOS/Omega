@@ -93,9 +93,14 @@ impl TerminalAggregateValue {
             path: Vec::new(),
             contents: crate::TerminalStorageContents::Case(case),
         });
-        contents.extend(self.fields.iter().cloned().map(|mut field| {
-            field.path.insert(0, Path::Case(case));
-            field
+        contents.extend(self.fields.iter().map(|field| {
+            let mut path = Vec::with_capacity(field.path.len() + 1);
+            path.push(Path::Case(case));
+            path.extend_from_slice(&field.path);
+            crate::TerminalBoundaryStorageValue {
+                path,
+                contents: field.contents.clone(),
+            }
         }));
         contents
     }
@@ -127,7 +132,7 @@ pub(crate) struct StructuralRuntimePlace {
 
 impl StructuralRuntimePlace {
     pub(crate) fn has_prefix_in<V>(
-        rows: &std::collections::BTreeMap<Self, V>,
+        rows: &crate::storage::flat_ordered_map::FlatOrderedMap<Self, V>,
         opaque_identity: u64,
         path: &[StructuralPathSegment],
     ) -> bool {
@@ -136,28 +141,32 @@ impl StructuralRuntimePlace {
 
     /// Return the exact place or its deepest stored ancestor on the same root.
     pub(crate) fn nearest_prefix_in<'rows, V>(
-        rows: &'rows std::collections::BTreeMap<Self, V>,
+        rows: &'rows crate::storage::flat_ordered_map::FlatOrderedMap<Self, V>,
         opaque_identity: u64,
         path: &[StructuralPathSegment],
     ) -> Option<(&'rows Self, &'rows V)> {
         // Paths sort after their own prefixes. Walking a small map backwards
-        // therefore finds the nearest ancestor first without copying a long path.
+        // therefore finds the nearest ancestor first without probing each depth.
         if rows.len() <= path.len() {
             return rows.iter().rev().find(|(key, _)| {
                 key.opaque_identity == opaque_identity && path.starts_with(&key.path)
             });
         }
 
-        // For larger maps, probe only the possible ancestors.
-        let mut prefix = Self {
-            opaque_identity,
-            path: path.to_vec(),
-        };
+        // For larger maps, probe ancestors directly on the borrowed slice with
+        // zero heap allocation.
+        let mut prefix_len = path.len();
         loop {
-            if let Some(entry) = rows.get_key_value(&prefix) {
+            if let Some(entry) = rows.get_key_value_by(|existing| {
+                crate::storage::flat_ordered_map::cmp_runtime_place(
+                    existing,
+                    opaque_identity,
+                    &path[..prefix_len],
+                )
+            }) {
                 return Some(entry);
             }
-            prefix.path.pop()?;
+            prefix_len = prefix_len.checked_sub(1)?;
         }
     }
 }
@@ -299,7 +308,7 @@ mod scalar_aggregate_tests {
             opaque_identity: id,
             path,
         };
-        let mut rows = std::collections::BTreeMap::new();
+        let mut rows = crate::storage::flat_ordered_map::FlatOrderedMap::new();
         rows.insert(key(7, vec![FixedIndex(2)]), ());
         let path = [FixedIndex(2), FixedIndex(3)];
         for id in 10..16 {
@@ -328,7 +337,7 @@ mod scalar_aggregate_tests {
             path,
         };
         let path = [FixedIndex(2), FixedIndex(3), FixedIndex(4), FixedIndex(5)];
-        let mut rows = std::collections::BTreeMap::from([
+        let mut rows = crate::storage::flat_ordered_map::FlatOrderedMap::from([
             (place(7, Vec::new()), 10),
             (place(7, path[..2].to_vec()), 20),
             (

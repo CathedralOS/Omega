@@ -1,7 +1,5 @@
 // Solves backward fixpoint liveness over virtual registers (bounded word-range `u64` bitsets) and architectural register units (`RegisterMask` fast path with `FallbackUnitBitsets` above unit 255).
 
-use std::collections::VecDeque;
-
 use register_model::{RegisterMask, RegisterUnitId, UnitBitSet};
 use selected_instructions::{SelectedFunction, SelectedValueTransport, VirtualRegisterId};
 
@@ -273,19 +271,35 @@ fn bits_to_vregs_range(words: &[u64], start_word: usize) -> Vec<VirtualRegisterI
     out
 }
 
+/// Caller-owned reusable buffers for `FunctionFlow::compute_compact_with_scratch`.
+#[derive(Default)]
+pub struct FlowScratch {
+    dense_ordinals: Vec<u32>,
+    sparse_ordinals: Vec<(selected_instructions::SelectedBlockId, usize)>,
+    pred_counts: Vec<u32>,
+    pred_offsets: Vec<u32>,
+    pred_entries: Vec<u32>,
+    next_exit_bits: Vec<u64>,
+    scratch_param_bits: Vec<u64>,
+    pending: Vec<bool>,
+    work_ring: Vec<u32>,
+}
+
 impl FunctionFlow {
     pub fn compute(
         function_index: usize,
         function: &SelectedFunction,
     ) -> Result<Self, LivenessError> {
-        Self::compute_domains(function_index, function, true, None, true)
+        let mut scratch = FlowScratch::default();
+        Self::compute_domains(function_index, function, true, None, true, &mut scratch)
     }
 
-    pub fn compute_compact(
+    pub fn compute_compact_with_scratch(
         function_index: usize,
         function: &SelectedFunction,
+        scratch: &mut FlowScratch,
     ) -> Result<Self, LivenessError> {
-        Self::compute_domains(function_index, function, true, None, false)
+        Self::compute_domains(function_index, function, true, None, false, scratch)
     }
 
     pub(super) fn compute_units_filtered(
@@ -293,7 +307,15 @@ impl FunctionFlow {
         function: &SelectedFunction,
         unit_filter: &UnitBitSet,
     ) -> Result<Self, LivenessError> {
-        Self::compute_domains(function_index, function, false, Some(unit_filter), false)
+        let mut scratch = FlowScratch::default();
+        Self::compute_domains(
+            function_index,
+            function,
+            false,
+            Some(unit_filter),
+            false,
+            &mut scratch,
+        )
     }
 
     fn compute_domains(
@@ -302,6 +324,7 @@ impl FunctionFlow {
         include_virtual: bool,
         unit_filter: Option<&UnitBitSet>,
         materialize_virtual: bool,
+        scratch: &mut FlowScratch,
     ) -> Result<Self, LivenessError> {
         let mismatch = || LivenessError::FunctionMismatch {
             function: function_index,
@@ -317,8 +340,10 @@ impl FunctionFlow {
                 max_block_id = id;
             }
         }
-        let mut dense_ordinals = Vec::new();
-        let mut sparse_ordinals: Vec<(selected_instructions::SelectedBlockId, usize)> = Vec::new();
+        scratch.dense_ordinals.clear();
+        scratch.sparse_ordinals.clear();
+        let dense_ordinals = &mut scratch.dense_ordinals;
+        let sparse_ordinals = &mut scratch.sparse_ordinals;
         if !blocks_identity {
             if max_block_id < 65536 {
                 dense_ordinals.resize(max_block_id + 1, u32::MAX);
@@ -382,7 +407,9 @@ impl FunctionFlow {
         let filter_mask = unit_filter.map_or(RegisterMask::ALL, UnitBitSet::inline);
         let mut can_use_unit_masks = !unit_filter.is_some_and(UnitBitSet::has_high_units);
         let num_blocks = function.blocks.len();
-        let mut pred_counts = vec![0u32; num_blocks];
+        scratch.pred_counts.clear();
+        scratch.pred_counts.resize(num_blocks, 0u32);
+        let pred_counts = &mut scratch.pred_counts;
         let mut total_edges = 0usize;
         let mut edge_offsets = Vec::with_capacity(num_blocks + 1);
         edge_offsets.push(0u32);
@@ -473,14 +500,18 @@ impl FunctionFlow {
             }
             transfers.push(transfer);
         }
-        let mut pred_offsets = vec![0u32; num_blocks + 1];
+        scratch.pred_offsets.clear();
+        scratch.pred_offsets.resize(num_blocks + 1, 0u32);
+        let pred_offsets = &mut scratch.pred_offsets;
         for i in 0..num_blocks {
             pred_offsets[i + 1] = pred_offsets[i] + pred_counts[i];
         }
         // Reuse `pred_counts` in place as write cursors to avoid an extra allocation.
         pred_counts.copy_from_slice(&pred_offsets[..num_blocks]);
-        let mut pred_cursors = pred_counts;
-        let mut pred_entries = vec![0u32; total_edges];
+        let pred_cursors = pred_counts;
+        scratch.pred_entries.clear();
+        scratch.pred_entries.resize(total_edges, 0u32);
+        let pred_entries = &mut scratch.pred_entries;
         for block_index in 0..num_blocks {
             let e_start = edge_offsets[block_index] as usize;
             let e_end = edge_offsets[block_index + 1] as usize;
@@ -616,8 +647,12 @@ impl FunctionFlow {
         } else {
             Vec::new()
         };
-        let mut next_exit_bits = vec![0u64; word_count];
-        let mut scratch_param_bits = vec![0u64; word_count];
+        scratch.next_exit_bits.clear();
+        scratch.next_exit_bits.resize(word_count, 0u64);
+        let next_exit_bits = &mut scratch.next_exit_bits;
+        scratch.scratch_param_bits.clear();
+        scratch.scratch_param_bits.resize(word_count, 0u64);
+        let scratch_param_bits = &mut scratch.scratch_param_bits;
         let mut fallback_units = if can_use_unit_masks {
             None
         } else {
@@ -629,9 +664,23 @@ impl FunctionFlow {
                 &fallback_kills,
             ))
         };
-        let mut pending = vec![true; num_blocks];
-        let mut work: VecDeque<u32> = (0..num_blocks as u32).rev().collect();
-        while let Some(block_raw) = work.pop_front() {
+        scratch.pending.clear();
+        scratch.pending.resize(num_blocks, true);
+        let pending = &mut scratch.pending;
+        let ring_cap = num_blocks.max(1).next_power_of_two();
+        let ring_mask = ring_cap - 1;
+        scratch.work_ring.clear();
+        scratch.work_ring.resize(ring_cap, 0u32);
+        let work_ring = &mut scratch.work_ring;
+        let mut work_head = 0usize;
+        let mut work_tail = 0usize;
+        for block_raw in (0..num_blocks as u32).rev() {
+            work_ring[work_tail] = block_raw;
+            work_tail += 1;
+        }
+        while work_head != work_tail {
+            let block_raw = work_ring[work_head & ring_mask];
+            work_head += 1;
             let block_index = block_raw as usize;
             pending[block_index] = false;
             let mut schedule_predecessors = |entry_changed: bool| {
@@ -642,7 +691,8 @@ impl FunctionFlow {
                         let pred = pred_raw as usize;
                         if !pending[pred] {
                             pending[pred] = true;
-                            work.push_back(pred_raw);
+                            work_ring[work_tail & ring_mask] = pred_raw;
+                            work_tail += 1;
                         }
                     }
                 }
@@ -757,7 +807,7 @@ impl FunctionFlow {
                             } else {
                                 let subs = &flow.edge_subs[sub_start..sub_end];
                                 for &(parameter, _) in subs {
-                                    bit_set(&mut scratch_param_bits, parameter.0);
+                                    bit_set(scratch_param_bits, parameter.0);
                                 }
                                 for ((dst, &src), &param_w) in next_exit_bits[t_lo..t_hi]
                                     .iter_mut()
@@ -792,7 +842,7 @@ impl FunctionFlow {
                         let entry_slice = &mut virtual_entry_bits[b_base..b_base + word_count];
                         let (d, new_lo, new_hi) = apply_transfer_range(
                             entry_slice,
-                            &next_exit_bits,
+                            next_exit_bits,
                             transfer.virtual_kills_words,
                             transfer.virtual_uses_words,
                             lo,
@@ -914,7 +964,7 @@ impl FunctionFlow {
                             } else {
                                 let subs = &flow.edge_subs[sub_start..sub_end];
                                 for &(parameter, _) in subs {
-                                    bit_set(&mut scratch_param_bits, parameter.0);
+                                    bit_set(scratch_param_bits, parameter.0);
                                 }
                                 for ((dst, &src), &param_w) in next_exit_bits[t_lo..t_hi]
                                     .iter_mut()

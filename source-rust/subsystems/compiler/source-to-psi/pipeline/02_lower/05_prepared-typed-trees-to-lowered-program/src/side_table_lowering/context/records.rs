@@ -97,14 +97,9 @@ impl<'a> SideTableContext<'a> {
         let name = definition.name.as_str(self.syntax);
         // Closed applications cross compilation units. A symbol index is
         // only meaningful within the current resolution table.
-        let base_name = if let Some(sources) = self.sources.filter(|_| !type_args.is_empty()) {
+        let base_name = if self.sources.is_some() && !type_args.is_empty() {
             let span = definition.name.source_span();
-            let owner = super::super::declarations::nominal_source(
-                sources,
-                span.source_id,
-                name,
-                machine_id,
-            )?;
+            let owner = self.nominal_source(span.source_id, name, machine_id)?;
             format!("{name}@{}#{}", owner.identity(None), span.span.start)
         } else {
             format!("{name}@{owner_symbol}")

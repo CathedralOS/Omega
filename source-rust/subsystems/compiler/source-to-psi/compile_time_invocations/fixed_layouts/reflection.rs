@@ -1,6 +1,6 @@
 // Canonical layout schema types and stable-identity ordering/retirement checks for fixed-layout reflection.
 
-use crate::source_state::PlanLaidSchemaField;
+use typed_trees::PlanLaidSchemaField;
 
 #[derive(Default)]
 pub struct LayoutSchema {

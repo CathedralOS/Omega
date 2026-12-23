@@ -370,22 +370,54 @@ pub(super) fn index_scoped_aliases(
         // sources (e.g. `build.omg` referencing `InitSlot` / `plugin_init` declared in sibling
         // `main.omg` under the same `package_root` and `package_identity`).
         if !user_build_files.is_empty() {
+            user_build_files.sort_unstable_by(|left, right| {
+                left.package_identity
+                    .cmp(&right.package_identity)
+                    .then_with(|| left.package_root.cmp(&right.package_root))
+            });
+            let mut groups: Vec<(
+                Option<semantic_vocabulary::PackageKeyIdentity>,
+                &std::path::Path,
+                Vec<SourceId>,
+                Vec<SymbolId>,
+            )> = Vec::new();
+            for build_file in &user_build_files {
+                let root = build_file.package_root.as_path();
+                if let Some(last) = groups.last_mut()
+                    && last.0 == build_file.package_identity
+                    && last.1 == root
+                {
+                    last.2.push(build_file.source_id);
+                } else {
+                    groups.push((
+                        build_file.package_identity,
+                        root,
+                        vec![build_file.source_id],
+                        Vec::new(),
+                    ));
+                }
+            }
             for product_file in source_map_files(source_map, selected_only) {
                 if product_file.dependency_scope != source_provenance::DependencyScope::Product {
                     continue;
                 }
-                let mut product_scope = None;
-                for build_file in &user_build_files {
-                    if product_file.package_identity == build_file.package_identity
-                        && product_file.package_root == build_file.package_root
-                    {
-                        let scope = *product_scope.get_or_insert_with(|| {
-                            symbols.ensure_source_module(product_file.source_id)
-                        });
-                        symbols.add_build_package_product_module(build_file.source_id, scope);
-                    }
+                let target_root = product_file.package_root.as_path();
+                let group_index = groups.binary_search_by(|group| {
+                    group
+                        .0
+                        .cmp(&product_file.package_identity)
+                        .then_with(|| group.1.cmp(target_root))
+                });
+                if let Ok(index) = group_index {
+                    let scope = symbols.ensure_source_module(product_file.source_id);
+                    groups[index].3.push(scope);
                 }
             }
+            symbols.add_build_package_product_groups(
+                groups
+                    .into_iter()
+                    .map(|(_, _, build_sources, product_modules)| (build_sources, product_modules)),
+            );
         }
     }
 

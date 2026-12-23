@@ -1,4 +1,5 @@
 use check_workspace.omg as flow;
+use proofs/bounds/collection_bounds.omg;
 use proofs/bounds/result_field_limit.omg;
 use result_fields.omg;
 // Entry conditions are matched against checked SSA, including the version
@@ -40,7 +41,7 @@ machine actual(
                 false -> 0,
                 true -> {
                     let value: u32 = program.args[at];
-                    match instruction(program, value).type_id == program.locals[local - 1].type_id {
+                    match |types|::accepts_call_argument(@program.types, program.locals[local - 1].type_id, instruction(program, value).type_id) {
                         true -> value,
                         false -> 0
                     }
@@ -416,17 +417,23 @@ machine cursor_argument(
     call: |ir|::LoweredInst,
     lower: |ir|::GuardSubject,
     upper: |ir|::GuardSubject,
+    path: |ir|::FieldPath,
+    carrier: u32,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
 ) -> bool8 {
-    let owner: u32 = |record_limits|::stable_record(program, facts, actual(program, call, upper));
+    let record: u32 = actual(program, call, upper);
+    let owner: u32 = |bounds|::stable_local(program, record);
     let cursor: u32 = actual(program, call, lower);
     let id: u64 = cursor as u64;
     let row: |ir|::LoweredInst = instruction(program, cursor);
     transition {
-        lower.field != 0 || lower.is_length || upper.is_length || owner == 0 || cursor == 0 || row.type_id != |types|::TYPE_U64 -> false,
-        literal(program, verdict, cursor, |types|::TYPE_U64, 0) -> |record_limits|::u64_field(program, facts, owner, upper.field),
+        lower.field != 0 || lower.is_length || upper.is_length || record == 0 || cursor == 0 || row.type_id != carrier -> false,
+        // Zero is below every unsigned endpoint. The actual already
+        // matches the declared record type, even for a case payload.
+        literal(program, verdict, cursor, carrier, 0) -> |record_limits|::valid_field(program, facts, upper.local, path, carrier),
+        owner == 0 -> false,
         // Forwarding the same cursor needs no strict step. The separate
         // termination check still has to prove progress on a recursive cycle.
         row.op != |ir|::OP_ADD ->
@@ -434,7 +441,7 @@ machine cursor_argument(
                 program,
                 caller,
                 |bounds|::stable_local(program, cursor),
-                |record_limits|::CursorLimit::Field { record: owner, field: upper.field, strict: false },
+                |record_limits|::CursorLimit::Field { record: owner, path: path, strict: false },
                 branches,
                 positive,
                 negative
@@ -442,15 +449,15 @@ machine cursor_argument(
         (row.imm_u64 != 0 && row.imm_u64 != 3) || id > verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[id - 1] -> false,
         _ -> {
             let base: u32 = match {
-                literal(program, verdict, row.arg_b, |types|::TYPE_U64, 1) -> row.arg_a,
-                literal(program, verdict, row.arg_a, |types|::TYPE_U64, 1) -> row.arg_b,
+                literal(program, verdict, row.arg_b, carrier, 1) -> row.arg_a,
+                literal(program, verdict, row.arg_a, carrier, 1) -> row.arg_b,
                 _ -> 0
             };
             |record_limits|::bounded_cursor(
                 program,
                 caller,
                 |bounds|::stable_local(program, base),
-                |record_limits|::CursorLimit::Field { record: owner, field: upper.field, strict: true },
+                |record_limits|::CursorLimit::Field { record: owner, path: path, strict: true },
                 branches,
                 positive,
                 negative
@@ -586,10 +593,23 @@ public machine admits(
         guard.machine_id != call.arg_a || match guard.predicate {
             |ir|::ScalarGuard::EmbeddedSum { factor, scale, addend, endpoint } ->
                 embedded_sum_holds(program, verdict, caller_machine_idx, call, factor, addend, scale, endpoint),
-            |ir|::ScalarGuard::Ordered { lower, upper } ->
-                ordered_arguments(program, history, verdict, block, call, guard.carrier, lower, upper) || (guard.carrier == |types|::TYPE_U64
-                    && (cursor_argument(program, facts, verdict, caller_machine_idx, call, lower, upper, branches, positive, negative) || (lower.field != 0
-                    && upper.field == 0 && !lower.is_length && !upper.is_length && |result_field_limit|::argument_bound(
+            |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                (upper_prefix == 0 && ordered_arguments(program, history, verdict, block, call, guard.carrier, lower, upper)) || (|record_limits|::unsigned_cursor(guard.carrier)
+                    && cursor_argument(
+                    program,
+                    facts,
+                    verdict,
+                    caller_machine_idx,
+                    call,
+                    lower,
+                    upper,
+                    |ir|::FieldPath { field: upper.field, prefix: upper_prefix },
+                    guard.carrier,
+                    branches,
+                    positive,
+                    negative
+                )) || (upper_prefix == 0 && guard.carrier == |types|::TYPE_U64 && lower.field != 0 && upper.field == 0 && !lower.is_length && !upper.is_length
+                    && |result_field_limit|::argument_bound(
                     program,
                     facts,
                     workspace,
@@ -601,7 +621,7 @@ public machine admits(
                     lower.field,
                     actual(program, call, upper),
                     false
-                )))),
+                )),
             |ir|::ScalarGuard::LengthBound { value, collection } if collection.field == 0 ->
                 guard.carrier == |types|::TYPE_U64 && !value.is_length && !collection.is_length && |result_field_limit|::argument_bound(
                     program,
@@ -616,6 +636,16 @@ public machine admits(
                     actual(program, call, collection),
                     true
                 ),
+            |ir|::ScalarGuard::Window { start, buffer, count } -> {
+                let index: u32 = actual(program, call, |ir|::GuardSubject { local: start,.. });
+                let receiver: u32 = actual(program, call, |ir|::GuardSubject { local: buffer,.. });
+                let collection: u32 = |bounds|::stable_collection_local(program, facts, receiver);
+                let offset: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, index);
+                let end: |bounds|::Operand = |bounds|::Operand { local: collection, delta: 0i128 - (count as i128), .. };
+                let edge: |bounds|::Order = |bounds|::relative(branches, positive, negative, offset, end);
+                guard.carrier == |types|::TYPE_U64 && index != 0 && receiver != 0 && collection != 0 && count > 0 && instruction(program, index).type_id == |types|::TYPE_U64
+                    && ((!edge.greater && (edge.less || edge.equal)) || |collection_bounds|::fits_window(program, caller_machine_idx, offset, collection, count))
+            },
             |ir|::ScalarGuard::DifferenceBound { value, lower, upper } if value.field != 0 ->
                 guard.carrier == |types|::TYPE_U64 && value.local == lower.local && lower.field != 0 && !value.is_length && !lower.is_length && upper.is_length
                     && upper.field == 0 && |record_limits|::proves(
@@ -680,7 +710,21 @@ public machine admits(
                 )))
             },
             |ir|::ScalarGuard::NoWrap { base, length, strict_u64 } ->
-                no_wrap_call_holds(program, facts, verdict, caller_machine_idx, call, base, length, strict_u64, branches, positive, negative),
+                no_wrap_call_holds(
+                    program,
+                    facts,
+                    verdict,
+                    workspace,
+                    block_local,
+                    caller_machine_idx,
+                    call,
+                    base,
+                    length,
+                    strict_u64,
+                    branches,
+                    positive,
+                    negative
+                ),
             |ir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const, equal } ->
                 linear_relation_call_holds(
                     program,
@@ -957,8 +1001,20 @@ public machine proves_arithmetic_relation(
                 },
             operation.op == |ir|::OP_SUB -> {
                 let ordered: bool8 = match guard.predicate {
-                    |ir|::ScalarGuard::Ordered { lower, upper } ->
-                        entry_operand(program, history, block, operation.arg_b, lower) && entry_operand(program, history, block, operation.arg_a, upper),
+                    |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                        entry_operand(program, history, block, operation.arg_b, lower) && match upper_prefix == 0 {
+                            true -> entry_operand(program, history, block, operation.arg_a, upper),
+                            false -> {
+                                let path: |ir|::FieldPath = |ir|::FieldPath { field: upper.field, prefix: upper_prefix };
+                                |record_limits|::valid_field(program, @program.types, upper.local, path, guard.carrier) && |record_limits|::reads_path(
+                                    program,
+                                    operation.arg_a,
+                                    upper.local,
+                                    path,
+                                    program.field_prefix_count as u64
+                                )
+                            }
+                        },
                     _ -> false
                 };
                 ordered || matches_length(program, history, |ir|::LoweredInst { .. }, guard, operation.arg_b, operation.arg_a)
@@ -2015,10 +2071,366 @@ machine no_wrap_by_branch(
     }
 }
 
+public machine record_call_ensures_no_wrap(
+    program: @|ir|::LoweredProgram,
+    callee_id: u32,
+    call: |ir|::LoweredInst,
+    block_slot: u64,
+    workspace: @mutable |flow|::MachineCheckWorkspace
+) {
+    let limit: u64 = match program.ensures_guard_count <= |ir|::MAX_ENSURES_GUARDS {
+        true -> program.ensures_guard_count,
+        false -> |ir|::MAX_ENSURES_GUARDS
+    };
+    scan(program, callee_id, call, block_slot, 0u64, limit, workspace);
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        callee_id: u32,
+        call: |ir|::LoweredInst,
+        block_slot: u64,
+        index: u64,
+        limit: u64,
+        workspace: @mutable |flow|::MachineCheckWorkspace
+    )
+        requires index <= limit && limit <= |ir|::MAX_ENSURES_GUARDS
+        terminates by limit - index {
+        transition index >= limit {
+            true -> {},
+            false -> {
+                let guard: |ir|::EntryGuard = program.ensures_guards[index];
+                match guard.machine_id == callee_id {
+                    false -> {},
+                    true ->
+                        match guard.predicate {
+                            |ir|::ScalarGuard::NoWrap { base, length, strict_u64 } -> {
+                                let base_arg: u32 = actual(program, call, base);
+                                let length_arg: u32 = actual(program, call, length);
+                                let base_raw: u32 = unwrap_u64_address_cast(program, base_arg);
+                                let length_raw: u32 = unwrap_u64_address_cast(program, length_arg);
+                                let count: u64 = workspace.established_no_wrap_count;
+                                match base.field == 0u32 && length.field == 0u32 && base_raw != 0u32 && length_raw != 0u32 && count < |flow|::MAX_ESTABLISHED_NO_WRAP {
+                                    true -> {
+                                        workspace.established_no_wraps[count] = |flow|::EstablishedNoWrap {
+                                            block_slot: block_slot,
+                                            left_value: base_raw,
+                                            left_local: stable_or_param_local(program, base_raw),
+                                            right_value: length_raw,
+                                            right_local: stable_or_param_local(program, length_raw),
+                                            strict_u64: strict_u64
+                                        };
+                                        workspace.established_no_wrap_count = count + 1u64;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            |ir|::ScalarGuard::Ordered { .. } -> {},
+                            |ir|::ScalarGuard::Window { .. } -> {},
+                            |ir|::ScalarGuard::Alternative { .. } -> {},
+                            |ir|::ScalarGuard::Affine { .. } -> {},
+                            |ir|::ScalarGuard::EmbeddedSum { .. } -> {},
+                            |ir|::ScalarGuard::LengthBound { .. } -> {},
+                            |ir|::ScalarGuard::DifferenceBound { .. } -> {},
+                            |ir|::ScalarGuard::NotEqual { .. } -> {},
+                            |ir|::ScalarGuard::LinearRelation { .. } -> {}
+                        }
+                };
+                scan(program, callee_id, call, block_slot, index + 1u64, limit, workspace)
+            }
+        }
+    }
+}
+
+data RecordFieldOrigin [copy] {
+    valid: bool8;
+    rec_key: u64;
+    rec_type: u32;
+    field_one_based: u32;
+}
+
+machine immutable_receiver_key(
+    program: @|ir|::LoweredProgram,
+    val_id: u32
+) -> u64 {
+    let slot: u64 = (val_id as u64) -| 1u64;
+    transition val_id == 0u32 || slot >= program.insts.length {
+        true -> 0u64,
+        false -> {
+            let row: |ir|::LoweredInst = program.insts[slot];
+            match row.op == |ir|::OP_LOAD_LOCAL {
+                true -> {
+                    let loc: u64 = row.arg_a as u64;
+                    match loc > 0u64 && loc <= program.locals.length && !program.locals[loc - 1u64].is_mutable {
+                        true -> loc,
+                        false -> 0u64
+                    }
+                },
+                false -> (val_id as u64) + 4294967296u64
+            }
+        }
+    }
+}
+
+machine unique_store_for_local_guard(
+    program: @|ir|::LoweredProgram,
+    machine_idx: u32,
+    local: u32
+) -> u32 {
+    let m_slot: u64 = (machine_idx as u64) -| 1u64;
+    transition machine_idx == 0u32 || m_slot >= program.machines.length || local == 0u32 {
+        true -> 0u32,
+        false -> {
+            let m: |ir|::LoweredMachine = program.machines[m_slot];
+            let b_start: u64 = m.block_start as u64;
+            let b_end: u64 = b_start +| (m.block_count as u64);
+            let res: u64 = scan_b(program, local, b_start, b_end, 0u64);
+            match res == 0u64 || res > 4294967295u64 {
+                true -> 0u32,
+                false -> res as u32
+            }
+        }
+    }
+
+    machine scan_b(
+        program: @|ir|::LoweredProgram,
+        local: u32,
+        b_idx: u64,
+        b_end: u64,
+        found: u64
+    ) -> u64
+        terminates by b_end -| b_idx {
+        transition b_idx >= b_end || b_idx >= program.blocks.length || found == 4294967296u64 {
+            true -> found,
+            false -> {
+                let blk: |ir|::LoweredBlock = program.blocks[b_idx];
+                let i_start: u64 = blk.inst_start as u64;
+                let i_end: u64 = i_start +| (blk.inst_count as u64);
+                let next: u64 = scan_i(program, local, i_start, i_end, found);
+                scan_b(program, local, b_idx + 1u64, b_end, next)
+            }
+        }
+    }
+
+    machine scan_i(
+        program: @|ir|::LoweredProgram,
+        local: u32,
+        i_idx: u64,
+        i_end: u64,
+        found: u64
+    ) -> u64
+        terminates by i_end -| i_idx {
+        transition i_idx >= i_end || i_idx >= program.insts.length || found == 4294967296u64 {
+            true -> found,
+            false -> {
+                let inst: |ir|::LoweredInst = program.insts[i_idx];
+                let next: u64 = match inst.op == |ir|::OP_STORE_LOCAL && inst.arg_a == local {
+                    false -> found,
+                    true ->
+                        match found == 0u64 {
+                            true -> inst.arg_b as u64,
+                            false -> 4294967296u64
+                        }
+                };
+                scan_i(program, local, i_idx + 1u64, i_end, next)
+            }
+        }
+    }
+}
+
+machine same_immutable_field_read(
+    program: @|ir|::LoweredProgram,
+    first_val: u32,
+    second_val: u32
+) -> bool8 {
+    let s1: u64 = (first_val as u64) -| 1u64;
+    let s2: u64 = (second_val as u64) -| 1u64;
+    transition first_val == 0u32 || second_val == 0u32 || s1 >= program.insts.length || s2 >= program.insts.length {
+        true -> false,
+        false -> {
+            let a: |ir|::LoweredInst = program.insts[s1];
+            let b: |ir|::LoweredInst = program.insts[s2];
+            let k1: u64 = immutable_receiver_key(program, a.arg_a);
+            let k2: u64 = immutable_receiver_key(program, b.arg_a);
+            a.op == |ir|::OP_FIELD_READ && b.op == |ir|::OP_FIELD_READ && a.imm_u64 == 0u64 && b.imm_u64 == 0u64 && a.arg_b == b.arg_b && k1 != 0u64
+                && k1 == k2
+        }
+    }
+}
+
+machine field_origin_of(
+    program: @|ir|::LoweredProgram,
+    machine_idx: u32,
+    val_id: u32,
+    depth: u64
+) -> RecordFieldOrigin
+    terminates by depth {
+    let slot: u64 = (val_id as u64) -| 1u64;
+    transition depth == 0u64 || val_id == 0u32 || slot >= program.insts.length {
+        true -> RecordFieldOrigin { .. },
+        false -> {
+            let row: |ir|::LoweredInst = program.insts[slot];
+            match {
+                row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_a > 0u32 && ((row.arg_a - 1u32) as u64) < program.insts.length && row.arg_b < 4294967295u32 -> {
+                    let r_key: u64 = immutable_receiver_key(program, row.arg_a);
+                    let r_ty: u32 = program.insts[(row.arg_a - 1u32) as u64].type_id;
+                    RecordFieldOrigin {
+                        valid: r_key != 0u64 && r_ty != 0u32,
+                        rec_key: r_key,
+                        rec_type: r_ty,
+                        field_one_based: row.arg_b + 1u32
+                    }
+                },
+                row.op == |ir|::OP_LOAD_LOCAL -> {
+                    let loc: u64 = row.arg_a as u64;
+                    transition loc > 0u64 && loc <= program.locals.length && !program.locals[loc - 1u64].is_mutable && !program.locals[loc - 1u64].is_param {
+                        true -> field_origin_of(program, machine_idx, unique_store_for_local_guard(program, machine_idx, row.arg_a), depth - 1u64),
+                        false -> RecordFieldOrigin { .. }
+                    }
+                },
+                _ -> RecordFieldOrigin { .. }
+            }
+        }
+    }
+}
+
+machine no_wrap_by_record_field(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    machine_idx: u32,
+    base_raw: u32,
+    len_raw: u32,
+    strict_u64: bool8
+) -> bool8 {
+    let base_org: RecordFieldOrigin = field_origin_of(program, machine_idx, base_raw, 4u64);
+    let len_org: RecordFieldOrigin = field_origin_of(program, machine_idx, len_raw, 4u64);
+    transition !base_org.valid || !len_org.valid || base_org.rec_key != len_org.rec_key {
+        true -> false,
+        false -> {
+            let rec_kind: u8 = |types|::type_kind(@facts.pool, base_org.rec_type);
+            let rec_sym: u32 = |types|::type_data_a(@facts.pool, base_org.rec_type);
+            let limit: u64 = match program.field_bound_count <= program.field_bounds.length {
+                true -> program.field_bound_count,
+                false -> program.field_bounds.length
+            };
+            transition (rec_kind != |types|::TY_KIND_DATA && rec_kind != |types|::TY_KIND_GENERIC_INSTANCE) || rec_sym == 0u32 {
+                true -> false,
+                false -> scan_bounds(program, rec_sym, base_org.field_one_based, len_org.field_one_based, strict_u64, 0u64, limit)
+            }
+        }
+    }
+
+    machine scan_bounds(
+        program: @|ir|::LoweredProgram,
+        rec_sym: u32,
+        base_f: u32,
+        len_f: u32,
+        strict_u64: bool8,
+        idx: u64,
+        limit: u64
+    ) -> bool8
+        requires idx <= limit && limit <= program.field_bounds.length
+        terminates by limit - idx {
+        transition idx >= limit {
+            true -> false,
+            false -> {
+                let fb: |ir|::FieldBound = program.field_bounds[idx];
+                let g_idx: u64 = (fb.alternative as u64) -| 1u64;
+                let hit: bool8 = match fb.owner == rec_sym && fb.alternative > 0u32 && g_idx < program.guard_count && g_idx < program.guards.length {
+                    false -> false,
+                    true ->
+                        match program.guards[g_idx].predicate {
+                            |ir|::ScalarGuard::NoWrap { base, length, strict_u64 as g_strict } ->
+                                base.field == base_f && length.field == len_f && (!strict_u64 || g_strict),
+                            _ -> false
+                        }
+                };
+                transition hit {
+                    true -> true,
+                    false -> scan_bounds(program, rec_sym, base_f, len_f, strict_u64, idx + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+public machine established_no_wrap_fits_sum(
+    program: @|ir|::LoweredProgram,
+    workspace: @|flow|::MachineCheckWorkspace,
+    block_local_slot: u64,
+    first_val: u32,
+    second_val: u32,
+    strict_u64: bool8
+) -> bool8 {
+    let first_raw: u32 = unwrap_u64_address_cast(program, first_val);
+    let second_raw: u32 = unwrap_u64_address_cast(program, second_val);
+    let first_local: u32 = stable_or_param_local(program, first_raw);
+    let second_local: u32 = stable_or_param_local(program, second_raw);
+    let count: u64 = match workspace.established_no_wrap_count <= |flow|::MAX_ESTABLISHED_NO_WRAP {
+        true -> workspace.established_no_wrap_count,
+        false -> |flow|::MAX_ESTABLISHED_NO_WRAP
+    };
+    transition block_local_slot >= workspace.dominators.length || first_raw == 0u32 || second_raw == 0u32 {
+        true -> false,
+        false -> scan_facts(program, workspace, block_local_slot, first_raw, first_local, second_raw, second_local, strict_u64, count)
+    }
+
+    machine matches_operand(
+        program: @|ir|::LoweredProgram,
+        fact_value: u32,
+        fact_local: u32,
+        query_value: u32,
+        query_local: u32
+    ) -> bool8 {
+        fact_value == query_value || (fact_local != 0u32 && fact_local == query_local) || same_immutable_field_read(program, fact_value, query_value)
+    }
+
+    machine scan_facts(
+        program: @|ir|::LoweredProgram,
+        workspace: @|flow|::MachineCheckWorkspace,
+        block_local_slot: u64,
+        first_raw: u32,
+        first_local: u32,
+        second_raw: u32,
+        second_local: u32,
+        strict_u64: bool8,
+        remaining: u64
+    ) -> bool8
+        requires block_local_slot < workspace.dominators.length && remaining <= |flow|::MAX_ESTABLISHED_NO_WRAP
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                let fact: |flow|::EstablishedNoWrap = workspace.established_no_wraps[remaining - 1u64];
+                let dominates: bool8 = |bounds|::has_block(@workspace.dominators[block_local_slot].blocks, fact.block_slot);
+                let pair_direct: bool8 = matches_operand(program, fact.left_value, fact.left_local, first_raw, first_local) && matches_operand(
+                    program,
+                    fact.right_value,
+                    fact.right_local,
+                    second_raw,
+                    second_local
+                );
+                let pair_swapped: bool8 = matches_operand(program, fact.left_value, fact.left_local, second_raw, second_local) && matches_operand(
+                    program,
+                    fact.right_value,
+                    fact.right_local,
+                    first_raw,
+                    first_local
+                );
+                transition (!strict_u64 || fact.strict_u64) && dominates && (pair_direct || pair_swapped) {
+                    true -> true,
+                    false -> scan_facts(program, workspace, block_local_slot, first_raw, first_local, second_raw, second_local, strict_u64, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
 machine no_wrap_call_holds(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    block_local_slot: u64,
     caller_machine_idx: u32,
     call: |ir|::LoweredInst,
     base: |ir|::GuardSubject,
@@ -2037,6 +2449,13 @@ machine no_wrap_call_holds(
     base.field == 0u32 && length.field == 0u32 && base_arg != 0u32 && len_arg != 0u32 && (no_wrap_by_entry_or_range(
         program,
         verdict,
+        caller_machine_idx,
+        base_raw,
+        len_raw,
+        strict_u64
+    ) || established_no_wrap_fits_sum(program, workspace, block_local_slot, base_raw, len_raw, strict_u64) || no_wrap_by_record_field(
+        program,
+        facts,
         caller_machine_idx,
         base_raw,
         len_raw,

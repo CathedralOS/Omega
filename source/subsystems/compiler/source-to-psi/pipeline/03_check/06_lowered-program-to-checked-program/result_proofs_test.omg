@@ -1418,3 +1418,834 @@ public machine test_mutable_local_call_borrowed_fails_closed()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
 }
+
+machine build_measured_length_precondition_program(
+    program: @mutable |ir|::LoweredProgram,
+    has_caller_requires: bool8,
+    callee_strict: bool8,
+    use_cap_local: bool8
+) {
+    |fixture_types|::seed(@mutable program.types);
+    let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let mut_slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8, |types|::REF_ACCESS_MUTABLE, 0u32);
+    let shared_slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8, |types|::REF_ACCESS_SHARED, 0u32);
+    |ir|::init_lowered_program(program);
+
+    // Machine 0 (callee, spec 1): (buf: @[u8], len: u64, cap: u64) requires cap == buf.length, len <=/< cap
+    let c_buf: u32 = |ir|::append_local(program, 1, shared_slice_u8, true, false);
+    let c_len: u32 = |ir|::append_local(program, 2, |types|::TYPE_U64, true, false);
+    let c_cap: u32 = |ir|::append_local(program, 3, |types|::TYPE_U64, true, false);
+    let c_blk: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, c_blk, |ir|::OP_PARAM, shared_slice_u8, c_buf, 0u32, 0u64);
+    _ = |ir|::append_inst(program, c_blk, |ir|::OP_PARAM, |types|::TYPE_U64, c_len, 0u32, 0u64);
+    _ = |ir|::append_inst(program, c_blk, |ir|::OP_PARAM, |types|::TYPE_U64, c_cap, 0u32, 0u64);
+    |ir|::set_block_terminator(program, c_blk, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+    // Machine 1 (caller, spec 2): (out_line: @mutable [u8], total: u64)
+    let m_buf: u32 = |ir|::append_local(program, 11, mut_slice_u8, true, true);
+    let m_total: u32 = |ir|::append_local(program, 12, |types|::TYPE_U64, true, false);
+    let m_cap: u32 = match use_cap_local {
+        true -> |ir|::append_local(program, 13, |types|::TYPE_U64, false, false),
+        false -> 0u32
+    };
+    let m_blk: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, m_blk, |ir|::OP_PARAM, mut_slice_u8, m_buf, 0u32, 0u64);
+    _ = |ir|::append_inst(program, m_blk, |ir|::OP_PARAM, |types|::TYPE_U64, m_total, 0u32, 0u64);
+    let p_buf: u32 = |ir|::append_inst(program, m_blk, |ir|::OP_LOAD_LOCAL, mut_slice_u8, m_buf, 0u32, 0u64);
+    let p_total: u32 = |ir|::append_inst(program, m_blk, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m_total, 0u32, 0u64);
+    let len_val: u32 = |ir|::append_inst(program, m_blk, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, p_buf, 0u32, 0u64);
+    let cap_arg: u32 = match use_cap_local {
+        true -> {
+            _ = |ir|::append_inst(program, m_blk, |ir|::OP_STORE_LOCAL, |types|::TYPE_U64, m_cap, len_val, 0u64);
+            |ir|::append_inst(program, m_blk, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m_cap, 0u32, 0u64)
+        },
+        false -> len_val
+    };
+    let shared_view: u32 = |ir|::append_inst(program, m_blk, |ir|::OP_COLLECTION_WINDOW, shared_slice_u8, p_buf, 0u32, 0u64);
+    let arg_base: u32 = program.arg_count;
+    _ = |ir|::append_arg(program, shared_view);
+    _ = |ir|::append_arg(program, p_total);
+    _ = |ir|::append_arg(program, cap_arg);
+    _ = |ir|::append_inst(program, m_blk, |ir|::OP_CALL, |types|::TYPE_UNIT, 1u32, arg_base, 3u64);
+    |ir|::set_block_terminator(program, m_blk, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 20,
+        spec_id: 1,
+        param_start: 0,
+        param_count: 3,
+        local_start: 0,
+        local_count: 3,
+        return_type: |types|::TYPE_UNIT,
+        entry_block: c_blk,
+        block_start: 0,
+        block_count: 1,
+        ..
+    };
+    program.machines[1] = |ir|::LoweredMachine {
+        sym_id: 21,
+        spec_id: 2,
+        param_start: 3,
+        param_count: 2,
+        local_start: 3,
+        local_count: match use_cap_local {
+            true -> 3,
+            false -> 2
+        },
+        return_type: |types|::TYPE_UNIT,
+        entry_block: m_blk,
+        block_start: 1,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 2;
+
+    // Callee requires: cap == buf.length, len <= (or <) cap
+    program.comparisons[0] = |ir|::ParameterComparison {
+        owner: 0u64,
+        carrier: |types|::TYPE_U64,
+        relation: |ir|::ParameterRelation::Equal,
+        left: c_cap,
+        left_length: false,
+        right: c_buf,
+        right_length: true
+    };
+    program.comparisons[1] = |ir|::ParameterComparison {
+        owner: 0u64,
+        carrier: |types|::TYPE_U64,
+        relation: match callee_strict {
+            true -> |ir|::ParameterRelation::Less,
+            false -> |ir|::ParameterRelation::LessOrEqual
+        },
+        left: c_len,
+        left_length: false,
+        right: c_cap,
+        right_length: false
+    };
+    match has_caller_requires {
+        true -> {
+            program.comparisons[2] = |ir|::ParameterComparison {
+                owner: 1u64,
+                carrier: |types|::TYPE_U64,
+                relation: |ir|::ParameterRelation::LessOrEqual,
+                left: m_total,
+                left_length: false,
+                right: m_buf,
+                right_length: true
+            };
+            program.comparison_count = 3u64;
+        },
+        false -> {
+            program.comparison_count = 2u64;
+        }
+    };
+}
+
+public machine test_measured_collection_length_argument_discharges_inherited_requires()
+    satisfies SliceLengthUpperBoundTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_measured_length_precondition_program(@mutable program, true, false, false);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_measured_collection_length_immutable_local_discharges_inherited_requires()
+    satisfies SliceLengthUpperBoundTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_measured_length_precondition_program(@mutable program, true, false, true);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_measured_collection_length_argument_without_caller_requires_refuses()
+    satisfies SliceLengthUpperBoundTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_measured_length_precondition_program(@mutable program, false, false, false);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+}
+
+public machine test_measured_collection_length_argument_strict_callee_refuses_weak_requires()
+    satisfies SliceLengthUpperBoundTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_measured_length_precondition_program(@mutable program, true, true, false);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+}
+
+machine build_window_length_local_program(
+    program: @mutable |ir|::LoweredProgram,
+    has_requires: bool8,
+    mutable_cap: bool8,
+    use_other_slice: bool8
+) {
+    |fixture_types|::seed(@mutable program.types);
+    let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let mut_slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8, |types|::REF_ACCESS_MUTABLE, 0u32);
+    |ir|::init_lowered_program(program);
+
+    let m_buf: u32 = |ir|::append_local(program, 1, mut_slice_u8, true, true);
+    let m_other: u32 = |ir|::append_local(program, 2, mut_slice_u8, true, true);
+    let m_pos: u32 = |ir|::append_local(program, 3, |types|::TYPE_U64, true, false);
+    let m_cap: u32 = |ir|::append_local(program, 4, |types|::TYPE_U64, false, mutable_cap);
+    let blk: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, blk, |ir|::OP_PARAM, mut_slice_u8, m_buf, 0u32, 0u64);
+    _ = |ir|::append_inst(program, blk, |ir|::OP_PARAM, mut_slice_u8, m_other, 0u32, 0u64);
+    _ = |ir|::append_inst(program, blk, |ir|::OP_PARAM, |types|::TYPE_U64, m_pos, 0u32, 0u64);
+    let l_buf: u32 = |ir|::append_inst(program, blk, |ir|::OP_LOAD_LOCAL, mut_slice_u8, m_buf, 0u32, 0u64);
+    let l_other: u32 = |ir|::append_inst(program, blk, |ir|::OP_LOAD_LOCAL, mut_slice_u8, m_other, 0u32, 0u64);
+    let len_src: u32 = match use_other_slice {
+        true -> l_other,
+        false -> l_buf
+    };
+    let len_val: u32 = |ir|::append_inst(program, blk, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, len_src, 0u32, 0u64);
+    _ = |ir|::append_inst(program, blk, |ir|::OP_STORE_LOCAL, |types|::TYPE_U64, m_cap, len_val, 0u64);
+    let l_pos: u32 = |ir|::append_inst(program, blk, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m_pos, 0u32, 0u64);
+    let l_cap: u32 = |ir|::append_inst(program, blk, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m_cap, 0u32, 0u64);
+    let l_win_base: u32 = |ir|::append_inst(program, blk, |ir|::OP_LOAD_LOCAL, mut_slice_u8, m_buf, 0u32, 0u64);
+    _ = |ir|::append_inst(program, blk, |ir|::OP_COLLECTION_WINDOW, mut_slice_u8, l_win_base, l_pos, l_cap as u64);
+    |ir|::set_block_terminator(program, blk, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 10,
+        spec_id: 1,
+        param_start: 0,
+        param_count: 3,
+        local_start: 0,
+        local_count: 4,
+        return_type: |types|::TYPE_UNIT,
+        entry_block: blk,
+        block_start: 0,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 1;
+    match has_requires {
+        true -> {
+            program.comparisons[0] = |ir|::ParameterComparison {
+                owner: 0u64,
+                carrier: |types|::TYPE_U64,
+                relation: |ir|::ParameterRelation::Less,
+                left: m_pos,
+                left_length: false,
+                right: match use_other_slice {
+                    true -> m_other,
+                    false -> m_buf
+                },
+                right_length: true
+            };
+            program.comparison_count = 1u64;
+        },
+        false -> {
+            program.comparison_count = 0u64;
+        }
+    };
+}
+
+public trait WindowLengthLocalTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_window_stop_from_immutable_length_local_admits()
+    satisfies WindowLengthLocalTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_window_length_local_program(@mutable program, true, false, false);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_window_stop_from_immutable_length_local_without_requires_refuses()
+    satisfies WindowLengthLocalTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_window_length_local_program(@mutable program, false, false, false);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+public machine test_window_stop_from_mutable_length_local_refuses()
+    satisfies WindowLengthLocalTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_window_length_local_program(@mutable program, true, true, false);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+public machine test_window_stop_from_other_slice_length_local_refuses()
+    satisfies WindowLengthLocalTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_window_length_local_program(@mutable program, true, false, true);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+public trait NoWrapEnsuresTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine build_no_wrap_lemma_program(
+    program: @mutable |ir|::LoweredProgram,
+    with_no_wrap_guard: bool8,
+    strict_order: bool8
+) {
+    |fixture_types|::seed(@mutable program.types);
+    |ir|::init_lowered_program(program);
+    let base_local: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_ADDRESS, true, false);
+    let small_local: u32 = |ir|::append_local(program, 2u32, |types|::TYPE_U64, true, false);
+    let large_local: u32 = |ir|::append_local(program, 3u32, |types|::TYPE_U64, true, false);
+    let entry_block: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, entry_block, |ir|::OP_PARAM, |types|::TYPE_ADDRESS, base_local, 0u32, 0u64);
+    _ = |ir|::append_inst(program, entry_block, |ir|::OP_PARAM, |types|::TYPE_U64, small_local, 0u32, 0u64);
+    _ = |ir|::append_inst(program, entry_block, |ir|::OP_PARAM, |types|::TYPE_U64, large_local, 0u32, 0u64);
+    |ir|::set_block_terminator(program, entry_block, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        return_type: |types|::TYPE_UNIT,
+        param_start: 0u32,
+        param_count: 3u32,
+        local_start: 0u32,
+        local_count: 3u32,
+        block_start: 0u32,
+        block_count: 1u32,
+        entry_block: entry_block,
+        ..
+    };
+    program.machine_count = 1u32;
+    let lemma_id: u32 = 1u32;
+    match with_no_wrap_guard {
+        true -> {
+            _ = |ir|::append_guard(
+                program,
+                |ir|::EntryGuard {
+                    machine_id: lemma_id,
+                    carrier: |types|::TYPE_U64,
+                    predicate: |ir|::ScalarGuard::NoWrap {
+                        base: |ir|::GuardSubject { local: base_local, field: 0u32, is_length: false },
+                        length: |ir|::GuardSubject { local: large_local, field: 0u32, is_length: false },
+                        strict_u64: false
+                    }
+                },
+                lemma_id
+            );
+        },
+        false -> {}
+    };
+    let cmp_rel: |ir|::ParameterRelation = match strict_order {
+        true -> |ir|::ParameterRelation::Less,
+        false -> |ir|::ParameterRelation::LessOrEqual
+    };
+    _ = |ir|::append_comparison(
+        program,
+        |ir|::ParameterComparison {
+            relation: cmp_rel,
+            owner: 0u64,
+            left: small_local,
+            right: large_local,
+            left_length: false,
+            right_length: false,
+            carrier: |types|::TYPE_U64
+        },
+        lemma_id
+    );
+    _ = |ir|::append_ensures_guard(
+        program,
+        |ir|::EntryGuard {
+            machine_id: lemma_id,
+            carrier: |types|::TYPE_U64,
+            predicate: |ir|::ScalarGuard::NoWrap {
+                base: |ir|::GuardSubject { local: base_local, field: 0u32, is_length: false },
+                length: |ir|::GuardSubject { local: small_local, field: 0u32, is_length: false },
+                strict_u64: true
+            }
+        },
+        lemma_id
+    );
+}
+
+machine build_no_wrap_caller_program(
+    program: @mutable |ir|::LoweredProgram,
+    invoke_lemma: bool8
+) {
+    build_no_wrap_lemma_program(program, true, true);
+    let caller_local_start: u32 = program.local_count;
+    let base_local: u32 = |ir|::append_local(program, 11u32, |types|::TYPE_ADDRESS, true, false);
+    let small_local: u32 = |ir|::append_local(program, 12u32, |types|::TYPE_U64, true, false);
+    let large_local: u32 = |ir|::append_local(program, 13u32, |types|::TYPE_U64, true, false);
+    let block_start: u32 = program.block_count;
+    let caller_block: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, caller_block, |ir|::OP_PARAM, |types|::TYPE_ADDRESS, base_local, 0u32, 0u64);
+    _ = |ir|::append_inst(program, caller_block, |ir|::OP_PARAM, |types|::TYPE_U64, small_local, 0u32, 0u64);
+    _ = |ir|::append_inst(program, caller_block, |ir|::OP_PARAM, |types|::TYPE_U64, large_local, 0u32, 0u64);
+    let load_base: u32 = |ir|::append_inst(program, caller_block, |ir|::OP_LOAD_LOCAL, |types|::TYPE_ADDRESS, base_local, 0u32, 0u64);
+    let load_small: u32 = |ir|::append_inst(program, caller_block, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, small_local, 0u32, 0u64);
+    let load_large: u32 = |ir|::append_inst(program, caller_block, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, large_local, 0u32, 0u64);
+    match invoke_lemma {
+        true -> {
+            program.args[0u64] = load_base;
+            program.args[1u64] = load_small;
+            program.args[2u64] = load_large;
+            program.arg_count = 3u32;
+            _ = |ir|::append_inst(program, caller_block, |ir|::OP_CALL, |types|::TYPE_UNIT, 1u32, 0u32, 3u64);
+        },
+        false -> {}
+    };
+    let cast_base: u32 = |ir|::append_inst(program, caller_block, |ir|::OP_CAST, |types|::TYPE_U64, load_base, 0u32, 0u64);
+    let sum_val: u32 = |ir|::append_inst(program, caller_block, |ir|::OP_ADD, |types|::TYPE_U64, cast_base, load_small, 0u64);
+    |ir|::set_block_terminator(program, caller_block, |ir|::TERM_RETURN, sum_val, 0u32, 0u32, 0u32);
+    program.machines[1] = |ir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        return_type: |types|::TYPE_U64,
+        param_start: caller_local_start,
+        param_count: 3u32,
+        local_start: caller_local_start,
+        local_count: 3u32,
+        block_start: block_start,
+        block_count: 1u32,
+        entry_block: caller_block,
+        ..
+    };
+    program.machine_count = 2u32;
+    let caller_id: u32 = 2u32;
+    _ = |ir|::append_guard(
+        program,
+        |ir|::EntryGuard {
+            machine_id: caller_id,
+            carrier: |types|::TYPE_U64,
+            predicate: |ir|::ScalarGuard::NoWrap {
+                base: |ir|::GuardSubject { local: base_local, field: 0u32, is_length: false },
+                length: |ir|::GuardSubject { local: large_local, field: 0u32, is_length: false },
+                strict_u64: false
+            }
+        },
+        caller_id
+    );
+    _ = |ir|::append_comparison(
+        program,
+        |ir|::ParameterComparison {
+            relation: |ir|::ParameterRelation::Less,
+            owner: 1u64,
+            left: small_local,
+            right: large_local,
+            left_length: false,
+            right_length: false,
+            carrier: |types|::TYPE_U64
+        },
+        caller_id
+    );
+}
+
+public machine test_no_wrap_lt_ensures_admits()
+    satisfies NoWrapEnsuresTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_no_wrap_lemma_program(@mutable program, true, true);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_no_wrap_le_ensures_strict_refuses()
+    satisfies NoWrapEnsuresTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_no_wrap_lemma_program(@mutable program, true, false);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
+}
+
+public machine test_no_wrap_missing_guard_refuses()
+    satisfies NoWrapEnsuresTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_no_wrap_lemma_program(@mutable program, false, true);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
+}
+
+public machine test_no_wrap_call_establishes_exact_u64_add()
+    satisfies NoWrapEnsuresTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_no_wrap_caller_program(@mutable program, true);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_no_wrap_without_call_refuses_exact_u64_add()
+    satisfies NoWrapEnsuresTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_no_wrap_caller_program(@mutable program, false);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+}
+
+public trait EmbedEquationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine embed_param_atom(
+    local: u32
+) -> |ir|::EmbedAtom {
+    |ir|::EmbedAtom {
+        kind: |ir|::EMBED_ATOM_PARAM,
+        local: local,
+        field: 0u32,
+        type_id: 0u32
+    }
+}
+
+machine build_mul_pred_program(
+    program: @mutable |ir|::LoweredProgram,
+    requires_const: i64
+) {
+    |fixture_types|::seed(@mutable program.types);
+    |ir|::init_lowered_program(program);
+    let rem_local: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_U64, true, false);
+    let next_local: u32 = |ir|::append_local(program, 2u32, |types|::TYPE_U64, true, false);
+    let step_local: u32 = |ir|::append_local(program, 3u32, |types|::TYPE_U64, true, false);
+    let entry_block: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, entry_block, |ir|::OP_PARAM, |types|::TYPE_U64, rem_local, 0u32, 0u64);
+    _ = |ir|::append_inst(program, entry_block, |ir|::OP_PARAM, |types|::TYPE_U64, next_local, 0u32, 0u64);
+    _ = |ir|::append_inst(program, entry_block, |ir|::OP_PARAM, |types|::TYPE_U64, step_local, 0u32, 0u64);
+    |ir|::set_block_terminator(program, entry_block, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        return_type: |types|::TYPE_UNIT,
+        param_start: 0u32,
+        param_count: 3u32,
+        local_start: 0u32,
+        local_count: 3u32,
+        block_start: 0u32,
+        block_count: 1u32,
+        entry_block: entry_block,
+        ..
+    };
+    program.machine_count = 1u32;
+    let none_atom: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
+    let rem_atom: |ir|::EmbedAtom = embed_param_atom(rem_local);
+    let next_atom: |ir|::EmbedAtom = embed_param_atom(next_local);
+    let step_atom: |ir|::EmbedAtom = embed_param_atom(step_local);
+    // requires: next_remaining + requires_const - remaining == 0
+    mutable req_eq: |ir|::EmbedEquation = |ir|::EmbedEquation {
+        machine_id: 1u32,
+        is_ensures: false,
+        relation: |ir|::EMBED_REL_EQ,
+        term_count: 3u8,
+        ..
+    };
+    req_eq.terms[0] = |ir|::EmbedMonomial { coeff: 1i64, first: none_atom, second: next_atom };
+    req_eq.terms[1] = |ir|::EmbedMonomial { coeff: requires_const, first: none_atom, second: none_atom };
+    req_eq.terms[2] = |ir|::EmbedMonomial { coeff: -1i64, first: none_atom, second: rem_atom };
+    _ = |ir|::append_embed_equation(program, req_eq, 1u32);
+    // ensures: remaining * step - next_remaining * step - step == 0
+    mutable ens_eq: |ir|::EmbedEquation = |ir|::EmbedEquation {
+        machine_id: 1u32,
+        is_ensures: true,
+        relation: |ir|::EMBED_REL_EQ,
+        term_count: 3u8,
+        ..
+    };
+    ens_eq.terms[0] = |ir|::EmbedMonomial { coeff: 1i64, first: rem_atom, second: step_atom };
+    ens_eq.terms[1] = |ir|::EmbedMonomial { coeff: -1i64, first: next_atom, second: step_atom };
+    ens_eq.terms[2] = |ir|::EmbedMonomial { coeff: -1i64, first: none_atom, second: step_atom };
+    _ = |ir|::append_embed_equation(program, ens_eq, 1u32);
+}
+
+machine build_mul_twice_chain_program(
+    program: @mutable |ir|::LoweredProgram,
+    call_right_lemma: bool8
+) {
+    |fixture_types|::seed(@mutable program.types);
+    |ir|::init_lowered_program(program);
+    let none_atom: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
+    // Machine 1: lemma_mul_twice_right(half, step, doubled)
+    //   requires doubled - 2 * step == 0
+    //   ensures half * doubled - 2 * half * step == 0
+    let m1_half: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_U64, true, false);
+    let m1_step: u32 = |ir|::append_local(program, 2u32, |types|::TYPE_U64, true, false);
+    let m1_doubled: u32 = |ir|::append_local(program, 3u32, |types|::TYPE_U64, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, |types|::TYPE_U64, m1_half, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, |types|::TYPE_U64, m1_step, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, |types|::TYPE_U64, m1_doubled, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        return_type: |types|::TYPE_UNIT,
+        param_start: 0u32,
+        param_count: 3u32,
+        local_start: 0u32,
+        local_count: 3u32,
+        block_start: 0u32,
+        block_count: 1u32,
+        entry_block: b1,
+        ..
+    };
+    mutable m1_req: |ir|::EmbedEquation = |ir|::EmbedEquation {
+        machine_id: 1u32,
+        is_ensures: false,
+        relation: |ir|::EMBED_REL_EQ,
+        term_count: 2u8,
+        ..
+    };
+    m1_req.terms[0] = |ir|::EmbedMonomial {
+        coeff: 1i64,
+        first: none_atom,
+        second: embed_param_atom(m1_doubled)
+    };
+    m1_req.terms[1] = |ir|::EmbedMonomial {
+        coeff: -2i64,
+        first: none_atom,
+        second: embed_param_atom(m1_step)
+    };
+    _ = |ir|::append_embed_equation(program, m1_req, 1u32);
+    mutable m1_ens: |ir|::EmbedEquation = |ir|::EmbedEquation {
+        machine_id: 1u32,
+        is_ensures: true,
+        relation: |ir|::EMBED_REL_EQ,
+        term_count: 2u8,
+        ..
+    };
+    m1_ens.terms[0] = |ir|::EmbedMonomial {
+        coeff: 1i64,
+        first: embed_param_atom(m1_half),
+        second: embed_param_atom(m1_doubled)
+    };
+    m1_ens.terms[1] = |ir|::EmbedMonomial {
+        coeff: -2i64,
+        first: embed_param_atom(m1_half),
+        second: embed_param_atom(m1_step)
+    };
+    _ = |ir|::append_embed_equation(program, m1_ens, 1u32);
+
+    // Machine 2: sink(count, stride, half, doubled, acc)
+    //   requires acc + half * doubled - count * stride == 0
+    let m2_start: u32 = program.local_count;
+    let m2_count: u32 = |ir|::append_local(program, 10u32, |types|::TYPE_U64, true, false);
+    let m2_stride: u32 = |ir|::append_local(program, 11u32, |types|::TYPE_U64, true, false);
+    let m2_half: u32 = |ir|::append_local(program, 12u32, |types|::TYPE_U64, true, false);
+    let m2_doubled: u32 = |ir|::append_local(program, 13u32, |types|::TYPE_U64, true, false);
+    let m2_acc: u32 = |ir|::append_local(program, 14u32, |types|::TYPE_U64, true, false);
+    let b2_start: u32 = program.block_count;
+    let b2: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, m2_count, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, m2_stride, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, m2_half, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, m2_doubled, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, m2_acc, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    program.machines[1] = |ir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        return_type: |types|::TYPE_UNIT,
+        param_start: m2_start,
+        param_count: 5u32,
+        local_start: m2_start,
+        local_count: 5u32,
+        block_start: b2_start,
+        block_count: 1u32,
+        entry_block: b2,
+        ..
+    };
+    mutable m2_req: |ir|::EmbedEquation = |ir|::EmbedEquation {
+        machine_id: 2u32,
+        is_ensures: false,
+        relation: |ir|::EMBED_REL_EQ,
+        term_count: 3u8,
+        ..
+    };
+    m2_req.terms[0] = |ir|::EmbedMonomial {
+        coeff: 1i64,
+        first: none_atom,
+        second: embed_param_atom(m2_acc)
+    };
+    m2_req.terms[1] = |ir|::EmbedMonomial {
+        coeff: 1i64,
+        first: embed_param_atom(m2_half),
+        second: embed_param_atom(m2_doubled)
+    };
+    m2_req.terms[2] = |ir|::EmbedMonomial {
+        coeff: -1i64,
+        first: embed_param_atom(m2_count),
+        second: embed_param_atom(m2_stride)
+    };
+    _ = |ir|::append_embed_equation(program, m2_req, 2u32);
+
+    // Machine 3: caller(count, stride, half, step, doubled, acc)
+    //   requires acc + 2 * half * step - count * stride == 0
+    //   requires doubled - 2 * step == 0 (when call_right_lemma is true, calls lemma 1 then sink 2;
+    //   when call_right_lemma is false, omits lemma 1 and directly tests sink 2 without doubled == 2*step).
+    let m3_start: u32 = program.local_count;
+    let m3_count: u32 = |ir|::append_local(program, 20u32, |types|::TYPE_U64, true, false);
+    let m3_stride: u32 = |ir|::append_local(program, 21u32, |types|::TYPE_U64, true, false);
+    let m3_half: u32 = |ir|::append_local(program, 22u32, |types|::TYPE_U64, true, false);
+    let m3_step: u32 = |ir|::append_local(program, 23u32, |types|::TYPE_U64, true, false);
+    let m3_doubled: u32 = |ir|::append_local(program, 24u32, |types|::TYPE_U64, true, false);
+    let m3_acc: u32 = |ir|::append_local(program, 25u32, |types|::TYPE_U64, true, false);
+    let b3_start: u32 = program.block_count;
+    let b3: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b3, |ir|::OP_PARAM, |types|::TYPE_U64, m3_count, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b3, |ir|::OP_PARAM, |types|::TYPE_U64, m3_stride, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b3, |ir|::OP_PARAM, |types|::TYPE_U64, m3_half, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b3, |ir|::OP_PARAM, |types|::TYPE_U64, m3_step, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b3, |ir|::OP_PARAM, |types|::TYPE_U64, m3_doubled, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b3, |ir|::OP_PARAM, |types|::TYPE_U64, m3_acc, 0u32, 0u64);
+    let l_count: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m3_count, 0u32, 0u64);
+    let l_stride: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m3_stride, 0u32, 0u64);
+    let l_half: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m3_half, 0u32, 0u64);
+    let l_step: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m3_step, 0u32, 0u64);
+    let l_doubled: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m3_doubled, 0u32, 0u64);
+    let l_acc: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m3_acc, 0u32, 0u64);
+    match call_right_lemma {
+        true -> {
+            program.args[0u64] = l_half;
+            program.args[1u64] = l_step;
+            program.args[2u64] = l_doubled;
+            program.args[3u64] = l_count;
+            program.args[4u64] = l_stride;
+            program.args[5u64] = l_half;
+            program.args[6u64] = l_doubled;
+            program.args[7u64] = l_acc;
+            program.arg_count = 8u32;
+            _ = |ir|::append_inst(program, b3, |ir|::OP_CALL, |types|::TYPE_UNIT, 1u32, 0u32, 3u64);
+            _ = |ir|::append_inst(program, b3, |ir|::OP_CALL, |types|::TYPE_UNIT, 2u32, 3u32, 5u64);
+        },
+        false -> {
+            program.args[0u64] = l_count;
+            program.args[1u64] = l_stride;
+            program.args[2u64] = l_half;
+            program.args[3u64] = l_doubled;
+            program.args[4u64] = l_acc;
+            program.arg_count = 5u32;
+            _ = |ir|::append_inst(program, b3, |ir|::OP_CALL, |types|::TYPE_UNIT, 2u32, 0u32, 5u64);
+        }
+    };
+    |ir|::set_block_terminator(program, b3, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    program.machines[2] = |ir|::LoweredMachine {
+        sym_id: 3u32,
+        spec_id: 3u32,
+        return_type: |types|::TYPE_UNIT,
+        param_start: m3_start,
+        param_count: 6u32,
+        local_start: m3_start,
+        local_count: 6u32,
+        block_start: b3_start,
+        block_count: 1u32,
+        entry_block: b3,
+        ..
+    };
+    program.machine_count = 3u32;
+    mutable m3_inv: |ir|::EmbedEquation = |ir|::EmbedEquation {
+        machine_id: 3u32,
+        is_ensures: false,
+        relation: |ir|::EMBED_REL_EQ,
+        term_count: 3u8,
+        ..
+    };
+    m3_inv.terms[0] = |ir|::EmbedMonomial {
+        coeff: 1i64,
+        first: none_atom,
+        second: embed_param_atom(m3_acc)
+    };
+    m3_inv.terms[1] = |ir|::EmbedMonomial {
+        coeff: 2i64,
+        first: embed_param_atom(m3_half),
+        second: embed_param_atom(m3_step)
+    };
+    m3_inv.terms[2] = |ir|::EmbedMonomial {
+        coeff: -1i64,
+        first: embed_param_atom(m3_count),
+        second: embed_param_atom(m3_stride)
+    };
+    _ = |ir|::append_embed_equation(program, m3_inv, 3u32);
+    match call_right_lemma {
+        true -> {
+            mutable m3_dbl: |ir|::EmbedEquation = |ir|::EmbedEquation {
+                machine_id: 3u32,
+                is_ensures: false,
+                relation: |ir|::EMBED_REL_EQ,
+                term_count: 2u8,
+                ..
+            };
+            m3_dbl.terms[0] = |ir|::EmbedMonomial {
+                coeff: 1i64,
+                first: none_atom,
+                second: embed_param_atom(m3_doubled)
+            };
+            m3_dbl.terms[1] = |ir|::EmbedMonomial {
+                coeff: -2i64,
+                first: none_atom,
+                second: embed_param_atom(m3_step)
+            };
+            _ = |ir|::append_embed_equation(program, m3_dbl, 3u32);
+        },
+        false -> {}
+    };
+}
+
+public machine test_embed_mul_pred_lemma_admits()
+    satisfies EmbedEquationTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_mul_pred_program(@mutable program, 1i64);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_embed_mul_pred_wrong_const_refuses()
+    satisfies EmbedEquationTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_mul_pred_program(@mutable program, 2i64);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
+}
+
+public machine test_embed_mul_twice_chain_admits()
+    satisfies EmbedEquationTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_mul_twice_chain_program(@mutable program, true);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_embed_mul_twice_missing_premise_refuses()
+    satisfies EmbedEquationTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_mul_twice_chain_program(@mutable program, false);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+}

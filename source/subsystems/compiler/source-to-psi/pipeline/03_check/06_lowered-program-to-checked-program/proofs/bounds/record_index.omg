@@ -146,7 +146,7 @@ machine scan(
                         pair.cursor,
                         |limits|::CursorLimit::Field {
                             record: pair.root,
-                            field: value.field,
+                            path: |ir|::FieldPath { field: value.field, .. },
                             strict: purpose in Use::Index
                         },
                         branches,

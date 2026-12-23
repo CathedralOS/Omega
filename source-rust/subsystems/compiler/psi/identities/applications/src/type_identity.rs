@@ -311,9 +311,9 @@ pub fn machine_operand_matches_declaration(
     Ok(package_declaration_identity(package, &declared_path) == semantic_declaration)
 }
 
-fn trait_application(
+fn trait_application<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut framing::Reader<'_>,
-    syntax: &mut dyn TypeIdentityPackageOwnerVisitor,
+    syntax: &mut V,
 ) -> Result {
     use encoding::CoordinateTag;
     reader.expect_tag(CoordinateTag::TraitApplication)?;
@@ -370,9 +370,9 @@ pub fn callable_belongs_to_declaration(callable: &str, nominal: &str) -> bool {
         .is_ok_and(|(path, _)| path == nominal)
 }
 
-fn callable_coordinates<'a>(
+fn callable_coordinates<'a, V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     callable: &'a str,
-    syntax: &mut dyn TypeIdentityPackageOwnerVisitor,
+    syntax: &mut V,
 ) -> Result<(std::borrow::Cow<'a, str>, std::borrow::Cow<'a, str>)> {
     use encoding::CoordinateTag;
     let mut reader = framing::Reader::new(callable);
@@ -391,13 +391,13 @@ fn callable_coordinates<'a>(
     Ok(coordinates)
 }
 
-fn closed_callable_matches(
+fn closed_callable_matches<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     callable: &str,
     semantic_template: &str,
     nominal_template: &str,
     abi: &semantic_vocabulary::CallingAbiIdentity,
     omitted_callbacks: &[usize],
-    syntax: &mut dyn TypeIdentityPackageOwnerVisitor,
+    syntax: &mut V,
 ) -> Result<bool> {
     use encoding::CoordinateTag;
     let (path, parameters) = callable_coordinates(callable, syntax)?;
@@ -657,9 +657,9 @@ pub fn source_type_carrier(description: &str) -> Result<&str, TypeIdentityVisitE
     Ok(&description[start..end])
 }
 
-fn parse_constrained_carrier(
+fn parse_constrained_carrier<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut framing::Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
 ) -> Result<(usize, usize)> {
     if reader.peek::<vocabulary::TypeForm>() == Some(vocabulary::TypeForm::Constrained) {
         reader.production::<vocabulary::TypeForm>()?;
@@ -1004,9 +1004,9 @@ fn unadmitted(reason: vocabulary::Unadmitted) -> Error {
     Error::Unadmitted(reason)
 }
 
-fn scoped<T>(
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
-    action: impl FnOnce(&mut dyn TypeIdentityPackageOwnerVisitor) -> Result<T>,
+fn scoped<V: TypeIdentityPackageOwnerVisitor + ?Sized, T>(
+    visitor: &mut V,
+    action: impl FnOnce(&mut V) -> Result<T>,
 ) -> Result<T> {
     visitor.enter()?;
     let result = action(visitor);

@@ -99,7 +99,7 @@ pub fn boundary_call_reach(
 // A foreign registrar enters a callback without passing its own actuals.
 // Bind each admitted entry to its exact call site, not to every use of the
 // boundary declaration. Several callback slots can share one registrar.
-fn callback_roots(module: &TerminalModule) -> Result<CallableInvocationRoots, String> {
+pub fn callback_roots(module: &TerminalModule) -> Result<CallableInvocationRoots, String> {
     let mut callbacks: Vec<_> = module
         .interfaces
         .callback_applications
@@ -141,14 +141,24 @@ pub fn boundary_call_reach_in<'p>(
     values: impl Into<CallableValueView<'p>>,
     entry: MachineId,
 ) -> Result<ReachedBoundaryCalls, String> {
+    let callbacks = callback_roots(module)?;
+    boundary_call_reach_in_with_callbacks(module, values, entry, &callbacks)
+}
+
+/// `boundary_call_reach_in` reusing callback roots computed once for `module`.
+pub fn boundary_call_reach_in_with_callbacks<'p>(
+    module: &TerminalModule,
+    values: impl Into<CallableValueView<'p>>,
+    entry: MachineId,
+    callbacks: &CallableInvocationRoots,
+) -> Result<ReachedBoundaryCalls, String> {
     let values = values.into();
     let mut roots = vec![entry];
-    let callbacks = callback_roots(module)?;
     // A step enters its worker with the arguments retained by preparation.
     // Keep these roots separate from ordinary calls with immediate actuals.
     let reached = loop {
         let reached =
-            reachable_callable_invocations_with_roots(values, roots.iter().copied(), &callbacks)?;
+            reachable_callable_invocations_with_roots(values, roots.iter().copied(), callbacks)?;
         let previous = roots.len();
         for row in &reached.invocations {
             let Some(id) = row.invocation.boundary else {
@@ -715,6 +725,9 @@ fn project_callable_values<'m>(
     }
     if bodies.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err("callable provenance has duplicate Terminal machine identities".into());
+    }
+    if graph.len() > 1 && !graph.is_sorted_by_key(|row| row.id) {
+        graph.sort_unstable_by_key(|row| row.id);
     }
     Ok(CallableValueProgram {
         catalog: &module.execution.callables,

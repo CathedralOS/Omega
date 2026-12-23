@@ -1,3 +1,4 @@
+use proofs/bounds/difference_bounds.omg as difference;
 use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as predicates;
 use {compiler_foundation}/language-core/machine/cpu_features.omg;
 use proofs/bounds/parameter_order.omg as order_proof;
@@ -39,6 +40,7 @@ use verdict_checks.omg;
 use crash_contracts.omg;
 use element_bounds.omg;
 use call_guarantees.omg;
+use embed_equations.omg;
 
 // Refute or prove the entire new resident, never the returned old value.
 machine atomic_update_preserves_domain(
@@ -133,7 +135,7 @@ machine successor_fits(
                 branches,
                 @dominators.positive,
                 @dominators.negative
-            ) || (inst.type_id == |lowered_types|::TYPE_U64 && |record_limits|::bounded_cursor(
+            ) || (|record_limits|::unsigned_cursor(inst.type_id) && |record_limits|::bounded_cursor(
                 program,
                 machine_idx,
                 |branch_bounds|::stable_local(program, base),
@@ -658,8 +660,8 @@ machine check_instruction(
                             let b: |cverdict|::Interval = |scalar_facts|::interval(verdict, rhs_slot, right.range);
                             let relation: |branch_bounds|::Order = match op == |lpir|::OP_SUB {
                                 false -> |branch_bounds|::Order { less: true, equal: true, greater: true },
-                                true ->
-                                    |subtraction|::order(
+                                true -> {
+                                    let base_ord: |branch_bounds|::Order = |subtraction|::order(
                                         program,
                                         facts,
                                         verdict,
@@ -672,7 +674,25 @@ machine check_instruction(
                                         @workspace.branches[..],
                                         @workspace.dominators[block_local_slot],
                                         @workspace.history
-                                    )
+                                    );
+                                    match base_ord.less && !is_signed && |embed_equations|::proves_value_le(
+                                            program,
+                                            facts,
+                                            verdict,
+                                            workspace,
+                                            machine_idx,
+                                            block_local_slot,
+                                            inst.arg_b,
+                                            inst.arg_a
+                                        ) {
+                                        true -> |branch_bounds|::Order {
+                                                less: false,
+                                                equal: base_ord.equal,
+                                                greater: base_ord.greater
+                                            },
+                                        false -> base_ord
+                                    }
+                                }
                             };
                             let independent: |cverdict|::Interval = |integer_bounds|::exact(op, a, b, relation, effective_width, is_signed);
                             let sum: bool8 = !independent.known && op == |lpir|::OP_ADD && !is_signed && carrier.known && |integer_bounds|::within(
@@ -687,8 +707,15 @@ machine check_instruction(
                                 inst.arg_a,
                                 inst.arg_b as u64
                             ) || |scalar_facts|::fits_distance(@mutable workspace.calls, program, verdict, inst.type_id, inst.arg_b, inst.arg_a as u64)
-                                || |guards|::difference_bound_fits_sum(program, facts, machine_idx, inst.type_id, inst.arg_a, inst.arg_b) || step_fits
-                                || |record_index|::bounded_sum(
+                                || |guards|::difference_bound_fits_sum(program, facts, machine_idx, inst.type_id, inst.arg_a, inst.arg_b) || |guards|::established_no_wrap_fits_sum(
+                                program,
+                                workspace,
+                                block_local_slot,
+                                inst.arg_a,
+                                inst.arg_b,
+                                true
+                            ) || step_fits || (inst.type_id == |lowered_types|::TYPE_U64 && (|collection_bounds|::window_sum(program, machine_idx, left, b)
+                                || |collection_bounds|::window_sum(program, machine_idx, right, a))) || |record_index|::bounded_sum(
                                 program,
                                 facts,
                                 machine_idx,
@@ -696,11 +723,12 @@ machine check_instruction(
                                 |record_index|::Use::Addition,
                                 @workspace.branches[..],
                                 @workspace.dominators[block_local_slot]
-                            ) || (block_local_slot < workspace.dominators.length && |branch_bounds|::branch_difference_bound(
+                            ) || (block_local_slot < workspace.dominators.length && |difference|::branch_difference_bound(
                                 program,
                                 facts,
                                 verdict,
                                 inst.type_id,
+                                machine_idx,
                                 @workspace.branches[..],
                                 @workspace.dominators[block_local_slot].positive,
                                 @workspace.dominators[block_local_slot].negative,
@@ -1631,7 +1659,7 @@ machine check_instruction(
         },
         op == |lpir|::OP_STRUCT_INIT -> {
             |value_transfer|::check_arg_list(program, facts, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
-            match |cverdict|::is_ok(verdict) && !|field_restoration|::establishes(
+            match |cverdict|::is_ok(verdict) && (!|field_restoration|::establishes(
                     machine_idx,
                     program,
                     @facts.pool,
@@ -1640,7 +1668,7 @@ machine check_instruction(
                     @workspace.val_kb_mask[..],
                     @workspace.val_kb_value[..],
                     verdict
-                ) {
+                ) || !|embed_equations|::proves_record_init(program, facts, verdict, workspace, machine_idx, block_local_slot, inst)) {
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION, machine_idx, block_idx, inst_id, inst.type_id),
                 false -> {}
             };
@@ -2078,6 +2106,18 @@ machine check_instruction(
                                                 false -> {}
                                             };
                                             |result_checks|::apply_call_deref_ensures(program, callee, callee_slot, inst.arg_b, states);
+                                            |guards|::record_call_ensures_no_wrap(program, callee_id, inst, block_local_slot, workspace);
+                                            |embed_equations|::record_call_ensures(
+                                                program,
+                                                facts,
+                                                verdict,
+                                                machine_idx,
+                                                callee_id,
+                                                inst_id,
+                                                inst.arg_b,
+                                                block_local_slot,
+                                                workspace
+                                            );
                                         },
                                         false -> {}
                                     };

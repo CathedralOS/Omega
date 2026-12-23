@@ -17,7 +17,7 @@ use super::{
 
 // @Volatile: Bump the `.vN` suffix whenever `encode_unit` or any sub-encoder
 // changes field order, tags, or included inputs so cached receipts never collide.
-const UNIT_IDENTITY_DOMAIN: &[u8] = b"omega.psi-optimization-unit-content.v64\0";
+const UNIT_IDENTITY_DOMAIN: &[u8] = b"omega.psi-optimization-unit-content.v65\0";
 pub fn recompute_psi_optimization_unit_identity(
     unit: &PsiOptimizationUnit,
 ) -> OptimizationUnitIdentity {
@@ -96,14 +96,56 @@ fn encode_unit(bytes: &mut CanonicalBytes, unit: &PsiOptimizationUnit) {
     bytes.bytes(&unit.functions.digest);
 }
 
+const DIGEST_BUFFER_CAPACITY: usize = 8192;
+
+pub(super) struct BufferedDigestEncoder {
+    encoder: wire::digest_encoder::DomainDigestEncoder,
+    buffer: Vec<u8>,
+}
+
+impl BufferedDigestEncoder {
+    fn new(domain: &[u8]) -> Self {
+        Self {
+            encoder: wire::digest_encoder::DomainDigestEncoder::new(domain),
+            buffer: Vec::with_capacity(DIGEST_BUFFER_CAPACITY),
+        }
+    }
+
+    #[inline]
+    fn flush(&mut self) {
+        if !self.buffer.is_empty() {
+            self.encoder.raw(&self.buffer);
+            self.buffer.clear();
+        }
+    }
+
+    #[inline]
+    fn raw(&mut self, bytes: &[u8]) {
+        if bytes.len() >= DIGEST_BUFFER_CAPACITY {
+            self.flush();
+            self.encoder.raw(bytes);
+            return;
+        }
+        if self.buffer.len() + bytes.len() > self.buffer.capacity() {
+            self.flush();
+        }
+        self.buffer.extend_from_slice(bytes);
+    }
+
+    fn finish(mut self) -> [u8; 32] {
+        self.flush();
+        self.encoder.finish()
+    }
+}
+
 pub(super) enum CanonicalBytes {
-    Digest(wire::digest_encoder::DomainDigestEncoder), // Streams directly into a 32-byte domain digest without intermediate allocation.
-    Collect(Vec<u8>), // Materializes raw bytes for nested identity fields and unit tests.
+    Digest(BufferedDigestEncoder), // Buffers writes into 8 KiB chunks before feeding the domain digest.
+    Collect(Vec<u8>), // Materializes raw bytes for nested identity fields, parallel chunks, and unit tests.
 }
 
 impl CanonicalBytes {
     fn digest(domain: &[u8], encode: impl FnOnce(&mut Self)) -> [u8; 32] {
-        let mut output = Self::Digest(wire::digest_encoder::DomainDigestEncoder::new(domain));
+        let mut output = Self::Digest(BufferedDigestEncoder::new(domain));
         encode(&mut output);
         match output {
             Self::Digest(digest) => digest.finish(),
@@ -122,6 +164,7 @@ impl CanonicalBytes {
         }
     }
 
+    #[inline]
     pub(super) fn bytes(&mut self, bytes: &[u8]) {
         match self {
             Self::Digest(encoder) => encoder.raw(bytes),
@@ -207,10 +250,26 @@ fn encode_accepted_fact(bytes: &mut CanonicalBytes, fact: &AcceptedObligationFac
     }
 }
 
-pub(crate) fn function_digest(functions: &[abstract_operations::AbstractFunction]) -> [u8; 32] {
-    CanonicalBytes::digest(b"omega.abstract-functions.v1\0", |bytes| {
-        bytes.slice(functions, encode_function);
+pub(crate) fn function_row_digest(function: &abstract_operations::AbstractFunction) -> [u8; 32] {
+    CanonicalBytes::digest(b"omega.abstract-function-row.v1\0", |bytes| {
+        encode_function(bytes, function);
     })
+}
+
+pub(crate) fn combine_function_digests(row_digests: &[[u8; 32]]) -> [u8; 32] {
+    let mut encoder =
+        wire::digest_encoder::DomainDigestEncoder::new(b"omega.abstract-functions.v2\0");
+    encoder.len(row_digests.len());
+    for digest in row_digests {
+        encoder.raw(digest);
+    }
+    encoder.finish()
+}
+
+#[cfg(test)]
+pub(crate) fn function_digest(functions: &[abstract_operations::AbstractFunction]) -> [u8; 32] {
+    let row_digests: Vec<[u8; 32]> = functions.iter().map(function_row_digest).collect();
+    combine_function_digests(&row_digests)
 }
 
 fn encode_parameter(

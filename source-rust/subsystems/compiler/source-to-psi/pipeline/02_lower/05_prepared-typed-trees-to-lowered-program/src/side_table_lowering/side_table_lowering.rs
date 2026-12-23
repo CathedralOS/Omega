@@ -262,7 +262,6 @@ use typed_trees::side_table::TypedSideTable;
 
 use crate::{Unserved, refuse};
 
-use self::bodies::lower_machine_bodies;
 pub use self::bodies::{SideTableCallSite, SideTableScratchStats};
 use self::context::SideTableContext;
 use self::declarations::lower_declarations_and_signatures;
@@ -1670,7 +1669,7 @@ pub struct SideTableProviderSelectionInput<'a> {
     pub methods: &'a [SideTableProviderMethodInput<'a>], // Lowered method realizations for this conformance.
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(dead_code, clippy::too_many_arguments)]
 fn attach_prepared_providers(
     entry: MachineId,
     elaboration: &mut Elaboration,
@@ -1683,6 +1682,44 @@ fn attach_prepared_providers(
     finished_prelude_storage: Option<
         &crate::elaboration::prelude_storage::FinishedPreludeStorageLedger,
     >,
+) -> Checked<()> {
+    attach_prepared_providers_with_tail(
+        entry,
+        elaboration,
+        prepared_provider_selections,
+        conformance_members,
+        lowered_requirements,
+        native_services,
+        roots,
+        sources,
+        finished_prelude_storage,
+        None,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn attach_prepared_providers_with_tail(
+    entry: MachineId,
+    elaboration: &mut Elaboration,
+    prepared_provider_selections: &[PreparedProviderSelection],
+    conformance_members: &[SideTableLoweredConformanceMember],
+    lowered_requirements: &[LoweredRequirement],
+    native_services: &[NativeServiceInput<'_>],
+    roots: &SideTableLoweredRoots,
+    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
+    finished_prelude_storage: Option<
+        &crate::elaboration::prelude_storage::FinishedPreludeStorageLedger,
+    >,
+    frozen_tail: Option<&crate::elaboration::prelude_storage::FrozenTailElaboration>,
+    frozen_tail_commit: Option<(
+        &prelude_declarations::BuildPreludeDeclarations,
+        prelude_declarations::PendingTailPlanRecord,
+        Vec<crate::MachineNames>,
+        Vec<SideTableCallSite>,
+        terminal_psi::TerminalIdentityTable,
+        Vec<String>,
+    )>,
 ) -> Checked<()> {
     let param_slices: Vec<Vec<Vec<&str>>> = prepared_provider_selections
         .iter()
@@ -1842,12 +1879,34 @@ fn attach_prepared_providers(
         prepared_provider_selections,
         lowered_requirements,
     );
-    crate::elaboration::finish_side_table_storage_with_prelude(
+    let capture_args = frozen_tail_commit
+        .as_ref()
+        .map(|(_, pending, _, _, pre_id, added_id)| {
+            (
+                pending.first_machine_id,
+                pending.last_machine_id,
+                pre_id.clone(),
+                added_id.clone(),
+            )
+        });
+    let captured_elab = crate::elaboration::finish_side_table_storage_with_frozen_tail(
         entry,
         elaboration,
         sources,
         finished_prelude_storage,
+        frozen_tail,
+        capture_args,
     )?;
+    if let (Some((snapshot, pending, tail_names, tail_calls, _, _)), Some(frozen_elab)) =
+        (frozen_tail_commit, captured_elab)
+    {
+        snapshot.record_tail_plan(
+            pending,
+            tail_names,
+            tail_calls,
+            std::sync::Arc::new(frozen_elab),
+        );
+    }
     if !roots.policy_machines.is_empty() {
         populate_side_table_proof_scope(
             elaboration,
@@ -3291,35 +3350,6 @@ fn attach_provider_policies(
     Ok(())
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 additive side-tables directly into
-/// canonical Terminal Psi ([`Elaboration`]) alongside explicitly seeded extra root
-/// symbols (such as target entry calling-policy conformance machines), returning
-/// the `(symbol_id, MachineId)` mapping for every lowered extra root.
-pub fn lower_from_side_tables_with_extra_roots(
-    input: SideTableLoweringInput<'_>,
-    extra_root_symbols: &[u32],
-    address_type: IntegerType,
-) -> Checked<(Elaboration, Vec<(u32, MachineId)>)> {
-    let (elaboration, _, _, extra_roots, ..) = lower_from_side_tables_internal(
-        input,
-        None,
-        SideTableTarget {
-            address_type,
-            ..Default::default()
-        },
-        extra_root_symbols,
-        &[],
-        &[],
-        &[],
-        &[],
-        terminal_codec::TerminalPublication::Portable,
-        None,
-        EntryScope::PrimaryFile,
-        BuildPreludeLoweringReuse::default(),
-    )?;
-    Ok((elaboration, extra_roots.into_machines()))
-}
-
 /// A plan and the helper machines it invokes may come from different packages.
 /// Keep their declaration origins until the proof scope has been published.
 pub struct SideTableLoweredRoots {
@@ -3548,12 +3578,6 @@ impl SideTableLoweredRoots {
             .collect()
     }
 
-    /// Once proof scopes have their source identities, consumers that only
-    /// need declaration-to-body bindings can release the source table.
-    pub fn into_machines(self) -> Vec<(u32, MachineId)> {
-        self.machines
-    }
-
     pub fn into_review_bindings(
         self,
     ) -> (
@@ -3701,12 +3725,6 @@ pub fn lower_from_side_tables(input: SideTableLoweringInput<'_>) -> Checked<Elab
 /// Lowers a single compile-time entry specialization rooted strictly at
 /// `input.entry_specialization` without seeding uncalled peer machines in the
 /// primary source file.
-pub fn lower_from_side_tables_entry_only(
-    input: SideTableLoweringInput<'_>,
-) -> Checked<Elaboration> {
-    lower_invocation(input, EntryScope::Specialization, &[])
-}
-
 pub fn lower_from_side_tables_entry_only_with_providers(
     input: SideTableLoweringInput<'_>,
     provider_conformance_symbols: &[(u32, bool)],
@@ -3723,13 +3741,6 @@ pub fn lower_from_side_tables_entry_only_with_providers(
 
 /// Check the initializer as a caller. Entering the helper directly would
 /// assume its preconditions instead of proving them for the authored arguments.
-pub fn lower_from_side_tables_initializer(
-    input: SideTableLoweringInput<'_>,
-    item: syntax_trees::item::ItemHandle,
-) -> Checked<Elaboration> {
-    lower_from_side_tables_initializer_with_providers(input, item, &[], &[])
-}
-
 pub fn lower_from_side_tables_initializer_with_providers(
     input: SideTableLoweringInput<'_>,
     item: syntax_trees::item::ItemHandle,
@@ -3778,14 +3789,6 @@ enum EntryScope {
     Initializer(syntax_trees::item::ItemHandle),
 }
 
-fn lower_invocation(
-    input: SideTableLoweringInput<'_>,
-    scope: EntryScope,
-    roots: &[u32],
-) -> Checked<Elaboration> {
-    lower_invocation_with_providers(input, scope, roots, &[], &[])
-}
-
 fn lower_invocation_with_providers(
     input: SideTableLoweringInput<'_>,
     scope: EntryScope,
@@ -3822,36 +3825,6 @@ pub fn lower_from_side_tables_with_publication(
     Ok(elaboration)
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 additive side-tables directly into
-/// canonical Terminal Psi ([`Elaboration`]) with explicit provider selections and an
-/// explicit [`terminal_codec::TerminalPublication`] mode (e.g. Build invocations with
-/// interpreted provider overrides or defaults).
-pub fn lower_from_side_tables_with_providers_and_publication(
-    input: SideTableLoweringInput<'_>,
-    sources: &source_symbol_table::source_inputs::SourceMap,
-    provider_conformance_symbols: &[(u32, bool)],
-    calling_policy_specs: &[SideTableCallingPolicySpec],
-    prepared_provider_selections: &[PreparedProviderSelection],
-    publication: terminal_codec::TerminalPublication,
-) -> Checked<Elaboration> {
-    let scope = input.entry_scope();
-    let (elaboration, ..) = lower_from_side_tables_internal(
-        input,
-        Some(sources),
-        SideTableTarget::default(),
-        &[],
-        provider_conformance_symbols,
-        calling_policy_specs,
-        prepared_provider_selections,
-        &[],
-        publication,
-        None,
-        scope,
-        BuildPreludeLoweringReuse::default(),
-    )?;
-    Ok(elaboration)
-}
-
 /// Optional Stage 05 Build-prelude reuse handles supplied by activations that
 /// share one immutable `BuildPrelude`.
 #[derive(Clone, Copy, Default)]
@@ -3859,25 +3832,6 @@ pub struct BuildPreludeLoweringReuse<'a> {
     pub declarations: Option<&'a BuildPreludeDeclarations>,
     pub finished_storage:
         Option<&'a crate::elaboration::prelude_storage::FinishedPreludeStorageLedger>,
-}
-
-pub fn lower_from_side_tables_with_providers_publication_and_calls(
-    input: SideTableLoweringInput<'_>,
-    sources: &source_symbol_table::source_inputs::SourceMap,
-    provider_conformance_symbols: &[(u32, bool)],
-    calling_policy_specs: &[SideTableCallingPolicySpec],
-    prepared_provider_selections: &[PreparedProviderSelection],
-    publication: terminal_codec::TerminalPublication,
-) -> Checked<(Elaboration, Vec<SideTableCallSite>)> {
-    lower_from_side_tables_with_providers_publication_calls_and_prelude(
-        input,
-        sources,
-        provider_conformance_symbols,
-        calling_policy_specs,
-        prepared_provider_selections,
-        publication,
-        BuildPreludeLoweringReuse::default(),
-    )
 }
 
 pub fn lower_from_side_tables_with_providers_publication_calls_and_prelude(
@@ -3932,7 +3886,7 @@ pub fn lower_from_side_tables_with_metrics(
 /// Lowers frozen [`SyntaxTrees`] and Stage 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]) with an explicit publication mode, returning
 /// extracted call-site metadata and Stage 05 scratch buffer watermarks.
-pub fn lower_from_side_tables_with_metrics_and_publication(
+fn lower_from_side_tables_with_metrics_and_publication(
     input: SideTableLoweringInput<'_>,
     publication: terminal_codec::TerminalPublication,
 ) -> Checked<(Elaboration, Vec<SideTableCallSite>, SideTableScratchStats)> {
@@ -4289,16 +4243,31 @@ fn lower_from_side_tables_internal(
         }
     }
 
-    let mut signatures = declarations::lower_declarations_and_signatures_with_prelude(
-        &mut context,
-        input.entry_specialization,
-        extra_root_symbols,
-        provider_conformance_symbols,
-        calling_policy_specs,
-        closed_native_specializations,
-        matches!(scope, EntryScope::PrimaryFile),
-        matched_prelude_declarations,
-    )?;
+    let allow_frozen_tail = matched_prelude_declarations.is_some()
+        && prelude_reuse.finished_storage.is_some()
+        && prepared_provider_selections.iter().all(|selection| {
+            selection.member_overrides.is_empty()
+                && selection.subject_type_args.is_empty()
+                && selection.provider_type_args.is_empty()
+        })
+        && !matches!(scope, EntryScope::Initializer(_));
+    let (mut signatures, tail_plan_outcome) =
+        declarations::lower_declarations_and_signatures_with_prelude_and_tail(
+            &mut context,
+            input.entry_specialization,
+            extra_root_symbols,
+            provider_conformance_symbols,
+            calling_policy_specs,
+            closed_native_specializations,
+            matches!(scope, EntryScope::PrimaryFile),
+            matched_prelude_declarations,
+            allow_frozen_tail,
+        )?;
+    let (frozen_tail_hit, mut pending_tail_plan) = match tail_plan_outcome {
+        declarations::TailPlanOutcome::Hit(frozen) => (Some(frozen), None),
+        declarations::TailPlanOutcome::Pending(pending) => (None, Some(pending)),
+        declarations::TailPlanOutcome::None => (None, None),
+    };
     let wasm_members =
         wasm_providers::lower_members(&mut context, entry_fallback, prepared_provider_selections)?;
     contracts::propagate_conformance_trait_bound_contracts(&context, &mut signatures)?;
@@ -4371,11 +4340,22 @@ fn lower_from_side_tables_internal(
     });
     let mut collected_calls = Vec::new();
     let mut names = terminal_check_tables::CheckingRows::default();
-    let (mut bodies, scratch_stats) = lower_machine_bodies(
+    let mut captured_tail_names: Vec<crate::MachineNames> = Vec::new();
+    let mut captured_tail_calls: Vec<SideTableCallSite> = Vec::new();
+    let (mut bodies, scratch_stats) = bodies::lower_machine_bodies_with_tail(
         &mut context,
         &mut signatures,
         &mut collected_calls,
         &mut names,
+        frozen_tail_hit.as_deref(),
+        pending_tail_plan.as_ref().map(|pending| {
+            (
+                pending.first_machine_id,
+                pending.last_machine_id,
+                &mut captured_tail_names,
+                &mut captured_tail_calls,
+            )
+        }),
     )?;
 
     let mut deferred_const_declarations = Vec::new();
@@ -4507,8 +4487,8 @@ fn lower_from_side_tables_internal(
 
     // Translation cliff: emit canonical Terminal Psi and drop all frontend side-tables.
     let domains = access::declarations(&mut context, &signatures, entry)?;
-    if let Some(sources) = sources {
-        declarations::qualify_cleanup_owners(&mut context, sources, entry)?;
+    if context.sources.is_some() {
+        declarations::qualify_cleanup_owners(&mut context, entry)?;
     }
     access::separate_boundary_grants(&context, &domains, &mut signatures)?;
     let mut unused_domain_checks: Vec<(MachineId, &str, source_text::SourceSpan)> = Vec::new();
@@ -4611,14 +4591,10 @@ fn lower_from_side_tables_internal(
             .unwrap_or("entry");
         // A static callable argument selects a distinct concrete entry. Keep
         // the nominal root unique even when several applications are published.
-        let mut nominal = sources
-            .map(|sources| {
-                declarations::nominal_source(
-                    sources,
-                    machine.name.source_span().source_id,
-                    name,
-                    plan.machine_id,
-                )
+        let mut nominal = context
+            .sources
+            .map(|_| {
+                context.nominal_source(machine.name.source_span().source_id, name, plan.machine_id)
             })
             .transpose()?;
         if let (Some(owner), context::MachineSource::Item(item)) = (&mut nominal, plan.source)
@@ -4639,13 +4615,12 @@ fn lower_from_side_tables_internal(
                 Intrinsic::Sha256Message2 => Round::Sha256Message2,
             });
         }
-        if let (Some(owner), Some(files), Some(spec)) = (&mut nominal, sources, plan.spec_id)
+        if let (Some(owner), Some(spec)) = (&mut nominal, plan.spec_id)
             && let [argument] = context.prepared.specialization_type_args(spec)
             && let Some(selected) = context.static_machine_source(*argument)
             && let Some(callee) = context.machine_decl(selected)
         {
-            let argument = declarations::nominal_source(
-                files,
+            let argument = context.nominal_source(
                 callee.name.source_span().source_id,
                 callee.name.as_str(context.syntax),
                 plan.machine_id,
@@ -4757,6 +4732,7 @@ fn lower_from_side_tables_internal(
             nominal: None,
         });
     }
+    let has_unused_domain_checks = !unused_domain_checks.is_empty();
     for (check_id, short_name, span) in unused_domain_checks {
         declarations.push(PlannedDeclaration {
             member_path: None,
@@ -4784,7 +4760,19 @@ fn lower_from_side_tables_internal(
         }
         table
     };
-    let mut elaboration = crate::elaboration::lower_side_table_program_with_options(
+    if !context.qualified_arguments.is_empty()
+        || !context.deferred_const_initializers.is_empty()
+        || !context.indexed.records.is_empty()
+        || !context.structural_laws.is_empty()
+        || !context.theorem_parameters.is_empty()
+        || has_unused_domain_checks
+        || !context.clause_calls.is_empty()
+    {
+        pending_tail_plan = None;
+    }
+    let mut captured_tail_identities: Option<(terminal_psi::TerminalIdentityTable, Vec<String>)> =
+        None;
+    let mut elaboration = crate::elaboration::lower_side_table_program_with_tail(
         (program_entry.is_some() || matches!(scope, EntryScope::Initializer(_))).then_some(entry),
         &mut declarations,
         &context.scalar_applications,
@@ -4803,6 +4791,17 @@ fn lower_from_side_tables_internal(
         &context.build_selections,
         &collect_record_declaration_identities(&context),
         publication,
+        prelude_reuse.finished_storage,
+        frozen_tail_hit
+            .as_ref()
+            .map(|tail| tail.elaboration.as_ref()),
+        pending_tail_plan.as_ref().map(|pending| {
+            (
+                pending.first_machine_id,
+                pending.last_machine_id,
+                &mut captured_tail_identities,
+            )
+        }),
     )?;
 
     elaboration.names = names;
@@ -7354,7 +7353,24 @@ fn lower_from_side_tables_internal(
         native_callbacks,
         specialized_boundary_methods: context.specialized_boundary_methods.clone(),
     };
-    attach_prepared_providers(
+    let frozen_tail_commit = pending_tail_plan.take().and_then(|pending| {
+        let (pre_id, added_id) = captured_tail_identities.take()?;
+        let snapshot = matched_prelude_declarations?;
+        if captured_tail_names.len()
+            != (pending.last_machine_id.get() - pending.first_machine_id.get() + 1) as usize
+        {
+            return None;
+        }
+        Some((
+            snapshot,
+            pending,
+            captured_tail_names,
+            captured_tail_calls,
+            pre_id,
+            added_id,
+        ))
+    });
+    attach_prepared_providers_with_tail(
         entry,
         &mut elaboration,
         prepared_provider_selections,
@@ -7364,6 +7380,10 @@ fn lower_from_side_tables_internal(
         &roots,
         sources,
         prelude_reuse.finished_storage,
+        frozen_tail_hit
+            .as_ref()
+            .map(|tail| tail.elaboration.as_ref()),
+        frozen_tail_commit,
     )?;
     wasm_providers::attach(
         &mut elaboration,

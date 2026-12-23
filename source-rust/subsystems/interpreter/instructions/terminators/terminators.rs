@@ -62,7 +62,7 @@ impl TerminalExecution<'_> {
     pub(crate) fn settle_invoke_no_normal(
         &mut self,
         terminator: &Terminator,
-        meter: &mut dyn ExecutionMeter,
+        meter: &mut (impl ExecutionMeter + ?Sized),
     ) -> Result<TerminatorFlow, TerminalInterpretError> {
         let Terminator::InvokeNoNormal {
             edge,
@@ -104,7 +104,9 @@ impl TerminalExecution<'_> {
 
     fn stored_case_at_discard(
         &self,
-        structural_values: &RuntimeRows<PlaceId, crate::boundary::values::TerminalStructuralValue>,
+        structural_values: &crate::storage::runtime_rows::DensePlaceRows<
+            crate::boundary::values::TerminalStructuralValue,
+        >,
         discard: &StructuralAffineDiscard,
     ) -> Option<semantic_vocabulary::StructuralCaseId> {
         crate::boundary::structural_inputs::case_membership::stored_case_at_projection(
@@ -118,7 +120,7 @@ impl TerminalExecution<'_> {
     pub(crate) fn settle_jump(
         &mut self,
         terminator: &Terminator,
-        meter: &mut dyn ExecutionMeter,
+        meter: &mut (impl ExecutionMeter + ?Sized),
     ) -> Result<TerminatorFlow, TerminalInterpretError> {
         let Terminator::Jump {
             edge,
@@ -148,7 +150,7 @@ impl TerminalExecution<'_> {
         &mut self,
         successor: SelectedSuccessor<'_>,
         terminator: &Terminator,
-        meter: &mut dyn ExecutionMeter,
+        meter: &mut (impl ExecutionMeter + ?Sized),
     ) -> Result<TerminatorFlow, TerminalInterpretError> {
         let scalars = self.scalar_values_at(successor.arguments)?;
         self.settle_successor_with_scalars(successor, &scalars, terminator, meter)
@@ -159,7 +161,7 @@ impl TerminalExecution<'_> {
         successor: SelectedSuccessor<'_>,
         scalars: &[TerminalScalarValue],
         terminator: &Terminator,
-        meter: &mut dyn ExecutionMeter,
+        meter: &mut (impl ExecutionMeter + ?Sized),
     ) -> Result<TerminatorFlow, TerminalInterpretError> {
         let SelectedSuccessor {
             edge,
@@ -225,7 +227,7 @@ impl TerminalExecution<'_> {
     pub(crate) fn settle_conditional(
         &mut self,
         terminator: &Terminator,
-        meter: &mut dyn ExecutionMeter,
+        meter: &mut (impl ExecutionMeter + ?Sized),
     ) -> Result<TerminatorFlow, TerminalInterpretError> {
         let Terminator::Conditional {
             condition,
@@ -259,7 +261,7 @@ impl TerminalExecution<'_> {
     pub(crate) fn settle_structural_case(
         &mut self,
         terminator: &Terminator,
-        meter: &mut dyn ExecutionMeter,
+        meter: &mut (impl ExecutionMeter + ?Sized),
     ) -> Result<TerminatorFlow, TerminalInterpretError> {
         let Terminator::StructuralCase {
             source,
@@ -337,7 +339,7 @@ impl TerminalExecution<'_> {
     pub(crate) fn settle_return(
         &mut self,
         terminator: &Terminator,
-        meter: &mut dyn ExecutionMeter,
+        meter: &mut (impl ExecutionMeter + ?Sized),
     ) -> Result<TerminatorFlow, TerminalInterpretError> {
         self.reject_no_normal_return()?;
         let machine = self.program.verified_machine(self.current_machine)?;
@@ -388,7 +390,7 @@ impl TerminalExecution<'_> {
     pub(crate) fn settle_crash(
         &mut self,
         terminator: &Terminator,
-        meter: &mut dyn ExecutionMeter,
+        meter: &mut (impl ExecutionMeter + ?Sized),
     ) -> Result<TerminatorFlow, TerminalInterpretError> {
         let Terminator::Crash {
             edge,
@@ -421,7 +423,7 @@ impl TerminalExecution<'_> {
     pub(crate) fn settle_external_completion(
         &mut self,
         terminator: &Terminator,
-        meter: &mut dyn ExecutionMeter,
+        meter: &mut (impl ExecutionMeter + ?Sized),
     ) -> Result<TerminatorFlow, TerminalInterpretError> {
         let Terminator::ExternalCompletion {
             edge,

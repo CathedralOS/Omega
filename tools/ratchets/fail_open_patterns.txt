@@ -429,7 +429,6 @@
 1 source/subsystems/compiler/psi-to-code/verification/installation-admission/conditions/review.omg
 3 source/subsystems/compiler/psi-to-code/verification/installation-admission/selected_control_and_spills/selected_control_and_spills.omg
 1 source/subsystems/compiler/psi-to-code/verification/installation-admission/selected_expressions/selected_expressions.omg
-9 source/subsystems/compiler/psi-to-code/verification/native-bindings/bindings.omg
 1 source/subsystems/compiler/psi-to-code/verification/native-bindings/function_field.omg
 2 source/subsystems/compiler/psi-to-code/verification/native-bindings/provenance.omg
 2 source/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/admission.omg
@@ -439,7 +438,6 @@
 2 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/receipts/mechanisms.omg
 1 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/receipts/receipt.omg
 8 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/review_context/review_context.omg
-4 source/subsystems/compiler/psi-to-code/verification/provider-admission/bindings/source_evaluated_bindings/source_evaluated_bindings.omg
 9 source/subsystems/compiler/psi-to-code/verification/provider-admission/bindings/source_imports/source_imports.omg
 1 source/subsystems/compiler/psi-to-code/verification/provider-admission/cohorts/model/cohort_model.omg
 3 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/installed_interrupt_helpers/installed_interrupt_helpers.omg
@@ -447,8 +445,6 @@
 6 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/task_activations/task_activations.omg
 4 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/access_lifecycles/access_lifecycles.omg
 19 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/call_validation/call_validation.omg
-6 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/provider_installation_and_bindings/provider_installation_and_bindings.omg
-2 source/subsystems/compiler/psi-to-code/verification/provider-admission/same-stack/admit_same_stack_contribution.omg
 1 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/direct-boundaries/bindings.omg
 4 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/direct-boundaries/schemas.omg
 1 source/subsystems/compiler/psi-to-code/verification/published-objects/fact_transport/fact_transport.omg

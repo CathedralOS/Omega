@@ -5,9 +5,6 @@ use diff/limits.omg as lim;
 use diff/merge.omg as mrg;
 use diff/replacements.omg as rep;
 
-public const MAX_CANDIDATE_REVIEWS: u64 = 128u64;
-public const MAX_CANDIDATE_CUSTODIES: u64 = 64u64;
-
 public const PROJ_ERR_DUPLICATE_OCCURRENCE: u8 = 20u8;
 public const PROJ_ERR_ROSTER_COUNT_MISMATCH: u8 = 21u8;
 public const PROJ_ERR_OWNER_MISMATCH: u8 = 22u8;
@@ -805,29 +802,6 @@ public machine validate_candidate_reviews_unbounded(
                                 }
                         }
                 }
-        }
-    }
-}
-
-// Stack-backed <= 128-review / <= 64-custody convenience wrapper over
-// `validate_candidate_reviews_unbounded`.
-public machine validate_candidate_reviews(
-    reviews: @[CandidateReviewHeader],
-    custodies: @[CustodyHeader],
-    roster: @[RosterOccurrence],
-    product_target: @[u8],
-    budget: @mutable |lim|::Budget,
-    out_order: @mutable [u64]
-) -> CandidateProjectionResult {
-    match reviews.length > MAX_CANDIDATE_REVIEWS || custodies.length > MAX_CANDIDATE_CUSTODIES {
-        true -> CandidateProjectionResult {
-                status: |lim|::CMP_ERR_CAPACITY,
-                count: 0u64,
-                offending_index: 0u64
-            },
-        _ -> {
-            mutable cust_ord: [u64; 64];
-            validate_candidate_reviews_unbounded(reviews, custodies, roster, product_target, budget, out_order, @mutable cust_ord[..])
         }
     }
 }

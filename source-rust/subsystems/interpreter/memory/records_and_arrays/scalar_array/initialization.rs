@@ -89,6 +89,32 @@ impl CaseSelections for ArrayCases<'_> {
             .copied()
             .or_else(|| self.initialization.zero_case(types, home))
     }
+
+    fn selected_by(
+        &self,
+        types: &ProgramDeclarations<'_, StructuralTypeDeclaration>,
+        opaque_identity: u64,
+        path: &[StructuralPathSegment],
+    ) -> Option<StructuralCaseContents> {
+        self.written
+            .get_by(|existing| {
+                crate::storage::flat_ordered_map::cmp_runtime_place(existing, opaque_identity, path)
+            })
+            .copied()
+            .or_else(|| {
+                if self.initialization.rows.is_empty() {
+                    None
+                } else {
+                    self.initialization.zero_case(
+                        types,
+                        &StructuralRuntimePlace {
+                            opaque_identity,
+                            path: path.to_vec(),
+                        },
+                    )
+                }
+            })
+    }
 }
 
 pub(crate) struct ArrayRetirement {
@@ -107,9 +133,10 @@ pub(crate) struct ArrayInitialization {
 }
 
 impl ArrayInitialization {
-    pub(crate) fn new(account: Option<&EvaluationInvocationAccount>) -> Self {
+    #[inline]
+    pub(crate) fn new_local(account: Option<&crate::storage::runtime_rows::LocalAccount>) -> Self {
         Self {
-            rows: RuntimeRows::new(account),
+            rows: RuntimeRows::new_local(account),
         }
     }
 
@@ -606,7 +633,7 @@ mod tests {
 
     #[test]
     fn empty_marker_retains_earlier_zeroed_sibling_and_publishes_root() {
-        let mut initialization = ArrayInitialization::new(None);
+        let mut initialization = ArrayInitialization::new_local(None);
         let ty = StructuralTypeId::new(1).unwrap();
         let place = |opaque_identity, index| StructuralRuntimePlace {
             opaque_identity,

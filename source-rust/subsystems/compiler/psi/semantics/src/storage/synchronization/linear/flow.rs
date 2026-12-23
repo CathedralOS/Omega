@@ -10,6 +10,23 @@ use terminal_psi::{
 
 type Resolver<'a> = &'a dyn Fn(BoundaryMachineId) -> Option<TokenCall>;
 
+#[inline]
+fn type_position(
+    types: &[terminal_psi::StructuralTypeDeclaration],
+    id: StructuralTypeId,
+) -> Option<usize> {
+    if let Some(slot) = usize::try_from(id.get())
+        .ok()
+        .and_then(|value| value.checked_sub(1))
+        && let Some(declaration) = types.get(slot)
+        && declaration.id == id
+        && (slot == 0 || types[slot - 1].id < id)
+    {
+        return Some(slot);
+    }
+    types.iter().position(|declaration| declaration.id == id)
+}
+
 fn location(machine: &TerminalMachine) -> OperationId {
     machine.operations().next().map_or_else(
         || OperationId::new(1).expect("nonzero"),
@@ -251,6 +268,148 @@ fn root(index: usize) -> PlacePath {
     }
 }
 
+fn kind_rank(kind: Kind) -> u8 {
+    match kind {
+        Kind::Guard => 0,
+        Kind::Obligation => 1,
+        Kind::ChannelSender => 2,
+        Kind::ChannelReceiver => 3,
+        Kind::Permit => 4,
+        Kind::InterruptMaskGuard => 5,
+        Kind::TaskCompletion => 6,
+        Kind::WorkerCapacity => 7,
+    }
+}
+
+/// Compact `Copy` handle for `PlacePath` inside a single machine's flow pass.
+/// Unextended paths (`root(index)` and `unknown()`) never allocate or clone a `Vec`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum PathKey {
+    Unknown,
+    Root(usize),
+    Extended(u32),
+}
+
+#[derive(Default)]
+struct PathPool {
+    extended: Vec<PlacePath>,
+    next_field_seq: u32,
+}
+
+impl PathPool {
+    fn intern(&mut self, path: PlacePath) -> PathKey {
+        if path.path.is_empty() {
+            return match path.root {
+                Some(index) => PathKey::Root(index),
+                None => PathKey::Unknown,
+            };
+        }
+        if let Some(slot) = self
+            .extended
+            .iter()
+            .position(|existing| existing.root == path.root && existing.path == path.path)
+        {
+            return PathKey::Extended(slot as u32);
+        }
+        let slot = u32::try_from(self.extended.len()).expect("extended path pool fits u32");
+        self.extended.push(path);
+        PathKey::Extended(slot)
+    }
+
+    fn root_of(&self, key: PathKey) -> Option<usize> {
+        match key {
+            PathKey::Unknown => None,
+            PathKey::Root(index) => Some(index),
+            PathKey::Extended(slot) => self.extended[slot as usize].root,
+        }
+    }
+
+    fn has_root(&self, key: PathKey) -> bool {
+        self.root_of(key).is_some()
+    }
+
+    fn materialize(&self, key: PathKey) -> PlacePath {
+        match key {
+            PathKey::Unknown => unknown(),
+            PathKey::Root(index) => root(index),
+            PathKey::Extended(slot) => self.extended[slot as usize].clone(),
+        }
+    }
+
+    fn segments(&self, key: PathKey) -> &[terminal_psi::ResolvedStructuralPathSegment] {
+        match key {
+            PathKey::Unknown | PathKey::Root(_) => &[],
+            PathKey::Extended(slot) => &self.extended[slot as usize].path,
+        }
+    }
+
+    fn must_equal(&self, key: PathKey) -> bool {
+        match key {
+            PathKey::Unknown => false,
+            PathKey::Root(_) => true,
+            PathKey::Extended(slot) => {
+                let path = &self.extended[slot as usize];
+                dag::must_equal(path, path)
+            }
+        }
+    }
+
+    fn push_segment(
+        &mut self,
+        key: PathKey,
+        segment: terminal_psi::ResolvedStructuralPathSegment,
+    ) -> PathKey {
+        let mut path = self.materialize(key);
+        path.path.push(segment);
+        self.intern(path)
+    }
+
+    fn next_seq(&mut self) -> u32 {
+        let seq = self.next_field_seq;
+        self.next_field_seq = self.next_field_seq.wrapping_add(1);
+        seq
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HeldKey {
+    kind_order: u8,
+    kind: Kind,
+    resource: PathKey,
+}
+
+impl HeldKey {
+    fn new(kind: Kind, resource: PathKey) -> Self {
+        Self {
+            kind_order: kind_rank(kind),
+            kind,
+            resource,
+        }
+    }
+}
+
+impl Ord for HeldKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.kind_order
+            .cmp(&other.kind_order)
+            .then_with(|| self.resource.cmp(&other.resource))
+    }
+}
+
+impl PartialOrd for HeldKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FieldEntry {
+    root: Option<usize>,
+    key: PathKey,
+    target: PathKey,
+    seq: u32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Occupancy {
     KnownEmpty,
@@ -258,181 +417,459 @@ enum Occupancy {
     Unknown,
 }
 
+/// Reusable scratch buffers for O(N + M) sorted state merges without `Vec::insert`.
+#[derive(Default)]
+struct JoinScratch {
+    origins: Vec<(PlaceId, PathKey)>,
+    fields: Vec<FieldEntry>,
+    task_pools: Vec<(PathKey, PathKey)>,
+    occupancy: Vec<(PathKey, Occupancy)>,
+    live: Vec<(PlaceId, HeldKey)>,
+}
+
+/// Keep all tables sorted by key so lookups are O(log N) and CFG merges are O(N + M).
+/// Monotonic SSA inserts append in O(1); rare out-of-order inserts shift via slice rotate.
+#[inline]
+fn insert_sorted<T>(entries: &mut Vec<T>, position: usize, item: T) {
+    entries.push(item);
+    entries[position..].rotate_right(1);
+}
+
 #[derive(Clone, Default, PartialEq, Eq)]
 struct State {
-    live: Vec<(PlaceId, Held)>,
-    origins: Vec<(PlaceId, PlacePath)>,
-    fields: Vec<(PlacePath, PlacePath)>,
-    task_pools: Vec<(PlacePath, PlacePath)>,
-    occupancy: Vec<(PlacePath, Occupancy)>,
+    live: Vec<(PlaceId, HeldKey)>,
+    origins: Vec<(PlaceId, PathKey)>,
+    fields: Vec<FieldEntry>,
+    task_pools: Vec<(PathKey, PathKey)>,
+    occupancy: Vec<(PathKey, Occupancy)>,
 }
 
 impl State {
-    fn push_tokens(&mut self, place: PlaceId, kinds: &[Kind], resource: &PlacePath) {
+    fn push_tokens(&mut self, place: PlaceId, kinds: &[Kind], resource: PathKey) {
         for &kind in kinds {
-            let entry = (
-                place,
-                Held {
-                    kind,
-                    resource: resource.clone(),
-                },
-            );
-            if !self.live.contains(&entry) {
-                self.live.push(entry);
+            let entry = (place, HeldKey::new(kind, resource));
+            match self.live.binary_search(&entry) {
+                Ok(_) => {}
+                Err(position) => {
+                    if position == self.live.len() {
+                        self.live.push(entry);
+                    } else {
+                        insert_sorted(&mut self.live, position, entry);
+                    }
+                }
             }
         }
     }
 
-    fn set_occupancy(&mut self, path: PlacePath, next: Occupancy) {
-        if !dag::must_equal(&path, &path) {
+    fn set_occupancy(&mut self, pool: &PathPool, path: PathKey, next: Occupancy) {
+        if !pool.must_equal(path) {
             return;
         }
-        if let Some((_, prior)) = self.occupancy.iter_mut().find(|(key, _)| key == &path) {
-            *prior = next;
-        } else {
-            self.occupancy.push((path, next));
+        match self.occupancy.binary_search_by_key(&path, |(key, _)| *key) {
+            Ok(index) => self.occupancy[index].1 = next,
+            Err(position) => {
+                if position == self.occupancy.len() {
+                    self.occupancy.push((path, next));
+                } else {
+                    insert_sorted(&mut self.occupancy, position, (path, next));
+                }
+            }
         }
     }
 
-    fn get_occupancy(&self, path: &PlacePath) -> Occupancy {
-        if !dag::must_equal(path, path) {
+    fn get_occupancy(&self, pool: &PathPool, path: PathKey) -> Occupancy {
+        if !pool.must_equal(path) {
             return Occupancy::Unknown;
         }
         self.occupancy
-            .iter()
-            .find_map(|(key, state)| (key == path).then_some(*state))
-            .unwrap_or(Occupancy::Unknown)
+            .binary_search_by_key(&path, |(key, _)| *key)
+            .map_or(Occupancy::Unknown, |index| self.occupancy[index].1)
     }
 
-    fn degrade_occupancy_for(&mut self, path: &PlacePath) {
+    fn degrade_occupancy_for(&mut self, pool: &PathPool, path: PathKey) {
+        if self.occupancy.is_empty() {
+            return;
+        }
+        let target_root = pool.root_of(path);
         for (slot, state) in &mut self.occupancy {
-            if path.root.is_none() || slot.root == path.root {
+            if target_root.is_none() || pool.root_of(*slot) == target_root {
                 *state = Occupancy::Unknown;
             }
         }
     }
 
-    fn bind_field(&mut self, path: PlacePath, origin: PlacePath) {
-        self.fields.retain(|(key, _)| key != &path);
-        self.fields.push((path, origin));
+    fn bind_field(&mut self, pool: &mut PathPool, key: PathKey, origin: PathKey) {
+        let root = pool.root_of(key);
+        let seq = pool.next_seq();
+        match self
+            .fields
+            .binary_search_by_key(&(root, key), |entry| (entry.root, entry.key))
+        {
+            Ok(index) => {
+                self.fields[index].target = origin;
+                self.fields[index].seq = seq;
+            }
+            Err(position) => {
+                let entry = FieldEntry {
+                    root,
+                    key,
+                    target: origin,
+                    seq,
+                };
+                if position == self.fields.len() {
+                    self.fields.push(entry);
+                } else {
+                    insert_sorted(&mut self.fields, position, entry);
+                }
+            }
+        }
     }
 
-    fn bind_task_pool(&mut self, task: PlacePath, pool: PlacePath) {
-        self.task_pools.retain(|(key, _)| key != &task);
-        self.task_pools.push((task, pool));
+    fn bind_task_pool(&mut self, task: PathKey, task_pool: PathKey) {
+        match self.task_pools.binary_search_by_key(&task, |(key, _)| *key) {
+            Ok(index) => self.task_pools[index].1 = task_pool,
+            Err(position) => {
+                if position == self.task_pools.len() {
+                    self.task_pools.push((task, task_pool));
+                } else {
+                    insert_sorted(&mut self.task_pools, position, (task, task_pool));
+                }
+            }
+        }
     }
 
-    fn lookup_task_pool(&self, task: &PlacePath) -> Option<PlacePath> {
+    fn lookup_task_pool(&self, task: PathKey) -> Option<PathKey> {
         self.task_pools
-            .iter()
-            .rev()
-            .find_map(|(key, pool)| (key == task).then(|| pool.clone()))
+            .binary_search_by_key(&task, |(key, _)| *key)
+            .ok()
+            .map(|index| self.task_pools[index].1)
     }
 
-    fn resolve_field(&self, mut path: PlacePath) -> PlacePath {
+    fn resolve_field(&self, pool: &mut PathPool, mut path: PathKey) -> PathKey {
+        if self.fields.is_empty() {
+            return path;
+        }
         // Record initializers capture their inputs before the owned record moves.
-        for (field, target) in self.fields.iter().rev() {
-            if field.root == path.root && path.path.starts_with(&field.path) {
-                let mut resolved = target.clone();
+        // Preserve reverse binding order (`seq` strictly descending) across chained rules.
+        let mut last_seq = u32::MAX;
+        loop {
+            let path_root = pool.root_of(path);
+            let start = self.fields.partition_point(|entry| entry.root < path_root);
+            let mut best: Option<&FieldEntry> = None;
+            let path_segments = pool.segments(path);
+            for entry in &self.fields[start..] {
+                if entry.root != path_root {
+                    break;
+                }
+                if entry.seq < last_seq
+                    && best.is_none_or(|current| entry.seq > current.seq)
+                    && path_segments.starts_with(pool.segments(entry.key))
+                {
+                    best = Some(entry);
+                }
+            }
+            let Some(matched) = best else {
+                break;
+            };
+            last_seq = matched.seq;
+            let prefix_len = pool.segments(matched.key).len();
+            if prefix_len == path_segments.len() {
+                path = matched.target;
+            } else {
+                let mut resolved = pool.materialize(matched.target);
                 resolved
                     .path
-                    .extend_from_slice(&path.path[field.path.len()..]);
-                path = resolved;
+                    .extend_from_slice(&pool.segments(path)[prefix_len..]);
+                path = pool.intern(resolved);
             }
         }
         path
     }
 
-    fn bind(&mut self, place: PlaceId, origin: PlacePath) {
-        self.origins.retain(|(previous, _)| *previous != place);
-        self.origins.push((place, origin));
+    fn origin(&self, place: PlaceId) -> Option<PathKey> {
+        self.origins
+            .binary_search_by_key(&place, |(id, _)| *id)
+            .ok()
+            .map(|index| self.origins[index].1)
     }
 
-    fn join(&mut self, other: &Self) -> bool {
+    fn bind(&mut self, place: PlaceId, origin: PathKey) {
+        if self.origins.last().is_none_or(|(id, _)| *id < place) {
+            self.origins.push((place, origin));
+            return;
+        }
+        match self.origins.binary_search_by_key(&place, |(id, _)| *id) {
+            Ok(index) => self.origins[index].1 = origin,
+            Err(position) => insert_sorted(&mut self.origins, position, (place, origin)),
+        }
+    }
+
+    fn join(&mut self, pool: &PathPool, scratch: &mut JoinScratch, other: &Self) -> bool {
         let mut changed = false;
-        for (place, origin) in &other.origins {
-            if let Some((_, prior)) = self.origins.iter_mut().find(|(id, _)| id == place) {
-                if prior.root.is_some() && prior != origin {
-                    *prior = unknown();
-                    changed = true;
+
+        // Origins: keep entries unique to either side; widen mismatches to Unknown.
+        scratch.origins.clear();
+        scratch
+            .origins
+            .reserve(self.origins.len() + other.origins.len());
+        let (mut left_index, mut right_index) = (0usize, 0usize);
+        while left_index < self.origins.len() && right_index < other.origins.len() {
+            let (left_place, left_origin) = self.origins[left_index];
+            let (right_place, right_origin) = other.origins[right_index];
+            match left_place.cmp(&right_place) {
+                std::cmp::Ordering::Less => {
+                    scratch.origins.push((left_place, left_origin));
+                    left_index += 1;
                 }
-            } else {
-                self.origins.push((*place, origin.clone()));
-                changed = true;
-            }
-        }
-        for (field, _) in &other.fields {
-            if !self.fields.iter().any(|(key, _)| key == field) {
-                self.fields.push((field.clone(), unknown()));
-                changed = true;
-            }
-        }
-        for (field, prior) in &mut self.fields {
-            if prior.root.is_some()
-                && !other
-                    .fields
-                    .iter()
-                    .any(|(key, value)| key == field && value == prior)
-            {
-                *prior = unknown();
-                changed = true;
-            }
-        }
-        for (task, _) in &other.task_pools {
-            if !self.task_pools.iter().any(|(key, _)| key == task) {
-                self.task_pools.push((task.clone(), unknown()));
-                changed = true;
-            }
-        }
-        for (task, prior) in &mut self.task_pools {
-            if prior.root.is_some()
-                && !other
-                    .task_pools
-                    .iter()
-                    .any(|(key, value)| key == task && value == prior)
-            {
-                *prior = unknown();
-                changed = true;
-            }
-        }
-        for (slot, other_occ) in &other.occupancy {
-            if let Some((_, prior)) = self.occupancy.iter_mut().find(|(key, _)| key == slot) {
-                if *prior != *other_occ && *prior != Occupancy::Unknown {
-                    *prior = Occupancy::Unknown;
+                std::cmp::Ordering::Greater => {
+                    scratch.origins.push((right_place, right_origin));
                     changed = true;
+                    right_index += 1;
                 }
-            } else {
-                self.occupancy.push((slot.clone(), Occupancy::Unknown));
-                changed = true;
+                std::cmp::Ordering::Equal => {
+                    let merged = if pool.has_root(left_origin) && left_origin != right_origin {
+                        changed = true;
+                        PathKey::Unknown
+                    } else {
+                        left_origin
+                    };
+                    scratch.origins.push((left_place, merged));
+                    left_index += 1;
+                    right_index += 1;
+                }
             }
         }
-        for (slot, prior) in &mut self.occupancy {
-            if *prior != Occupancy::Unknown
-                && !other
-                    .occupancy
-                    .iter()
-                    .any(|(key, value)| key == slot && value == prior)
-            {
-                *prior = Occupancy::Unknown;
+        scratch
+            .origins
+            .extend_from_slice(&self.origins[left_index..]);
+        if right_index < other.origins.len() {
+            scratch
+                .origins
+                .extend_from_slice(&other.origins[right_index..]);
+            changed = true;
+        }
+        std::mem::swap(&mut self.origins, &mut scratch.origins);
+
+        // Fields: missing in either side or differing target widens to Unknown.
+        if !self.fields.is_empty() || !other.fields.is_empty() {
+            scratch.fields.clear();
+            scratch
+                .fields
+                .reserve(self.fields.len() + other.fields.len());
+            let (mut left_index, mut right_index) = (0usize, 0usize);
+            while left_index < self.fields.len() && right_index < other.fields.len() {
+                let left = self.fields[left_index];
+                let right = other.fields[right_index];
+                match (left.root, left.key).cmp(&(right.root, right.key)) {
+                    std::cmp::Ordering::Less => {
+                        let target = if pool.has_root(left.target) {
+                            changed = true;
+                            PathKey::Unknown
+                        } else {
+                            left.target
+                        };
+                        scratch.fields.push(FieldEntry { target, ..left });
+                        left_index += 1;
+                    }
+                    std::cmp::Ordering::Greater => {
+                        scratch.fields.push(FieldEntry {
+                            target: PathKey::Unknown,
+                            ..right
+                        });
+                        changed = true;
+                        right_index += 1;
+                    }
+                    std::cmp::Ordering::Equal => {
+                        let target = if pool.has_root(left.target) && left.target != right.target {
+                            changed = true;
+                            PathKey::Unknown
+                        } else {
+                            left.target
+                        };
+                        scratch.fields.push(FieldEntry { target, ..left });
+                        left_index += 1;
+                        right_index += 1;
+                    }
+                }
+            }
+            for &left in &self.fields[left_index..] {
+                let target = if pool.has_root(left.target) {
+                    changed = true;
+                    PathKey::Unknown
+                } else {
+                    left.target
+                };
+                scratch.fields.push(FieldEntry { target, ..left });
+            }
+            if right_index < other.fields.len() {
+                for &right in &other.fields[right_index..] {
+                    scratch.fields.push(FieldEntry {
+                        target: PathKey::Unknown,
+                        ..right
+                    });
+                }
                 changed = true;
             }
+            std::mem::swap(&mut self.fields, &mut scratch.fields);
         }
-        for token in &other.live {
-            if !self.live.contains(token) {
-                self.live.push(token.clone());
+
+        // Task pools: missing in either side or differing pool widens to Unknown.
+        if !self.task_pools.is_empty() || !other.task_pools.is_empty() {
+            scratch.task_pools.clear();
+            scratch
+                .task_pools
+                .reserve(self.task_pools.len() + other.task_pools.len());
+            let (mut left_index, mut right_index) = (0usize, 0usize);
+            while left_index < self.task_pools.len() && right_index < other.task_pools.len() {
+                let (left_key, left_pool) = self.task_pools[left_index];
+                let (right_key, right_pool) = other.task_pools[right_index];
+                match left_key.cmp(&right_key) {
+                    std::cmp::Ordering::Less => {
+                        let merged = if pool.has_root(left_pool) {
+                            changed = true;
+                            PathKey::Unknown
+                        } else {
+                            left_pool
+                        };
+                        scratch.task_pools.push((left_key, merged));
+                        left_index += 1;
+                    }
+                    std::cmp::Ordering::Greater => {
+                        scratch.task_pools.push((right_key, PathKey::Unknown));
+                        changed = true;
+                        right_index += 1;
+                    }
+                    std::cmp::Ordering::Equal => {
+                        let merged = if pool.has_root(left_pool) && left_pool != right_pool {
+                            changed = true;
+                            PathKey::Unknown
+                        } else {
+                            left_pool
+                        };
+                        scratch.task_pools.push((left_key, merged));
+                        left_index += 1;
+                        right_index += 1;
+                    }
+                }
+            }
+            for &(left_key, left_pool) in &self.task_pools[left_index..] {
+                let merged = if pool.has_root(left_pool) {
+                    changed = true;
+                    PathKey::Unknown
+                } else {
+                    left_pool
+                };
+                scratch.task_pools.push((left_key, merged));
+            }
+            if right_index < other.task_pools.len() {
+                for &(right_key, _) in &other.task_pools[right_index..] {
+                    scratch.task_pools.push((right_key, PathKey::Unknown));
+                }
                 changed = true;
             }
+            std::mem::swap(&mut self.task_pools, &mut scratch.task_pools);
         }
+
+        // Occupancy: missing in either side or differing state widens to Unknown.
+        if !self.occupancy.is_empty() || !other.occupancy.is_empty() {
+            scratch.occupancy.clear();
+            scratch
+                .occupancy
+                .reserve(self.occupancy.len() + other.occupancy.len());
+            let (mut left_index, mut right_index) = (0usize, 0usize);
+            while left_index < self.occupancy.len() && right_index < other.occupancy.len() {
+                let (left_key, left_occ) = self.occupancy[left_index];
+                let (right_key, right_occ) = other.occupancy[right_index];
+                match left_key.cmp(&right_key) {
+                    std::cmp::Ordering::Less => {
+                        let merged = if left_occ != Occupancy::Unknown {
+                            changed = true;
+                            Occupancy::Unknown
+                        } else {
+                            left_occ
+                        };
+                        scratch.occupancy.push((left_key, merged));
+                        left_index += 1;
+                    }
+                    std::cmp::Ordering::Greater => {
+                        scratch.occupancy.push((right_key, Occupancy::Unknown));
+                        changed = true;
+                        right_index += 1;
+                    }
+                    std::cmp::Ordering::Equal => {
+                        let merged = if left_occ != Occupancy::Unknown && left_occ != right_occ {
+                            changed = true;
+                            Occupancy::Unknown
+                        } else {
+                            left_occ
+                        };
+                        scratch.occupancy.push((left_key, merged));
+                        left_index += 1;
+                        right_index += 1;
+                    }
+                }
+            }
+            for &(left_key, left_occ) in &self.occupancy[left_index..] {
+                let merged = if left_occ != Occupancy::Unknown {
+                    changed = true;
+                    Occupancy::Unknown
+                } else {
+                    left_occ
+                };
+                scratch.occupancy.push((left_key, merged));
+            }
+            if right_index < other.occupancy.len() {
+                for &(right_key, _) in &other.occupancy[right_index..] {
+                    scratch.occupancy.push((right_key, Occupancy::Unknown));
+                }
+                changed = true;
+            }
+            std::mem::swap(&mut self.occupancy, &mut scratch.occupancy);
+        }
+
+        // Live tokens: union of sorted sets.
+        if !other.live.is_empty() {
+            scratch.live.clear();
+            scratch.live.reserve(self.live.len() + other.live.len());
+            let (mut left_index, mut right_index) = (0usize, 0usize);
+            while left_index < self.live.len() && right_index < other.live.len() {
+                let left = self.live[left_index];
+                let right = other.live[right_index];
+                match left.cmp(&right) {
+                    std::cmp::Ordering::Less => {
+                        scratch.live.push(left);
+                        left_index += 1;
+                    }
+                    std::cmp::Ordering::Greater => {
+                        scratch.live.push(right);
+                        changed = true;
+                        right_index += 1;
+                    }
+                    std::cmp::Ordering::Equal => {
+                        scratch.live.push(left);
+                        left_index += 1;
+                        right_index += 1;
+                    }
+                }
+            }
+            scratch.live.extend_from_slice(&self.live[left_index..]);
+            if right_index < other.live.len() {
+                scratch.live.extend_from_slice(&other.live[right_index..]);
+                changed = true;
+            }
+            std::mem::swap(&mut self.live, &mut scratch.live);
+        }
+
         changed
     }
 
     fn consume(
         &mut self,
-        module: &TerminalModule,
+        analysis: &Analysis<'_>,
         machine: &TerminalMachine,
         argument: &StructuralArgument,
     ) {
-        if argument.access != StructuralAccess::Owned {
+        if argument.access != StructuralAccess::Owned || self.live.is_empty() {
             return;
         }
         if argument.path.is_empty() {
@@ -443,12 +880,12 @@ impl State {
             .structural_place_type(argument.place)
             .and_then(|root| {
                 crate::runtime_structural_path_tip(
-                    module.types.structural_types.iter(),
+                    analysis.module.types.structural_types.iter(),
                     root,
                     &argument.path,
                 )
             })
-            .map_or(&[][..], |ty| token_kinds(module, ty.id));
+            .map_or(&[][..], |ty| analysis.token_kinds(ty.id));
         if !moved_kinds.is_empty() {
             self.live.retain(|(place, held)| {
                 *place != argument.place || !moved_kinds.contains(&held.kind)
@@ -456,12 +893,25 @@ impl State {
         }
     }
 
-    fn snapshot(&self, machine: MachineId, operation: OperationId, action: Action) -> Snapshot {
+    fn snapshot(
+        &self,
+        pool: &PathPool,
+        machine: MachineId,
+        operation: OperationId,
+        action: Action,
+    ) -> Snapshot {
         Snapshot {
             machine,
             operation,
             action,
-            live: self.live.iter().map(|(_, held)| held.clone()).collect(),
+            live: self
+                .live
+                .iter()
+                .map(|(_, held)| Held {
+                    kind: held.kind,
+                    resource: pool.materialize(held.resource),
+                })
+                .collect(),
             spawned: false,
         }
     }
@@ -481,9 +931,43 @@ struct Analysis<'a> {
     offsets: Vec<usize>,
     task_offset: usize,
     callable_values: std::cell::OnceCell<Option<CallbackProgram<'a>>>,
+    token_kinds_by_slot: Vec<&'static [Kind]>,
+    carries_token_by_slot: Vec<bool>,
+    is_task_by_slot: Vec<bool>,
+    core_op_by_machine: Vec<Option<&'static str>>,
 }
 
 impl Analysis<'_> {
+    #[inline]
+    fn type_slot(&self, identity: StructuralTypeId) -> Option<usize> {
+        type_position(&self.module.types.structural_types, identity)
+    }
+
+    #[inline]
+    fn token_kinds(&self, identity: StructuralTypeId) -> &'static [Kind] {
+        self.type_slot(identity)
+            .map_or(&[], |slot| self.token_kinds_by_slot[slot])
+    }
+
+    #[inline]
+    fn carries_token(&self, identity: StructuralTypeId) -> bool {
+        self.type_slot(identity)
+            .is_none_or(|slot| self.carries_token_by_slot[slot])
+    }
+
+    #[inline]
+    fn is_task_type(&self, identity: StructuralTypeId) -> bool {
+        self.type_slot(identity)
+            .is_some_and(|slot| self.is_task_by_slot[slot])
+    }
+
+    #[inline]
+    fn core_operation(&self, machine_id: MachineId) -> Option<&'static str> {
+        self.slots
+            .slot(machine_id)
+            .and_then(|slot| self.core_op_by_machine[slot])
+    }
+
     fn task_completion_root(&self, worker: MachineId) -> Option<PlacePath> {
         self.slots
             .slot(worker)
@@ -495,6 +979,7 @@ impl Analysis<'_> {
     }
 
     fn substitute_path(
+        pool: &mut PathPool,
         state: &State,
         summary_inputs: usize,
         actuals: &[PlacePath],
@@ -527,17 +1012,21 @@ impl Analysis<'_> {
         {
             path.path.extend_from_slice(&resource.path);
         }
-        state.resolve_field(path)
+        let key = pool.intern(path);
+        let resolved = state.resolve_field(pool, key);
+        pool.materialize(resolved)
     }
 
     fn resolve_capacity_target(
         &self,
+        pool: &mut PathPool,
         state: &State,
         caller_inputs: usize,
         mapped: PlacePath,
     ) -> PlacePath {
-        if let Some(pool) = state.lookup_task_pool(&mapped) {
-            pool
+        let mapped_key = pool.intern(mapped.clone());
+        if let Some(task_pool) = state.lookup_task_pool(mapped_key) {
+            pool.materialize(task_pool)
         } else if mapped.root.is_some_and(|index| index < caller_inputs) {
             mapped
         } else if self.is_task_completion_root(&mapped) {
@@ -549,27 +1038,19 @@ impl Analysis<'_> {
 
     fn project(
         &self,
+        pool: &mut PathPool,
+        machine_slot: usize,
         machine: &TerminalMachine,
         state: &State,
         place: PlaceId,
         path: &[StructuralPathSegment],
-    ) -> PlacePath {
-        let mut origin = state
-            .origins
-            .iter()
-            .find(|(source, _)| *source == place)
-            .map_or_else(
-                || {
-                    root(
-                        self.offsets[self.slots.slot(machine.id).expect("checked machine")]
-                            + place.get() as usize,
-                    )
-                },
-                |(_, resource)| resource.clone(),
-            );
+    ) -> PathKey {
+        let bound_origin = state.origin(place);
+        let mut origin = bound_origin
+            .unwrap_or_else(|| PathKey::Root(self.offsets[machine_slot] + place.get() as usize));
         if !path.is_empty() {
             let Some(identity) = machine.structural_place_type(place) else {
-                return unknown();
+                return PathKey::Unknown;
             };
             // Both halves of a one-shot or channel borrow the same Slot.
             // Their field positions describe ownership, not separate resources.
@@ -584,31 +1065,54 @@ impl Analysis<'_> {
                 identity,
                 path,
             ) else {
-                return unknown();
+                return PathKey::Unknown;
             };
+            if segments.contains(&terminal_psi::ResolvedStructuralPathSegment::Referent)
+                && bound_origin.is_none()
+            {
+                return PathKey::Unknown;
+            }
+            let mut materialized = None;
             for segment in segments {
-                if segment == terminal_psi::ResolvedStructuralPathSegment::Referent {
-                    if !state.origins.iter().any(|(source, _)| *source == place) {
-                        return unknown();
-                    }
-                } else {
-                    origin.path.push(segment);
+                if segment != terminal_psi::ResolvedStructuralPathSegment::Referent {
+                    materialized
+                        .get_or_insert_with(|| pool.materialize(origin))
+                        .path
+                        .push(segment);
                 }
             }
+            if let Some(extended) = materialized {
+                origin = pool.intern(extended);
+            }
         }
-        state.resolve_field(origin)
+        state.resolve_field(pool, origin)
     }
 
-    fn arguments(
+    fn arguments_keys(
         &self,
+        pool: &mut PathPool,
+        machine_slot: usize,
         machine: &TerminalMachine,
         state: &State,
         arguments: &[StructuralArgument],
-    ) -> Vec<PlacePath> {
+    ) -> Vec<PathKey> {
         arguments
             .iter()
-            .map(|argument| self.project(machine, state, argument.place, &argument.path))
+            .map(|argument| {
+                self.project(
+                    pool,
+                    machine_slot,
+                    machine,
+                    state,
+                    argument.place,
+                    &argument.path,
+                )
+            })
             .collect()
+    }
+
+    fn materialize_keys(&self, pool: &PathPool, keys: &[PathKey]) -> Vec<PlacePath> {
+        keys.iter().map(|&key| pool.materialize(key)).collect()
     }
 
     fn callback(
@@ -820,12 +1324,13 @@ impl Analysis<'_> {
             inputs: machine.structural_parameters.len(),
             ..Default::default()
         };
-        if let Some(primitive) = core_operation(self.module, machine) {
+        let machine_slot = self.slots.slot(machine.id).expect("checked machine");
+        if let Some(primitive) = self.core_op_by_machine[machine_slot] {
             let payload_carries_token = machine
                 .structural_parameters
                 .iter()
                 .skip(1)
-                .any(|parameter| carries_token(self.module, parameter.structural_type));
+                .any(|parameter| self.carries_token(parameter.structural_type));
             let action = match primitive {
                 "acquire" => Action::Wait(WaitTarget::new(ResourceRole::Lock, root(0))),
                 "acquire_permit" => Action::Wait(WaitTarget::new(ResourceRole::Permit, root(0))),
@@ -835,24 +1340,33 @@ impl Analysis<'_> {
                 "send" => Action::Wait(WaitTarget::new(ResourceRole::ChannelReceiver, root(0))),
                 _ => Action::Local,
             };
-            summary
-                .sites
-                .push(State::default().snapshot(machine.id, location(machine), action));
+            summary.sites.push(Snapshot {
+                machine: machine.id,
+                operation: location(machine),
+                action,
+                live: Vec::new(),
+                spawned: false,
+            });
             return summary;
         }
+        let mut pool = PathPool::default();
+        let mut join_scratch = JoinScratch::default();
         let mut initial = State::default();
         for (index, input) in machine.structural_parameters.iter().enumerate() {
-            let input_root = root(index);
-            initial.bind(input.place, input_root.clone());
-            let kinds = token_kinds(self.module, input.structural_type);
+            let input_root = PathKey::Root(index);
+            initial.bind(input.place, input_root);
+            let kinds = self.token_kinds(input.structural_type);
             if !kinds.is_empty() {
-                initial.push_tokens(input.place, kinds, &input_root);
+                initial.push_tokens(input.place, kinds, input_root);
             }
         }
         if !initial.live.is_empty() {
-            summary
-                .sites
-                .push(initial.snapshot(machine.id, location(machine), Action::Local));
+            summary.sites.push(initial.snapshot(
+                &pool,
+                machine.id,
+                location(machine),
+                Action::Local,
+            ));
         }
         let mut entries = vec![None; machine.blocks.len()];
         let entry = machine.block_slot(machine.entry).expect("checked entry");
@@ -870,7 +1384,13 @@ impl Analysis<'_> {
                 let result = operation.result.as_structural();
                 let mut origin = None;
                 if let Some(call) = operation.declared_invocation() {
-                    let actuals = self.arguments(machine, &state, call.structural_arguments);
+                    let actuals = self.arguments_keys(
+                        &mut pool,
+                        machine_slot,
+                        machine,
+                        &state,
+                        call.structural_arguments,
+                    );
                     if let Target::Boundary(slot) = call.callee
                         && let Some(boundary) = self.module.boundary_machine(slot)
                         && let Some(result) = result
@@ -884,20 +1404,30 @@ impl Analysis<'_> {
                         && let Ok(prepared) =
                             crate::calls::owned_activation::prepare_shape(self.module, boundary)
                     {
-                        let mut key = self.project(machine, &state, result.place, &[]);
-                        key.path
+                        let key = self.project(
+                            &mut pool,
+                            machine_slot,
+                            machine,
+                            &state,
+                            result.place,
+                            &[],
+                        );
+                        let mut key_path = pool.materialize(key);
+                        key_path
+                            .path
                             .push(terminal_psi::ResolvedStructuralPathSegment::Case(
                                 prepared.ready,
                             ));
-                        key.path
+                        key_path
+                            .path
                             .push(terminal_psi::ResolvedStructuralPathSegment::Field(
                                 prepared.owner,
                             ));
-                        state.bind_field(key, arguments.clone());
+                        let key = pool.intern(key_path);
+                        state.bind_field(&mut pool, key, *arguments);
                     }
-                    let result_kinds = result.map_or(&[][..], |output| {
-                        token_kinds(self.module, output.structural_type)
-                    });
+                    let result_kinds =
+                        result.map_or(&[][..], |output| self.token_kinds(output.structural_type));
                     let result_kind = result_kinds.first().copied();
                     let input = call.structural_arguments.first().and_then(|arg| {
                         let root = machine.structural_place_type(arg.place)?;
@@ -915,10 +1445,7 @@ impl Analysis<'_> {
                         owner(self.module, identity)
                     });
                     let callee_core = match call.callee {
-                        Target::Machine(callee) => self
-                            .module
-                            .machine(callee)
-                            .and_then(|body| core_operation(self.module, body)),
+                        Target::Machine(callee) => self.core_operation(callee),
                         Target::Boundary(_) => None,
                     };
                     let acquiring = matches!(
@@ -930,122 +1457,134 @@ impl Analysis<'_> {
                         call.structural_arguments.iter().skip(1).any(|argument| {
                             machine
                                 .structural_place_type(argument.place)
-                                .is_some_and(|ty| carries_token(self.module, ty))
+                                .is_some_and(|ty| self.carries_token(ty))
                         });
-                    let first_actual = actuals.first().cloned().unwrap_or_else(unknown);
+                    let first_actual = actuals.first().copied().unwrap_or(PathKey::Unknown);
                     if let Some(primitive) = callee_core {
                         match primitive {
                             "channel" => {
-                                state.set_occupancy(first_actual.clone(), Occupancy::KnownEmpty);
+                                state.set_occupancy(&pool, first_actual, Occupancy::KnownEmpty);
                             }
                             "send" => {
                                 if payload_carries_token {
                                     summary.sites.push(state.snapshot(
+                                        &pool,
                                         machine.id,
                                         at,
                                         Action::Store,
                                     ));
                                 }
-                                match state.get_occupancy(&first_actual) {
+                                match state.get_occupancy(&pool, first_actual) {
                                     Occupancy::KnownEmpty => {
                                         // Known available capacity: no wait edge, but `blocks?`
                                         // still forbids calling while `InterruptMaskGuard` is held.
                                         summary.sites.push(state.snapshot(
+                                            &pool,
                                             machine.id,
                                             at,
                                             Action::Block,
                                         ));
                                         state.set_occupancy(
-                                            first_actual.clone(),
+                                            &pool,
+                                            first_actual,
                                             Occupancy::KnownFull,
                                         );
                                     }
                                     Occupancy::KnownFull | Occupancy::Unknown => {
                                         let mut wait_site = state.snapshot(
+                                            &pool,
                                             machine.id,
                                             at,
                                             Action::Wait(WaitTarget::new(
                                                 ResourceRole::ChannelReceiver,
-                                                first_actual.clone(),
+                                                pool.materialize(first_actual),
                                             )),
                                         );
                                         wait_site.record_paired_channel_slots();
                                         summary.sites.push(wait_site);
-                                        state.degrade_occupancy_for(&first_actual);
+                                        state.degrade_occupancy_for(&pool, first_actual);
                                     }
                                 }
                             }
-                            "receive" => match state.get_occupancy(&first_actual) {
+                            "receive" => match state.get_occupancy(&pool, first_actual) {
                                 Occupancy::KnownFull => {
                                     summary.sites.push(state.snapshot(
+                                        &pool,
                                         machine.id,
                                         at,
                                         Action::Block,
                                     ));
-                                    state
-                                        .set_occupancy(first_actual.clone(), Occupancy::KnownEmpty);
+                                    state.set_occupancy(&pool, first_actual, Occupancy::KnownEmpty);
                                 }
                                 Occupancy::KnownEmpty | Occupancy::Unknown => {
                                     let mut wait_site = state.snapshot(
+                                        &pool,
                                         machine.id,
                                         at,
                                         Action::Wait(WaitTarget::new(
                                             ResourceRole::ChannelSender,
-                                            first_actual.clone(),
+                                            pool.materialize(first_actual),
                                         )),
                                     );
                                     wait_site.record_paired_channel_slots();
                                     summary.sites.push(wait_site);
-                                    state.degrade_occupancy_for(&first_actual);
+                                    state.degrade_occupancy_for(&pool, first_actual);
                                 }
                             },
                             "try_send" => {
                                 if payload_carries_token {
                                     summary.sites.push(state.snapshot(
+                                        &pool,
                                         machine.id,
                                         at,
                                         Action::Store,
                                     ));
                                 }
-                                state.degrade_occupancy_for(&first_actual);
+                                state.degrade_occupancy_for(&pool, first_actual);
                             }
                             "try_receive" | "close" | "close_receiver" => {
-                                state.degrade_occupancy_for(&first_actual);
+                                state.degrade_occupancy_for(&pool, first_actual);
                             }
                             "acquire" => {
                                 summary.sites.push(state.snapshot(
+                                    &pool,
                                     machine.id,
                                     at,
                                     Action::Wait(WaitTarget::new(
                                         ResourceRole::Lock,
-                                        first_actual.clone(),
+                                        pool.materialize(first_actual),
                                     )),
                                 ));
                             }
                             "acquire_permit" => {
                                 summary.sites.push(state.snapshot(
+                                    &pool,
                                     machine.id,
                                     at,
                                     Action::Wait(WaitTarget::new(
                                         ResourceRole::Permit,
-                                        first_actual.clone(),
+                                        pool.materialize(first_actual),
                                     )),
                                 ));
                             }
                             "wait" => {
                                 summary.sites.push(state.snapshot(
+                                    &pool,
                                     machine.id,
                                     at,
                                     Action::Wait(WaitTarget::new(
                                         ResourceRole::Obligation,
-                                        first_actual.clone(),
+                                        pool.materialize(first_actual),
                                     )),
                                 ));
                             }
                             "fulfill" if payload_carries_token => {
-                                summary
-                                    .sites
-                                    .push(state.snapshot(machine.id, at, Action::Store));
+                                summary.sites.push(state.snapshot(
+                                    &pool,
+                                    machine.id,
+                                    at,
+                                    Action::Store,
+                                ));
                             }
                             _ => {}
                         }
@@ -1058,22 +1597,28 @@ impl Analysis<'_> {
                                 if let Some(worker) = task_worker(self.module, boundary)
                                     && let Some(completion_root) = self.task_completion_root(worker)
                                 {
-                                    let pool_root =
-                                        actuals.first().cloned().unwrap_or_else(unknown);
-                                    let worker_actuals = actuals.get(1..).unwrap_or(&[]);
+                                    let pool_root_key =
+                                        actuals.first().copied().unwrap_or(PathKey::Unknown);
+                                    let pool_root = pool.materialize(pool_root_key);
+                                    let worker_actuals = self
+                                        .materialize_keys(&pool, actuals.get(1..).unwrap_or(&[]));
+                                    let completion_key = pool.intern(completion_root.clone());
+                                    let _caller_snap =
+                                        state.snapshot(&pool, machine.id, at, Action::Local);
                                     self.spawn_task(
+                                        &mut pool,
                                         &state,
                                         summary.inputs,
                                         &mut summary,
-                                        state.snapshot(machine.id, at, Action::Local),
+                                        _caller_snap,
                                         worker,
                                         &completion_root,
                                         &pool_root,
-                                        worker_actuals,
+                                        &worker_actuals,
                                     );
-                                    state.bind_task_pool(completion_root.clone(), pool_root);
+                                    state.bind_task_pool(completion_key, pool_root_key);
                                     if kind == TaskBoundary::Start {
-                                        origin = Some(completion_root);
+                                        origin = Some(completion_key);
                                     } else if let Some(result) = result
                                         && let Some((started_case, task_field)) =
                                             start_outcome_task_path(
@@ -1081,39 +1626,55 @@ impl Analysis<'_> {
                                                 result.structural_type,
                                             )
                                     {
-                                        let mut key =
-                                            self.project(machine, &state, result.place, &[]);
-                                        key.path.push(
+                                        let base = self.project(
+                                            &mut pool,
+                                            machine_slot,
+                                            machine,
+                                            &state,
+                                            result.place,
+                                            &[],
+                                        );
+                                        let mut key_path = pool.materialize(base);
+                                        key_path.path.push(
                                             terminal_psi::ResolvedStructuralPathSegment::Case(
                                                 started_case,
                                             ),
                                         );
-                                        key.path.push(
+                                        key_path.path.push(
                                             terminal_psi::ResolvedStructuralPathSegment::Field(
                                                 task_field,
                                             ),
                                         );
-                                        state.bind_field(key, completion_root);
+                                        let key = pool.intern(key_path);
+                                        state.bind_field(&mut pool, key, completion_key);
                                     }
                                 } else {
                                     summary.sites.push(state.snapshot(
+                                        &pool,
                                         machine.id,
                                         at,
                                         Action::Unknown,
                                     ));
                                 }
-                                self.call(
-                                    &state,
-                                    &mut summary,
-                                    state.snapshot(machine.id, at, Action::Local),
-                                    call.callee,
-                                    &actuals,
-                                );
+                                {
+                                    let _cs = state.snapshot(&pool, machine.id, at, Action::Local);
+                                    let _ma = self.materialize_keys(&pool, &actuals);
+                                    self.call(
+                                        &mut pool,
+                                        &state,
+                                        &mut summary,
+                                        _cs,
+                                        call.callee,
+                                        &_ma,
+                                    );
+                                }
                             }
                             TaskBoundary::Finish => {
-                                let task_origin = first_actual.clone();
-                                let pool_origin =
-                                    state.lookup_task_pool(&task_origin).unwrap_or_else(|| {
+                                let task_origin = pool.materialize(first_actual);
+                                let pool_origin = state
+                                    .lookup_task_pool(first_actual)
+                                    .map(|key| pool.materialize(key))
+                                    .unwrap_or_else(|| {
                                         if task_origin
                                             .root
                                             .is_some_and(|index| index < summary.inputs)
@@ -1124,6 +1685,7 @@ impl Analysis<'_> {
                                         }
                                     });
                                 summary.sites.push(state.snapshot(
+                                    &pool,
                                     machine.id,
                                     at,
                                     Action::Wait(WaitTarget::new(
@@ -1132,6 +1694,7 @@ impl Analysis<'_> {
                                     )),
                                 ));
                                 summary.sites.push(state.snapshot(
+                                    &pool,
                                     machine.id,
                                     at,
                                     Action::Wait(WaitTarget::new(
@@ -1139,26 +1702,27 @@ impl Analysis<'_> {
                                         pool_origin,
                                     )),
                                 ));
-                                self.call(
-                                    &state,
-                                    &mut summary,
-                                    state.snapshot(machine.id, at, Action::Local),
-                                    call.callee,
-                                    &actuals,
-                                );
+                                {
+                                    let _cs = state.snapshot(&pool, machine.id, at, Action::Local);
+                                    let _ma = self.materialize_keys(&pool, &actuals);
+                                    self.call(
+                                        &mut pool,
+                                        &state,
+                                        &mut summary,
+                                        _cs,
+                                        call.callee,
+                                        &_ma,
+                                    );
+                                }
                             }
                             TaskBoundary::RequestCancel => {
-                                self.call(
-                                    &state,
-                                    &mut summary,
-                                    state.snapshot(machine.id, at, Action::Local),
-                                    call.callee,
-                                    &actuals,
-                                );
+                                let _cs = state.snapshot(&pool, machine.id, at, Action::Local);
+                                let _ma = self.materialize_keys(&pool, &actuals);
+                                self.call(&mut pool, &state, &mut summary, _cs, call.callee, &_ma);
                             }
                         }
                         for path in &actuals {
-                            state.degrade_occupancy_for(path);
+                            state.degrade_occupancy_for(&pool, *path);
                         }
                     } else {
                         let first_owned = call
@@ -1183,26 +1747,28 @@ impl Analysis<'_> {
                             Some("toolchain::ChannelSender" | "toolchain::Obligation")
                         ) && payload_carries_token
                         {
-                            summary
-                                .sites
-                                .push(state.snapshot(machine.id, at, Action::Store));
+                            summary.sites.push(state.snapshot(
+                                &pool,
+                                machine.id,
+                                at,
+                                Action::Store,
+                            ));
                         }
                         if let Some(role) = synthetic_wait_role {
                             let mut wait_site = state.snapshot(
+                                &pool,
                                 machine.id,
                                 at,
-                                Action::Wait(WaitTarget::new(role, first_actual.clone())),
+                                Action::Wait(WaitTarget::new(role, pool.materialize(first_actual))),
                             );
                             wait_site.record_paired_channel_slots();
                             summary.sites.push(wait_site);
                         }
-                        self.call(
-                            &state,
-                            &mut summary,
-                            state.snapshot(machine.id, at, Action::Local),
-                            call.callee,
-                            &actuals,
-                        );
+                        {
+                            let _cs = state.snapshot(&pool, machine.id, at, Action::Local);
+                            let _ma = self.materialize_keys(&pool, &actuals);
+                            self.call(&mut pool, &state, &mut summary, _cs, call.callee, &_ma);
+                        }
                         if let Target::Machine(callee_id) = call.callee
                             && let Some(callee_summary) = self
                                 .slots
@@ -1210,39 +1776,44 @@ impl Analysis<'_> {
                                 .and_then(|slot| self.summaries[slot].as_ref())
                             && let Some(returned) = &callee_summary.returned_origin
                         {
+                            let materialized_actuals = self.materialize_keys(&pool, &actuals);
                             let mapped_origin = Self::substitute_path(
+                                &mut pool,
                                 &state,
                                 callee_summary.inputs,
-                                &actuals,
+                                &materialized_actuals,
                                 false,
                                 returned,
                             );
+                            let mapped_origin_key = pool.intern(mapped_origin);
                             if let Some(returned_pool) = &callee_summary.returned_task_pool {
                                 let mapped_pool = Self::substitute_path(
+                                    &mut pool,
                                     &state,
                                     callee_summary.inputs,
-                                    &actuals,
+                                    &materialized_actuals,
                                     false,
                                     returned_pool,
                                 );
-                                state.bind_task_pool(mapped_origin.clone(), mapped_pool);
+                                let mapped_pool_key = pool.intern(mapped_pool);
+                                state.bind_task_pool(mapped_origin_key, mapped_pool_key);
                             }
-                            origin = Some(mapped_origin);
+                            origin = Some(mapped_origin_key);
                         }
                         // Passing either channel endpoint or its slot to any non-core
                         // callable (helper, callback, spawn, boundary) can mutate or
                         // share occupancy concurrently; degrade its local summary.
                         for path in &actuals {
-                            state.degrade_occupancy_for(path);
+                            state.degrade_occupancy_for(&pool, *path);
                         }
                     }
                     for argument in call.structural_arguments {
-                        state.consume(self.module, machine, argument);
+                        state.consume(self, machine, argument);
                     }
                     if origin.is_none()
                         && (!result_kinds.is_empty()
                             || result.is_some_and(|output| {
-                                is_task_type(self.module, output.structural_type)
+                                self.is_task_type(output.structural_type)
                                     || matches!(
                                         self.module
                                             .structural_type(output.structural_type)
@@ -1254,21 +1825,32 @@ impl Analysis<'_> {
                         origin = Some(if acquiring || matches!(input, Some("toolchain::Slot")) {
                             first_actual
                         } else {
-                            unknown()
+                            PathKey::Unknown
                         });
                     }
                 } else if let Some(call) = operation.kind.callable_invocation() {
-                    let actuals = self.arguments(machine, &state, call.structural_arguments);
+                    let actuals = self.arguments_keys(
+                        &mut pool,
+                        machine_slot,
+                        machine,
+                        &state,
+                        call.structural_arguments,
+                    );
                     if let Some(callbacks) = self.callbacks(machine, operation) {
                         for callback in callbacks {
                             let first = summary.sites.len();
-                            self.call(
-                                &state,
-                                &mut summary,
-                                state.snapshot(machine.id, at, Action::Local),
-                                Target::Machine(callback),
-                                &actuals,
-                            );
+                            {
+                                let _cs = state.snapshot(&pool, machine.id, at, Action::Local);
+                                let _ma = self.materialize_keys(&pool, &actuals);
+                                self.call(
+                                    &mut pool,
+                                    &state,
+                                    &mut summary,
+                                    _cs,
+                                    Target::Machine(callback),
+                                    &_ma,
+                                );
+                            }
                             for site in &mut summary.sites[first..] {
                                 if let Action::Wait(wait) = &site.action {
                                     site.action = Action::Callback(wait.clone());
@@ -1279,7 +1861,7 @@ impl Analysis<'_> {
                         && call.structural_arguments.iter().all(|argument| {
                             machine
                                 .structural_place_type(argument.place)
-                                .is_some_and(|ty| !carries_token(self.module, ty))
+                                .is_some_and(|ty| !self.carries_token(ty))
                         })
                     {
                         // Verified pure callback contract cannot wait, block, suspend,
@@ -1287,27 +1869,36 @@ impl Analysis<'_> {
                     } else {
                         summary
                             .sites
-                            .push(state.snapshot(machine.id, at, Action::Unknown));
+                            .push(state.snapshot(&pool, machine.id, at, Action::Unknown));
                     }
                     for path in &actuals {
-                        state.degrade_occupancy_for(path);
+                        state.degrade_occupancy_for(&pool, *path);
                     }
                     for argument in call.structural_arguments {
-                        state.consume(self.module, machine, argument);
+                        state.consume(self, machine, argument);
                     }
                 } else if let OperationKind::EstablishReference { source, .. }
                 | OperationKind::MoveStructuralValue { source } = &operation.kind
                 {
-                    origin = Some(self.project(machine, &state, source.place, &source.path));
-                    state.consume(self.module, machine, source);
+                    origin = Some(self.project(
+                        &mut pool,
+                        machine_slot,
+                        machine,
+                        &state,
+                        source.place,
+                        &source.path,
+                    ));
+                    state.consume(self, machine, source);
                 } else if let OperationKind::StructuralLeafCopy { source, path } = &operation.kind {
-                    origin = Some(self.project(machine, &state, *source, path));
+                    origin =
+                        Some(self.project(&mut pool, machine_slot, machine, &state, *source, path));
                 } else if let OperationKind::MoveStructuralField { source, path, .. } =
                     &operation.kind
                 {
-                    origin = Some(self.project(machine, &state, *source, path));
+                    origin =
+                        Some(self.project(&mut pool, machine_slot, machine, &state, *source, path));
                     if let Some(output) = result {
-                        let moved_kinds = token_kinds(self.module, output.structural_type);
+                        let moved_kinds = self.token_kinds(output.structural_type);
                         if !moved_kinds.is_empty() {
                             state.live.retain(|(place, held)| {
                                 place != source || !moved_kinds.contains(&held.kind)
@@ -1316,7 +1907,7 @@ impl Analysis<'_> {
                     }
                 } else if let OperationKind::DecomposeStructuralValue { subject } = &operation.kind
                 {
-                    state.consume(self.module, machine, subject);
+                    state.consume(self, machine, subject);
                 } else if let OperationKind::StoreStructuralField {
                     value,
                     destination,
@@ -1328,69 +1919,106 @@ impl Analysis<'_> {
                     if (state.live.iter().any(|(place, _)| *place == value.place)
                         || machine
                             .structural_place_type(value.place)
-                            .is_some_and(|ty| carries_token(self.module, ty)))
+                            .is_some_and(|ty| self.carries_token(ty)))
                         && (machine.structural_parameter(*destination).is_some()
                             || path.contains(&StructuralPathSegment::Referent))
                     {
-                        let escaped = self.project(machine, &state, value.place, &value.path);
-                        state.degrade_occupancy_for(&escaped);
+                        let escaped = self.project(
+                            &mut pool,
+                            machine_slot,
+                            machine,
+                            &state,
+                            value.place,
+                            &value.path,
+                        );
+                        state.degrade_occupancy_for(&pool, escaped);
                         summary
                             .sites
-                            .push(state.snapshot(machine.id, at, Action::Store));
+                            .push(state.snapshot(&pool, machine.id, at, Action::Store));
                     } else if path.is_empty()
                         && field.is_none()
                         && value.access == StructuralAccess::Owned
                     {
                         // Initializing a local moves the debt from the temporary.
-                        let resource = self.project(machine, &state, value.place, &value.path);
-                        state.consume(self.module, machine, value);
-                        state.bind(*destination, resource.clone());
+                        let resource = self.project(
+                            &mut pool,
+                            machine_slot,
+                            machine,
+                            &state,
+                            value.place,
+                            &value.path,
+                        );
+                        state.consume(self, machine, value);
+                        state.bind(*destination, resource);
                         if let Some(dest_type) = machine.structural_place_type(*destination) {
-                            let dest_kinds = token_kinds(self.module, dest_type);
+                            let dest_kinds = self.token_kinds(dest_type);
                             if !dest_kinds.is_empty() {
                                 state.live.retain(|(place, _)| place != destination);
-                                state.push_tokens(*destination, dest_kinds, &resource);
+                                state.push_tokens(*destination, dest_kinds, resource);
                             }
                         }
                     } else {
-                        let stored = self.project(machine, &state, value.place, &value.path);
-                        state.degrade_occupancy_for(&stored);
+                        let stored = self.project(
+                            &mut pool,
+                            machine_slot,
+                            machine,
+                            &state,
+                            value.place,
+                            &value.path,
+                        );
+                        state.degrade_occupancy_for(&pool, stored);
                     }
                 } else if let OperationKind::EstablishRecord { fields } = &operation.kind
                     && let Some(record) = result
                 {
                     for field in fields {
                         if let Some(argument) = field.value.as_structural() {
-                            let mut key = self.project(machine, &state, record.place, &[]);
-                            key.path
-                                .push(terminal_psi::ResolvedStructuralPathSegment::Field(
-                                    field.field,
-                                ));
-                            let value =
-                                self.project(machine, &state, argument.place, &argument.path);
-                            state.degrade_occupancy_for(&value);
-                            state.bind_field(key, value);
+                            let key = self.project(
+                                &mut pool,
+                                machine_slot,
+                                machine,
+                                &state,
+                                record.place,
+                                &[],
+                            );
+                            let key = pool.push_segment(
+                                key,
+                                terminal_psi::ResolvedStructuralPathSegment::Field(field.field),
+                            );
+                            let value = self.project(
+                                &mut pool,
+                                machine_slot,
+                                machine,
+                                &state,
+                                argument.place,
+                                &argument.path,
+                            );
+                            state.degrade_occupancy_for(&pool, value);
+                            state.bind_field(&mut pool, key, value);
                         }
                     }
                 } else if matches!(operation.kind, OperationKind::TrappingInteger { .. }) {
                     summary
                         .sites
-                        .push(state.snapshot(machine.id, at, Action::Crash));
+                        .push(state.snapshot(&pool, machine.id, at, Action::Crash));
                 }
                 if operation.suspension_crossing.is_some() {
                     summary
                         .sites
-                        .push(state.snapshot(machine.id, at, Action::Suspend));
+                        .push(state.snapshot(&pool, machine.id, at, Action::Suspend));
                 }
                 if let Some(result) = result {
                     if !matches!(operation.kind, OperationKind::EstablishStructuralLocal {}) {
-                        let kinds = token_kinds(self.module, result.structural_type);
+                        let kinds = self.token_kinds(result.structural_type);
                         if !kinds.is_empty() {
-                            let resource = origin.clone().unwrap_or_else(unknown);
-                            state.push_tokens(result.place, kinds, &resource);
-                            summary
-                                .sites
-                                .push(state.snapshot(machine.id, at, Action::Local));
+                            let resource = origin.unwrap_or(PathKey::Unknown);
+                            state.push_tokens(result.place, kinds, resource);
+                            summary.sites.push(state.snapshot(
+                                &pool,
+                                machine.id,
+                                at,
+                                Action::Local,
+                            ));
                         }
                     }
                     if let Some(origin) = origin {
@@ -1399,16 +2027,27 @@ impl Analysis<'_> {
                 }
             }
             if let Some((_, call)) = block.terminator.declared_invocation() {
+                let _t_snap = state.snapshot(&pool, machine.id, at, Action::Local);
+                let _t_keys = self.arguments_keys(
+                    &mut pool,
+                    machine_slot,
+                    machine,
+                    &state,
+                    call.structural_arguments,
+                );
+                let _t_args = self.materialize_keys(&pool, &_t_keys);
                 self.call(
+                    &mut pool,
                     &state,
                     &mut summary,
-                    state.snapshot(machine.id, at, Action::Local),
+                    _t_snap,
                     call.callee,
-                    &self.arguments(machine, &state, call.structural_arguments),
+                    &_t_args,
                 );
             }
             if let Terminator::Crash { cause, .. } = block.terminator {
                 summary.sites.push(state.snapshot(
+                    &pool,
                     machine.id,
                     at,
                     match cause {
@@ -1418,40 +2057,49 @@ impl Analysis<'_> {
                 ));
             }
             let cleanup =
-                |summary: &mut TokenSummary,
+                |pool: &mut PathPool,
+                 summary: &mut TokenSummary,
                  actions: &[terminal_psi::TerminalAffineCleanupAction]| {
                     for action in actions {
                         if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(invocation) =
                             action
                         {
+                            let _cl_snap = state.snapshot(pool, machine.id, at, Action::Local);
+                            let _cl_keys = self.arguments_keys(
+                                pool,
+                                machine_slot,
+                                machine,
+                                &state,
+                                std::slice::from_ref(&invocation.subject),
+                            );
+                            let _cl_args = self.materialize_keys(pool, &_cl_keys);
                             self.call(
+                                pool,
                                 &state,
                                 summary,
-                                state.snapshot(machine.id, at, Action::Local),
+                                _cl_snap,
                                 Target::Machine(invocation.cleanup_machine),
-                                &self.arguments(
-                                    machine,
-                                    &state,
-                                    std::slice::from_ref(&invocation.subject),
-                                ),
+                                &_cl_args,
                             );
                         }
                     }
                 };
             if let Terminator::ReturnStructural { source, .. } = &block.terminator {
-                let returned = self.project(machine, &state, *source, &[]);
-                let returned_pool = state.lookup_task_pool(&returned);
-                if self.is_task_completion_root(&returned) || returned_pool.is_some() {
+                let returned = self.project(&mut pool, machine_slot, machine, &state, *source, &[]);
+                let returned_pool = state.lookup_task_pool(returned);
+                let returned_path = pool.materialize(returned);
+                if self.is_task_completion_root(&returned_path) || returned_pool.is_some() {
                     match &mut summary.returned_origin {
-                        Some(prior) if prior != &returned => *prior = unknown(),
+                        Some(prior) if prior != &returned_path => *prior = unknown(),
                         Some(_) => {}
-                        None => summary.returned_origin = Some(returned.clone()),
+                        None => summary.returned_origin = Some(returned_path),
                     }
-                    if let Some(pool) = returned_pool {
+                    if let Some(task_pool) = returned_pool {
+                        let task_pool_path = pool.materialize(task_pool);
                         match &mut summary.returned_task_pool {
-                            Some(prior) if prior != &pool => *prior = unknown(),
+                            Some(prior) if prior != &task_pool_path => *prior = unknown(),
                             Some(_) => {}
-                            None => summary.returned_task_pool = Some(pool),
+                            None => summary.returned_task_pool = Some(task_pool_path),
                         }
                     } else if let Some(prior) = &mut summary.returned_task_pool {
                         *prior = unknown();
@@ -1468,24 +2116,31 @@ impl Analysis<'_> {
                 cleanup_actions, ..
             } = &block.terminator
             {
-                cleanup(&mut summary, cleanup_actions);
+                cleanup(&mut pool, &mut summary, cleanup_actions);
             }
             for edge in crate::control_graph::forwarded_bindings(block) {
                 let target = edge.target;
                 let arguments = edge.structural_arguments;
-                cleanup(&mut summary, edge.cleanup_actions);
+                cleanup(&mut pool, &mut summary, edge.cleanup_actions);
                 let next = machine.block_slot(target).expect("checked successor");
                 let mut outgoing = state.clone();
                 for (argument, parameter) in arguments
                     .iter()
                     .zip(&machine.blocks[next].structural_parameters)
                 {
-                    let resource = self.project(machine, &state, argument.place, &argument.path);
-                    outgoing.consume(self.module, machine, argument);
-                    outgoing.bind(parameter.place, resource.clone());
-                    let kinds = token_kinds(self.module, parameter.structural_type);
+                    let resource = self.project(
+                        &mut pool,
+                        machine_slot,
+                        machine,
+                        &state,
+                        argument.place,
+                        &argument.path,
+                    );
+                    outgoing.consume(self, machine, argument);
+                    outgoing.bind(parameter.place, resource);
+                    let kinds = self.token_kinds(parameter.structural_type);
                     if !kinds.is_empty() {
-                        outgoing.push_tokens(parameter.place, kinds, &resource);
+                        outgoing.push_tokens(parameter.place, kinds, resource);
                     }
                 }
                 if dominators
@@ -1494,10 +2149,10 @@ impl Analysis<'_> {
                 {
                     summary
                         .sites
-                        .push(outgoing.snapshot(machine.id, at, Action::BackEdge));
+                        .push(outgoing.snapshot(&pool, machine.id, at, Action::BackEdge));
                 }
                 if let Some(prior) = &mut entries[next] {
-                    if !prior.join(&outgoing) {
+                    if !prior.join(&pool, &mut join_scratch, &outgoing) {
                         continue;
                     }
                 } else {
@@ -1529,6 +2184,7 @@ impl Analysis<'_> {
 
     fn spawn_task(
         &self,
+        pool: &mut PathPool,
         state: &State,
         caller_inputs: usize,
         output: &mut TokenSummary,
@@ -1578,13 +2234,13 @@ impl Analysis<'_> {
         for site in &summary.sites {
             let mut nested = site.clone();
             nested.map_paths(|resource| {
-                Self::substitute_path(state, summary.inputs, worker_actuals, false, resource)
+                Self::substitute_path(pool, state, summary.inputs, worker_actuals, false, resource)
             });
             if let Action::Wait(wait) | Action::Callback(wait) = &mut nested.action
                 && wait.role == ResourceRole::WorkerCapacity
             {
                 wait.target =
-                    self.resolve_capacity_target(state, caller_inputs, wait.target.clone());
+                    self.resolve_capacity_target(pool, state, caller_inputs, wait.target.clone());
             }
             if !nested.spawned {
                 for held in &task_held {
@@ -1606,17 +2262,19 @@ impl Analysis<'_> {
 
     fn call(
         &self,
+        pool: &mut PathPool,
         state: &State,
         output: &mut TokenSummary,
         caller: Snapshot,
         target: Target,
         actuals: &[PlacePath],
     ) {
-        self.call_inner(state, output, caller, target, actuals, false);
+        self.call_inner(pool, state, output, caller, target, actuals, false);
     }
 
     fn call_inner(
         &self,
+        pool: &mut PathPool,
         state: &State,
         output: &mut TokenSummary,
         mut caller: Snapshot,
@@ -1725,6 +2383,7 @@ impl Analysis<'_> {
                 if !bodies.is_empty() {
                     for body in bodies {
                         self.call_inner(
+                            pool,
                             state,
                             output,
                             caller.clone(),
@@ -1758,13 +2417,13 @@ impl Analysis<'_> {
         for site in &summary.sites {
             let mut nested = site.clone();
             nested.map_paths(|resource| {
-                Self::substitute_path(state, summary.inputs, actuals, imported, resource)
+                Self::substitute_path(pool, state, summary.inputs, actuals, imported, resource)
             });
             if let Action::Wait(wait) | Action::Callback(wait) = &mut nested.action
                 && wait.role == ResourceRole::WorkerCapacity
             {
                 wait.target =
-                    self.resolve_capacity_target(state, output.inputs, wait.target.clone());
+                    self.resolve_capacity_target(pool, state, output.inputs, wait.target.clone());
             }
             if imported {
                 nested.machine = caller.machine;
@@ -1911,14 +2570,66 @@ pub(super) fn collect(
     let task_offset = offset;
     let Ok(slots) = MachineSlots::new(module) else {
         if let Some(machine) = module.machines.first() {
-            result.sites.push(State::default().snapshot(
-                machine.id,
-                location(machine),
-                Action::Unknown,
-            ));
+            result.sites.push(Snapshot {
+                machine: machine.id,
+                operation: location(machine),
+                action: Action::Unknown,
+                live: Vec::new(),
+                spawned: false,
+            });
         }
         return result;
     };
+    let catalog = &module.types.structural_types;
+    let token_kinds_by_slot: Vec<&'static [Kind]> = catalog
+        .iter()
+        .map(|row| token_kinds(module, row.id))
+        .collect();
+    let is_task_by_slot: Vec<bool> = catalog
+        .iter()
+        .map(|row| is_task_type(module, row.id))
+        .collect();
+    let mut carries_token_by_slot: Vec<bool> = token_kinds_by_slot
+        .iter()
+        .map(|kinds| !kinds.is_empty())
+        .collect();
+    let mut reverse_edges: Vec<Vec<usize>> = vec![Vec::new(); catalog.len()];
+    let mut bfs_queue: Vec<usize> = carries_token_by_slot
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, &has)| has.then_some(slot))
+        .collect();
+    for (slot, row) in catalog.iter().enumerate() {
+        if let StructuralTypeShape::FixedArray { element, .. }
+        | StructuralTypeShape::ElementView { element, .. }
+        | StructuralTypeShape::Reference {
+            referent: element, ..
+        } = row.shape
+            && let Some(child_slot) = type_position(catalog, element)
+        {
+            reverse_edges[child_slot].push(slot);
+        }
+        for field in row.shape.fields() {
+            if let Some(child) = field.field_type.as_structural().or(field.inline_carrier)
+                && let Some(child_slot) = type_position(catalog, child)
+            {
+                reverse_edges[child_slot].push(slot);
+            }
+        }
+    }
+    while let Some(child_slot) = bfs_queue.pop() {
+        for &parent_slot in &reverse_edges[child_slot] {
+            if !carries_token_by_slot[parent_slot] {
+                carries_token_by_slot[parent_slot] = true;
+                bfs_queue.push(parent_slot);
+            }
+        }
+    }
+    let core_op_by_machine: Vec<Option<&'static str>> = module
+        .machines
+        .iter()
+        .map(|machine| core_operation(module, machine))
+        .collect();
     let mut analysis = Analysis {
         slots,
         module,
@@ -1928,6 +2639,10 @@ pub(super) fn collect(
         offsets,
         task_offset,
         callable_values: std::cell::OnceCell::new(),
+        token_kinds_by_slot,
+        carries_token_by_slot,
+        is_task_by_slot,
+        core_op_by_machine,
     };
     if let Some(entry) = entry {
         analysis.build(entry);
@@ -1938,20 +2653,22 @@ pub(super) fn collect(
         {
             result = summary.clone();
         } else {
-            result.sites.push(State::default().snapshot(
-                entry,
-                OperationId::new(1).expect("nonzero"),
-                Action::Unknown,
-            ));
+            result.sites.push(Snapshot {
+                machine: entry,
+                operation: OperationId::new(1).expect("nonzero"),
+                action: Action::Unknown,
+                live: Vec::new(),
+                spawned: false,
+            });
         }
     }
     for registration in &module.interfaces.installed_interrupt_registrations {
-        let unresolved = || {
-            State::default().snapshot(
-                registration.machine,
-                registration.operation,
-                Action::Unknown,
-            )
+        let unresolved = || Snapshot {
+            machine: registration.machine,
+            operation: registration.operation,
+            action: Action::Unknown,
+            live: Vec::new(),
+            spawned: false,
         };
         let Some(installer) = module
             .boundary_machine(registration.installer)

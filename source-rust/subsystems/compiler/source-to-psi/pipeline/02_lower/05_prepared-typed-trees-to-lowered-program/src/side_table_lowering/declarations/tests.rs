@@ -1144,6 +1144,7 @@ fn reachability_follows_every_application_of_a_source_and_only_its_callbacks() {
             &[],
             &[],
             false,
+            None,
         );
         for (position, expected) in [true, true, true, false, with_closed_call]
             .into_iter()

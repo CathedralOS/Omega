@@ -1,3 +1,4 @@
+use read/proofs/embed_equations.omg;
 use read/proofs/predicate_summaries.omg;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use read/binary_operators.omg as binary;
@@ -862,17 +863,178 @@ machine retain_no_wrap_args(
         !is_unsigned_or_address_64(@typed.pool, typed.expr_types[base_idx - 1]) || !is_unsigned_or_address_64(@typed.pool, typed.expr_types[len_idx - 1]) ->
             false,
         _ -> {
-            let base_subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, owner, base_idx - 1);
-            let len_subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, owner, len_idx - 1);
+            let param_owner: Target = match owner {
+                Target::Machine { machine_index,.. } -> Target::Machine { machine_index: machine_index, postcondition: false },
+                _ -> owner
+            };
+            let base_subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, param_owner, base_idx - 1);
+            let len_subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, param_owner, len_idx - 1);
             let record_ok: bool8 = owner in Target::Record && base_subj.field != 0u32 && len_subj.field != 0u32;
             let machine_ok: bool8 = !(owner in Target::Record) && base_subj.local != 0u32 && len_subj.local != 0u32 && base_subj.field == 0u32
                 && len_subj.field == 0u32;
-            (record_ok || machine_ok) && retain_guard(
-                program,
-                owner,
-                |tside|::TYPE_U64,
-                |ir|::ScalarGuard::NoWrap { base: base_subj, length: len_subj, strict_u64: false }
-            )
+            (record_ok || machine_ok) && retain_no_wrap_guard(program, owner, base_subj, len_subj, false)
+        }
+    }
+}
+
+machine retain_no_wrap_guard(
+    program: @mutable |ir|::LoweredProgram,
+    owner: Target,
+    base_subject: |ir|::GuardSubject,
+    length_subject: |ir|::GuardSubject,
+    strict_u64: bool8
+) -> bool8 {
+    let predicate: |ir|::ScalarGuard = |ir|::ScalarGuard::NoWrap {
+        base: base_subject,
+        length: length_subject,
+        strict_u64: strict_u64
+    };
+    match owner {
+        Target::Machine { machine_index, postcondition } ->
+            match postcondition {
+                false -> retain_guard(program, owner, |tside|::TYPE_U64, predicate),
+                true ->
+                    match machine_index < |ir|::MAX_LOWERED_MACHINES {
+                        false -> false,
+                        true -> {
+                            let machine_id: u32 = (machine_index + 1u64) as u32;
+                            |ir|::append_ensures_guard(
+                                program,
+                                |ir|::EntryGuard {
+                                    machine_id: machine_id,
+                                    carrier: |tside|::TYPE_U64,
+                                    predicate: predicate
+                                },
+                                machine_id
+                            )
+                        }
+                    }
+            },
+        Target::Record { .. } -> retain_guard(program, owner, |tside|::TYPE_U64, predicate),
+        Target::Domain { .. } -> false,
+        Target::Boundary { .. } -> false
+    }
+}
+
+machine is_address_bound_expr(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    slot: u64
+) -> bool8 {
+    let address_sym: u32 = |rside|::lookup_lexical(resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "address"), |rside|::NS_TYPE);
+    let bound_sym: u32 = |rside|::find_direct_child_in_namespace(
+        resolved,
+        address_sym,
+        |rside|::lookup_name_id(@resolved.names, "Bound"),
+        |rside|::NS_MATHEMATICAL
+    );
+    bound_sym != 0u32 && slot < tables.expressions.nodes.length && slot < resolved.expr_syms.length && resolved.expr_syms[slot] == bound_sym && (tables.expressions.nodes[slot] in |exprs|::ExpressionNode::Name)
+}
+
+machine embedded_u64_subject(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    owner: Target,
+    generation: u32,
+    embed_symbol: u32,
+    slot: u64
+) -> |ir|::GuardSubject {
+    let empty: |ir|::GuardSubject = |ir|::GuardSubject { .. };
+    transition {
+        embed_symbol == 0u32 || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.call_targets.length || slot >= typed.expr_types.length ->
+            empty,
+        resolved.expr_syms[slot] != embed_symbol || (typed.call_targets[slot] != 0u32 && typed.call_targets[slot] != embed_symbol) || |tside|::type_kind(@typed.pool, typed.expr_types[slot]) != |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
+            empty,
+        _ ->
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Call { value } -> {
+                    let first: u64 = value.arguments.start.arena_index as u64;
+                    transition {
+                        value.receiver.arena_index != 0 || value.machine_arguments.count != 0 || value.lifetime_arguments.count != 0 || value.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(value.operational_acknowledgement) ->
+                            empty,
+                        value.arguments.count != 1 || value.arguments.start.generation != generation || first == 0 || first >(tables.expressions.handle_count as u64) || first > tables.expressions.expression_handles.length ->
+                            empty,
+                        _ -> {
+                            let arg_handle: |rel|::PageHandle = tables.expressions.expression_handles[first - 1u64];
+                            let arg_idx: u64 = arg_handle.arena_index as u64;
+                            transition arg_handle.generation == generation && arg_idx > 0u64 && arg_idx <= slot && arg_idx <= typed.expr_types.length
+                                    && is_unsigned_or_address_64(@typed.pool, typed.expr_types[arg_idx - 1u64]) {
+                                false -> empty,
+                                true -> {
+                                    let param_owner: Target = match owner {
+                                        Target::Machine { machine_index,.. } -> Target::Machine { machine_index: machine_index, postcondition: false },
+                                        _ -> owner
+                                    };
+                                    subject(tables, resolved, typed, prepared, program, param_owner, arg_idx - 1u64)
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> empty
+            }
+    }
+}
+
+// Lower mathematical non-wrapping bounds:
+//   `embed(base) + embed(length) < address::Bound`       (strict_u64 = true)
+//   `embed(base) + embed(length) <= address::Bound`      (strict_u64 = false)
+//   `embed(base) + embed(length) <= 18446744073709551615` (strict_u64 = true)
+// (plus reversed `>` / `>=` forms) into `ScalarGuard::NoWrap`.
+machine retain_embedded_no_wrap(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    owner: Target,
+    generation: u32,
+    operator: |exprs|::BinaryOperator,
+    left_slot: u64,
+    right_slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let is_lt: bool8 = operator in |exprs|::BinaryOperator::Less;
+    let is_le: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
+    let is_gt: bool8 = operator in |exprs|::BinaryOperator::Greater;
+    let is_ge: bool8 = operator in |exprs|::BinaryOperator::GreaterOrEqual;
+    transition !is_lt && !is_le && !is_gt && !is_ge {
+        true -> false,
+        false -> {
+            let sum_slot: u64 = match is_gt || is_ge {
+                true -> right_slot,
+                false -> left_slot
+            };
+            let bound_slot: u64 = match is_gt || is_ge {
+                true -> left_slot,
+                false -> right_slot
+            };
+            let strict_cmp: bool8 = is_lt || is_gt;
+            let bound_is_addr: bool8 = is_address_bound_expr(tables, resolved, bound_slot);
+            let bound_nat: i128 = natural(prepared, bound_slot);
+            let valid_bound: bool8 = bound_is_addr || (!strict_cmp && bound_nat == 18446744073709551615i128);
+            let strict_u64: bool8 = strict_cmp || (!bound_is_addr && bound_nat == 18446744073709551615i128);
+            let sum: Pair = binary_pair(tables, typed, sum_slot);
+            transition !valid_bound || !sum.valid || !(sum.operator in |exprs|::BinaryOperator::Add) || sum.suffix != 0u64 {
+                true -> false,
+                false -> {
+                    let embed_sym: u32 = |rside|::find_direct_child_in_namespace(
+                        resolved,
+                        |rside|::ROOT_SYMBOL,
+                        |rside|::lookup_name_id(@resolved.names, "embed"),
+                        |rside|::NS_BUILTIN_FUNCTION
+                    );
+                    let base_subj: |ir|::GuardSubject = embedded_u64_subject(tables, resolved, typed, prepared, program, owner, generation, embed_sym, sum.left);
+                    let len_subj: |ir|::GuardSubject = embedded_u64_subject(tables, resolved, typed, prepared, program, owner, generation, embed_sym, sum.right);
+                    let record_ok: bool8 = owner in Target::Record && base_subj.field != 0u32 && len_subj.field != 0u32 && !base_subj.is_length
+                        && !len_subj.is_length;
+                    let machine_ok: bool8 = owner in Target::Machine && base_subj.local != 0u32 && len_subj.local != 0u32 && base_subj.field == 0u32
+                        && len_subj.field == 0u32 && !base_subj.is_length && !len_subj.is_length;
+                    (record_ok || machine_ok) && retain_no_wrap_guard(program, owner, base_subj, len_subj, strict_u64)
+                }
+            }
         }
     }
 }
@@ -1715,15 +1877,51 @@ machine collect(
                             pending[b - 1] = true;
                             true
                         },
-                        id <= typed.call_targets.length && typed.call_targets[id - 1] == 0 && (expression.operator in |exprs|::BinaryOperator::LessOrEqual || expression.operator in |exprs|::BinaryOperator::GreaterOrEqual || expression.operator in |exprs|::BinaryOperator::Equal) && a <= typed.expr_types.length && |tside|::type_kind(@typed.pool, typed.expr_types[a - 1]) == |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
-                            match target {
+                        id <= typed.call_targets.length && typed.call_targets[id - 1] == 0 && (expression.operator in |exprs|::BinaryOperator::Less || expression.operator in |exprs|::BinaryOperator::Greater || expression.operator in |exprs|::BinaryOperator::LessOrEqual || expression.operator in |exprs|::BinaryOperator::GreaterOrEqual || expression.operator in |exprs|::BinaryOperator::Equal) && a <= typed.expr_types.length && |tside|::type_kind(@typed.pool, typed.expr_types[a - 1]) == |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
+                            retain_embedded_no_wrap(tables, resolved, typed, prepared, target, generation, expression.operator, a - 1, b - 1, program)
+                                || match target {
                                 Target::Machine { machine_index, postcondition } ->
                                     match postcondition {
                                         true ->
-                                            retain_embedding(tables, resolved, typed, machine_index, generation, a - 1, b - 1, program) || (expression.operator in |exprs|::BinaryOperator::Equal
-                                                && retain_embedded_arithmetic(tables, resolved, typed, machine_index, generation, a - 1, b - 1, program)),
+                                            ((expression.operator in |exprs|::BinaryOperator::LessOrEqual || expression.operator in |exprs|::BinaryOperator::GreaterOrEqual
+                                                || expression.operator in |exprs|::BinaryOperator::Equal) && (retain_embedding(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                machine_index,
+                                                generation,
+                                                a - 1,
+                                                b - 1,
+                                                program
+                                            ) || (expression.operator in |exprs|::BinaryOperator::Equal && retain_embedded_arithmetic(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                machine_index,
+                                                generation,
+                                                a - 1,
+                                                b - 1,
+                                                program
+                                            )))) || |embed_equations|::retain_embed_comparison(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                true,
+                                                machine_index,
+                                                true,
+                                                0u32,
+                                                0u32,
+                                                generation,
+                                                expression.operator,
+                                                a - 1,
+                                                b - 1,
+                                                |ir|::EMBED_GUARD_NONE,
+                                                0u32,
+                                                program
+                                            ),
                                         false ->
-                                            expression.operator in |exprs|::BinaryOperator::LessOrEqual && binary_pair(tables, typed, id - 1).valid
+                                            (expression.operator in |exprs|::BinaryOperator::LessOrEqual && binary_pair(tables, typed, id - 1).valid
                                                 && embedded_sum(
                                                 tables,
                                                 resolved,
@@ -1733,8 +1931,44 @@ machine collect(
                                                 binary_pair(tables, typed, a - 1),
                                                 natural(prepared, b - 1),
                                                 program
+                                            )) || |embed_equations|::retain_embed_comparison(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                true,
+                                                machine_index,
+                                                false,
+                                                0u32,
+                                                0u32,
+                                                generation,
+                                                expression.operator,
+                                                a - 1,
+                                                b - 1,
+                                                |ir|::EMBED_GUARD_NONE,
+                                                0u32,
+                                                program
                                             )
                                     },
+                                Target::Record { symbol, subject as record_subject } ->
+                                    |embed_equations|::retain_embed_comparison(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        false,
+                                        0u64,
+                                        false,
+                                        symbol,
+                                        record_subject,
+                                        generation,
+                                        expression.operator,
+                                        a - 1,
+                                        b - 1,
+                                        |ir|::EMBED_GUARD_NONE,
+                                        0u32,
+                                        program
+                                    ) == true,
                                 _ -> false
                             },
                         expression.operator in |exprs|::BinaryOperator::Or ->
@@ -1750,10 +1984,24 @@ machine collect(
                                         b - 1,
                                         a - 1,
                                         program
-                                    ) || retain_disjunction(tables, resolved, typed, prepared, id - 1, generation, symbol, subject, program),
+                                    ) || retain_disjunction(tables, resolved, typed, prepared, id - 1, generation, symbol, subject, program) || |embed_equations|::retain_embed_disjunction(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        false,
+                                        0u64,
+                                        false,
+                                        symbol,
+                                        subject,
+                                        generation,
+                                        a - 1,
+                                        b - 1,
+                                        program
+                                    ),
                                 Target::Machine { machine_index, postcondition } ->
                                     postcondition && machine_index < (program.machine_count as u64) && machine_index < program.machines.length
-                                        && retain_result_zero_or_lower(
+                                        && (retain_result_zero_or_lower(
                                         tables,
                                         resolved,
                                         typed,
@@ -1764,7 +2012,21 @@ machine collect(
                                         a - 1,
                                         b - 1,
                                         program
-                                    ),
+                                    ) || |embed_equations|::retain_embed_disjunction(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        true,
+                                        machine_index,
+                                        true,
+                                        0u32,
+                                        0u32,
+                                        generation,
+                                        a - 1,
+                                        b - 1,
+                                        program
+                                    )),
                                 _ -> false
                             },
                         _ -> {
@@ -5057,6 +5319,61 @@ data Pair [copy] {
     operator: |exprs|::BinaryOperator;
 }
 
+public data ParameterPath [copy] {
+    local: u32;
+    path: |ir|::FieldPath;
+}
+
+// Both the contract and the ranking expression use the prepared
+// record layout. ParameterFieldBound records offsets leaf first.
+public machine parameter_path(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    row: |ir|::LoweredMachine,
+    slot: u64
+) -> ParameterPath {
+    mutable path: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound { .. };
+    transition {
+        !|data_bounds|::param_projection(tables, resolved, typed, prepared, slot, row, program, @mutable path) || path.has_index || path.depth == 0 || path.depth > path.offsets.length ->
+            ParameterPath { .. },
+        (program.field_prefix_count as u64) + path.depth - 1 > program.field_prefixes.length -> {
+            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, path.param_local);
+            ParameterPath { .. }
+        },
+        _ -> ParameterPath {
+                local: path.param_local,
+                path: collect(program, @path, path.depth, 0)
+            }
+    }
+
+    machine collect(
+        program: @mutable |ir|::LoweredProgram,
+        path: @|ir|::ParameterFieldBound,
+        remaining: u64,
+        prefix: u32
+    ) -> |ir|::FieldPath
+        terminates by remaining {
+        let next: u64 = program.field_prefix_count as u64;
+        let offset: u32 = match remaining > 0 && remaining <= path.offsets.length {
+            true -> path.offsets[remaining - 1],
+            false -> 4294967295u32
+        };
+        transition {
+            remaining == 0 || offset == 4294967295u32 -> |ir|::FieldPath { .. },
+            remaining == 1 -> |ir|::FieldPath { field: offset + 1, prefix: prefix },
+            next >= program.field_prefixes.length -> |ir|::FieldPath { .. },
+            _ -> {
+                program.field_prefixes[next] = |ir|::FieldPath { field: offset + 1, prefix: prefix };
+                program.field_prefix_count = (next + 1) as u32;
+                collect(program, path, remaining - 1, (next + 1) as u32)
+            }
+        }
+    }
+}
+
 machine subject(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -5384,7 +5701,7 @@ machine compound(
                     let lower: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, lower_slot);
                     let upper: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, upper_slot);
                     record_parameter(program, typed, lower) && upper.local > 0 && (upper.local as u64) <= program.locals.length && !program.locals[(upper.local - 1) as u64].is_mutable
-                        && retain_guard(program, target, |tside|::TYPE_U64, |ir|::ScalarGuard::Ordered { lower: lower, upper: upper })
+                        && retain_guard(program, target, |tside|::TYPE_U64, |ir|::ScalarGuard::Ordered { lower: lower, upper: upper, upper_prefix: 0 })
                 }
             }
         },
@@ -5392,6 +5709,21 @@ machine compound(
             transition target {
                 Target::Machine { postcondition,.. } if postcondition && typed.expr_types[lower_slot] == |tside|::TYPE_U64 && lower_slot < tables.expressions.nodes.length && tables.expressions.nodes[lower_slot] in |exprs|::ExpressionNode::Name ->
                     retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, upper_slot, lower_slot, true, false, program),
+                Target::Machine { machine_index, postcondition } if !postcondition && machine_index < program.machines.length && machine_index < (program.machine_count as u64) && lower_slot < tables.expressions.nodes.length && tables.expressions.nodes[lower_slot] in |exprs|::ExpressionNode::Name -> {
+                    let lower: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, lower_slot);
+                    let row: |ir|::LoweredMachine = program.machines[machine_index];
+                    let endpoint: ParameterPath = parameter_path(tables, resolved, typed, prepared, program, row, upper_slot);
+                    lower.local != 0 && endpoint.local != 0 && endpoint.path.field != 0 && retain_guard(
+                        program,
+                        target,
+                        typed.expr_types[test.left],
+                        |ir|::ScalarGuard::Ordered {
+                            lower: lower,
+                            upper: |ir|::GuardSubject { local: endpoint.local, field: endpoint.path.field, .. },
+                            upper_prefix: endpoint.path.prefix
+                        }
+                    )
+                },
                 _ -> {
                     let lower: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, lower_slot);
                     let upper: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, upper_slot);
@@ -5399,7 +5731,7 @@ machine compound(
                         program,
                         target,
                         typed.expr_types[test.left],
-                        |ir|::ScalarGuard::Ordered { lower: lower, upper: upper }
+                        |ir|::ScalarGuard::Ordered { lower: lower, upper: upper, upper_prefix: 0 }
                     )
                 }
             }
@@ -5436,9 +5768,13 @@ machine compound(
                 && lower.field != 0 && !lower.is_length && value.field != lower.field && record_parameter(program, typed, value);
             let max_const: bool8 = upper.local == 0 && scalars && value.local != 0 && lower.local != 0 && !value.is_length && !lower.is_length
                 && natural(prepared, diff.left) == 18446744073709551615i128;
-            match max_const {
-                true -> retain_guard(program, target, typed.expr_types[test.left], |ir|::ScalarGuard::NoWrap { base: value, length: lower, strict_u64: true }),
-                false ->
+            let count: i128 = natural(prepared, diff.right);
+            match {
+                diff.suffix == 0 && typed.expr_types[test.left] == |tside|::TYPE_U64 && scalars && value.local != 0 && !value.is_length && upper.is_length && upper.local != 0 && upper.field == 0 && count > 0 && count <= 18446744073709551615i128 ->
+                    retain_guard(program, target, |tside|::TYPE_U64, |ir|::ScalarGuard::Window { start: value.local, buffer: upper.local, count: count as u64 }),
+                max_const ->
+                    retain_guard(program, target, typed.expr_types[test.left], |ir|::ScalarGuard::NoWrap { base: value, length: lower, strict_u64: true }),
+                _ ->
                     value.local != 0 && lower.local != 0 && upper.local != 0 && upper.field == 0 && (scalars || span) && retain_guard(
                         program,
                         target,

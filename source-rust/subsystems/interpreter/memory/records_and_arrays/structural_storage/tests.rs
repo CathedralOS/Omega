@@ -6,7 +6,7 @@ use terminal_psi::StructuralPathSegment;
 #[test]
 fn byte_cells_keep_both_namespaces_under_empty_root() {
     let root = StructuralRuntimePlace::identity_start(u64::MAX);
-    let mut map = BTreeMap::new();
+    let mut map = FlatOrderedMap::new();
     for namespace in [
         StructuralFieldNamespace::Member,
         StructuralFieldNamespace::CasePayload,
@@ -40,7 +40,7 @@ fn selects_and_prunes_only_the_exact_subtree_at_identity_extremes() {
             opaque_identity: if identity == 0 { 1 } else { u64::MAX - 1 },
             path: root.path.clone(),
         };
-        let mut map = BTreeMap::new();
+        let mut map = FlatOrderedMap::new();
         map.insert(StructuralScalarRuntimeField::member(root.clone(), field), 1);
         map.insert(
             StructuralScalarRuntimeField {

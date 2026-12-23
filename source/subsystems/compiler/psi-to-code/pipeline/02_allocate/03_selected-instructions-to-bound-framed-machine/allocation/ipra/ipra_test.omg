@@ -64,15 +64,62 @@ public machine test_call_graph_tarjan_order_and_eligibility()
         empty_entry,
         empty_entry
     ];
-    let n: u64 = |ipra|::compute_call_graph_order(6u64, @edges[..], @functions[..], @mutable out[..]);
+    mutable has_self_loop: [bool8; 6];
+    mutable has_direct_caller: [bool8; 6];
+    mutable indices: [u32; 6];
+    mutable lowlink: [u32; 6];
+    mutable on_stack: [bool8; 6];
+    mutable tarjan_stack: [u32; 6];
+    mutable call_stack: [|ipra|::TarjanFrame; 6];
+    mutable scc_buf: [u32; 6];
+    let n: u64 = |ipra|::compute_call_graph_order_into(
+        6u64,
+        @edges[..],
+        @functions[..],
+        @mutable out[..],
+        @mutable has_self_loop[..],
+        @mutable has_direct_caller[..],
+        @mutable indices[..],
+        @mutable lowlink[..],
+        @mutable on_stack[..],
+        @mutable tarjan_stack[..],
+        @mutable call_stack[..],
+        @mutable scc_buf[..]
+    );
     require_ok(n == 6u64 && out[0u64].index == 1u32 && out[0u64].ipra_eligible && out[0u64].preserve_arg_regs && out[1u64].index == 0u32 && out[1u64].ipra_eligible
         && !out[1u64].preserve_arg_regs && out[2u64].index == 2u32 && !out[2u64].ipra_eligible && out[3u64].index == 3u32 && !out[3u64].ipra_eligible
         && out[4u64].index == 4u32 && !out[4u64].ipra_eligible && out[5u64].index == 5u32 && !out[5u64].ipra_eligible);
     functions[1u64].virtual_register_count = 17u64;
-    let high: u64 = |ipra|::compute_call_graph_order(6u64, @edges[..], @functions[..], @mutable out[..]);
+    let high: u64 = |ipra|::compute_call_graph_order_into(
+        6u64,
+        @edges[..],
+        @functions[..],
+        @mutable out[..],
+        @mutable has_self_loop[..],
+        @mutable has_direct_caller[..],
+        @mutable indices[..],
+        @mutable lowlink[..],
+        @mutable on_stack[..],
+        @mutable tarjan_stack[..],
+        @mutable call_stack[..],
+        @mutable scc_buf[..]
+    );
     require_ok(high == 6u64 && out[0u64].index == 1u32 && out[0u64].ipra_eligible && !out[0u64].preserve_arg_regs);
     functions[1u64] = caller;
-    let non_leaf: u64 = |ipra|::compute_call_graph_order(6u64, @edges[..], @functions[..], @mutable out[..]);
+    let non_leaf: u64 = |ipra|::compute_call_graph_order_into(
+        6u64,
+        @edges[..],
+        @functions[..],
+        @mutable out[..],
+        @mutable has_self_loop[..],
+        @mutable has_direct_caller[..],
+        @mutable indices[..],
+        @mutable lowlink[..],
+        @mutable on_stack[..],
+        @mutable tarjan_stack[..],
+        @mutable call_stack[..],
+        @mutable scc_buf[..]
+    );
     require_ok(non_leaf == 6u64 && out[0u64].index == 1u32 && out[0u64].ipra_eligible && !out[0u64].preserve_arg_regs);
     functions[1u64] = leaf;
     let tail_edges: [|ipra|::CallEdge; 4] = [
@@ -81,7 +128,20 @@ public machine test_call_graph_tarjan_order_and_eligibility()
         |ipra|::CallEdge { caller: 3u32, callee: 4u32, is_tail: false },
         |ipra|::CallEdge { caller: 4u32, callee: 3u32, is_tail: false }
     ];
-    let tail_only: u64 = |ipra|::compute_call_graph_order(6u64, @tail_edges[..], @functions[..], @mutable out[..]);
+    let tail_only: u64 = |ipra|::compute_call_graph_order_into(
+        6u64,
+        @tail_edges[..],
+        @functions[..],
+        @mutable out[..],
+        @mutable has_self_loop[..],
+        @mutable has_direct_caller[..],
+        @mutable indices[..],
+        @mutable lowlink[..],
+        @mutable on_stack[..],
+        @mutable tarjan_stack[..],
+        @mutable call_stack[..],
+        @mutable scc_buf[..]
+    );
     require_ok(tail_only == 6u64 && out[0u64].index == 1u32 && out[0u64].ipra_eligible && !out[0u64].preserve_arg_regs);
 }
 
@@ -320,7 +380,28 @@ public machine test_call_graph_widened_capacity_and_mutable_next_index()
     };
 
     mutable out: [|ipra|::CallGraphOrderEntry; 70];
-    let n: u64 = |ipra|::compute_call_graph_order(70u64, @edges[..], @functions[..], @mutable out[..]);
+    mutable has_self_loop: [bool8; 70];
+    mutable has_direct_caller: [bool8; 70];
+    mutable indices: [u32; 70];
+    mutable lowlink: [u32; 70];
+    mutable on_stack: [bool8; 70];
+    mutable tarjan_stack: [u32; 70];
+    mutable call_stack: [|ipra|::TarjanFrame; 70];
+    mutable scc_buf: [u32; 70];
+    let n: u64 = |ipra|::compute_call_graph_order_into(
+        70u64,
+        @edges[..],
+        @functions[..],
+        @mutable out[..],
+        @mutable has_self_loop[..],
+        @mutable has_direct_caller[..],
+        @mutable indices[..],
+        @mutable lowlink[..],
+        @mutable on_stack[..],
+        @mutable tarjan_stack[..],
+        @mutable call_stack[..],
+        @mutable scc_buf[..]
+    );
     let dag_ok: bool8 = n == 70u64 && check_wide_chain_order(@out[..], 0u64);
     let neg_ok: bool8 = out[65u64].index == 65u32 && !out[65u64].ipra_eligible && !out[65u64].preserve_arg_regs && out[66u64].index == 66u32 && !out[66u64].ipra_eligible
         && !out[66u64].preserve_arg_regs && out[67u64].index == 67u32 && !out[67u64].ipra_eligible && !out[67u64].preserve_arg_regs && out[68u64].index == 68u32
@@ -329,13 +410,26 @@ public machine test_call_graph_widened_capacity_and_mutable_next_index()
 
     // Negative twin: undersized output buffer fails closed (returns 0 instead of a truncated order).
     mutable short_out: [|ipra|::CallGraphOrderEntry; 4];
-    require_ok(|ipra|::compute_call_graph_order(70u64, @edges[..], @functions[..], @mutable short_out[..]) == 0u64);
+    require_ok(|ipra|::compute_call_graph_order_into(
+        70u64,
+        @edges[..],
+        @functions[..],
+        @mutable short_out[..],
+        @mutable has_self_loop[..],
+        @mutable has_direct_caller[..],
+        @mutable indices[..],
+        @mutable lowlink[..],
+        @mutable on_stack[..],
+        @mutable tarjan_stack[..],
+        @mutable call_stack[..],
+        @mutable scc_buf[..]
+    ) == 0u64);
 }
 
 public machine test_fail_closed_oob_edges_duplicate_callee_and_nonzero_csr_start()
     satisfies AllocateIpraTests::run
     crashes? Trap {
-    // 1. OOB caller or callee in compute_call_graph_order fails closed (returns 0).
+    // 1. OOB caller or callee in compute_call_graph_order_into fails closed (returns 0).
     let leaf: |ipra|::FunctionCallFacts = |ipra|::FunctionCallFacts {
         is_hw_entry: false,
         has_any_call: false,
@@ -345,7 +439,28 @@ public machine test_fail_closed_oob_edges_duplicate_callee_and_nonzero_csr_start
     let bad_edges: [|ipra|::CallEdge; 1] = [|ipra|::CallEdge { caller: 0u32, callee: 9u32, is_tail: false }];
     let empty_entry: |ipra|::CallGraphOrderEntry = |ipra|::CallGraphOrderEntry { index: 0u32, ipra_eligible: false, preserve_arg_regs: false };
     mutable out: [|ipra|::CallGraphOrderEntry; 2] = [empty_entry, empty_entry];
-    require_ok(|ipra|::compute_call_graph_order(2u64, @bad_edges[..], @funcs[..], @mutable out[..]) == 0u64);
+    mutable has_self_loop: [bool8; 2];
+    mutable has_direct_caller: [bool8; 2];
+    mutable indices: [u32; 2];
+    mutable lowlink: [u32; 2];
+    mutable on_stack: [bool8; 2];
+    mutable tarjan_stack: [u32; 2];
+    mutable call_stack: [|ipra|::TarjanFrame; 2];
+    mutable scc_buf: [u32; 2];
+    require_ok(|ipra|::compute_call_graph_order_into(
+        2u64,
+        @bad_edges[..],
+        @funcs[..],
+        @mutable out[..],
+        @mutable has_self_loop[..],
+        @mutable has_direct_caller[..],
+        @mutable indices[..],
+        @mutable lowlink[..],
+        @mutable on_stack[..],
+        @mutable tarjan_stack[..],
+        @mutable call_stack[..],
+        @mutable scc_buf[..]
+    ) == 0u64);
 
     // 2. Duplicate callee_id in callee_table falls back conservatively to full raw_clobber_units.
     let alloc: |ipra|::UnitMask128 = |ipra|::unit_mask_insert(|ipra|::unit_mask_single(0u16), 1u16);

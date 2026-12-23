@@ -81,40 +81,18 @@ public machine test_capture_root_validation_and_exact_mounts()
         empty_m
     ];
     // Re-mounting exact same root + tree hash is idempotent
-    assert_eq_u64(|scfa|::check_mount_exact_capture(@existing, 1u64, good_desc, 10u64, 777u64), |scfa|::STATUS_OK);
+    assert_eq_u64(|scfa|::check_mount_exact_capture_slice(@existing[0u64..1u64], good_desc, 10u64, 777u64), |scfa|::STATUS_OK);
     // Disagreeing tree hash at same root is rejected
-    assert_eq_u64(|scfa|::check_mount_exact_capture(@existing, 1u64, good_desc, 10u64, 888u64), |scfa|::ERR_CAPTURE_DISAGREES);
+    assert_eq_u64(|scfa|::check_mount_exact_capture_slice(@existing[0u64..1u64], good_desc, 10u64, 888u64), |scfa|::ERR_CAPTURE_DISAGREES);
     // Overlapping mount at different root is rejected
-    let overlapping: [|scfa|::MountedCapture; 8] = [
-        |scfa|::MountedCapture {
-            root_id: 10u64,
-            root_depth: 2u64,
-            tree_hash: 777u64,
-            is_prefix_of_target: true,
-            target_is_prefix_of_mount: false
-        },
-        empty_m,
-        empty_m,
-        empty_m,
-        empty_m,
-        empty_m,
-        empty_m,
-        empty_m
-    ];
-    assert_eq_u64(|scfa|::check_mount_exact_capture(@overlapping, 1u64, good_desc, 20u64, 999u64), |scfa|::ERR_OVERLAPPING_MOUNT);
+    let overlapping: [|scfa|::MountedCapture; 1] = [|scfa|::MountedCapture { root_id: 10u64, root_depth: 2u64, tree_hash: 777u64, is_prefix_of_target: true, target_is_prefix_of_mount: false }];
+    assert_eq_u64(|scfa|::check_mount_exact_capture_slice(@overlapping[..], good_desc, 20u64, 999u64), |scfa|::ERR_OVERLAPPING_MOUNT);
 }
 
 public machine test_capture_routing_deepest_mount_and_escape_refusal()
     satisfies SourceCaptureFilesystemAndAccountingTests::run
     crashes? Trap {
-    let empty_m: |scfa|::MountedCapture = |scfa|::MountedCapture {
-        root_id: 0u64,
-        root_depth: 0u64,
-        tree_hash: 0u64,
-        is_prefix_of_target: false,
-        target_is_prefix_of_mount: false
-    };
-    let mounts: [|scfa|::MountedCapture; 8] = [
+    let mounts: [|scfa|::MountedCapture; 2] = [
         |scfa|::MountedCapture {
             root_id: 100u64,
             root_depth: 1u64,
@@ -128,79 +106,43 @@ public machine test_capture_routing_deepest_mount_and_escape_refusal()
             tree_hash: 2u64,
             is_prefix_of_target: false,
             target_is_prefix_of_mount: false
-        },
-        empty_m,
-        empty_m,
-        empty_m,
-        empty_m,
-        empty_m,
-        empty_m
+        }
     ];
-    let pad_step: |scfa|::PathStep = |scfa|::PathStep { kind: |scfa|::COMP_NORMAL, node_id: 0u64 };
     // Path /100/200/300/.. stays inside deepest mount 200
-    let ok_steps: [|scfa|::PathStep; 8] = [
+    let ok_steps: [|scfa|::PathStep; 4] = [
         |scfa|::PathStep { kind: |scfa|::COMP_NORMAL, node_id: 100u64 },
         |scfa|::PathStep { kind: |scfa|::COMP_NORMAL, node_id: 200u64 },
         |scfa|::PathStep { kind: |scfa|::COMP_NORMAL, node_id: 300u64 },
-        |scfa|::PathStep { kind: |scfa|::COMP_PARENT_DIR, node_id: 0u64 },
-        pad_step,
-        pad_step,
-        pad_step,
-        pad_step
+        |scfa|::PathStep { kind: |scfa|::COMP_PARENT_DIR, node_id: 0u64 }
     ];
-    let ok_route: |scfa|::RouteOutcome = |scfa|::route_capture_path(@mounts, 2u64, @ok_steps, 4u64, 0u64);
+    let ok_route: |scfa|::RouteOutcome = |scfa|::route_capture_path_slice(@mounts[..], @ok_steps[..], 0u64);
     assert_eq_u64(ok_route.status, |scfa|::STATUS_OK);
     assert_eq_u64(ok_route.route_kind, |scfa|::ROUTE_CAPTURED);
     assert_eq_u64(ok_route.matched_root_id, 200u64);
     assert_eq_u64(ok_route.final_depth, 2u64);
 
     // Path /100/200/.. escapes captured root 200 -> refused
-    let escape_steps: [|scfa|::PathStep; 8] = [
+    let escape_steps: [|scfa|::PathStep; 3] = [
         |scfa|::PathStep { kind: |scfa|::COMP_NORMAL, node_id: 100u64 },
         |scfa|::PathStep { kind: |scfa|::COMP_NORMAL, node_id: 200u64 },
-        |scfa|::PathStep { kind: |scfa|::COMP_PARENT_DIR, node_id: 0u64 },
-        pad_step,
-        pad_step,
-        pad_step,
-        pad_step,
-        pad_step
+        |scfa|::PathStep { kind: |scfa|::COMP_PARENT_DIR, node_id: 0u64 }
     ];
-    let esc_route: |scfa|::RouteOutcome = |scfa|::route_capture_path(@mounts, 2u64, @escape_steps, 3u64, 0u64);
+    let esc_route: |scfa|::RouteOutcome = |scfa|::route_capture_path_slice(@mounts[..], @escape_steps[..], 0u64);
     assert_eq_u64(esc_route.status, |scfa|::ERR_ESCAPE_CAPTURED_ROOT);
 
     // Unmounted path falls back to physical
-    let phys_steps: [|scfa|::PathStep; 8] = [
-        |scfa|::PathStep { kind: |scfa|::COMP_NORMAL, node_id: 999u64 },
-        pad_step,
-        pad_step,
-        pad_step,
-        pad_step,
-        pad_step,
-        pad_step,
-        pad_step
-    ];
-    let phys_route: |scfa|::RouteOutcome = |scfa|::route_capture_path(@mounts, 2u64, @phys_steps, 1u64, 0u64);
+    let phys_steps: [|scfa|::PathStep; 1] = [|scfa|::PathStep { kind: |scfa|::COMP_NORMAL, node_id: 999u64 }];
+    let phys_route: |scfa|::RouteOutcome = |scfa|::route_capture_path_slice(@mounts[..], @phys_steps[..], 0u64);
     assert_eq_u64(phys_route.status, |scfa|::STATUS_OK);
     assert_eq_u64(phys_route.route_kind, |scfa|::ROUTE_PHYSICAL);
 
     // 64 symlink hops triggers alias cycle limit
-    let cycle_route: |scfa|::RouteOutcome = |scfa|::route_capture_path(@mounts, 2u64, @phys_steps, 1u64, 64u64);
+    let cycle_route: |scfa|::RouteOutcome = |scfa|::route_capture_path_slice(@mounts[..], @phys_steps[..], 64u64);
     assert_eq_u64(cycle_route.status, |scfa|::ERR_ALIAS_CYCLE);
 
-    // Oversized mount_count, step_count, and unknown step.kind fail closed.
-    assert_eq_u64(|scfa|::route_capture_path(@mounts, 9u64, @ok_steps, 1u64, 0u64).status, |scfa|::ERR_INVALID_ROOT);
-    assert_eq_u64(|scfa|::route_capture_path(@mounts, 2u64, @ok_steps, 9u64, 0u64).status, |scfa|::ERR_INVALID_ROOT);
-    let bad_kind_steps: [|scfa|::PathStep; 8] = [
-        |scfa|::PathStep { kind: 99u64, node_id: 100u64 },
-        pad_step,
-        pad_step,
-        pad_step,
-        pad_step,
-        pad_step,
-        pad_step,
-        pad_step
-    ];
-    assert_eq_u64(|scfa|::route_capture_path(@mounts, 2u64, @bad_kind_steps, 1u64, 0u64).status, |scfa|::ERR_INVALID_ROOT);
+    // Unknown step.kind fails closed.
+    let bad_kind_steps: [|scfa|::PathStep; 1] = [|scfa|::PathStep { kind: 99u64, node_id: 100u64 }];
+    assert_eq_u64(|scfa|::route_capture_path_slice(@mounts[..], @bad_kind_steps[..], 0u64).status, |scfa|::ERR_INVALID_ROOT);
 }
 
 public machine test_read_accounting_monotonic_counter()
@@ -221,45 +163,23 @@ public machine test_sorted_capture_join_merge_and_atomic_conflict_refusal()
     satisfies SourceCaptureFilesystemAndAccountingTests::run
     crashes? Trap {
     let empty_entry: |scfa|::SortedCaptureEntry = |scfa|::SortedCaptureEntry { root_id: 0u64, tree_hash: 0u64 };
-    let existing: [|scfa|::SortedCaptureEntry; 8] = [
+    let existing: [|scfa|::SortedCaptureEntry; 2] = [
         |scfa|::SortedCaptureEntry { root_id: 10u64, tree_hash: 111u64 },
-        |scfa|::SortedCaptureEntry { root_id: 30u64, tree_hash: 333u64 },
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry
+        |scfa|::SortedCaptureEntry { root_id: 30u64, tree_hash: 333u64 }
     ];
-    let supplied_ok: [|scfa|::SortedCaptureEntry; 8] = [
+    let supplied_ok: [|scfa|::SortedCaptureEntry; 3] = [
         |scfa|::SortedCaptureEntry { root_id: 20u64, tree_hash: 222u64 },
         |scfa|::SortedCaptureEntry { root_id: 30u64, tree_hash: 333u64 },
-        |scfa|::SortedCaptureEntry { root_id: 40u64, tree_hash: 444u64 },
+        |scfa|::SortedCaptureEntry { root_id: 40u64, tree_hash: 444u64 }
+    ];
+    mutable merged: [|scfa|::SortedCaptureEntry; 5] = [
         empty_entry,
         empty_entry,
         empty_entry,
         empty_entry,
         empty_entry
     ];
-    mutable merged: [|scfa|::SortedCaptureEntry; 16] = [
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry
-    ];
-    let ok_join: |scfa|::JoinCapturesOutcome = |scfa|::join_sorted_captures(@existing, 2u64, @supplied_ok, 3u64, @mutable merged);
+    let ok_join: |scfa|::JoinCapturesOutcome = |scfa|::join_sorted_captures_slice(@existing[..], @supplied_ok[..], @mutable merged[..]);
     assert_eq_u64(ok_join.status, |scfa|::STATUS_OK);
     assert_eq_u64(ok_join.merged_count, 4u64);
     assert_eq_u64(merged[0u64].root_id, 10u64);
@@ -268,48 +188,25 @@ public machine test_sorted_capture_join_merge_and_atomic_conflict_refusal()
     assert_eq_u64(merged[3u64].root_id, 40u64);
 
     // Disagreeing tree_hash at root 30 rejects atomically without modifying `merged`.
-    let supplied_conflict: [|scfa|::SortedCaptureEntry; 8] = [
+    let supplied_conflict: [|scfa|::SortedCaptureEntry; 2] = [
         |scfa|::SortedCaptureEntry { root_id: 5u64, tree_hash: 55u64 },
-        |scfa|::SortedCaptureEntry { root_id: 30u64, tree_hash: 999u64 },
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry
+        |scfa|::SortedCaptureEntry { root_id: 30u64, tree_hash: 999u64 }
     ];
-    let bad_join: |scfa|::JoinCapturesOutcome = |scfa|::join_sorted_captures(@existing, 2u64, @supplied_conflict, 2u64, @mutable merged);
+    let bad_join: |scfa|::JoinCapturesOutcome = |scfa|::join_sorted_captures_slice(@existing[..], @supplied_conflict[..], @mutable merged[..]);
     assert_eq_u64(bad_join.status, |scfa|::ERR_CAPTURE_DISAGREES);
     assert_eq_u64(merged[0u64].root_id, 10u64);
 
-    // Oversized capture counts (> 8), unsorted captures, and zero root_id fail closed without mutating merged.
-    assert_eq_u64(|scfa|::join_sorted_captures(@existing, 9u64, @supplied_ok, 1u64, @mutable merged).status, |scfa|::ERR_INVALID_ROOT);
-    assert_eq_u64(|scfa|::join_sorted_captures(@existing, 1u64, @supplied_ok, 9u64, @mutable merged).status, |scfa|::ERR_INVALID_ROOT);
-    let unsorted_supplied: [|scfa|::SortedCaptureEntry; 8] = [
+    // Unsorted captures and zero root_id fail closed without mutating merged.
+    let unsorted_supplied: [|scfa|::SortedCaptureEntry; 2] = [
         |scfa|::SortedCaptureEntry { root_id: 40u64, tree_hash: 444u64 },
-        |scfa|::SortedCaptureEntry { root_id: 20u64, tree_hash: 222u64 },
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry
+        |scfa|::SortedCaptureEntry { root_id: 20u64, tree_hash: 222u64 }
     ];
-    assert_eq_u64(|scfa|::join_sorted_captures(@existing, 2u64, @unsorted_supplied, 2u64, @mutable merged).status, |scfa|::ERR_INVALID_ROOT);
-    let zero_root_supplied: [|scfa|::SortedCaptureEntry; 8] = [
-        |scfa|::SortedCaptureEntry { root_id: 0u64, tree_hash: 1u64 },
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry
-    ];
-    assert_eq_u64(|scfa|::join_sorted_captures(@existing, 2u64, @zero_root_supplied, 1u64, @mutable merged).status, |scfa|::ERR_INVALID_ROOT);
+    assert_eq_u64(|scfa|::join_sorted_captures_slice(@existing[..], @unsorted_supplied[..], @mutable merged[..]).status, |scfa|::ERR_INVALID_ROOT);
+    let zero_root_supplied: [|scfa|::SortedCaptureEntry; 1] = [|scfa|::SortedCaptureEntry { root_id: 0u64, tree_hash: 1u64 }];
+    assert_eq_u64(|scfa|::join_sorted_captures_slice(@existing[..], @zero_root_supplied[..], @mutable merged[..]).status, |scfa|::ERR_INVALID_ROOT);
     assert_eq_u64(merged[0u64].root_id, 10u64);
 
-    // Zero root_id mount and mount_count==0 bad step / depth calculation fail closed.
+    // Zero root_id mount and empty-mounts bad step / depth calculation fail closed.
     let good_desc: |scfa|::CaptureRootDescriptor = |scfa|::CaptureRootDescriptor {
         is_absolute: true,
         has_cur_or_parent: false,
@@ -323,41 +220,17 @@ public machine test_sorted_capture_join_merge_and_atomic_conflict_refusal()
         is_prefix_of_target: false,
         target_is_prefix_of_mount: false
     };
-    let zero_mounts: [|scfa|::MountedCapture; 8] = [
-        empty_m,
-        empty_m,
-        empty_m,
-        empty_m,
-        empty_m,
-        empty_m,
-        empty_m,
-        empty_m
-    ];
-    assert_eq_u64(|scfa|::check_mount_exact_capture(@zero_mounts, 0u64, good_desc, 0u64, 1u64), |scfa|::ERR_INVALID_ROOT);
-    assert_eq_u64(|scfa|::check_mount_exact_capture(@zero_mounts, 1u64, good_desc, 10u64, 1u64), |scfa|::ERR_INVALID_ROOT);
-    let pad_step: |scfa|::PathStep = |scfa|::PathStep { kind: |scfa|::COMP_NORMAL, node_id: 0u64 };
-    let bad_zero_mount_steps: [|scfa|::PathStep; 8] = [
-        |scfa|::PathStep { kind: 99u64, node_id: 1u64 },
-        pad_step,
-        pad_step,
-        pad_step,
-        pad_step,
-        pad_step,
-        pad_step,
-        pad_step
-    ];
-    assert_eq_u64(|scfa|::route_capture_path(@zero_mounts, 0u64, @bad_zero_mount_steps, 1u64, 0u64).status, |scfa|::ERR_INVALID_ROOT);
-    let cur_steps: [|scfa|::PathStep; 8] = [
+    let zero_mounts: [|scfa|::MountedCapture; 1] = [empty_m];
+    let no_mounts: [|scfa|::MountedCapture; 0] = [];
+    assert_eq_u64(|scfa|::check_mount_exact_capture_slice(@no_mounts[..], good_desc, 0u64, 1u64), |scfa|::ERR_INVALID_ROOT);
+    assert_eq_u64(|scfa|::check_mount_exact_capture_slice(@zero_mounts[..], good_desc, 10u64, 1u64), |scfa|::ERR_INVALID_ROOT);
+    let bad_zero_mount_steps: [|scfa|::PathStep; 1] = [|scfa|::PathStep { kind: 99u64, node_id: 1u64 }];
+    assert_eq_u64(|scfa|::route_capture_path_slice(@no_mounts[..], @bad_zero_mount_steps[..], 0u64).status, |scfa|::ERR_INVALID_ROOT);
+    let cur_steps: [|scfa|::PathStep; 2] = [
         |scfa|::PathStep { kind: |scfa|::COMP_NORMAL, node_id: 1u64 },
-        |scfa|::PathStep { kind: |scfa|::COMP_CUR_DIR, node_id: 0u64 },
-        pad_step,
-        pad_step,
-        pad_step,
-        pad_step,
-        pad_step,
-        pad_step
+        |scfa|::PathStep { kind: |scfa|::COMP_CUR_DIR, node_id: 0u64 }
     ];
-    let cur_route: |scfa|::RouteOutcome = |scfa|::route_capture_path(@zero_mounts, 0u64, @cur_steps, 2u64, 0u64);
+    let cur_route: |scfa|::RouteOutcome = |scfa|::route_capture_path_slice(@no_mounts[..], @cur_steps[..], 0u64);
     assert_eq_u64(cur_route.status, |scfa|::STATUS_OK);
     assert_eq_u64(cur_route.final_depth, 1u64);
 }

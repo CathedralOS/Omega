@@ -10,7 +10,6 @@ use crate::{
     QUOTIENT_SET, QUOTIENT_SOUND, QUOTIENT_TRANSPORT, TermArena, check_signature, check_type,
     infer_type, quotient_scheme,
 };
-use std::collections::BTreeSet;
 
 #[test]
 fn quotient_beta_is_propositional_evidence_not_conversion() {
@@ -201,13 +200,13 @@ fn quotient_assumption_closure_records_the_admitted_interface() {
     // checked body, so the kernel cannot grow an unlisted axiom.
     let mut arena = TermArena::new();
     let declarations = quotient_scheme(&mut arena);
-    let assumed: BTreeSet<u32> = declarations
+    let assumed: Vec<u32> = declarations
         .iter()
         .enumerate()
         .filter(|(_, declaration)| declaration.is_assumption())
         .map(|(index, _)| u32::try_from(index).unwrap())
         .collect();
-    let admitted: BTreeSet<u32> = [
+    let mut admitted: Vec<u32> = vec![
         QUOTIENT,
         QUOTIENT_PROJECT,
         QUOTIENT_SET,
@@ -215,9 +214,8 @@ fn quotient_assumption_closure_records_the_admitted_interface() {
         QUOTIENT_EFFECTIVE,
         QUOTIENT_ELIM,
         QUOTIENT_BETA,
-    ]
-    .into_iter()
-    .collect();
+    ];
+    admitted.sort_unstable();
     assert_eq!(assumed, admitted);
     assert_eq!(declarations.len(), QUOTIENT_LIFT_BETA as usize + 1);
 }

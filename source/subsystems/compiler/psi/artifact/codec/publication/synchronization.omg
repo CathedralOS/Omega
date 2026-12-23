@@ -536,34 +536,70 @@ machine scan_block_ops(
         false -> SyncReviewResult { admitted: true, machine_id: 0u64, tag: 0u8 },
         true -> {
             let op: SyncOperationRow = ops[op_index];
-            let effective_row: SynchronizationRow = match op.row.kind == SYNC_ROW_OTHER && (op.row.tag == TAG_CLAIM_ESTABLISH_SPLIT_MERGE || op.row.tag == TAG_CLAIM_RELEASE)
-                    && transfer_closed {
-                true -> sync_row_caller_transfer(),
-                false ->
-                    match op.row.kind == SYNC_ROW_CATALOG_CALL && !catalog_all_local {
-                        true -> sync_row_other(TAG_CATALOG_CALL),
-                        false -> op.row
-                    }
-            };
-            match !row_admitted(boundaries, effective_row, mode, interrupts, caller_transfers, machines_empty) {
-                true -> SyncReviewResult {
-                        admitted: false,
-                        machine_id: machine_id,
-                        tag: sync_row_tag(effective_row)
-                    },
-                false ->
-                    match op.has_suspension_crossing {
-                        true -> {
-                            let cross_row: SynchronizationRow = match transfer_closed {
-                                true -> sync_row_caller_transfer(),
-                                false -> sync_row_other(TAG_SUSPENSION)
-                            };
-                            match !row_admitted(boundaries, cross_row, mode, interrupts, caller_transfers, machines_empty) {
-                                true -> SyncReviewResult {
-                                        admitted: false,
-                                        machine_id: machine_id,
-                                        tag: sync_row_tag(cross_row)
-                                    },
+            // Ordinary rows without suspension crossings are accepted under every valid admission mode;
+            // skip the full policy/boundary branch tree on the common path while failing closed on unknown modes.
+            let known_mode: bool8 = mode == ADMISSION_PSI || mode == ADMISSION_NATIVE || mode == ADMISSION_PUBLICATION || mode == ADMISSION_INVENTORY
+                || mode == ADMISSION_BUILD_WAIT || mode == ADMISSION_PUBLICATION_PORTABLE || mode == ADMISSION_PSI_DORMANT_PORTABLE || mode == ADMISSION_NATIVE_DORMANT_PORTABLE;
+            transition op.row.kind == SYNC_ROW_OTHER && op.row.tag == TAG_ORDINARY && !op.has_suspension_crossing && known_mode {
+                true ->
+                    scan_block_ops(
+                        boundaries,
+                        ops,
+                        op_end,
+                        op_index + 1u64,
+                        machine_id,
+                        mode,
+                        interrupts,
+                        caller_transfers,
+                        transfer_closed,
+                        catalog_all_local,
+                        machines_empty
+                    ),
+                false -> {
+                    let effective_row: SynchronizationRow = match op.row.kind == SYNC_ROW_OTHER && (op.row.tag == TAG_CLAIM_ESTABLISH_SPLIT_MERGE
+                            || op.row.tag == TAG_CLAIM_RELEASE) && transfer_closed {
+                        true -> sync_row_caller_transfer(),
+                        false ->
+                            match op.row.kind == SYNC_ROW_CATALOG_CALL && !catalog_all_local {
+                                true -> sync_row_other(TAG_CATALOG_CALL),
+                                false -> op.row
+                            }
+                    };
+                    match !row_admitted(boundaries, effective_row, mode, interrupts, caller_transfers, machines_empty) {
+                        true -> SyncReviewResult {
+                                admitted: false,
+                                machine_id: machine_id,
+                                tag: sync_row_tag(effective_row)
+                            },
+                        false ->
+                            match op.has_suspension_crossing {
+                                true -> {
+                                    let cross_row: SynchronizationRow = match transfer_closed {
+                                        true -> sync_row_caller_transfer(),
+                                        false -> sync_row_other(TAG_SUSPENSION)
+                                    };
+                                    match !row_admitted(boundaries, cross_row, mode, interrupts, caller_transfers, machines_empty) {
+                                        true -> SyncReviewResult {
+                                                admitted: false,
+                                                machine_id: machine_id,
+                                                tag: sync_row_tag(cross_row)
+                                            },
+                                        false ->
+                                            scan_block_ops(
+                                                boundaries,
+                                                ops,
+                                                op_end,
+                                                op_index + 1u64,
+                                                machine_id,
+                                                mode,
+                                                interrupts,
+                                                caller_transfers,
+                                                transfer_closed,
+                                                catalog_all_local,
+                                                machines_empty
+                                            )
+                                    }
+                                },
                                 false ->
                                     scan_block_ops(
                                         boundaries,
@@ -579,22 +615,8 @@ machine scan_block_ops(
                                         machines_empty
                                     )
                             }
-                        },
-                        false ->
-                            scan_block_ops(
-                                boundaries,
-                                ops,
-                                op_end,
-                                op_index + 1u64,
-                                machine_id,
-                                mode,
-                                interrupts,
-                                caller_transfers,
-                                transfer_closed,
-                                catalog_all_local,
-                                machines_empty
-                            )
                     }
+                }
             }
         }
     }

@@ -12,8 +12,6 @@
 // layout (`TypeId` builtins `1..=17`, `TypeKind`, `TypeRefusalKind`, and `TypedMetrics`).
 #![forbid(unsafe_code)]
 
-pub use crate as source_state;
-
 pub mod package_openings;
 pub mod plan_laid_schema;
 pub mod side_table;

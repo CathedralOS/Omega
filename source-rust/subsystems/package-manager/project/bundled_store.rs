@@ -528,20 +528,43 @@ pub(super) fn compute_bundled_store_key(
     Some(hasher.finish())
 }
 
+thread_local! {
+    static INPUTS_DIGEST_BUFFER: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
 pub(super) fn compilation_inputs_digest(
     inputs: &PackageCompilationInputs,
 ) -> Result<[u8; 32], String> {
-    let mut writer = RecordWriter::new(bundled_record_limits());
-    write_compilation_inputs(inputs, &mut writer)
-        .map_err(|error| format!("cannot digest compilation inputs: {error}"))?;
-    let bytes = writer.finish();
-    let mut hasher = DomainDigestEncoder::new(INPUTS_DOMAIN);
-    hasher.bytes(&bytes);
-    Ok(hasher.finish())
+    let buffer = INPUTS_DIGEST_BUFFER
+        .try_with(std::cell::Cell::take)
+        .unwrap_or_default();
+    let mut writer = RecordWriter::with_buffer(bundled_record_limits(), buffer);
+    let result = write_compilation_inputs(inputs, &mut writer)
+        .map_err(|error| format!("cannot digest compilation inputs: {error}"));
+    let mut bytes = writer.finish();
+    let digest = result.map(|()| {
+        let mut hasher = DomainDigestEncoder::new(INPUTS_DOMAIN);
+        hasher.bytes(&bytes);
+        hasher.finish()
+    });
+    if bytes.capacity() <= 16 << 20 {
+        bytes.clear();
+        let _ = INPUTS_DIGEST_BUFFER.try_with(|slot| slot.set(bytes));
+    }
+    digest
+}
+
+pub(super) fn has_retained_records() -> bool {
+    RETAINED_BUNDLED_RECORDS.get().is_some_and(|table| {
+        table
+            .lock()
+            .is_ok_and(|entries| !entries.entries.is_empty())
+    })
 }
 
 pub(super) fn load_record(key: [u8; 32]) -> Option<Arc<BundledStoreRecord>> {
-    let entries = retained_records().lock().ok()?;
+    let table = RETAINED_BUNDLED_RECORDS.get()?;
+    let entries = table.lock().ok()?;
     entries.get(&key).map(Arc::clone)
 }
 

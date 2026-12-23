@@ -1938,31 +1938,15 @@ impl<'a> SideTableContext<'a> {
         Some(entries)
     }
 
-    // Symbol tables are 1-based dense vectors (`symbol_id - 1`). Tagged conformance-method
-    // symbols use high bits and live in `conformance_method_symbol_to_machine` instead so
-    // they do not blow up the dense table lengths.
     #[inline]
-    pub(super) fn ensure_symbol_slot(&mut self, symbol_id: u32) -> Option<usize> {
-        if symbol_id == 0
-            || prepared_source::side_table::decode_conformance_method_symbol(symbol_id).is_some()
-        {
-            return None;
-        }
-        let slot_index = (symbol_id - 1) as usize;
-        if self.symbol_to_record.len() <= slot_index {
-            let new_len = slot_index + 1;
-            self.symbol_to_record.resize(new_len, None);
-            self.symbol_to_machine.resize(new_len, None);
-            self.symbol_to_boundary.resize(new_len, None);
-            self.symbol_to_item.resize(new_len, None);
-            self.symbol_to_conformance_member.resize(new_len, None);
-        }
-        Some(slot_index)
+    pub(super) fn is_ordinary_symbol(symbol_id: u32) -> bool {
+        symbol_id != 0
+            && prepared_source::side_table::decode_conformance_method_symbol(symbol_id).is_none()
     }
 
     pub(crate) fn bind_symbol_item(&mut self, symbol_id: u32, item_handle: ItemHandle) {
-        if let Some(slot_index) = self.ensure_symbol_slot(symbol_id) {
-            self.symbol_to_item[slot_index] = Some(item_handle);
+        if Self::is_ordinary_symbol(symbol_id) {
+            self.symbol_to_item.insert(symbol_id, item_handle);
         }
     }
 
@@ -1971,10 +1955,10 @@ impl<'a> SideTableContext<'a> {
         if symbol_id == 0 {
             return None;
         }
-        self.symbol_to_item
-            .get((symbol_id - 1) as usize)
-            .copied()
-            .flatten()
+        self.symbol_to_item.get(symbol_id).copied().or_else(|| {
+            self.prelude_symbol_to_item
+                .and_then(|map| map.get(symbol_id).copied())
+        })
     }
 
     pub(crate) fn bind_conformance_member(
@@ -1983,8 +1967,9 @@ impl<'a> SideTableContext<'a> {
         conformance_item: ItemHandle,
         member_index: usize,
     ) {
-        if let Some(slot_index) = self.ensure_symbol_slot(symbol_id) {
-            self.symbol_to_conformance_member[slot_index] = Some((conformance_item, member_index));
+        if Self::is_ordinary_symbol(symbol_id) {
+            self.symbol_to_conformance_member
+                .insert(symbol_id, (conformance_item, member_index));
         }
     }
 
@@ -2027,9 +2012,12 @@ impl<'a> SideTableContext<'a> {
             return None;
         }
         self.symbol_to_conformance_member
-            .get((symbol_id - 1) as usize)
+            .get(symbol_id)
             .copied()
-            .flatten()
+            .or_else(|| {
+                self.prelude_symbol_to_conformance_member
+                    .and_then(|map| map.get(symbol_id).copied())
+            })
             .map(
                 |(conformance_item, member_index)| MachineSource::ConformanceMember {
                     conformance_item,
@@ -2085,8 +2073,8 @@ impl<'a> SideTableContext<'a> {
     }
 
     pub(crate) fn bind_symbol_record(&mut self, symbol_id: u32, record_id: StructuralTypeId) {
-        if let Some(slot_index) = self.ensure_symbol_slot(symbol_id) {
-            self.symbol_to_record[slot_index] = Some(record_id);
+        if Self::is_ordinary_symbol(symbol_id) {
+            self.symbol_to_record.insert(symbol_id, Some(record_id));
         }
     }
 
@@ -2094,7 +2082,7 @@ impl<'a> SideTableContext<'a> {
         if symbol_id == 0 {
             return;
         }
-        if let Some(slot) = self.symbol_to_record.get_mut((symbol_id - 1) as usize) {
+        if let Some(slot) = self.symbol_to_record.get_mut(symbol_id) {
             *slot = None;
         }
     }
@@ -2104,10 +2092,7 @@ impl<'a> SideTableContext<'a> {
         if symbol_id == 0 {
             return None;
         }
-        self.symbol_to_record
-            .get((symbol_id - 1) as usize)
-            .copied()
-            .flatten()
+        self.symbol_to_record.get(symbol_id).copied().flatten()
     }
 
     pub(crate) fn bind_symbol_machine(&mut self, symbol_id: u32, machine_id: MachineId) {
@@ -2116,8 +2101,8 @@ impl<'a> SideTableContext<'a> {
                 .insert(symbol_id, machine_id);
             return;
         }
-        if let Some(slot_index) = self.ensure_symbol_slot(symbol_id) {
-            self.symbol_to_machine[slot_index] = Some(machine_id);
+        if Self::is_ordinary_symbol(symbol_id) {
+            self.symbol_to_machine.insert(symbol_id, machine_id);
         }
     }
 

@@ -18,7 +18,7 @@ impl<'artifact> TerminalExecution<'artifact> {
         &mut self,
         operation: &terminal_psi::Operation,
         arguments: &[TerminalScalarValue],
-        meter: &mut dyn ExecutionMeter,
+        meter: &mut (impl ExecutionMeter + ?Sized),
         components: &mut ComponentBindings<'_, 'artifact>,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         let reject = |reason| TerminalInterpretError::EffectRejected {

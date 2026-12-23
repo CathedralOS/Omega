@@ -248,6 +248,7 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
         })
     }
 
+    #[allow(dead_code)]
     fn evaluate(
         &mut self,
         index: usize,
@@ -343,6 +344,7 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
         let mut schemas = extra_schemas.to_vec();
         let mut calling_applications: Vec<BoundaryCallingApplication> = Vec::new();
         let mut calling_application_by_abi: Vec<usize> = Vec::new();
+        let mut pending_evaluations: Vec<(usize, CallingSignatureId)> = Vec::new();
         for supply in bindings {
             let schema = direct_boundary_bindings::DirectBoundaryLeaf::declared_schema(
                 module,
@@ -435,26 +437,168 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
                     if requirements.binary_search(&requirement).is_err() {
                         continue;
                     }
-                    let application = self.evaluate(index, signature)?;
-                    match calling_application_by_abi.binary_search_by(|&existing_index| {
-                        calling_applications[existing_index]
-                            .abi
-                            .cmp(&application.abi)
-                    }) {
-                        Ok(found_position) => {
-                            if calling_applications[calling_application_by_abi[found_position]]
-                                != application
-                            {
-                                return Err(refuse(
-                                    "provider ABI has competing calling policy results".into(),
-                                ));
-                            }
+                    pending_evaluations.push((index, signature));
+                }
+            }
+        }
+        // Group pending (policy_index, signature) pairs by policy so each policy
+        // pays `prepare_terminal_calling_policy` once, and execute distinct groups
+        // and declarations in parallel via `worker_budget`.
+        if !pending_evaluations.is_empty() {
+            let mut to_compute: Vec<(usize, CallingSignatureId)> = Vec::new();
+            for &(index, signature) in &pending_evaluations {
+                if self
+                    .evaluated
+                    .binary_search_by_key(&(index, signature), |&(key, _)| key)
+                    .is_err()
+                {
+                    to_compute.push((index, signature));
+                }
+            }
+            if to_compute.len() > 1 {
+                to_compute.sort_unstable();
+                to_compute.dedup();
+            }
+            let mut grouped: Vec<(usize, Vec<CallingSignatureId>)> = Vec::new();
+            for (index, signature) in to_compute {
+                if let Some((last_index, sigs)) = grouped.last_mut()
+                    && *last_index == index
+                {
+                    sigs.push(signature);
+                } else {
+                    grouped.push((index, vec![signature]));
+                }
+            }
+            let mut prepared_groups = Vec::with_capacity(grouped.len());
+            for (index, signatures) in grouped {
+                let (declaration, instance) = self.requests[index];
+                let artifact = &self.calling.artifact;
+                let refuse_policy =
+                    |reason: String| refuse_at_calling_declaration(artifact, declaration, reason);
+                let requester = artifact
+                    .calling_declaration_owner(artifact.view().into(), declaration)
+                    .map_err(refuse_policy)?;
+                let policy_entry = *instance
+                    .policy
+                    .as_ref()
+                    .map_err(|reason| refuse_policy(reason.clone()))?;
+                let (providers, _has_selected_providers) = admit_calling_policy_providers(
+                    &self.provider_reach,
+                    artifact,
+                    self.profile.target_name(),
+                    policy_entry,
+                    self.shared_analyses,
+                    &mut self.empty_providers,
+                )
+                .map_err(refuse_policy)?;
+                let admission = build_model::admission::admit_compiler_evaluation(
+                    artifact.view(),
+                    self.profile.target_name(),
+                    *instance
+                        .policy_declaration
+                        .as_ref()
+                        .map_err(|reason| refuse_policy(reason.clone()))?,
+                    providers.clone(),
+                    requester,
+                    self.authority,
+                )
+                .map_err(refuse_policy)?;
+                prepared_groups.push((
+                    index,
+                    declaration,
+                    instance,
+                    signatures,
+                    providers,
+                    admission,
+                ));
+            }
+            let run_group = |(index, declaration, instance, signatures, providers, admission): (
+                usize,
+                _,
+                &terminal_psi::CallingPolicyInstance,
+                Vec<CallingSignatureId>,
+                psi_provider_selections::AdmittedProviderSelections,
+                super::TerminalCallingPolicyAdmission,
+            )|
+             -> Result<
+                Vec<((usize, CallingSignatureId), BoundaryCallingApplication)>,
+                Vec<Diagnostic>,
+            > {
+                let artifact = &self.calling.artifact;
+                let refuse_policy =
+                    |reason: String| refuse_at_calling_declaration(artifact, declaration, reason);
+                let local_analysis;
+                let analysis = if let Some(shared) = self
+                    .shared_analyses
+                    .and_then(|access| access.get().ok())
+                    .filter(|analyses| std::ptr::eq(analyses.module(), artifact.semantic_module()))
+                {
+                    local_analysis = self
+                        .terminal
+                        .callable_analysis_with_shared(shared, Some(&providers));
+                    &local_analysis
+                } else {
+                    local_analysis = self.terminal.callable_analysis(Some(&providers));
+                    &local_analysis
+                };
+                let results = self
+                    .calling
+                    .evaluate_batch(
+                        analysis,
+                        instance,
+                        self.profile,
+                        &signatures,
+                        &[],
+                        &admission,
+                    )
+                    .map_err(refuse_policy)?;
+                Ok(signatures
+                    .into_iter()
+                    .zip(results)
+                    .map(|(signature, application)| ((index, signature), application))
+                    .collect())
+            };
+            let computed_groups: Result<
+                Vec<Vec<((usize, CallingSignatureId), BoundaryCallingApplication)>>,
+                Vec<Diagnostic>,
+            > = if worker_budget::current_workers() > 1 && prepared_groups.len() >= 2 {
+                use worker_budget::prelude::*;
+                prepared_groups.into_par_iter().map(run_group).collect()
+            } else {
+                prepared_groups.into_iter().map(run_group).collect()
+            };
+            for entries in computed_groups? {
+                for (evaluation_key, application) in entries {
+                    self.evaluated.push((evaluation_key, application));
+                }
+            }
+            if self.evaluated.len() > 1 && !self.evaluated.is_sorted_by_key(|&(key, _)| key) {
+                self.evaluated.sort_unstable_by_key(|&(key, _)| key);
+            }
+            for (index, signature) in pending_evaluations {
+                let slot = self
+                    .evaluated
+                    .binary_search_by_key(&(index, signature), |&(key, _)| key)
+                    .expect("just evaluated");
+                let application = self.evaluated[slot].1.clone();
+                match calling_application_by_abi.binary_search_by(|&existing_index| {
+                    calling_applications[existing_index]
+                        .abi
+                        .cmp(&application.abi)
+                }) {
+                    Ok(found_position) => {
+                        if calling_applications[calling_application_by_abi[found_position]]
+                            != application
+                        {
+                            return Err(refuse(
+                                "provider ABI has competing calling policy results".into(),
+                            ));
                         }
-                        Err(insert_position) => {
-                            let next_index = calling_applications.len();
-                            calling_applications.push(application);
-                            calling_application_by_abi.insert(insert_position, next_index);
-                        }
+                    }
+                    Err(insert_position) => {
+                        let next_index = calling_applications.len();
+                        calling_applications.push(application);
+                        calling_application_by_abi.insert(insert_position, next_index);
                     }
                 }
             }

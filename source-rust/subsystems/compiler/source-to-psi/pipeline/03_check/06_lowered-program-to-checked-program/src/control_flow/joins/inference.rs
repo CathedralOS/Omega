@@ -222,7 +222,7 @@ fn infer<'a>(
         if !skip && !incoming.is_empty() && dom_index.is_none() {
             dom_index = Some(DominanceRowIndex::new(graph, tables)?);
         }
-        let need_knowledge = has_int_params && !incoming.is_empty();
+        let need_knowledge = !skip && has_int_params && !incoming.is_empty();
         if need_knowledge {
             let needs_rebuild = cached_knowledge.is_none()
                 || (!dirty_blocks.is_empty()
@@ -292,10 +292,14 @@ fn infer<'a>(
                     .with_reaching_pool(&mut reaching_pool);
                 for &(value, scalar_type) in snapshots {
                     match crate::Bindings::value(&mut inputs, value, scalar_type) {
-                        Ok(actual) => snapshot_bindings.push(Proposition::Equal(
-                            ScalarTerm::value(value, scalar_type),
-                            actual,
-                        )),
+                        Ok(actual) => {
+                            if !skip {
+                                snapshot_bindings.push(Proposition::Equal(
+                                    ScalarTerm::value(value, scalar_type),
+                                    actual,
+                                ));
+                            }
+                        }
                         Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {}
                         Err(crate::Unbound::Refused(refused)) => return Err(refused),
                     }
@@ -2492,18 +2496,6 @@ fn argument_bounds(
     if int_args.is_empty() {
         return bounds;
     }
-    let Ok(known) =
-        knowledge.narrowed_for_values(graph, tables, id, Construct::Edge(edge), at_edge, &int_args)
-    else {
-        return bounds;
-    };
-    let mut prover = crate::prove::Prover::from_slice(
-        context,
-        crate::prove::PropositionSlice::Borrowed(&known.assumptions),
-        &known.axioms,
-        &tables.values,
-        activity,
-    );
     let mut seen = ArgumentBoundsLookup::with_capacity(int_args.len());
     for (parameter, argument) in join.parameters.iter().zip(arguments) {
         let ScalarType::Integer(integer) = parameter.scalar_type else {
@@ -2517,6 +2509,24 @@ fn argument_bounds(
         let (lower, upper) = if let Some(reused) = seen.get(*argument) {
             reused
         } else {
+            let Ok(known) = knowledge.narrowed_for_values(
+                graph,
+                tables,
+                id,
+                Construct::Edge(edge),
+                at_edge,
+                &[*argument],
+            ) else {
+                seen.insert(*argument, (None, None));
+                continue;
+            };
+            let mut prover = crate::prove::Prover::from_slice(
+                context,
+                crate::prove::PropositionSlice::Borrowed(&known.assumptions),
+                &known.axioms,
+                &tables.values,
+                activity,
+            );
             let computed = prover.literal_bounds(*argument);
             seen.insert(*argument, computed);
             computed
@@ -2565,6 +2575,9 @@ pub(crate) fn arrival_goal<'a>(
                 "a join predicate row has no proposition",
             )
         })?;
+    if matches!(predicate, Proposition::Truth) {
+        return Ok(Proposition::Truth);
+    }
     let join = block(lowered, target).ok_or_else(|| {
         refusal(
             RefusalReason::ForeignIdentity,

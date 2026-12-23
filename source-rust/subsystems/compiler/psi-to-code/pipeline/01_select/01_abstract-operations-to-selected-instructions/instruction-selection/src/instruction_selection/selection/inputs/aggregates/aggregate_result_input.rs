@@ -1609,15 +1609,24 @@ pub(crate) fn operation_result<'input>(
     let row = selected.next()?;
     let result = row.kind.get_structural_result()?;
     let operation = row.operation;
-    let mut declarations = source
-        .structural
-        .as_ref()?
-        .structural_places
-        .iter()
-        .filter(|declaration| declaration.id == place);
-    let declaration = declarations.next()?;
+    let signature = source.structural.as_ref()?;
+    let declaration = if let Some((places_unique, _)) =
+        crate::instruction_selection::selection::place_declaration::active_place_uniqueness(source)
+        && places_unique
+    {
+        signature.structural_place(place)?
+    } else {
+        let mut declarations = signature
+            .structural_places
+            .iter()
+            .filter(|declaration| declaration.id == place);
+        let declaration = declarations.next()?;
+        if declarations.next().is_some() {
+            return None;
+        }
+        declaration
+    };
     if selected.next().is_some()
-        || declarations.next().is_some()
         || declaration.kind
             != (semantic_vocabulary::StructuralPlaceKind::OperationResult {
                 producer: operation,

@@ -16,9 +16,7 @@ use {installation_admission}/selected.omg;
 use {installation_admission_selected_control_and_spills}/selected_control_and_spills.omg as control;
 use {installation_admission_selected_expressions}/selected_expressions.omg as expressions;
 use {native_provider_admission}/task_stack_and_entries.omg as entries;
-use {provider_stack_contribution}/admit_same_stack_contribution.omg as contribution;
 use {provider_cohorts}/model/cohort_model.omg as cohorts;
-use {wire}/hashes/digest_encoder.omg;
 
 // Installation and provider evidence is available only at these boundaries.
 public machine verify_selected_installation(
@@ -57,17 +55,6 @@ public machine verify_selected_installation(
         left,
         right
     )
-}
-
-public machine verify_provider_stack(
-    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
-    candidate: @|contribution|::SameStackContributionAdmissionCandidate,
-    report_identity: u64,
-    commitment: @[u8; 32],
-    requirement_identity: u32,
-    admitted: @mutable |contribution|::AdmittedSameStackContribution
-) -> u8 {
-    |entries|::admit_provider_same_stack_contribution(encoder, candidate, report_identity, commitment, requirement_identity, admitted)
 }
 
 public machine verify_installed_interrupt(

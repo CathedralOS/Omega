@@ -771,7 +771,7 @@ machine inherited(
         true -> {
             let guard: |ir|::EntryGuard = program.guards[remaining - 1];
             let same: bool8 = (guard.machine_id as u64) == goal.owner +| 1 && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
-                |ir|::ScalarGuard::Ordered { lower, upper } ->
+                |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } if upper_prefix == 0 ->
                     lower.local == local && lower.field == field && !lower.is_length && upper.local == goal.value_param && upper.field == 0 && upper.is_length == goal.value_param_is_length,
                 _ -> false
             };

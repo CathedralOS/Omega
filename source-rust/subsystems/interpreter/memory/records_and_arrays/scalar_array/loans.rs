@@ -6,8 +6,7 @@ use crate::boundary::values::TerminalStructuralValue;
 use crate::engine::custody::{project_structural_value, resolve_structural_path_type};
 use crate::engine::execution::TerminalExecution;
 use crate::storage::element_views::{ElementView, ElementViewHome};
-use crate::storage::runtime_rows::RuntimeRows;
-use semantic_vocabulary::{PlaceId, StructuralTypeId};
+use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{
     StructuralAccess, StructuralArgument, StructuralMultiplicity, StructuralParameterDeclaration,
     StructuralTypeShape,
@@ -30,7 +29,7 @@ impl TerminalExecution<'_> {
         referent_type: StructuralTypeId,
         argument: &StructuralArgument,
         identity_cursor: &mut Option<u64>,
-        local_roots: &mut RuntimeRows<PlaceId, TerminalStructuralValue>,
+        local_roots: &mut crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
     ) -> Result<Option<(TerminalStructuralValue, ElementView)>, TerminalInterpretError> {
         if argument.access == StructuralAccess::Owned {
             return Ok(None);
@@ -54,7 +53,7 @@ impl TerminalExecution<'_> {
         parameter: &StructuralParameterDeclaration,
         argument: &StructuralArgument,
         identity_cursor: &mut Option<u64>,
-        local_roots: &mut RuntimeRows<PlaceId, TerminalStructuralValue>,
+        local_roots: &mut crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
     ) -> Result<Option<(TerminalStructuralValue, ElementView)>, TerminalInterpretError> {
         if parameter.access == StructuralAccess::Owned {
             return Ok(None);
@@ -96,7 +95,7 @@ impl TerminalExecution<'_> {
         collection_type: StructuralTypeId,
         argument: &StructuralArgument,
         identity_cursor: &mut Option<u64>,
-        local_roots: &mut RuntimeRows<PlaceId, TerminalStructuralValue>,
+        local_roots: &mut crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
     ) -> Result<Option<CapturedArrayLoan>, TerminalInterpretError> {
         if argument.access == StructuralAccess::Owned {
             return Ok(None);

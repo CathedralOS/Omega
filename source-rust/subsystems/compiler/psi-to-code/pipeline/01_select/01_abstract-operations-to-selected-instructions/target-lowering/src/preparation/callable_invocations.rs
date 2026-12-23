@@ -26,11 +26,19 @@ impl PreparedCallableInvocations {
         unit: &optimization_unit::PsiOptimizationUnit,
         bindings: &NativeCallableBindings,
     ) -> Result<Self, &'static str> {
-        let program = callable_program_with_providers(unit, bindings)?;
+        let rows = callable_program_with_providers(unit, bindings)?.into_rows();
+        let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+            unit.structural_types.as_slice(),
+        );
+        let view = rows.view_with_catalog(
+            &unit.callables,
+            unit.structural_types.as_slice(),
+            Some(&type_index),
+        );
         let roots = bindings.private_entries();
         let invocations =
             terminal_semantics::callable_values::reachable_callable_invocations_with_roots(
-                &program,
+                view,
                 bindings.roots(unit.entry),
                 roots,
             )?;
@@ -38,26 +46,39 @@ impl PreparedCallableInvocations {
         // independent entry. Prepare its own fixed point with the same exact
         // registrar associations: a whole-program union would widen its inputs,
         // while dropping root activation would omit nested installations.
-        let mut entry_invocations = Vec::new();
-        for &entry in &invocations.roots {
-            if entry == unit.entry {
-                continue;
-            }
+        let secondary_entries: Vec<_> = invocations
+            .roots
+            .iter()
+            .copied()
+            .filter(|&entry| entry != unit.entry)
+            .collect();
+        let compute_entry = |entry: semantic_vocabulary::MachineId| {
             let summary =
                 terminal_semantics::callable_values::reachable_callable_invocations_with_roots(
-                    &program,
+                    view,
                     [entry],
                     roots,
                 )?;
-            entry_invocations.push((entry, std::sync::Arc::new(summary)));
-        }
-        // The summaries own their results. Release each machine's temporary
-        // descriptor flow and SSA rows on the pool that built them.
-        if worker_budget::current_workers() > 1 && program.graph.len() >= 2 {
-            use worker_budget::prelude::*;
-            program.graph.into_par_iter().for_each(drop);
-            program.bodies.into_par_iter().for_each(drop);
-        }
+            Ok::<_, &'static str>((entry, std::sync::Arc::new(summary)))
+        };
+        let entry_invocations =
+            if worker_budget::current_workers() > 1 && secondary_entries.len() >= 2 {
+                use worker_budget::prelude::*;
+                secondary_entries
+                    .par_iter()
+                    .copied()
+                    .with_max_len(1)
+                    .map(compute_entry)
+                    .collect::<Result<Vec<_>, _>>()?
+            } else {
+                secondary_entries
+                    .into_iter()
+                    .map(compute_entry)
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+        // `CallableValueRows::drop` releases descriptor flows, SSA bodies, and
+        // site lists in parallel on the worker pool.
+        drop(rows);
         Ok(Self {
             psi: unit.psi,
             optimization_unit: unit.identity,

@@ -2,9 +2,6 @@
 // multi-register SIMD / pair home assignment.
 // Mirrors `home_assignment/compute/placement.rs::PreparedConsecutiveTuples` 1:1.
 
-public const TUPLE_MAX_DOMAINS: u64 = 64u64;
-public const TUPLE_MAX_TUPLES: u64 = 64u64;
-public const TUPLE_MAX_ENTRIES: u64 = 256u64;
 public const TUPLE_DOMAIN_NONE: u32 = 4294967295u32;
 public const TUPLE_VIEW_NONE: u16 = 65535u16;
 
@@ -22,16 +19,6 @@ public data ConsecutiveTupleDomains [copy] {
 public data DomainConsecutiveRef [copy] {
     tuple_index: u32;
     slot: u8;
-}
-
-public data ConsecutiveTuplesWorkspace {
-    tuple_count: u64;
-    domain_count: u64;
-    entry_count: u64;
-    tuples: [ConsecutiveTupleDomains; 64];
-    offsets: [u32; 65];
-    cursors: [u32; 64];
-    entries: [DomainConsecutiveRef; 256];
 }
 
 public data TupleScore [copy] {
@@ -370,45 +357,6 @@ public machine prepare_consecutive_tuples_into(
     }
 }
 
-machine clear_tuples_workspace(
-    ws: @mutable ConsecutiveTuplesWorkspace
-) {
-    ws.tuple_count = 0u64;
-    ws.domain_count = 0u64;
-    ws.entry_count = 0u64;
-    zero_offsets_loop(@mutable ws.offsets[..], 65u64, 0u64);
-}
-
-// Legacy fixed-64/256 facade delegating to `prepare_consecutive_tuples_into`.
-public machine prepare_consecutive_tuples(
-    domain_count: u64,
-    domain_of: @[u32],
-    raw_tuples: @[RawConsecutiveTuple],
-    ws: @mutable ConsecutiveTuplesWorkspace
-) -> bool8 {
-    let sum: ConsecutiveTuplesSummary = prepare_consecutive_tuples_into(
-        domain_count,
-        domain_of,
-        raw_tuples,
-        @mutable ws.tuples[..],
-        @mutable ws.offsets[..],
-        @mutable ws.cursors[..],
-        @mutable ws.entries[..]
-    );
-    match sum.ok {
-        false -> {
-            clear_tuples_workspace(ws);
-            false
-        },
-        true -> {
-            ws.tuple_count = sum.tuple_count;
-            ws.domain_count = sum.domain_count;
-            ws.entry_count = sum.entry_count;
-            true
-        }
-    }
-}
-
 data SingleTupleEval [copy] {
     matched: u64;
     all_ok: bool8;
@@ -582,30 +530,6 @@ public machine score_view_consecutive_mask_into(
     }
 }
 
-// Legacy fixed-64/256 facade delegating to `score_view_consecutive_mask_into`.
-public machine score_view_consecutive_mask(
-    ws: @ConsecutiveTuplesWorkspace,
-    domain_index: u64,
-    class_pos: u64,
-    class_views: @[u16],
-    viable_masks: @[u64],
-    homes: @[u16]
-) -> TupleScore {
-    score_view_consecutive_mask_into(
-        ws.tuple_count,
-        ws.domain_count,
-        ws.entry_count,
-        @ws.tuples[..],
-        @ws.offsets[..],
-        @ws.entries[..],
-        domain_index,
-        class_pos,
-        class_views,
-        viable_masks,
-        homes
-    )
-}
-
 machine score_gt(
     a: TupleScore,
     b: TupleScore
@@ -764,30 +688,4 @@ public machine pick_best_consecutive_view_into(
             }
         }
     }
-}
-
-// Legacy fixed-64/256 facade delegating to `pick_best_consecutive_view_into`.
-public machine pick_best_consecutive_view(
-    ws: @ConsecutiveTuplesWorkspace,
-    domain_index: u64,
-    candidate_mask: u64,
-    default_view: u16,
-    class_views: @[u16],
-    viable_masks: @[u64],
-    homes: @[u16]
-) -> u16 {
-    pick_best_consecutive_view_into(
-        ws.tuple_count,
-        ws.domain_count,
-        ws.entry_count,
-        @ws.tuples[..],
-        @ws.offsets[..],
-        @ws.entries[..],
-        domain_index,
-        candidate_mask,
-        default_view,
-        class_views,
-        viable_masks,
-        homes
-    )
 }

@@ -227,7 +227,7 @@ pub(crate) fn push_retired_structural_home(
 }
 
 pub(crate) fn discard_structural_value(
-    values: &mut RuntimeRows<PlaceId, TerminalStructuralValue>,
+    values: &mut crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
     referents: &mut RuntimeRows<StructuralRuntimePlace, ReferenceReferent>,
     element_views: &mut RuntimeRows<
         StructuralRuntimePlace,

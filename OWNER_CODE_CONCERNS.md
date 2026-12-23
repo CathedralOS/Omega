@@ -75,9 +75,3 @@ framework or a list of unimplemented features.
 
 ## Entries
 
-### Facade registration tests depend directly on lowering internals
-- Category: Knowledge crossing a boundary.
-- Where: [registration helpers](source/subsystems/compiler/facade/test_support/registration.omg#L5) and [test build](source/subsystems/compiler/facade/test_support/build.omg#L18)
-- Saw: The facade test package imports lowered program names and the Stage 05 type freezer to construct registration fixtures.
-- Cost: Changes to lowering internals reach facade tests and `mbx xtask check-boundary` fails for unrelated changes.
-- Reported: 2026-12-21, Codex, while checking selected native layout queries

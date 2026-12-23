@@ -46,36 +46,25 @@ public machine test_entry_row_validation_and_catalog_filtering()
     assert_eq_u64(|gopr|::validate_source_entry_policy(|gopr|::KIND_GITLINK, 4u64, false), |gopr|::ENTRY_ERR_GITLINK);
 
     // Catalog inventory filters out inert foreign Gitlinks
-    let kinds: [u64; 8] = [
+    let kinds: [u64; 5] = [
         |gopr|::KIND_TREE,
         |gopr|::KIND_FILE,
         |gopr|::KIND_GITLINK,
         |gopr|::KIND_SYMLINK,
-        |gopr|::KIND_GITLINK,
-        0u64,
-        0u64,
-        0u64
+        |gopr|::KIND_GITLINK
     ];
-    assert_eq_u64(|gopr|::filter_catalog_inventory(@kinds, 5u64), 3u64);
+    assert_eq_u64(|gopr|::filter_catalog_inventory_slice(@kinds[..]), 3u64);
 
-    // Unknown kind and out-of-range count fail closed
+    // Unknown kind fails closed
     assert_eq_u64(|gopr|::validate_source_entry_policy(99u64, 4u64, false), |gopr|::ENTRY_ERR_INVALID_KIND);
-    assert_eq_u64(|gopr|::filter_catalog_inventory(@kinds, 9u64), |gopr|::CATALOG_ERR_INVALID_INPUT);
-    let bad_kinds: [u64; 8] = [|gopr|::KIND_FILE, 99u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    assert_eq_u64(|gopr|::filter_catalog_inventory(@bad_kinds, 2u64), |gopr|::CATALOG_ERR_INVALID_INPUT);
+    let bad_kinds: [u64; 2] = [|gopr|::KIND_FILE, 99u64];
+    assert_eq_u64(|gopr|::filter_catalog_inventory_slice(@bad_kinds[..]), |gopr|::CATALOG_ERR_INVALID_INPUT);
 }
 
 public machine test_member_subtree_projection_and_ceilings()
     satisfies GitObjectsProjectionAndRowsTests::run
     crashes? Trap {
-    let blank: |gopr|::GraphRow = |gopr|::GraphRow {
-        prefix_id: 0u64,
-        kind: 0u64,
-        path_len: 0u64,
-        has_gitmodules: false,
-        projected_depth: 0u64
-    };
-    let rows: [|gopr|::GraphRow; 8] = [
+    let rows: [|gopr|::GraphRow; 5] = [
         |gopr|::GraphRow {
             prefix_id: 1u64,
             kind: |gopr|::KIND_FILE,
@@ -110,33 +99,29 @@ public machine test_member_subtree_projection_and_ceilings()
             path_len: 6u64,
             has_gitmodules: false,
             projected_depth: 0u64
-        },
-        blank,
-        blank,
-        blank
+        }
     ];
 
     // Member 2 projects 3 entries (1 tree + 2 blobs) and ignores Gitlink in member 3
-    let ok: |gopr|::MemberProjectPlan = |gopr|::plan_member_projection(@rows, 5u64, 2u64, true, true, 4u64, 10u64);
+    let ok: |gopr|::MemberProjectPlan = |gopr|::plan_member_projection_slice(@rows[..], 2u64, true, true, 4u64, 10u64);
     assert_eq_u64(ok.status, |gopr|::PROJ_OK);
     assert_eq_u64(ok.projected_entries, 3u64);
     assert_eq_u64(ok.projected_blobs, 2u64);
 
     // Member 3 has Gitlink -> rejected
-    let sub: |gopr|::MemberProjectPlan = |gopr|::plan_member_projection(@rows, 5u64, 3u64, true, true, 4u64, 10u64);
+    let sub: |gopr|::MemberProjectPlan = |gopr|::plan_member_projection_slice(@rows[..], 3u64, true, true, 4u64, 10u64);
     assert_eq_u64(sub.status, |gopr|::PROJ_ERR_SUBMODULE);
 
     // Missing or non-tree member root rejected
-    assert_eq_u64(|gopr|::plan_member_projection(@rows, 5u64, 2u64, false, true, 4u64, 10u64).status, |gopr|::PROJ_ERR_ROOT_ABSENT);
-    assert_eq_u64(|gopr|::plan_member_projection(@rows, 5u64, 2u64, true, false, 4u64, 10u64).status, |gopr|::PROJ_ERR_ROOT_NOT_TREE);
+    assert_eq_u64(|gopr|::plan_member_projection_slice(@rows[..], 2u64, false, true, 4u64, 10u64).status, |gopr|::PROJ_ERR_ROOT_ABSENT);
+    assert_eq_u64(|gopr|::plan_member_projection_slice(@rows[..], 2u64, true, false, 4u64, 10u64).status, |gopr|::PROJ_ERR_ROOT_NOT_TREE);
 
     // Depth and entry caps enforced
-    assert_eq_u64(|gopr|::plan_member_projection(@rows, 5u64, 2u64, true, true, 0u64, 10u64).status, |gopr|::PROJ_ERR_TOO_DEEP);
-    assert_eq_u64(|gopr|::plan_member_projection(@rows, 5u64, 2u64, true, true, 4u64, 2u64).status, |gopr|::PROJ_ERR_TOO_MANY_FILES);
+    assert_eq_u64(|gopr|::plan_member_projection_slice(@rows[..], 2u64, true, true, 0u64, 10u64).status, |gopr|::PROJ_ERR_TOO_DEEP);
+    assert_eq_u64(|gopr|::plan_member_projection_slice(@rows[..], 2u64, true, true, 4u64, 2u64).status, |gopr|::PROJ_ERR_TOO_MANY_FILES);
 
-    // Out-of-range row count, unknown kind, and non-contiguous prefix rows fail closed
-    assert_eq_u64(|gopr|::plan_member_projection(@rows, 9u64, 2u64, true, true, 4u64, 10u64).status, |gopr|::PROJ_ERR_INVALID_INPUT);
-    let non_contiguous: [|gopr|::GraphRow; 8] = [
+    // Unknown kind and non-contiguous prefix rows fail closed
+    let non_contiguous: [|gopr|::GraphRow; 3] = [
         |gopr|::GraphRow {
             prefix_id: 2u64,
             kind: |gopr|::KIND_FILE,
@@ -157,98 +142,74 @@ public machine test_member_subtree_projection_and_ceilings()
             path_len: 6u64,
             has_gitmodules: false,
             projected_depth: 0u64
-        },
-        blank,
-        blank,
-        blank,
-        blank,
-        blank
+        }
     ];
-    assert_eq_u64(|gopr|::plan_member_projection(@non_contiguous, 3u64, 2u64, true, true, 4u64, 10u64).status, |gopr|::PROJ_ERR_INVALID_INPUT);
-    let bad_kind_rows: [|gopr|::GraphRow; 8] = [
-        |gopr|::GraphRow {
-            prefix_id: 2u64,
-            kind: 77u64,
-            path_len: 6u64,
-            has_gitmodules: false,
-            projected_depth: 0u64
-        },
-        blank,
-        blank,
-        blank,
-        blank,
-        blank,
-        blank,
-        blank
-    ];
-    assert_eq_u64(|gopr|::plan_member_projection(@bad_kind_rows, 1u64, 2u64, true, true, 4u64, 10u64).status, |gopr|::PROJ_ERR_INVALID_INPUT);
+    assert_eq_u64(|gopr|::plan_member_projection_slice(@non_contiguous[..], 2u64, true, true, 4u64, 10u64).status, |gopr|::PROJ_ERR_INVALID_INPUT);
+    let bad_kind_rows: [|gopr|::GraphRow; 1] = [|gopr|::GraphRow { prefix_id: 2u64, kind: 77u64, path_len: 6u64, has_gitmodules: false, projected_depth: 0u64 }];
+    assert_eq_u64(|gopr|::plan_member_projection_slice(@bad_kind_rows[..], 2u64, true, true, 4u64, 10u64).status, |gopr|::PROJ_ERR_INVALID_INPUT);
 }
 
 public machine test_payload_union_dedup_and_entry_cap()
     satisfies GitObjectsProjectionAndRowsTests::run
     crashes? Trap {
-    let decls: [u64; 8] = [1u64, 3u64, 5u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let blobs: [u64; 8] = [3u64, 5u64, 7u64, 9u64, 0u64, 0u64, 0u64, 0u64];
+    let decls: [u64; 3] = [1u64, 3u64, 5u64];
+    let blobs: [u64; 4] = [3u64, 5u64, 7u64, 9u64];
 
     // Union {1,3,5} U {3,5,7,9} = {1,3,5,7,9} -> 5 unique paths
-    let ok: |gopr|::PayloadSelectPlan = |gopr|::merge_selected_payload_paths(@decls, 3u64, @blobs, 4u64, 5u64);
+    let ok: |gopr|::PayloadSelectPlan = |gopr|::merge_selected_payload_paths_slice(@decls[..], @blobs[..], 5u64);
     assert_eq_u64(ok.status, |gopr|::SELECT_OK);
     assert_eq_u64(ok.unique_count, 5u64);
 
     // Cap of 4 rejects 5 unique paths
-    let over: |gopr|::PayloadSelectPlan = |gopr|::merge_selected_payload_paths(@decls, 3u64, @blobs, 4u64, 4u64);
+    let over: |gopr|::PayloadSelectPlan = |gopr|::merge_selected_payload_paths_slice(@decls[..], @blobs[..], 4u64);
     assert_eq_u64(over.status, |gopr|::SELECT_ERR_TOO_MANY_FILES);
     assert_eq_u64(over.unique_count, 5u64);
 
-    // Out-of-range counts and unsorted/duplicate inputs rejected
-    assert_eq_u64(|gopr|::merge_selected_payload_paths(@decls, 9u64, @blobs, 4u64, 10u64).status, |gopr|::SELECT_ERR_INVALID_INPUT);
-    let unsorted_decls: [u64; 8] = [5u64, 3u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    assert_eq_u64(|gopr|::merge_selected_payload_paths(@unsorted_decls, 3u64, @blobs, 4u64, 10u64).status, |gopr|::SELECT_ERR_INVALID_INPUT);
+    // Unsorted/duplicate inputs rejected
+    let unsorted_decls: [u64; 3] = [5u64, 3u64, 1u64];
+    assert_eq_u64(|gopr|::merge_selected_payload_paths_slice(@unsorted_decls[..], @blobs[..], 10u64).status, |gopr|::SELECT_ERR_INVALID_INPUT);
 
     // Works for arbitrary u64 IDs beyond 32 (sorted two-pointer union)
-    let large_decls: [u64; 8] = [1000u64, 5000u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let large_blobs: [u64; 8] = [2000u64, 5000u64, 9000u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let large_ok: |gopr|::PayloadSelectPlan = |gopr|::merge_selected_payload_paths(@large_decls, 2u64, @large_blobs, 3u64, 8u64);
+    let large_decls: [u64; 2] = [1000u64, 5000u64];
+    let large_blobs: [u64; 3] = [2000u64, 5000u64, 9000u64];
+    let large_ok: |gopr|::PayloadSelectPlan = |gopr|::merge_selected_payload_paths_slice(@large_decls[..], @large_blobs[..], 8u64);
     assert_eq_u64(large_ok.status, |gopr|::SELECT_OK);
     assert_eq_u64(large_ok.unique_count, 4u64);
 
     // O(M + N) two-pointer member hydration skips Tree rows and matches opened blobs
-    let member_ids: [u64; 8] = [100u64, 200u64, 300u64, 400u64, 0u64, 0u64, 0u64, 0u64];
-    let member_kinds: [u64; 8] = [
+    let member_ids: [u64; 4] = [100u64, 200u64, 300u64, 400u64];
+    let member_kinds: [u64; 4] = [
         |gopr|::KIND_TREE,
         |gopr|::KIND_FILE,
         |gopr|::KIND_TREE,
-        |gopr|::KIND_SYMLINK,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        |gopr|::KIND_SYMLINK
     ];
-    let opened_ids: [u64; 8] = [50u64, 200u64, 250u64, 400u64, 500u64, 0u64, 0u64, 0u64];
-    let hydrated_ok: |gopr|::HydrationResult = |gopr|::hydrate_projected_member_entries(@member_ids, @member_kinds, 4u64, @opened_ids, 5u64);
+    let opened_ids: [u64; 5] = [50u64, 200u64, 250u64, 400u64, 500u64];
+    let hydrated_ok: |gopr|::HydrationResult = |gopr|::hydrate_projected_member_entries_slice(@member_ids[..], @member_kinds[..], @opened_ids[..]);
     assert_eq_u64(hydrated_ok.status, |gopr|::HYDRATE_OK);
     assert_eq_u64(hydrated_ok.hydrated_blobs, 2u64);
 
     // Missing blob rejected cleanly
-    let opened_missing: [u64; 8] = [50u64, 200u64, 500u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let hydrated_err: |gopr|::HydrationResult = |gopr|::hydrate_projected_member_entries(@member_ids, @member_kinds, 4u64, @opened_missing, 3u64);
+    let opened_missing: [u64; 3] = [50u64, 200u64, 500u64];
+    let hydrated_err: |gopr|::HydrationResult = |gopr|::hydrate_projected_member_entries_slice(@member_ids[..], @member_kinds[..], @opened_missing[..]);
     assert_eq_u64(hydrated_err.status, |gopr|::HYDRATE_ERR_MISSING_BLOB);
 
-    // Out-of-range counts, unsorted IDs, and unknown kinds rejected in hydration
-    assert_eq_u64(|gopr|::hydrate_projected_member_entries(@member_ids, @member_kinds, 9u64, @opened_ids, 5u64).status, |gopr|::HYDRATE_ERR_INVALID_INPUT);
-    let unsorted_opened: [u64; 8] = [200u64, 50u64, 400u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    assert_eq_u64(|gopr|::hydrate_projected_member_entries(@member_ids, @member_kinds, 4u64, @unsorted_opened, 3u64).status, |gopr|::HYDRATE_ERR_INVALID_INPUT);
-    let bad_member_kinds: [u64; 8] = [
+    // Unsorted IDs and unknown kinds rejected in hydration
+    let unsorted_opened: [u64; 3] = [200u64, 50u64, 400u64];
+    assert_eq_u64(
+        |gopr|::hydrate_projected_member_entries_slice(@member_ids[..], @member_kinds[..], @unsorted_opened[..]).status,
+        |gopr|::HYDRATE_ERR_INVALID_INPUT
+    );
+    let bad_member_kinds: [u64; 4] = [
         |gopr|::KIND_TREE,
         99u64,
         |gopr|::KIND_TREE,
-        |gopr|::KIND_SYMLINK,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        |gopr|::KIND_SYMLINK
     ];
-    assert_eq_u64(|gopr|::hydrate_projected_member_entries(@member_ids, @bad_member_kinds, 4u64, @opened_ids, 5u64).status, |gopr|::HYDRATE_ERR_INVALID_INPUT);
+    assert_eq_u64(
+        |gopr|::hydrate_projected_member_entries_slice(@member_ids[..], @bad_member_kinds[..], @opened_ids[..]).status,
+        |gopr|::HYDRATE_ERR_INVALID_INPUT
+    );
 }
 
 machine init_catalog_kinds_48_loop(

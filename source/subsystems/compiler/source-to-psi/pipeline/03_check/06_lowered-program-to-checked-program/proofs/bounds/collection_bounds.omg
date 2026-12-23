@@ -1,3 +1,4 @@
+use proofs/bounds/difference_bounds.omg as difference;
 // A window is a view into the original elements. Its start and exclusive
 // stop are counts. Prove both inequalities before deriving a new extent.
 use proofs/bounds/branch_bounds.omg as bounds;
@@ -47,8 +48,8 @@ public machine window(
     let stop: |bounds|::Operand = endpoint(program, facts, verdict, instruction.imm_u64, length);
     // Parameter comparisons distinguish a scalar from a collection's length.
     // Both an omitted stop and an explicit items.length observe a length.
-    let start_length: bool8 = measures_length(program, instruction.arg_b as u64);
-    let stop_length: bool8 = instruction.imm_u64 == 0 || measures_length(program, instruction.imm_u64);
+    let start_length: bool8 = measures_length(program, facts, instruction.arg_b as u64);
+    let stop_length: bool8 = instruction.imm_u64 == 0 || measures_length(program, facts, instruction.imm_u64);
     let stop_unwrapped: u64 = match instruction.imm_u64 > 0u64 && instruction.imm_u64 <= program.insts.length {
         true -> |bounds|::unique_immutable_init(program, instruction.imm_u64 as u32) as u64,
         false -> 0u64
@@ -67,13 +68,14 @@ public machine window(
         true -> difference_bound_upper(program, facts, machine_idx, stop_sum_a, stop_sum_b),
         false -> |ir|::GuardSubject { .. }
     };
-    let branch_diff_direct: |bounds|::DifferenceBound = match stop_is_sum && length.local != 0u32 {
+    let branch_diff_direct: |difference|::DifferenceBound = match stop_is_sum && length.local != 0u32 {
         true ->
-            |bounds|::branch_difference_bound(
+            |difference|::branch_difference_bound(
                 program,
                 facts,
                 verdict,
                 |types|::TYPE_U64,
+                machine_idx,
                 branches,
                 positive,
                 negative,
@@ -83,15 +85,16 @@ public machine window(
                 length.local,
                 true
             ),
-        false -> |bounds|::DifferenceBound { .. }
+        false -> |difference|::DifferenceBound { .. }
     };
-    let branch_diff_any: |bounds|::DifferenceBound = match stop_is_sum && !branch_diff_direct.proved {
+    let branch_diff_any: |difference|::DifferenceBound = match stop_is_sum && !branch_diff_direct.proved {
         true ->
-            |bounds|::branch_difference_bound(
+            |difference|::branch_difference_bound(
                 program,
                 facts,
                 verdict,
                 |types|::TYPE_U64,
+                machine_idx,
                 branches,
                 positive,
                 negative,
@@ -101,7 +104,7 @@ public machine window(
                 0u32,
                 false
             ),
-        false -> |bounds|::DifferenceBound { .. }
+        false -> |difference|::DifferenceBound { .. }
     };
     let branch_diff_ok: bool8 = branch_diff_direct.proved || (branch_diff_any.proved && ((branch_diff_any.upper_local != 0u32 && ordered(parameter_order(
         program,
@@ -112,7 +115,7 @@ public machine window(
         true
     ))) || (branch_diff_any.upper_range.known && extent.known && branch_diff_any.upper_range.maximum <= extent.minimum)));
     let returned: ReturnedOrder = result_order(program, facts, machine_idx, instruction.arg_b, stop_unwrapped as u32, length.local);
-    let stop_le_length: bool8 = instruction.imm_u64 == 0 || returned.bounded || ordered(order(
+    let stop_le_length: bool8 = instruction.imm_u64 == 0 || returned.bounded || fits_window(program, machine_idx, stop, length.local, 0) || ordered(order(
         program,
         machine_idx,
         stop,
@@ -129,7 +132,19 @@ public machine window(
         sum_upper.is_length,
         length.local,
         true
-    )))) || branch_diff_ok || peer_length_bound(program, machine_idx, stop, length, branches, positive, negative) || |projection|::guarded_field_length(
+    )))) || branch_diff_ok || peer_length_bound(
+        program,
+        facts,
+        history,
+        verdict,
+        stop_unwrapped as u32,
+        machine_idx,
+        stop,
+        length,
+        branches,
+        positive,
+        negative
+    ) || |projection|::guarded_field_length(
         program,
         facts,
         history,
@@ -171,16 +186,13 @@ public machine window(
                 false -> difference
             };
             let maximum: u64 = (stop.range.maximum as u64) -| (start.range.minimum as u64);
-            let proven: bool8 = returned.ordered || ordered(relation) || |projection_order|::at_most(
+            let proven: bool8 = returned.ordered || ordered(relation) || (stop_length && stop.local == length.local && stop.delta == 0 && fits_window(
                 program,
-                history,
-                instruction.arg_b,
-                stop_unwrapped as u32,
-                false,
-                branches,
-                positive,
-                negative
-            );
+                machine_idx,
+                start,
+                length.local,
+                0
+            )) || |projection_order|::at_most(program, history, instruction.arg_b, stop_unwrapped as u32, false, branches, positive, negative);
             match !proven || minimum > maximum {
                 true -> |checks|::Interval { .. },
                 false -> |checks|::unsigned_interval(minimum, maximum)
@@ -269,6 +281,10 @@ machine result_order(
 
 machine peer_length_bound(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    stop_id: u32,
     machine_idx: u32,
     stop: |bounds|::Operand,
     length: |bounds|::Operand,
@@ -278,11 +294,29 @@ machine peer_length_bound(
 ) -> bool8 {
     transition machine_idx == 0u32 || length.local == |ir|::LOCAL_NONE || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
         true -> false,
-        false -> scan_peers(program, (machine_idx - 1u32) as u64, stop, length, branches, positive, negative, program.comparison_count)
+        false ->
+            scan_peers(
+                program,
+                facts,
+                history,
+                verdict,
+                stop_id,
+                (machine_idx - 1u32) as u64,
+                stop,
+                length,
+                branches,
+                positive,
+                negative,
+                program.comparison_count
+            )
     }
 
     machine scan_peers(
         program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projection|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        stop_id: u32,
         owner: u64,
         stop: |bounds|::Operand,
         length: |bounds|::Operand,
@@ -306,16 +340,27 @@ machine peer_length_bound(
                             _ -> |ir|::LOCAL_NONE
                         }
                 };
-                let peer_ok: bool8 = peer_local != |ir|::LOCAL_NONE && ordered(|bounds|::relative(
+                let peer_ok: bool8 = peer_local != |ir|::LOCAL_NONE && (ordered(|bounds|::relative(
                     branches,
                     positive,
                     negative,
                     stop,
                     |bounds|::Operand { local: peer_local, range: length.range, .. }
+                )) || |projection|::guarded_field_length(
+                    program,
+                    facts,
+                    history,
+                    verdict,
+                    stop_id,
+                    peer_local,
+                    |projection|::LengthUse::Endpoint,
+                    branches,
+                    positive,
+                    negative
                 ));
                 transition peer_ok {
                     true -> true,
-                    false -> scan_peers(program, owner, stop, length, branches, positive, negative, remaining - 1u64)
+                    false -> scan_peers(program, facts, history, verdict, stop_id, owner, stop, length, branches, positive, negative, remaining - 1u64)
                 }
             }
         }
@@ -338,9 +383,35 @@ machine endpoint(
 
 machine measures_length(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     id: u64
 ) -> bool8 {
-    id > 0 && id <= program.insts.length && id <= program.inst_count as u64 && program.insts[id - 1].op == |ir|::OP_COLLECTION_LENGTH
+    unwrap_length_measure(program, facts, id, 4u64)
+
+    machine unwrap_length_measure(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        id: u64,
+        depth: u64
+    ) -> bool8
+        terminates by depth {
+        transition depth == 0u64 || id == 0u64 || id > program.insts.length || id >(program.inst_count as u64) || id > 4294967295u64 {
+            true -> false,
+            false -> {
+                let row: |ir|::LoweredInst = program.insts[id - 1u64];
+                transition row.op == |ir|::OP_COLLECTION_LENGTH {
+                    true -> depth == 4u64 || |bounds|::stable_collection_local(program, facts, row.arg_a) != |ir|::LOCAL_NONE,
+                    false -> {
+                        let init: u32 = |bounds|::unique_immutable_init(program, id as u32);
+                        transition init != 0u32 && (init as u64) != id {
+                            true -> unwrap_length_measure(program, facts, init as u64, depth - 1u64),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine ordered(
@@ -495,4 +566,79 @@ machine difference_bound_upper(
             }
         }
     }
+}
+
+// start + width <= collection.length, in the mathematical domain.
+// A proved affine displacement may spend some of the remaining width.
+// For addition alone, any checked collection supplies a u64 ceiling.
+public machine fits_window(
+    program: @|ir|::LoweredProgram,
+    caller: u32,
+    offset: |bounds|::Operand,
+    collection: u32,
+    width: u64
+) -> bool8 {
+    collection != 0 && covers(program, caller, offset, collection, width)
+}
+
+machine covers(
+    program: @|ir|::LoweredProgram,
+    caller: u32,
+    offset: |bounds|::Operand,
+    collection: u32,
+    width: u64
+) -> bool8 {
+    let indexed: bool8 = |ir|::guard_index_ready(program);
+    let first: u64 = match indexed {
+        true -> |ir|::first_guard_for_machine(program, caller),
+        false -> program.guard_count
+    };
+    caller != 0 && caller <= program.machine_count && offset.local != 0 && scan(program, caller, offset, collection, width, indexed, first, program.guard_count)
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        caller: u32,
+        offset: |bounds|::Operand,
+        collection: u32,
+        width: u64,
+        indexed: bool8,
+        slot: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 || slot == 0 || slot > program.guard_count || slot > program.guards.length -> false,
+            _ -> {
+                let guard: |ir|::EntryGuard = program.guards[slot - 1];
+                let held: bool8 = guard.machine_id == caller && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
+                    |ir|::ScalarGuard::Window { start, buffer, count } ->
+                        start == offset.local && buffer != 0 && (collection == 0 || collection == buffer) && offset.delta <= (count as i128) - (width as i128),
+                    _ -> false
+                };
+                let next: u64 = match indexed {
+                    true -> |ir|::next_guard_for_machine(program, slot),
+                    false -> slot - 1
+                };
+                transition held {
+                    true -> true,
+                    false -> scan(program, caller, offset, collection, width, indexed, next, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+public machine window_sum(
+    program: @|ir|::LoweredProgram,
+    caller: u32,
+    offset: |bounds|::Operand,
+    amount: |checks|::Interval
+) -> bool8 {
+    amount.known && amount.minimum >= 0 && amount.maximum >= amount.minimum && amount.maximum <= 18446744073709551615i128 && covers(
+        program,
+        caller,
+        offset,
+        0,
+        amount.maximum as u64
+    )
 }

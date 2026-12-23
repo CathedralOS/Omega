@@ -7,12 +7,15 @@ impl TerminalExecution<'_> {
         &self,
         parameters: &[StructuralParameterDeclaration],
         signature: &StructuralResultDeclaration,
-        arguments: &RuntimeRows<PlaceId, TerminalStructuralValue>,
-        aggregate_backings: &RuntimeRows<PlaceId, AggregateBacking>,
-        primitive_loans: &RuntimeRows<PlaceId, crate::storage::primitive_storage::PrimitiveLoan>,
-        array_loans: &RuntimeRows<PlaceId, crate::storage::element_views::ElementView>,
-        byte_bindings: &RuntimeRows<
-            PlaceId,
+        arguments: &crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
+        aggregate_backings: &crate::storage::runtime_rows::DensePlaceRows<AggregateBacking>,
+        primitive_loans: &crate::storage::runtime_rows::DensePlaceRows<
+            crate::storage::primitive_storage::PrimitiveLoan,
+        >,
+        array_loans: &crate::storage::runtime_rows::DensePlaceRows<
+            crate::storage::element_views::ElementView,
+        >,
+        byte_bindings: &crate::storage::runtime_rows::DensePlaceRows<
             crate::storage::byte_sequences::binding::ByteSequenceBinding,
         >,
         access_occurrences: &crate::SortedIdMap<

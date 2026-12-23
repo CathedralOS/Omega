@@ -6,12 +6,6 @@
 
 use git_locator_and_lineage.omg as gl;
 
-public machine identity_parse_git_locator(
-    locator: |gl|::Str64
-) -> |gl|::ParsedGitLocator {
-    |gl|::parse_git_locator(locator)
-}
-
 public machine identity_parse_git_locator_slice(
     locator: @[u8]
 ) -> |gl|::ParsedGitLocatorSpan {

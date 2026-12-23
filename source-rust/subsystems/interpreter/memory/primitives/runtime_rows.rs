@@ -1,20 +1,62 @@
-// Wraps `BTreeMap` with exact `EvaluationStorageLease` cell accounting so every inserted row reserves a cell and removals release it.
+// Wraps `FlatOrderedMap` (and `DensePlaceRows` for `PlaceId`-keyed frame tables)
+// with exact `EvaluationStorageLease` cell accounting so every inserted row
+// reserves a cell and removals release it.
+//
+// `LocalAccount` wraps `EvaluationInvocationAccount` in a single-threaded `Rc`
+// so creating, suspending, restoring, and dropping the ~30 runtime tables inside
+// a `TerminalExecution` avoids atomic `Arc` refcount RMWs while preserving exact
+// `same_invocation` identity and storage budget enforcement.
 
 use crate::boundary::errors::{TerminalInterpretError, malformed};
+use crate::storage::flat_ordered_map::FlatOrderedMap;
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 use build_model::contracts::EvaluationAccountingError;
-use std::collections::{BTreeMap, btree_map};
+use semantic_vocabulary::PlaceId;
+use std::cmp::Ordering;
+use std::rc::Rc;
+
+/// Single-threaded handle to the invocation's `EvaluationInvocationAccount`.
+/// `TerminalExecution` is already `!Send` (due to `Rc<dyn TerminalScalarBacking>`),
+/// so sharing the account via `Rc` eliminates per-table and per-frame atomic RMWs.
+#[derive(Debug, Clone)]
+pub(crate) struct LocalAccount(Rc<EvaluationInvocationAccount>);
+
+impl LocalAccount {
+    #[inline]
+    pub(crate) fn new(account: &EvaluationInvocationAccount) -> Self {
+        Self(Rc::new(account.clone()))
+    }
+
+    #[inline]
+    pub(crate) fn from_option(account: Option<&EvaluationInvocationAccount>) -> Option<Self> {
+        account.map(Self::new)
+    }
+
+    #[inline]
+    pub(crate) fn same_invocation(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0) || self.0.same_invocation(&other.0)
+    }
+
+    #[inline]
+    pub(crate) fn reserve_storage(
+        &self,
+        cells: u64,
+        payload_bytes: u64,
+    ) -> Result<EvaluationStorageLease, EvaluationAccountingError> {
+        self.0.reserve_storage(cells, payload_bytes)
+    }
+}
 
 fn reserve_row(
     lease: &mut Option<EvaluationStorageLease>,
-    account: Option<&EvaluationInvocationAccount>,
+    account: Option<&LocalAccount>,
 ) -> Result<(), TerminalInterpretError> {
     reserve_rows(lease, account, 1)
 }
 
 fn reserve_rows(
     lease: &mut Option<EvaluationStorageLease>,
-    account: Option<&EvaluationInvocationAccount>,
+    account: Option<&LocalAccount>,
     count: usize,
 ) -> Result<(), TerminalInterpretError> {
     if count == 0 {
@@ -37,7 +79,7 @@ fn reserve_rows(
 
 pub(crate) fn fund_cells_from_budget(
     lease: &mut Option<EvaluationStorageLease>,
-    account: Option<&EvaluationInvocationAccount>,
+    account: Option<&LocalAccount>,
     budget: &mut Option<EvaluationStorageLease>,
     count: usize,
 ) -> Result<(), TerminalInterpretError> {
@@ -63,17 +105,35 @@ pub(crate) fn fund_cells_from_budget(
     Ok(())
 }
 
+#[inline]
+fn accounts_compatible(left: Option<&LocalAccount>, right: Option<&LocalAccount>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => left.same_invocation(right),
+        (None, None) => true,
+        (Some(_), None) | (None, Some(_)) => false,
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct RuntimeRows<Key, Value> {
-    rows: BTreeMap<Key, Value>,
+    rows: FlatOrderedMap<Key, Value>,
     lease: Option<EvaluationStorageLease>, // Always sized to `rows.len()` cells when `account` is `Some`.
-    account: Option<EvaluationInvocationAccount>, // Checked for invocation identity before `append` absorbs another table's lease.
+    account: Option<LocalAccount>, // Checked for invocation identity before `append` absorbs another table's lease.
 }
 
 impl<Key: Ord, Value> RuntimeRows<Key, Value> {
     pub(crate) fn new(account: Option<&EvaluationInvocationAccount>) -> Self {
         Self {
-            rows: BTreeMap::new(),
+            rows: FlatOrderedMap::new(),
+            lease: None,
+            account: LocalAccount::from_option(account),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn new_local(account: Option<&LocalAccount>) -> Self {
+        Self {
+            rows: FlatOrderedMap::new(),
             lease: None,
             account: account.cloned(),
         }
@@ -81,7 +141,7 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
 
     pub(crate) const fn new_detached() -> Self {
         Self {
-            rows: BTreeMap::new(),
+            rows: FlatOrderedMap::new(),
             lease: None,
             account: None,
         }
@@ -92,7 +152,7 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         if self.account.is_none()
             && let Some(account) = account
         {
-            self.account = Some(account.clone());
+            self.account = Some(LocalAccount::new(account));
         }
     }
 
@@ -107,19 +167,46 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         Ok(owned)
     }
 
+    pub(crate) fn from_rows_local(
+        account: Option<&LocalAccount>,
+        rows: impl IntoIterator<Item = (Key, Value)>,
+    ) -> Result<Self, TerminalInterpretError> {
+        let mut owned = Self::new_local(account);
+        for (key, value) in rows {
+            owned.insert(key, value)?;
+        }
+        Ok(owned)
+    }
+
+    #[inline]
+    pub(crate) fn get_by(&self, cmp: impl FnMut(&Key) -> Ordering) -> Option<&Value> {
+        self.rows.get_by(cmp)
+    }
+
+    #[inline]
+    pub(crate) fn get_mut_by(&mut self, cmp: impl FnMut(&Key) -> Ordering) -> Option<&mut Value> {
+        self.rows.get_mut_by(cmp)
+    }
+
+    #[inline]
+    pub(crate) fn contains_key_by(&self, cmp: impl FnMut(&Key) -> Ordering) -> bool {
+        self.rows.contains_key_by(cmp)
+    }
+
     pub(crate) fn insert(
         &mut self,
         key: Key,
         value: Value,
     ) -> Result<Option<Value>, TerminalInterpretError> {
-        match self.rows.entry(key) {
-            btree_map::Entry::Occupied(mut entry) => Ok(Some(entry.insert(value))),
-            btree_map::Entry::Vacant(entry) => {
-                reserve_row(&mut self.lease, self.account.as_ref())?;
-                entry.insert(value);
-                Ok(None)
-            }
-        }
+        let lease = &mut self.lease;
+        let account = self.account.as_ref();
+        self.rows.insert_with(
+            key,
+            value,
+            |existing, value| Ok(Some(std::mem::replace(existing, value))),
+            |value| Ok((value, None)),
+            || reserve_row(lease, account),
+        )
     }
 
     pub(crate) fn insert_funded(
@@ -128,37 +215,34 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         value: Value,
         budget: &mut Option<EvaluationStorageLease>,
     ) -> Result<Option<Value>, TerminalInterpretError> {
-        match self.rows.entry(key) {
-            btree_map::Entry::Occupied(mut entry) => Ok(Some(entry.insert(value))),
-            btree_map::Entry::Vacant(entry) => {
-                fund_cells_from_budget(&mut self.lease, self.account.as_ref(), budget, 1)?;
-                entry.insert(value);
-                Ok(None)
-            }
-        }
+        let lease = &mut self.lease;
+        let account = self.account.as_ref();
+        self.rows.insert_with(
+            key,
+            value,
+            |existing, value| Ok(Some(std::mem::replace(existing, value))),
+            |value| Ok((value, None)),
+            || fund_cells_from_budget(lease, account, budget, 1),
+        )
     }
 
-    pub(crate) fn insert_with<Arg, R>(
+    pub(crate) fn insert_with<Arg, Out>(
         &mut self,
         key: Key,
         arg: Arg,
-        on_occupied: impl FnOnce(&mut Value, Arg) -> Result<R, TerminalInterpretError>,
-        on_vacant: impl FnOnce(Arg) -> Result<(Value, R), TerminalInterpretError>,
-    ) -> Result<R, TerminalInterpretError> {
-        match self.rows.entry(key) {
-            btree_map::Entry::Occupied(mut entry) => on_occupied(entry.get_mut(), arg),
-            btree_map::Entry::Vacant(entry) => {
-                let (value, result) = on_vacant(arg)?;
-                reserve_row(&mut self.lease, self.account.as_ref())?;
-                entry.insert(value);
-                Ok(result)
-            }
-        }
+        on_occupied: impl FnOnce(&mut Value, Arg) -> Result<Out, TerminalInterpretError>,
+        on_vacant: impl FnOnce(Arg) -> Result<(Value, Out), TerminalInterpretError>,
+    ) -> Result<Out, TerminalInterpretError> {
+        let lease = &mut self.lease;
+        let account = self.account.as_ref();
+        self.rows.insert_with(key, arg, on_occupied, on_vacant, || {
+            reserve_row(lease, account)
+        })
     }
 
     /// Bulk-insert a batch of entries, reserving storage cells once and using
-    /// `BTreeMap`'s sorted bottom-up builder when keys are strictly ascending
-    /// and disjoint from existing rows.
+    /// sorted chunk construction when keys are strictly ascending and disjoint
+    /// from existing rows.
     pub(crate) fn extend_batch(
         &mut self,
         mut batch: Vec<(Key, Value)>,
@@ -179,7 +263,7 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         if strictly_ascending {
             if self.rows.is_empty() {
                 reserve_rows(&mut self.lease, self.account.as_ref(), batch.len())?;
-                self.rows = batch.into_iter().collect();
+                self.rows.extend_from_sorted_unique(batch);
                 return Ok(());
             }
             if self
@@ -188,21 +272,18 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
                 .is_some_and(|(last, _)| *last < batch[0].0)
             {
                 reserve_rows(&mut self.lease, self.account.as_ref(), batch.len())?;
-                let mut tail: BTreeMap<Key, Value> = batch.into_iter().collect();
-                self.rows.append(&mut tail);
+                self.rows.extend_from_sorted_unique(batch);
                 return Ok(());
             }
         }
-        let mut dedup = BTreeMap::new();
-        for (key, value) in batch {
-            dedup.insert(key, value);
-        }
+        let mut dedup = FlatOrderedMap::new();
+        dedup.extend_dedup(batch);
         let new_count = dedup
             .keys()
             .filter(|key| !self.rows.contains_key(key))
             .count();
         reserve_rows(&mut self.lease, self.account.as_ref(), new_count)?;
-        self.rows.extend(dedup);
+        self.rows.append(&mut dedup);
         Ok(())
     }
 
@@ -211,11 +292,10 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         key: Key,
         value: Value,
     ) -> Result<&mut Value, TerminalInterpretError> {
-        let btree_map::Entry::Vacant(entry) = self.rows.entry(key) else {
-            return Err(malformed());
-        };
-        reserve_row(&mut self.lease, self.account.as_ref())?;
-        Ok(entry.insert(value))
+        let lease = &mut self.lease;
+        let account = self.account.as_ref();
+        self.rows
+            .insert_vacant(key, value, malformed, || reserve_row(lease, account))
     }
 
     fn retire_removed_rows(&mut self) {
@@ -250,26 +330,19 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
     pub(crate) fn remove_matching_in_range<Range>(
         &mut self,
         range: Range,
-        mut should_remove: impl FnMut(&Key, &mut Value) -> bool,
+        should_remove: impl FnMut(&Key, &mut Value) -> bool,
     ) where
         Range: std::ops::RangeBounds<Key>,
     {
-        if self.rows.is_empty() {
-            return;
-        }
-        let mut removed_any = false;
-        for _ in self
-            .rows
-            .extract_if(range, |key, value| should_remove(key, value))
-        {
-            removed_any = true;
-        }
-        if removed_any {
+        if self.rows.remove_matching_in_range(range, should_remove) {
             self.retire_removed_rows();
         }
     }
 
-    pub(crate) fn range_mut<Range>(&mut self, range: Range) -> btree_map::RangeMut<'_, Key, Value>
+    pub(crate) fn range_mut<Range>(
+        &mut self,
+        range: Range,
+    ) -> impl Iterator<Item = (&Key, &mut Value)> + '_
     where
         Range: std::ops::RangeBounds<Key>,
     {
@@ -287,7 +360,7 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
     }
 
     pub(crate) fn take(&mut self) -> Self {
-        let empty = Self::new(self.account.as_ref());
+        let empty = Self::new_local(self.account.as_ref());
         std::mem::replace(self, empty)
     }
 
@@ -295,12 +368,7 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         if other.rows.is_empty() {
             return Ok(());
         }
-        let compatible = match (&self.account, &other.account) {
-            (Some(left), Some(right)) => left.same_invocation(right),
-            (None, None) => true,
-            _ => false,
-        };
-        if !compatible {
+        if !accounts_compatible(self.account.as_ref(), other.account.as_ref()) {
             return Err(TerminalInterpretError::Storage(
                 EvaluationAccountingError::LeaseAccountMismatch,
             ));
@@ -317,14 +385,10 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
             (Some(destination), Some(source)) => destination
                 .absorb(source)
                 .map_err(TerminalInterpretError::Storage)?,
-            (None, _) => self.lease = other.lease.take(),
-            _ => {}
+            (None, Some(_)) | (None, None) => self.lease = other.lease.take(),
+            (Some(_), None) => {}
         }
-        if self.rows.is_empty() {
-            std::mem::swap(&mut self.rows, &mut other.rows);
-        } else {
-            self.rows.append(&mut other.rows);
-        }
+        self.rows.append(&mut other.rows);
         self.retire_removed_rows();
         Ok(())
     }
@@ -341,11 +405,11 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         self.get(key).ok_or(malformed())
     }
 
-    pub(crate) fn account(&self) -> Option<&EvaluationInvocationAccount> {
+    pub(crate) fn local_account(&self) -> Option<&LocalAccount> {
         self.account.as_ref()
     }
 
-    pub(crate) fn as_map(&self) -> &BTreeMap<Key, Value> {
+    pub(crate) fn as_map(&self) -> &FlatOrderedMap<Key, Value> {
         &self.rows
     }
 
@@ -356,34 +420,429 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         pub(crate) fn contains_key(&self, key: &Key) -> bool;
         pub(crate) fn len(&self) -> usize;
         pub(crate) fn is_empty(&self) -> bool;
-        pub(crate) fn keys(&self) -> btree_map::Keys<'_, Key, Value>;
-        pub(crate) fn values(&self) -> btree_map::Values<'_, Key, Value>;
-        pub(crate) fn iter(&self) -> btree_map::Iter<'_, Key, Value>;
+    }
+
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &Key> {
+        self.rows.keys()
+    }
+
+    pub(crate) fn values(&self) -> impl Iterator<Item = &Value> {
+        self.rows.values()
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&Key, &Value)> {
+        self.rows.iter()
     }
 }
 
 impl<'rows, Key, Value> IntoIterator for &'rows RuntimeRows<Key, Value> {
     type Item = (&'rows Key, &'rows Value);
-    type IntoIter = btree_map::Iter<'rows, Key, Value>;
+    type IntoIter = <&'rows FlatOrderedMap<Key, Value> as IntoIterator>::IntoIter;
     fn into_iter(self) -> Self::IntoIter {
-        self.rows.iter()
+        (&self.rows).into_iter()
     }
 }
 
-impl<Key, Value> std::borrow::Borrow<BTreeMap<Key, Value>> for RuntimeRows<Key, Value> {
-    fn borrow(&self) -> &BTreeMap<Key, Value> {
+impl<Key, Value> std::borrow::Borrow<FlatOrderedMap<Key, Value>> for RuntimeRows<Key, Value> {
+    fn borrow(&self) -> &FlatOrderedMap<Key, Value> {
         &self.rows
+    }
+}
+
+const DENSE_PLACE_LIMIT: u64 = 65_536;
+
+/// Dense O(1) slot table for frame-local `PlaceId -> Value` bindings with a
+/// `FlatOrderedMap` overflow for synthetic `PlaceId`s above `DENSE_PLACE_LIMIT`,
+/// preserving exact `EvaluationStorageLease` accounting and zero atomic RMWs.
+#[derive(Debug)]
+pub(crate) struct DensePlaceRows<Value> {
+    slots: Vec<Option<(PlaceId, Value)>>, // 0-based by `PlaceId - 1` up to `DENSE_PLACE_LIMIT`.
+    overflow: FlatOrderedMap<PlaceId, Value>,
+    live_count: usize,
+    lease: Option<EvaluationStorageLease>,
+    account: Option<LocalAccount>,
+}
+
+impl<Value> DensePlaceRows<Value> {
+    pub(crate) fn new(account: Option<&EvaluationInvocationAccount>) -> Self {
+        Self {
+            slots: Vec::new(),
+            overflow: FlatOrderedMap::new(),
+            live_count: 0,
+            lease: None,
+            account: LocalAccount::from_option(account),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn new_local(account: Option<&LocalAccount>) -> Self {
+        Self {
+            slots: Vec::new(),
+            overflow: FlatOrderedMap::new(),
+            live_count: 0,
+            lease: None,
+            account: account.cloned(),
+        }
+    }
+
+    pub(crate) fn from_rows(
+        account: Option<&EvaluationInvocationAccount>,
+        rows: impl IntoIterator<Item = (PlaceId, Value)>,
+    ) -> Result<Self, TerminalInterpretError> {
+        let mut owned = Self::new(account);
+        for (key, value) in rows {
+            owned.insert(key, value)?;
+        }
+        Ok(owned)
+    }
+
+    pub(crate) fn from_rows_local(
+        account: Option<&LocalAccount>,
+        rows: impl IntoIterator<Item = (PlaceId, Value)>,
+    ) -> Result<Self, TerminalInterpretError> {
+        let mut owned = Self::new_local(account);
+        for (key, value) in rows {
+            owned.insert(key, value)?;
+        }
+        Ok(owned)
+    }
+
+    #[inline]
+    fn dense_index(key: PlaceId) -> Option<usize> {
+        let raw = key.get();
+        if raw <= DENSE_PLACE_LIMIT {
+            Some((raw - 1) as usize)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.live_count
+    }
+
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.live_count == 0
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, key: &PlaceId) -> Option<&Value> {
+        if let Some(slot_index) = Self::dense_index(*key) {
+            self.slots
+                .get(slot_index)
+                .and_then(|slot| slot.as_ref().map(|(_, value)| value))
+        } else {
+            self.overflow.get(key)
+        }
+    }
+
+    #[inline]
+    pub(crate) fn get_mut(&mut self, key: &PlaceId) -> Option<&mut Value> {
+        if let Some(slot_index) = Self::dense_index(*key) {
+            self.slots
+                .get_mut(slot_index)
+                .and_then(|slot| slot.as_mut().map(|(_, value)| value))
+        } else {
+            self.overflow.get_mut(key)
+        }
+    }
+
+    #[inline]
+    pub(crate) fn contains_key(&self, key: &PlaceId) -> bool {
+        self.get(key).is_some()
+    }
+
+    #[inline]
+    pub(crate) fn require(&self, key: &PlaceId) -> Result<&Value, TerminalInterpretError> {
+        self.get(key).ok_or(malformed())
+    }
+
+    pub(crate) fn insert(
+        &mut self,
+        key: PlaceId,
+        value: Value,
+    ) -> Result<Option<Value>, TerminalInterpretError> {
+        if let Some(slot_index) = Self::dense_index(key) {
+            if slot_index < self.slots.len()
+                && let Some((_, existing)) = &mut self.slots[slot_index]
+            {
+                return Ok(Some(std::mem::replace(existing, value)));
+            }
+            if self.account.is_some() {
+                reserve_row(&mut self.lease, self.account.as_ref())?;
+            }
+            if slot_index >= self.slots.len() {
+                self.slots.resize_with(slot_index + 1, || None);
+            }
+            self.slots[slot_index] = Some((key, value));
+            self.live_count += 1;
+            Ok(None)
+        } else {
+            let lease = &mut self.lease;
+            let account = self.account.as_ref();
+            let live_count = &mut self.live_count;
+            self.overflow.insert_with(
+                key,
+                value,
+                |existing, value| Ok(Some(std::mem::replace(existing, value))),
+                |value| Ok((value, None)),
+                || {
+                    reserve_row(lease, account)?;
+                    *live_count += 1;
+                    Ok(())
+                },
+            )
+        }
+    }
+
+    pub(crate) fn insert_funded(
+        &mut self,
+        key: PlaceId,
+        value: Value,
+        budget: &mut Option<EvaluationStorageLease>,
+    ) -> Result<Option<Value>, TerminalInterpretError> {
+        if let Some(slot_index) = Self::dense_index(key) {
+            if slot_index < self.slots.len()
+                && let Some((_, existing)) = &mut self.slots[slot_index]
+            {
+                return Ok(Some(std::mem::replace(existing, value)));
+            }
+            if self.account.is_some() {
+                fund_cells_from_budget(&mut self.lease, self.account.as_ref(), budget, 1)?;
+            }
+            if slot_index >= self.slots.len() {
+                self.slots.resize_with(slot_index + 1, || None);
+            }
+            self.slots[slot_index] = Some((key, value));
+            self.live_count += 1;
+            Ok(None)
+        } else {
+            let lease = &mut self.lease;
+            let account = self.account.as_ref();
+            let live_count = &mut self.live_count;
+            self.overflow.insert_with(
+                key,
+                value,
+                |existing, value| Ok(Some(std::mem::replace(existing, value))),
+                |value| Ok((value, None)),
+                || {
+                    fund_cells_from_budget(lease, account, budget, 1)?;
+                    *live_count += 1;
+                    Ok(())
+                },
+            )
+        }
+    }
+
+    pub(crate) fn insert_vacant(
+        &mut self,
+        key: PlaceId,
+        value: Value,
+    ) -> Result<&mut Value, TerminalInterpretError> {
+        if let Some(slot_index) = Self::dense_index(key) {
+            if slot_index < self.slots.len() && self.slots[slot_index].is_some() {
+                return Err(malformed());
+            }
+            if self.account.is_some() {
+                reserve_row(&mut self.lease, self.account.as_ref())?;
+            }
+            if slot_index >= self.slots.len() {
+                self.slots.resize_with(slot_index + 1, || None);
+            }
+            self.live_count += 1;
+            Ok(&mut self.slots[slot_index].insert((key, value)).1)
+        } else {
+            let lease = &mut self.lease;
+            let account = self.account.as_ref();
+            let live_count = &mut self.live_count;
+            self.overflow.insert_vacant(key, value, malformed, || {
+                reserve_row(lease, account)?;
+                *live_count += 1;
+                Ok(())
+            })
+        }
+    }
+
+    fn retire_removed_rows(&mut self) {
+        if let Some(lease) = &mut self.lease {
+            lease.truncate_cells(u64::try_from(self.live_count).unwrap_or(u64::MAX));
+        }
+    }
+
+    pub(crate) fn remove(&mut self, key: &PlaceId) -> Option<Value> {
+        let removed = if let Some(slot_index) = Self::dense_index(*key) {
+            self.slots
+                .get_mut(slot_index)
+                .and_then(|slot| slot.take().map(|(_, value)| value))
+        } else {
+            self.overflow.remove(key)
+        };
+        if removed.is_some() {
+            self.live_count -= 1;
+            self.retire_removed_rows();
+        }
+        removed
+    }
+
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&PlaceId, &mut Value) -> bool) {
+        if self.live_count == 0 {
+            return;
+        }
+        let mut live_count = 0usize;
+        for slot in &mut self.slots {
+            if let Some((place, value)) = slot.as_mut() {
+                if keep(place, value) {
+                    live_count += 1;
+                } else {
+                    *slot = None;
+                }
+            }
+        }
+        self.overflow.retain(&mut keep);
+        live_count += self.overflow.len();
+        self.live_count = live_count;
+        self.retire_removed_rows();
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.slots.clear();
+        self.overflow.clear();
+        self.live_count = 0;
+        self.lease = None;
+    }
+
+    pub(crate) fn take(&mut self) -> Self {
+        let empty = Self::new_local(self.account.as_ref());
+        std::mem::replace(self, empty)
+    }
+
+    pub(crate) fn validate_append(&self, other: &Self) -> Result<(), TerminalInterpretError> {
+        if other.live_count == 0 {
+            return Ok(());
+        }
+        if !accounts_compatible(self.account.as_ref(), other.account.as_ref()) {
+            return Err(TerminalInterpretError::Storage(
+                EvaluationAccountingError::LeaseAccountMismatch,
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn append(&mut self, other: &mut Self) -> Result<(), TerminalInterpretError> {
+        self.validate_append(other)?;
+        if other.live_count == 0 {
+            return Ok(());
+        }
+        match (&mut self.lease, &mut other.lease) {
+            (Some(destination), Some(source)) => destination
+                .absorb(source)
+                .map_err(TerminalInterpretError::Storage)?,
+            (None, Some(_)) | (None, None) => self.lease = other.lease.take(),
+            (Some(_), None) => {}
+        }
+        if self.live_count == 0 {
+            std::mem::swap(&mut self.slots, &mut other.slots);
+            std::mem::swap(&mut self.overflow, &mut other.overflow);
+            std::mem::swap(&mut self.live_count, &mut other.live_count);
+            return Ok(());
+        }
+        if other.slots.len() > self.slots.len() {
+            self.slots.resize_with(other.slots.len(), || None);
+        }
+        for (slot_index, incoming) in other.slots.drain(..).enumerate() {
+            if let Some(entry) = incoming
+                && self.slots[slot_index].replace(entry).is_none()
+            {
+                self.live_count += 1;
+            }
+        }
+        let prev_overflow = self.overflow.len();
+        self.overflow.append(&mut other.overflow);
+        self.live_count += self.overflow.len() - prev_overflow;
+        other.live_count = 0;
+        self.retire_removed_rows();
+        Ok(())
+    }
+
+    pub(crate) fn range_has_any(&self, first: PlaceId, last: PlaceId) -> bool {
+        if self.live_count == 0 || first > last {
+            return false;
+        }
+        if first.get() <= DENSE_PLACE_LIMIT {
+            let start = (first.get() - 1) as usize;
+            let end_inclusive = (last.get().min(DENSE_PLACE_LIMIT) - 1) as usize;
+            if start < self.slots.len() {
+                let clamped_end = end_inclusive.min(self.slots.len() - 1);
+                if self.slots[start..=clamped_end].iter().any(Option::is_some) {
+                    return true;
+                }
+            }
+        }
+        if last.get() > DENSE_PLACE_LIMIT && !self.overflow.is_empty() {
+            return self.overflow.range(first..=last).next().is_some();
+        }
+        false
+    }
+
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &PlaceId> {
+        self.slots
+            .iter()
+            .filter_map(|slot| slot.as_ref().map(|(place, _)| place))
+            .chain(self.overflow.keys())
+    }
+
+    pub(crate) fn values(&self) -> impl Iterator<Item = &Value> {
+        self.slots
+            .iter()
+            .filter_map(|slot| slot.as_ref().map(|(_, value)| value))
+            .chain(self.overflow.values())
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&PlaceId, &Value)> {
+        self.slots
+            .iter()
+            .filter_map(|slot| slot.as_ref().map(|(place, value)| (place, value)))
+            .chain(self.overflow.iter())
+    }
+}
+
+impl<'rows, Value> IntoIterator for &'rows DensePlaceRows<Value> {
+    type Item = (&'rows PlaceId, &'rows Value);
+    type IntoIter = std::iter::Chain<
+        std::iter::FilterMap<
+            std::slice::Iter<'rows, Option<(PlaceId, Value)>>,
+            fn(&'rows Option<(PlaceId, Value)>) -> Option<(&'rows PlaceId, &'rows Value)>,
+        >,
+        <&'rows FlatOrderedMap<PlaceId, Value> as IntoIterator>::IntoIter,
+    >;
+
+    fn into_iter(self) -> Self::IntoIter {
+        fn entry_ref<V>(slot: &Option<(PlaceId, V)>) -> Option<(&PlaceId, &V)> {
+            slot.as_ref().map(|(place, value)| (place, value))
+        }
+        self.slots
+            .iter()
+            .filter_map(
+                entry_ref
+                    as fn(
+                        &'rows Option<(PlaceId, Value)>,
+                    ) -> Option<(&'rows PlaceId, &'rows Value)>,
+            )
+            .chain(&self.overflow)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::RuntimeRows;
+    use super::{DensePlaceRows, RuntimeRows};
     use build_model::accounting::BuildEvaluationSponsor;
     use build_model::contracts::{
         BuildEvaluationSponsorLimits, EvaluationMeasurementIdentity,
         TerminalStorageScheduleIdentity,
     };
+    use semantic_vocabulary::PlaceId;
 
     fn sponsor(cells: u64) -> BuildEvaluationSponsor {
         BuildEvaluationSponsor::new_with_measurement(
@@ -394,6 +853,36 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn dense_place_rows_track_accounting_and_overflow_identically() {
+        let sponsor = sponsor(3);
+        let account = sponsor
+            .begin_invocation(sponsor.measurement(), 100)
+            .unwrap();
+        let low = PlaceId::new(4).unwrap();
+        let high = PlaceId::new(70_000).unwrap();
+        let extra = PlaceId::new(70_001).unwrap();
+        let mut rows = DensePlaceRows::new(Some(&account));
+        assert_eq!(rows.insert(low, 11u32).unwrap(), None);
+        assert_eq!(rows.insert(low, 12).unwrap(), Some(11));
+        assert_eq!(rows.insert(high, 21).unwrap(), None);
+        assert_eq!(rows.insert(extra, 31).unwrap(), None);
+        assert_eq!(sponsor.live_storage_cells(), 3);
+        assert!(rows.insert(PlaceId::new(9).unwrap(), 41).is_err());
+        assert!(rows.range_has_any(PlaceId::new(1).unwrap(), PlaceId::new(5).unwrap()));
+        assert!(!rows.range_has_any(PlaceId::new(5).unwrap(), PlaceId::new(10).unwrap()));
+        assert!(rows.range_has_any(high, extra));
+        assert_eq!(
+            rows.iter().map(|(k, v)| (*k, *v)).collect::<Vec<_>>(),
+            vec![(low, 12), (high, 21), (extra, 31)]
+        );
+        assert_eq!(rows.remove(&low), Some(12));
+        assert_eq!(rows.remove(&high), Some(21));
+        assert_eq!(sponsor.live_storage_cells(), 1);
+        drop(rows);
+        assert_eq!(sponsor.live_storage_cells(), 0);
     }
 
     #[test]

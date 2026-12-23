@@ -230,6 +230,12 @@ impl IntoIterator for EvidenceSealList {
     }
 }
 
+impl EvidenceSealList {
+    pub fn shares_storage(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// The seals produced beside one in-memory module, bound to that module's
 /// identity. A consumer attaches them only to the module they name, so seals
 /// from an earlier build never reach a different module.
@@ -499,6 +505,17 @@ impl EncodedOperationEvidence {
         *out = writer.finish();
         result?;
         Ok(Self { evidence })
+    }
+
+    /// Rebinds an already-verified seal bundle to a new `TerminalPsiIdentity`
+    /// in O(1) when both bundles share the exact immutable seal storage.
+    pub fn rebind_module(&self, new_evidence: std::sync::Arc<EvidenceSeals>) -> Option<Self> {
+        self.evidence
+            .seals
+            .shares_storage(&new_evidence.seals)
+            .then_some(Self {
+                evidence: new_evidence,
+            })
     }
 
     pub fn evidence(&self) -> &std::sync::Arc<EvidenceSeals> {

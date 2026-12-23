@@ -24,12 +24,45 @@ impl<Rows: Clone> std::ops::DerefMut for DeclarationTable<'_, Rows> {
     }
 }
 
+/// Offset + length slice into `BuildTypeDeclarations::name_pool`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct NameSpan {
+    start: u32,
+    len: u32,
+}
+
+impl NameSpan {
+    #[inline]
+    fn slice(self, pool: &str) -> &str {
+        let start = self.start as usize;
+        &pool[start..start + self.len as usize]
+    }
+}
+
+fn intern_name<'input>(
+    bytes: &mut String,
+    interned: &mut FlatStrFnvMap<'input, NameSpan>,
+    name: &'input str,
+) -> NameSpan {
+    const POOL_SCOPE: u32 = 0;
+    if let Some(&span) = interned.get(POOL_SCOPE, name) {
+        return span;
+    }
+    let start = u32::try_from(bytes.len()).expect("build prelude name pool overflow");
+    let len = u32::try_from(name.len()).expect("build prelude name length overflow");
+    bytes.push_str(name);
+    let span = NameSpan { start, len };
+    interned.insert(POOL_SCOPE, name, span);
+    span
+}
+
 /// Keep the usual flat hash table for fresh names. Appending to an installed
 /// namespace shadows a frozen entry only in this typer, including updates to
 /// the collision sentinel for ambiguous names.
 pub(super) struct DeclarationNames<'input, Value> {
     local: FlatStrFnvMap<'input, Value>,
-    installed: &'input [(u32, Box<str>, Value)],
+    installed: &'input [(u32, NameSpan, Value)],
+    installed_pool: &'input str,
 }
 
 impl<'input, Value: Copy> DeclarationNames<'input, Value> {
@@ -37,24 +70,32 @@ impl<'input, Value: Copy> DeclarationNames<'input, Value> {
         Self {
             local: FlatStrFnvMap::new(),
             installed: &[],
+            installed_pool: "",
         }
     }
 
-    fn freeze(&self) -> Vec<(u32, Box<str>, Value)> {
+    fn freeze(
+        &self,
+        bytes: &mut String,
+        interned: &mut FlatStrFnvMap<'input, NameSpan>,
+    ) -> Vec<(u32, NameSpan, Value)> {
         debug_assert!(self.installed.is_empty());
         let mut names = self
             .local
             .iter()
-            .map(|&(scope, name, value)| (scope, Box::<str>::from(name), value))
+            .map(|&(scope, name, value)| (scope, intern_name(bytes, interned, name), value))
             .collect::<Vec<_>>();
-        names.sort_unstable_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
+        names.sort_unstable_by(|left, right| {
+            (left.0, left.1.slice(bytes)).cmp(&(right.0, right.1.slice(bytes)))
+        });
         names
     }
 
-    fn installed_entry(&self, scope: u32, name: &str) -> Option<&'input (u32, Box<str>, Value)> {
+    fn installed_entry(&self, scope: u32, name: &str) -> Option<&'input (u32, NameSpan, Value)> {
+        let pool = self.installed_pool;
         let slot = self
             .installed
-            .binary_search_by(|entry| (entry.0, entry.1.as_ref()).cmp(&(scope, name)))
+            .binary_search_by(|entry| (entry.0, entry.1.slice(pool)).cmp(&(scope, name)))
             .ok()?;
         self.installed.get(slot)
     }
@@ -72,7 +113,8 @@ impl<'input, Value: Copy> DeclarationNames<'input, Value> {
     pub(super) fn get_mut(&mut self, scope: u32, name: &str) -> Option<&mut Value> {
         if !self.installed.is_empty() && !self.local.contains_key(scope, name) {
             let entry = self.installed_entry(scope, name)?;
-            self.local.insert(scope, &entry.1, entry.2);
+            self.local
+                .insert(scope, entry.1.slice(self.installed_pool), entry.2);
         }
         self.local.get_mut(scope, name)
     }
@@ -82,13 +124,13 @@ impl<'input, Value: Copy> DeclarationNames<'input, Value> {
     }
 }
 
-impl<Name: AsRef<str>> FieldDeclaration<Name> {
+impl<Name> FieldDeclaration<Name> {
     fn map_name<'name, Output>(
         &'name self,
-        map: impl Fn(&'name str) -> Output,
+        mut map: impl FnMut(&'name Name) -> Output,
     ) -> FieldDeclaration<Output> {
         FieldDeclaration {
-            field_name: map(self.field_name.as_ref()),
+            field_name: map(&self.field_name),
             owner_symbol: self.owner_symbol,
             field_index: self.field_index,
             field_type: self.field_type,
@@ -98,19 +140,19 @@ impl<Name: AsRef<str>> FieldDeclaration<Name> {
     }
 }
 
-impl<Name: AsRef<str>> VariantDeclaration<Name> {
+impl<Name> VariantDeclaration<Name> {
     fn map_names<'name, Output>(
         &'name self,
-        map: impl Fn(&'name str) -> Output,
+        mut map: impl FnMut(&'name Name) -> Output,
     ) -> VariantDeclaration<Output> {
         VariantDeclaration {
             owner_symbol: self.owner_symbol,
-            variant_name: map(self.variant_name.as_ref()),
+            variant_name: map(&self.variant_name),
             fields: self
                 .fields
                 .iter()
                 .map(|field| PayloadDeclaration {
-                    field_name: map(field.field_name.as_ref()),
+                    field_name: map(&field.field_name),
                     field_type_ref: field.field_type_ref,
                     field_index: field.field_index,
                     field_type: field.field_type,
@@ -123,16 +165,17 @@ impl<Name: AsRef<str>> VariantDeclaration<Name> {
 /// Capture at the declaration/body boundary. No local scope, inference
 /// scratch, diagnostics or user syntax can enter the installed index.
 pub struct BuildTypeDeclarations {
-    names: Vec<(u32, Box<str>)>,
-    fields: Vec<FieldDeclaration<Box<str>>>,
-    variants: Vec<VariantDeclaration<Box<str>>>,
+    name_pool: std::sync::Arc<str>,
+    names: Vec<(u32, NameSpan)>,
+    fields: Vec<FieldDeclaration<NameSpan>>,
+    variants: Vec<VariantDeclaration<NameSpan>>,
     machines: Vec<(u32, Option<SymbolId>, TypeId)>,
-    data_symbols_by_name: Vec<(u32, Box<str>, Option<u32>)>,
-    data_symbols_by_source_name: Vec<(u32, Box<str>, Option<u32>)>,
-    data_field_by_name: Vec<(u32, Box<str>, NamedField)>,
-    data_variant_by_name: Vec<(u32, Box<str>, usize)>,
-    top_level_machine_by_source_name: Vec<(u32, Box<str>, usize)>,
-    top_level_machine_by_name: Vec<(u32, Box<str>, usize)>,
+    data_symbols_by_name: Vec<(u32, NameSpan, Option<u32>)>,
+    data_symbols_by_source_name: Vec<(u32, NameSpan, Option<u32>)>,
+    data_field_by_name: Vec<(u32, NameSpan, NamedField)>,
+    data_variant_by_name: Vec<(u32, NameSpan, usize)>,
+    top_level_machine_by_source_name: Vec<(u32, NameSpan, usize)>,
+    top_level_machine_by_name: Vec<(u32, NameSpan, usize)>,
     root_by_symbol: Vec<ItemHandle>,
     domains_by_source: FlatFnvMap<usize, Vec<SymbolId>>,
     empty_data: Vec<TypeId>,
@@ -153,7 +196,7 @@ pub struct BuildTypeDeclarations {
     boolean_family: Option<SymbolId>,
     positive_widths: FlatFnvMap<u32, u32>,
     conformance_owners: Vec<u32>,
-    attached_methods: Vec<AttachedMethodEntry>,
+    attached_methods: AttachedMethods,
     trait_schemas: Vec<TraitSchemaEntry>,
     trait_schema_by_symbol: FlatFnvMap<u32, usize>,
     conformance_keys: Vec<ConformanceKeyEntry>,
@@ -184,29 +227,62 @@ impl BuildTypeDeclarations {
             .iter()
             .map(|entry| Some((entry.item_slot?, entry.symbol, entry.signature)))
             .collect::<Option<Vec<_>>>()?;
+        let mut pool_bytes = String::new();
+        let mut pool_interned = FlatStrFnvMap::new();
+        let names = typer
+            .data_names
+            .iter()
+            .map(|&(symbol, name)| {
+                (
+                    symbol,
+                    intern_name(&mut pool_bytes, &mut pool_interned, name),
+                )
+            })
+            .collect();
+        let fields = typer
+            .data_fields
+            .iter()
+            .map(|field| {
+                field.map_name(|name| intern_name(&mut pool_bytes, &mut pool_interned, name))
+            })
+            .collect();
+        let variants = typer
+            .data_variants
+            .iter()
+            .map(|variant| {
+                variant.map_names(|name| intern_name(&mut pool_bytes, &mut pool_interned, name))
+            })
+            .collect();
+        let data_symbols_by_name = typer
+            .data_symbols_by_name
+            .freeze(&mut pool_bytes, &mut pool_interned);
+        let data_symbols_by_source_name = typer
+            .data_symbols_by_source_name
+            .freeze(&mut pool_bytes, &mut pool_interned);
+        let data_field_by_name = typer
+            .data_field_by_name
+            .freeze(&mut pool_bytes, &mut pool_interned);
+        let data_variant_by_name = typer
+            .data_variant_by_name
+            .freeze(&mut pool_bytes, &mut pool_interned);
+        let top_level_machine_by_source_name = typer
+            .top_level_machine_by_source_name
+            .freeze(&mut pool_bytes, &mut pool_interned);
+        let top_level_machine_by_name = typer
+            .top_level_machine_by_name
+            .freeze(&mut pool_bytes, &mut pool_interned);
         Some(Self {
+            name_pool: std::sync::Arc::from(pool_bytes),
             machines,
-            names: typer
-                .data_names
-                .iter()
-                .map(|&(symbol, name)| (symbol, name.into()))
-                .collect(),
-            fields: typer
-                .data_fields
-                .iter()
-                .map(|field| field.map_name(Box::from))
-                .collect(),
-            variants: typer
-                .data_variants
-                .iter()
-                .map(|variant| variant.map_names(Box::from))
-                .collect(),
-            data_symbols_by_name: typer.data_symbols_by_name.freeze(),
-            data_symbols_by_source_name: typer.data_symbols_by_source_name.freeze(),
-            data_field_by_name: typer.data_field_by_name.freeze(),
-            data_variant_by_name: typer.data_variant_by_name.freeze(),
-            top_level_machine_by_source_name: typer.top_level_machine_by_source_name.freeze(),
-            top_level_machine_by_name: typer.top_level_machine_by_name.freeze(),
+            names,
+            fields,
+            variants,
+            data_symbols_by_name,
+            data_symbols_by_source_name,
+            data_field_by_name,
+            data_variant_by_name,
+            top_level_machine_by_source_name,
+            top_level_machine_by_name,
             root_by_symbol: typer.root_by_symbol.clone(),
             domains_by_source: typer.domains_by_source.clone(),
             empty_data: typer.empty_data.clone(),
@@ -240,19 +316,20 @@ impl BuildTypeDeclarations {
     }
 
     fn install<'input>(&'input self, typer: &mut SideTableTyper<'input>) -> Option<()> {
+        let pool: &'input str = &self.name_pool;
         typer.data_names = FlatFnvMap::with_capacity(self.names.len());
-        for (symbol, name) in &self.names {
-            typer.data_names.insert(*symbol, name);
+        for &(symbol, name) in &self.names {
+            typer.data_names.insert(symbol, name.slice(pool));
         }
         typer.data_fields = self
             .fields
             .iter()
-            .map(|field| field.map_name(|name| name))
+            .map(|field| field.map_name(|name| name.slice(pool)))
             .collect();
         typer.data_variants = self
             .variants
             .iter()
-            .map(|variant| variant.map_names(|name| name))
+            .map(|variant| variant.map_names(|name| name.slice(pool)))
             .collect();
         typer.top_level_machines.reserve(self.machines.len());
         for &(slot, symbol, signature) in &self.machines {
@@ -268,11 +345,17 @@ impl BuildTypeDeclarations {
             });
         }
         typer.data_symbols_by_name.installed = &self.data_symbols_by_name;
+        typer.data_symbols_by_name.installed_pool = pool;
         typer.data_symbols_by_source_name.installed = &self.data_symbols_by_source_name;
+        typer.data_symbols_by_source_name.installed_pool = pool;
         typer.data_field_by_name.installed = &self.data_field_by_name;
+        typer.data_field_by_name.installed_pool = pool;
         typer.data_variant_by_name.installed = &self.data_variant_by_name;
+        typer.data_variant_by_name.installed_pool = pool;
         typer.top_level_machine_by_source_name.installed = &self.top_level_machine_by_source_name;
+        typer.top_level_machine_by_source_name.installed_pool = pool;
         typer.top_level_machine_by_name.installed = &self.top_level_machine_by_name;
+        typer.top_level_machine_by_name.installed_pool = pool;
         typer.root_by_symbol = self.root_by_symbol.clone();
         typer.domains_by_source =
             DeclarationTable(std::borrow::Cow::Borrowed(&self.domains_by_source));

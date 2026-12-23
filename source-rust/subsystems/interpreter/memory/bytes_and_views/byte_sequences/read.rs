@@ -25,16 +25,6 @@ pub(crate) trait RepresentationByteReader {
     ) -> Result<u8, TerminalInterpretError>;
 }
 
-impl RepresentationByteReader for crate::engine::execution::TerminalExecution<'_> {
-    fn read_representation_byte(
-        &self,
-        view: &crate::storage::element_views::ElementView,
-        index: usize,
-    ) -> Result<u8, TerminalInterpretError> {
-        self.read_raw_representation_byte(view, index)
-    }
-}
-
 #[derive(Clone, Copy)]
 pub struct TerminalByteRead<'storage> {
     storage: ByteStorage<'storage>,

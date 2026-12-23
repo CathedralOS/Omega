@@ -138,8 +138,14 @@ impl PackageSourceCustody {
         match &self.preparing_source {
             Some(original) => original == source,
             None => {
-                self.materialization()
-                    == &PackageSourceMaterialization::from_local(source.normalized())
+                let normalized = source.normalized();
+                let materialization = self.materialization();
+                (self
+                    .captured_source()
+                    .is_some_and(|captured| Arc::ptr_eq(captured, source.tree()))
+                    && materialization.file_count == normalized.file_count
+                    && materialization.byte_count == normalized.byte_count)
+                    || materialization == &PackageSourceMaterialization::from_local(normalized)
             }
         }
     }

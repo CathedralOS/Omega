@@ -142,9 +142,7 @@ impl SideTableTyper<'_> {
                         })
                     })
                     .or_else(|| {
-                        self.trait_schemas
-                            .iter()
-                            .find(|schema| schema.symbol_id == row.data_first)
+                        self.find_trait_schema(row.data_first)
                             .map(|schema| schema.name.as_str())
                     })?;
                 // Keep the written qualifier only for a matching declaration.

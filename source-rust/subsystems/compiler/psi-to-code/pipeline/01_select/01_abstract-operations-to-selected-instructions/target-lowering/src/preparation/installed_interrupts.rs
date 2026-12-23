@@ -52,67 +52,77 @@ pub(crate) fn authorize_target(
         ));
     }
 
-    let mut scopes = None;
-    for (machine, row) in target.functions.iter().flat_map(|function| {
-        function
-            .graph
-            .operations()
-            .map(move |row| (function.machine, row))
-    }) {
-        #[allow(
-            clippy::wildcard_enum_match_arm,
-            reason = "subset dispatch over full 85+ variant TargetUnitOperation catalog"
-        )]
-        match row {
-            TargetUnitOperation::StaticInterrupt {
-                psi_operation,
-                operation,
-                ..
-            } => helpers
-                .verify((machine, *psi_operation), *operation)
-                .map_err(|reason| fail(Some(*psi_operation), reason))?,
-            TargetUnitOperation::InstallStaticInterrupt {
-                psi_operation,
-                boundary,
-                arguments,
-                calls,
-                ..
-            } => {
-                let scopes = scopes.get_or_insert_with(|| {
-                    Rows::new(
-                        cohort
-                            .scopes()
-                            .iter()
-                            .map(|scope| ((scope.machine(), scope.operation()), scope)),
-                    )
-                });
-                let [scope] = scopes.get((machine, *psi_operation)) else {
-                    return Err(fail(
-                        Some(*psi_operation),
-                        "installation has no unique admitted Scope",
-                    ));
-                };
-                if scope.boundary() != *boundary
-                    || scope.arguments() != arguments.as_slice()
-                    || calls[0].role != InstallationCallRole::Validate
-                    || calls[0].callee != scope.validator()
-                    || calls[1].role != InstallationCallRole::Work
-                    || calls[1].callee != scope.work()
-                {
-                    return Err(fail(
-                        Some(*psi_operation),
-                        "installation changed its admitted operands or selected helper calls",
-                    ));
+    let scopes = (!cohort.scopes().is_empty()).then(|| {
+        Rows::new(
+            cohort
+                .scopes()
+                .iter()
+                .map(|scope| ((scope.machine(), scope.operation()), scope)),
+        )
+    });
+    let check_function = |function: &target_operations::TargetFunction| -> Result<(), crate::preparation::LegalizationError> {
+        let machine = function.machine;
+        for row in function.graph.operations() {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 85+ variant TargetUnitOperation catalog"
+            )]
+            match row {
+                TargetUnitOperation::StaticInterrupt {
+                    psi_operation,
+                    operation,
+                    ..
+                } => helpers
+                    .verify((machine, *psi_operation), *operation)
+                    .map_err(|reason| fail(Some(*psi_operation), reason))?,
+                TargetUnitOperation::InstallStaticInterrupt {
+                    psi_operation,
+                    boundary,
+                    arguments,
+                    calls,
+                    ..
+                } => {
+                    let Some(scopes) = scopes.as_ref() else {
+                        return Err(fail(
+                            Some(*psi_operation),
+                            "installation has no unique admitted Scope",
+                        ));
+                    };
+                    let [scope] = scopes.get((machine, *psi_operation)) else {
+                        return Err(fail(
+                            Some(*psi_operation),
+                            "installation has no unique admitted Scope",
+                        ));
+                    };
+                    if scope.boundary() != *boundary
+                        || scope.arguments() != arguments.as_slice()
+                        || calls[0].role != InstallationCallRole::Validate
+                        || calls[0].callee != scope.validator()
+                        || calls[1].role != InstallationCallRole::Work
+                        || calls[1].callee != scope.work()
+                    {
+                        return Err(fail(
+                            Some(*psi_operation),
+                            "installation changed its admitted operands or selected helper calls",
+                        ));
+                    }
+                    if !helpers.admits_installer(*boundary) {
+                        return Err(fail(
+                            Some(*psi_operation),
+                            "installation changed its authenticated declaration",
+                        ));
+                    }
                 }
-                if !helpers.admits_installer(*boundary) {
-                    return Err(fail(
-                        Some(*psi_operation),
-                        "installation changed its authenticated declaration",
-                    ));
-                }
+                _ => {}
             }
-            _ => {}
         }
+        Ok(())
+    };
+    if worker_budget::current_workers() > 1 && target.functions.len() >= 2 {
+        use worker_budget::prelude::*;
+        target.functions.par_iter().try_for_each(check_function)?;
+    } else {
+        target.functions.iter().try_for_each(check_function)?;
     }
     Ok(())
 }

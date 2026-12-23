@@ -429,29 +429,45 @@ public machine test_command_lifecycle_admission_targets_and_completion(
     // 2. Sorted target-set union (positive & negative twins matching Rust `resolve_target_profiles`).
     let req_unsorted: [u64; 2] = [15u64, 3u64];
     let acc_sorted: [u64; 2] = [4u64, 15u64];
+    mutable sorted_req: [u64; 4];
     mutable out_targets: [u64; 4];
-    let merged: |cl|::TargetResolveOutcome = |cl|::resolve_command_targets(@req_unsorted[..], @acc_sorted[..], true, 4u64, @mutable out_targets[..]);
+    let merged: |cl|::TargetResolveOutcome = |cl|::resolve_command_targets_into(
+        @req_unsorted[..],
+        @acc_sorted[..],
+        true,
+        4u64,
+        @mutable sorted_req[..],
+        @mutable out_targets[..]
+    );
     require_true(merged.status == |cl|::TARGET_RESOLVE_OK && merged.count == 3u64);
     require_true(out_targets[0u64] == 3u64 && out_targets[1u64] == 4u64 && out_targets[2u64] == 15u64);
 
     // Host fallback when both requested and accepted are empty.
-    let host_only: |cl|::TargetResolveOutcome = |cl|::resolve_command_targets(
+    let host_only: |cl|::TargetResolveOutcome = |cl|::resolve_command_targets_into(
         @req_unsorted[0u64..0u64],
         @acc_sorted[0u64..0u64],
         true,
         6u64,
+        @mutable sorted_req[..],
         @mutable out_targets[..]
     );
     require_true(host_only.status == |cl|::TARGET_RESOLVE_OK && host_only.count == 1u64 && out_targets[0u64] == 6u64);
 
     // Negative target-set twins: missing host profile, duplicate requested target, unsorted accepted, undersized output.
-    require_true(|cl|::resolve_command_targets(@req_unsorted[0u64..0u64], @acc_sorted[0u64..0u64], false, 0u64, @mutable out_targets[..]).status == |cl|::TARGET_RESOLVE_ERR_NO_HOST_PROFILE);
+    require_true(|cl|::resolve_command_targets_into(
+        @req_unsorted[0u64..0u64],
+        @acc_sorted[0u64..0u64],
+        false,
+        0u64,
+        @mutable sorted_req[..],
+        @mutable out_targets[..]
+    ).status == |cl|::TARGET_RESOLVE_ERR_NO_HOST_PROFILE);
     let dup_req: [u64; 2] = [4u64, 4u64];
-    require_true(|cl|::resolve_command_targets(@dup_req[..], @acc_sorted[0u64..0u64], true, 4u64, @mutable out_targets[..]).status == |cl|::TARGET_RESOLVE_ERR_DUPLICATE);
+    require_true(|cl|::resolve_command_targets_into(@dup_req[..], @acc_sorted[0u64..0u64], true, 4u64, @mutable sorted_req[..], @mutable out_targets[..]).status == |cl|::TARGET_RESOLVE_ERR_DUPLICATE);
     let unsorted_acc: [u64; 2] = [15u64, 4u64];
-    require_true(|cl|::resolve_command_targets(@req_unsorted[..], @unsorted_acc[..], true, 4u64, @mutable out_targets[..]).status == |cl|::TARGET_RESOLVE_ERR_UNSORTED_ACCEPTED);
+    require_true(|cl|::resolve_command_targets_into(@req_unsorted[..], @unsorted_acc[..], true, 4u64, @mutable sorted_req[..], @mutable out_targets[..]).status == |cl|::TARGET_RESOLVE_ERR_UNSORTED_ACCEPTED);
     mutable tiny_targets: [u64; 2];
-    require_true(|cl|::resolve_command_targets(@req_unsorted[..], @acc_sorted[..], true, 4u64, @mutable tiny_targets[..]).status == |cl|::TARGET_RESOLVE_ERR_CAPACITY);
+    require_true(|cl|::resolve_command_targets_into(@req_unsorted[..], @acc_sorted[..], true, 4u64, @mutable sorted_req[..], @mutable tiny_targets[..]).status == |cl|::TARGET_RESOLVE_ERR_CAPACITY);
 
     // 3. Completion review receipts & canonical outcome footers.
     let expected_t: [u64; 2] = [3u64, 4u64];

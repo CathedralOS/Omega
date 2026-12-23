@@ -341,9 +341,11 @@ machine resolve_qualified_name_member(
     ) -> u32
         requires index <= limit && limit <= |rside|::MAX_SYMBOLS
         terminates by limit - index {
-        transition index < limit {
-            false -> |rside|::SYMBOL_NONE,
-            true -> {
+        transition {
+            index >= limit -> |rside|::SYMBOL_NONE,
+            // Most declarations have another name. Classify only the rest.
+            resolved.symbol_name[index] != owner_name -> scan_owners(resolved, typed, owner_name, member_name, index + 1, limit),
+            _ -> {
                 let kind: u8 = resolved.symbol_kind[index];
                 let head_trait: u32 = match kind == |rside|::KIND_GENERIC_PARAM && index < resolved.implementation_heads.length {
                     true -> resolved.implementation_heads[index].selected_trait,
@@ -360,8 +362,8 @@ machine resolve_qualified_name_member(
                         |tside|::type_data_a(@typed.pool, param_ty),
                     _ -> |rside|::SYMBOL_NONE
                 };
-                let is_owner: bool8 = resolved.symbol_name[index] == owner_name && (kind == |rside|::KIND_TRAIT || kind == |rside|::KIND_DATA
-                    || kind == |rside|::KIND_CONFORMANCE || kind == |rside|::KIND_DOMAIN || impl_trait != |rside|::SYMBOL_NONE);
+                let is_owner: bool8 = kind == |rside|::KIND_TRAIT || kind == |rside|::KIND_DATA || kind == |rside|::KIND_CONFORMANCE || kind == |rside|::KIND_DOMAIN
+                    || impl_trait != |rside|::SYMBOL_NONE;
                 transition is_owner {
                     false -> scan_owners(resolved, typed, owner_name, member_name, index + 1, limit),
                     true -> {
@@ -398,6 +400,8 @@ machine compatible_reference_access(
     parent <= limit && lent <= limit && |semantics|::ref_access_forms(parent as u8, lent as u8)
 }
 
+// Prefer the active module's declaration. Otherwise take the first data
+// declaration with this name in any module.
 machine lookup_data_symbol_by_name(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     target_name: @[u8]
@@ -407,32 +411,26 @@ machine lookup_data_symbol_by_name(
         true -> raw_limit,
         false -> |rside|::MAX_SYMBOLS
     };
-    scan(resolved, target_name, 0u64, limit, |rside|::SYMBOL_NONE)
+    let name_id: u32 = |rside|::lookup_name_id(@resolved.names, target_name);
+    let module_local: u32 = |rside|::find_child_by_name_and_kind(resolved, resolved.active_module, name_id, |rside|::KIND_DATA);
+    transition {
+        name_id == 0u32 -> |rside|::SYMBOL_NONE,
+        module_local != |rside|::SYMBOL_NONE -> module_local,
+        _ -> scan(resolved, name_id, 0u64, limit)
+    }
 
     machine scan(
         resolved: @|rside|::ResolvedSyntaxSideTable,
-        target_name: @[u8],
+        name_id: u32,
         symbol_index: u64,
-        limit: u64,
-        fallback: u32
+        limit: u64
     ) -> u32
         requires symbol_index <= limit && limit <= |rside|::MAX_SYMBOLS
         terminates by limit - symbol_index {
-        transition symbol_index < limit {
-            false -> fallback,
-            true -> {
-                let is_match: bool8 = resolved.symbol_kind[symbol_index] == |rside|::KIND_DATA && |rside|::name_equals(
-                    @resolved.names,
-                    resolved.symbol_name[symbol_index],
-                    target_name
-                );
-                let matched_sym: u32 = (symbol_index + 1u64) as u32;
-                transition {
-                    is_match && resolved.symbol_parent[symbol_index] == resolved.active_module -> matched_sym,
-                    is_match && fallback == |rside|::SYMBOL_NONE -> scan(resolved, target_name, symbol_index + 1u64, limit, matched_sym),
-                    _ -> scan(resolved, target_name, symbol_index + 1u64, limit, fallback)
-                }
-            }
+        transition {
+            symbol_index >= limit -> |rside|::SYMBOL_NONE,
+            resolved.symbol_name[symbol_index] == name_id && resolved.symbol_kind[symbol_index] == |rside|::KIND_DATA -> (symbol_index + 1u64) as u32,
+            _ -> scan(resolved, name_id, symbol_index + 1u64, limit)
         }
     }
 }

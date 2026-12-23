@@ -95,26 +95,27 @@ fn try_parse_simple_named_type<'tokens, 'source>(
     {
         return None;
     }
-    let bytes = input.first_spelling_str().as_bytes();
-    if matches!(
-        (bytes.len(), bytes.first().copied()),
-        (4, Some(b'b')) | (3, Some(b'd'))
-    ) && (bytes == b"bool" || bytes == b"dyn")
-    {
-        return None;
-    }
     let after_first = input.after_raw_prefix(1);
     let next_code = after_first.first_compact_kind().map(|kind| kind.0);
     if matches!(next_code, Some(COLON_COLON | LESS | LEFT_BRACKET)) {
         return None;
     }
+    let source_span = input.current_source_span();
+    let len = source_span.span.end - source_span.span.start;
+    if len == 3 || len == 4 {
+        let bytes = input.first_spelling_str().as_bytes();
+        if bytes == b"bool" || bytes == b"dyn" {
+            return None;
+        }
+    }
     if position != TypePosition::WithoutDomainSuffix
         && next_code == Some(CompactTokenKind::IDENTIFIER)
+        && after_first.first_token_len() == 2
         && after_first.first_spelling_str().as_bytes() == b"in"
     {
         return None;
     }
-    let name = input.identifier_at(input.current_source_span());
+    let name = input.identifier_at(source_span);
     let handle = syntax_trees.type_references.insert_named(name);
     Some(Ok((handle, after_first)))
 }
@@ -336,6 +337,15 @@ pub(crate) struct TypeParser {
     pending_arguments: Vec<TypeReferenceHandle>, // Shared scratch across nested generic/domain argument lists; each frame drains `argument_start..` on close.
     pending_constraints: Vec<DomainConstraint>, // Shared scratch for `in A & B` domain chains; each `NextDomainConstraint` drains `constraint_start..` on close.
     pending_checkpoints: Vec<syntax_trees::SyntaxAppendCheckpoint>, // Side stack keeping large checkpoints out of `TypeFrame`.
+}
+
+impl TypeParser {
+    pub(crate) fn clear_scratch(&mut self) {
+        self.frames.clear();
+        self.pending_arguments.clear();
+        self.pending_constraints.clear();
+        self.pending_checkpoints.clear();
+    }
 }
 
 #[cold]

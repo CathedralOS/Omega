@@ -29,7 +29,6 @@ public const ADMIT_ERR_PROJECT_FILES_CHANGED: u8 = 9u8;
 public const ADMIT_ERR_PROJECT_SOURCE_CHANGED: u8 = 10u8;
 public const ADMIT_ERR_INVALID_COMMAND: u8 = 11u8;
 
-public const MAX_COMMAND_TARGETS: u64 = 32u64;
 public const MAX_UNBOUNDED_TARGETS: u64 = 4294967295u64;
 
 public const TARGET_RESOLVE_OK: u8 = 0u8;
@@ -471,25 +470,6 @@ public machine resolve_command_targets_into(
                     }
                 }
             }
-        }
-    }
-}
-
-// Fixed-capacity (`MAX_COMMAND_TARGETS = 32`) compatibility wrapper delegating directly
-// to unbounded `resolve_command_targets_into`.
-public machine resolve_command_targets(
-    requested: @[u64],
-    accepted: @[u64],
-    has_host_target: bool8,
-    host_target: u64,
-    output: @mutable [u64]
-) -> TargetResolveOutcome
-    ensures result.count <= output.length {
-    transition requested.length > MAX_COMMAND_TARGETS || accepted.length > MAX_COMMAND_TARGETS {
-        true -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_TOO_MANY, count: 0u64 },
-        false -> {
-            mutable sorted_req: [u64; 32];
-            resolve_command_targets_into(requested, accepted, has_host_target, host_target, @mutable sorted_req[..], output)
         }
     }
 }

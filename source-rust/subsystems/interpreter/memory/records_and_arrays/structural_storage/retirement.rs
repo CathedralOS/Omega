@@ -1135,7 +1135,7 @@ impl TerminalExecution<'_> {
         bindings: Option<&BlockBindings>,
     ) {
         fn matching_keys<K: super::StorageKey, V>(
-            map: &impl std::borrow::Borrow<std::collections::BTreeMap<K, V>>,
+            map: &impl std::borrow::Borrow<crate::storage::flat_ordered_map::FlatOrderedMap<K, V>>,
             root: &StructuralRuntimePlace,
             mut pred: impl FnMut(&K, &V) -> bool,
         ) -> Vec<K> {

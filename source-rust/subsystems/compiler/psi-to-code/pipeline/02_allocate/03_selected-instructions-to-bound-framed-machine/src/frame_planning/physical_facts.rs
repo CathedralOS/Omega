@@ -13,15 +13,25 @@ pub fn for_emission(
             || {
                 worker_budget::join(
                     || {
-                        let stack = crate::stack_demand::plan_physical_stack_program(frame);
-                        let termination =
-                            installation_admission::selected::verify_privileged_termination(
-                                installations.installed_entry_execution(),
-                                program,
-                            )
-                            .map_err(|error| error.to_string());
-                        let cpu = installation_admission::selected::cpu_origins::capture(program);
-                        (stack, termination, cpu)
+                        worker_budget::join(
+                            || crate::stack_demand::plan_physical_stack_program(frame),
+                            || {
+                                worker_budget::join(
+                                    || {
+                                        installation_admission::selected::verify_privileged_termination(
+                                            installations.installed_entry_execution(),
+                                            program,
+                                        )
+                                        .map_err(|error| error.to_string())
+                                    },
+                                    || {
+                                        installation_admission::selected::cpu_origins::capture(
+                                            program,
+                                        )
+                                    },
+                                )
+                            },
+                        )
                     },
                     || installation_admission::selected::fault_origins::capture(program),
                 )
@@ -51,7 +61,7 @@ pub fn for_emission(
                 )
             },
         );
-        let ((stack, termination, cpu), faults) = left;
+        let ((stack, (termination, cpu)), faults) = left;
         let (
             (internal_calls, boundary_settlements, port_writes, temporary_stack),
             (calls, image_origins, foreign_calls),

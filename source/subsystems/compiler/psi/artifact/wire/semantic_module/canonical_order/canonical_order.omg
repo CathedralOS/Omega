@@ -478,6 +478,159 @@ machine check_obs_subset(
     }
 }
 
+machine binary_search_u64(
+    items: @[u64],
+    low_index: u64,
+    remaining_span: u64,
+    needle: u64
+) -> bool8
+    requires low_index <= items.length && remaining_span <= items.length - low_index
+    terminates by remaining_span {
+    transition remaining_span == 0u64 {
+        true -> false,
+        false -> {
+            let span_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span <= span_minus_one && half_span < items.length - low_index {
+                false -> false,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let candidate: u64 = items[mid_index];
+                    transition {
+                        candidate == needle -> true,
+                        candidate < needle -> binary_search_u64(items, mid_index + 1u64, span_minus_one - half_span, needle),
+                        _ -> binary_search_u64(items, low_index, half_span, needle)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine slice_contains_u64_sorted(
+    items: @[u64],
+    start: u64,
+    count: u64,
+    needle: u64
+) -> bool8 {
+    match count <= 8u64 {
+        true -> slice_contains_u64(items, start, count, needle),
+        false ->
+            match start <= items.length && count <= items.length - start {
+                false -> false,
+                true -> binary_search_u64(items, start, count, needle)
+            }
+    }
+}
+
+machine binary_search_obs(
+    items: @[ObsQualItem],
+    low_index: u64,
+    remaining_span: u64,
+    key: u64,
+    domain: u64
+) -> bool8
+    requires low_index <= items.length && remaining_span <= items.length - low_index
+    terminates by remaining_span {
+    transition remaining_span == 0u64 {
+        true -> false,
+        false -> {
+            let span_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span <= span_minus_one && half_span < items.length - low_index {
+                false -> false,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let candidate: ObsQualItem = items[mid_index];
+                    transition {
+                        candidate.sort_key == key -> candidate.domain_id == domain,
+                        candidate.sort_key < key -> binary_search_obs(items, mid_index + 1u64, span_minus_one - half_span, key, domain),
+                        _ -> binary_search_obs(items, low_index, half_span, key, domain)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine slice_contains_obs_sorted(
+    items: @[ObsQualItem],
+    start: u64,
+    count: u64,
+    key: u64,
+    domain: u64
+) -> bool8 {
+    match count <= 8u64 {
+        true -> slice_contains_obs(items, start, count, key, domain),
+        false ->
+            match start <= items.length && count <= items.length - start {
+                false -> false,
+                true -> binary_search_obs(items, start, count, key, domain)
+            }
+    }
+}
+
+machine check_obs_subset_sorted(
+    whole: @[u64],
+    w_start: u64,
+    w_count: u64,
+    proj: @[ObsQualItem],
+    p_start: u64,
+    p_count: u64,
+    obs: @[ObsQualItem],
+    o_start: u64,
+    o_rem: u64
+) -> bool8
+    terminates by o_rem {
+    match o_rem == 0u64 {
+        true -> true,
+        false ->
+            match o_start >= obs.length {
+                true -> false,
+                false -> {
+                    let row: ObsQualItem = obs[o_start];
+                    let ok: bool8 = match row.is_whole_root {
+                        true -> slice_contains_u64_sorted(whole, w_start, w_count, row.domain_id),
+                        false -> slice_contains_obs_sorted(proj, p_start, p_count, row.sort_key, row.domain_id)
+                    };
+                    match ok {
+                        false -> false,
+                        true -> check_obs_subset_sorted(whole, w_start, w_count, proj, p_start, p_count, obs, o_start + 1u64, o_rem - 1u64)
+                    }
+                }
+            }
+    }
+}
+
+machine validate_input_observation_order_sorted(
+    whole: @[u64],
+    w_start: u64,
+    w_count: u64,
+    proj: @[ObsQualItem],
+    p_start: u64,
+    p_count: u64,
+    obs: @[ObsQualItem],
+    o_start: u64,
+    o_count: u64
+) -> u32 {
+    match o_start > obs.length {
+        true -> ERR_INPUT_OBSERVATION,
+        false ->
+            match o_count == 0u64 {
+                true -> OK,
+                false ->
+                    match obs_strictly_increasing(obs, o_start, o_count, false, 0u64) {
+                        false -> ERR_INPUT_OBSERVATION,
+                        true ->
+                            match check_obs_subset_sorted(whole, w_start, w_count, proj, p_start, p_count, obs, o_start, o_count) {
+                                false -> ERR_INPUT_OBSERVATION,
+                                true -> OK
+                            }
+                    }
+            }
+    }
+}
+
 public machine validate_input_observation_order(
     whole: @[u64],
     w_start: u64,
@@ -530,7 +683,7 @@ machine validate_params_loop(
                             match obs_strictly_increasing(proj, p.proj_start, p.proj_count, false, 0u64) {
                                 false -> ERR_PARAM_PROJ_QUALS,
                                 true -> {
-                                    let o_code: u32 = validate_input_observation_order(
+                                    let o_code: u32 = validate_input_observation_order_sorted(
                                         whole,
                                         p.whole_start,
                                         p.whole_count,

@@ -186,14 +186,41 @@ fn derive_frame_layout(
     };
     let functions = if worker_budget::current_workers() > 1 && machine_plan.functions.len() >= 2 {
         use worker_budget::prelude::*;
-        machine_plan
-            .functions
-            .par_iter()
-            .zip(requirement_plan.functions.par_iter())
-            .zip(storage_plan.functions.par_iter())
-            .enumerate()
-            .map(layout_one)
-            .collect::<Result<Vec<_>, _>>()?
+        let mut order: Vec<usize> = (0..machine_plan.functions.len()).collect();
+        order.sort_unstable_by(|&left, &right| {
+            let left_work = (machine_plan.functions[left].blocks.len() as u64).saturating_mul(
+                machine_plan.functions[left]
+                    .local_storage_slots
+                    .len()
+                    .max(1) as u64,
+            );
+            let right_work = (machine_plan.functions[right].blocks.len() as u64).saturating_mul(
+                machine_plan.functions[right]
+                    .local_storage_slots
+                    .len()
+                    .max(1) as u64,
+            );
+            (right_work, left).cmp(&(left_work, right))
+        });
+        let mut indexed: Vec<(usize, FunctionTargetFrameLayout)> = order
+            .into_par_iter()
+            .with_max_len(1)
+            .map(|index| {
+                layout_one((
+                    index,
+                    (
+                        (
+                            &machine_plan.functions[index],
+                            &requirement_plan.functions[index],
+                        ),
+                        &storage_plan.functions[index],
+                    ),
+                ))
+                .map(|layout| (index, layout))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        indexed.sort_unstable_by_key(|(index, _)| *index);
+        indexed.into_iter().map(|(_, layout)| layout).collect()
     } else {
         machine_plan
             .functions

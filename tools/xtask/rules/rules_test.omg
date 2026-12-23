@@ -6,6 +6,7 @@ use board_and_tasks.omg as board;
 use bootstrap_subset.omg as subset;
 use bytes_core.omg as byte_helpers;
 use commit_metadata.omg as meta;
+use data_layout_ratchets.omg as layout;
 use diff_hygiene.omg as hygiene;
 use dynamic_storage.omg as dyn;
 use nesting_indent.omg as nesting;
@@ -213,6 +214,37 @@ public machine test_has_unsafe_keyword_and_sensitive_paths()
     require_true(!|audit_mod|::has_unsafe_keyword("fn safe_unsafe_ident() {}"));
     require_true(|audit_mod|::is_sensitive_verification_path("tools/ratchets/cache_state.txt"));
     require_true(!|audit_mod|::is_sensitive_verification_path("source-rust/foo.rs"));
+}
+
+public machine test_data_layout_ratchets_positive_and_negative_cases()
+    satisfies PureSuite::run
+    terminates?
+    crashes? Trap {
+    let sample: @[u8] = "pub struct Node {\n    items: Vec<u8>,\n    child: Box<Node>,\n    name: String,\n    path: PathBuf,\n    ok_id: StringId,\n    ok_len: u64,\n}\nenum Kind {\n    Branch(Box<Kind>, Vec<u32>),\n}\nimpl Node {\n    fn helper(&self, map: &mut HashMap<String, u64>, out: &mut Vec<u8>) {\n        map.insert(key, 1);\n        out.insert(0, 2);\n        Vec::insert(out, 1, 3);\n        let local_vec: Vec<u8> = Vec::new();\n        let local_box: Box<u8> = Box::new(0);\n        let local_str: String = String::new();\n        let set: HashSet<u32> = HashSet::new();\n        let bmap: BTreeMap<u32, u32> = BTreeMap::new();\n        let lock: Mutex<u32> = Mutex::new(0);\n        counter.fetch_add(1, Ordering::Relaxed);\n        AtomicU64::fetch_max(&a, 1, Ordering::Relaxed);\n        let obj: &dyn std::fmt::Debug = x;\n        let not_dyn: u32 = dyn_mod::value;\n        let ok_insert = map.insert(0x10, 1);\n    }\n}\nuse std::collections::BTreeSet;\nuse std::sync::RwLock;\n";
+    let counts: |layout|::DataLayoutCounts = |layout|::count_data_layout_clean(sample, true, true, true);
+    require_eq_u64(counts.vec_insert, 2);
+    require_eq_u64(counts.bare_vec_fields, 2);
+    require_eq_u64(counts.box_recursive_trees, 2);
+    require_eq_u64(counts.ir_owned_strings, 2);
+    require_eq_u64(counts.hash_and_btree_sets, 4);
+    require_eq_u64(counts.lock_and_atomic_ledgers, 4);
+    require_eq_u64(counts.hot_dyn_dispatch, 1);
+
+    let out_of_scope: |layout|::DataLayoutCounts = |layout|::count_data_layout_clean(sample, false, false, false);
+    require_eq_u64(out_of_scope.vec_insert, 0);
+    require_eq_u64(out_of_scope.bare_vec_fields, 0);
+    require_eq_u64(out_of_scope.box_recursive_trees, 0);
+    require_eq_u64(out_of_scope.ir_owned_strings, 0);
+    require_eq_u64(out_of_scope.hash_and_btree_sets, 0);
+    require_eq_u64(out_of_scope.lock_and_atomic_ledgers, 0);
+    require_eq_u64(out_of_scope.hot_dyn_dispatch, 0);
+
+    require_true(|layout|::in_subsystems_scope("source-rust/subsystems/compiler/foo.rs"));
+    require_true(!|layout|::in_subsystems_scope("source-rust/foundation/arena/src/lib.rs"));
+    require_true(|layout|::in_compiler_or_interp_scope("source-rust/subsystems/interpreter/vm.rs"));
+    require_true(!|layout|::in_compiler_or_interp_scope("source-rust/subsystems/package-manager/mod.rs"));
+    require_true(|layout|::in_hot_dyn_scope("source-rust/subsystems/compiler/psi/mod.rs"));
+    require_true(!|layout|::in_hot_dyn_scope("source-rust/subsystems/compiler/build/mod.rs"));
 }
 
 public machine test_dense_id_maps_catches_backend_selected_ids()
@@ -1259,6 +1291,14 @@ machine counts_for_ratchet<'a>(
         7 -> @all.patterns.fail_open_patterns,
         8 -> @all.patterns.fail_open_silent_drops,
         9 -> @all.patterns.wildcard_defaults,
+        10 -> @all.nesting_indents,
+        11 -> @all.patterns.data_layout.vec_insert,
+        12 -> @all.patterns.data_layout.bare_vec_fields,
+        13 -> @all.patterns.data_layout.box_recursive_trees,
+        14 -> @all.patterns.data_layout.ir_owned_strings,
+        15 -> @all.patterns.data_layout.hash_and_btree_sets,
+        16 -> @all.patterns.data_layout.lock_and_atomic_ledgers,
+        17 -> @all.patterns.data_layout.hot_dyn_dispatch,
         _ -> @all.nesting_indents
     }
 }

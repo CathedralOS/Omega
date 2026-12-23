@@ -224,6 +224,158 @@ machine scan_one_raw(
     }
 }
 
+machine scan_one_raw_avx2(
+    src: @[u8],
+    pos: u64,
+    end: u64
+) -> RawStep
+    requires end <= src.length, |x86|::cpu_supports(|x86|::Feature::Avx2)
+        && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+        && |x86|::cpu_supports(|x86|::Feature::Bmi1) {
+    match pos <= end {
+        true -> skip_trivia(src, pos, end),
+        _ -> RawStep {
+                ok: true,
+                tok: |lex|::Token { kind: |lex|::TOK_EOF, start: end, len: 0 },
+                next_pos: end
+            }
+    }
+
+    machine skip_trivia(
+        src: @[u8],
+        i: u64,
+        end: u64
+    ) -> RawStep
+        requires i <= end, end <= src.length, |x86|::cpu_supports(|x86|::Feature::Avx2)
+            && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+            && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+        terminates by end - i {
+        match i < end {
+            true -> {
+                let b: u8 = src[i];
+                let byte_class: u8 = |ftab|::BYTE_CLASS[b as u64];
+                transition {
+                    byte_class == |ftab|::CLASS_WHITESPACE -> skip_trivia(src, i + 1u64, end),
+                    byte_class == |ftab|::CLASS_IDENTIFIER -> scan_ident(src, i, i + 1u64, end),
+                    byte_class >= |lex|::TOK_LBRACE as u8 -> ok_step(byte_class as u16, i, i + 1u64),
+                    byte_class == |ftab|::CLASS_PUNCTUATION -> scan_punctuation(src, i, end),
+                    byte_class == |ftab|::CLASS_DIGIT -> scan_number(src, i, end),
+                    byte_class == |ftab|::CLASS_SLASH ->
+                        match i + 1u64 < end {
+                            true -> {
+                                let b1: u8 = src[i + 1u64];
+                                transition b1 {
+                                    47u8 -> {
+                                        let hit: u64 = |sscan|::find_nl_avx2(src, i + 2u64, end);
+                                        match hit < end {
+                                            true -> {
+                                                let next_i: u64 = hit + 1u64;
+                                                match next_i <= end && end - next_i < end - i {
+                                                    true -> skip_trivia(src, next_i, end),
+                                                    _ -> RawStep {
+                                                            ok: true,
+                                                            tok: |lex|::Token { kind: |lex|::TOK_EOF, start: end, len: 0 },
+                                                            next_pos: end
+                                                        }
+                                                }
+                                            },
+                                            _ -> RawStep {
+                                                    ok: true,
+                                                    tok: |lex|::Token { kind: |lex|::TOK_EOF, start: end, len: 0 },
+                                                    next_pos: end
+                                                }
+                                        }
+                                    },
+                                    42u8 -> {
+                                        let after: u64 = |lexer|::block_comment_end(@src[0u64..end], i + 2u64);
+                                        match after > i && after <= end && end - after < end - i {
+                                            true -> skip_trivia(src, after, end),
+                                            _ -> fail_step(i)
+                                        }
+                                    },
+                                    _ -> scan_punctuation(src, i, end)
+                                }
+                            },
+                            _ -> ok_step(|lex|::TOK_SLASH, i, i + 1u64)
+                        },
+                    byte_class == |ftab|::CLASS_QUOTE -> scan_quoted(src, i, end),
+                    byte_class == |ftab|::CLASS_TICK -> scan_tick(src, i, i + 1u64, end),
+                    _ -> fail_step(i)
+                }
+            },
+            _ -> RawStep {
+                    ok: true,
+                    tok: |lex|::Token { kind: |lex|::TOK_EOF, start: end, len: 0 },
+                    next_pos: end
+                }
+        }
+    }
+
+    machine scan_ident(
+        src: @[u8],
+        start: u64,
+        i: u64,
+        end: u64
+    ) -> RawStep
+        requires start < end, i > start, i <= end, end <= src.length
+        terminates by end - i {
+        transition i < end && |identifiers|::is_ident_cont(src[i]) {
+            true -> scan_ident(src, start, i + 1u64, end),
+            _ -> finish_ident(src, start, i)
+        }
+    }
+
+    machine finish_ident(
+        src: @[u8],
+        start: u64,
+        end_p: u64
+    ) -> RawStep
+        requires end_p > start, end_p <= src.length {
+        let k: u16 = |ftab|::classify_keyword_fast(src, start, end_p - start);
+        ok_step(k, start, end_p)
+    }
+
+    machine scan_quoted(
+        source: @[u8],
+        start: u64,
+        end: u64
+    ) -> RawStep
+        requires start < end, end <= source.length {
+        let scanned: |quoted_literals|::ScannedQuotedLiteral = |quoted_literals|::scan_quoted_validate(@source[..end], start);
+        match scanned.status == |quoted_literals|::QUOTED_OK && scanned.span_end > start && scanned.span_end <= end {
+            true -> ok_step(|lex|::TOK_STRING, start, scanned.span_end),
+            _ -> fail_step(start)
+        }
+    }
+
+    machine scan_tick(
+        src: @[u8],
+        start: u64,
+        i: u64,
+        end: u64
+    ) -> RawStep
+        requires start < end, i > start, i <= end, end <= src.length {
+        transition i < end && |identifiers|::is_ident_start(src[i]) {
+            true -> scan_tick_rest(src, start, i + 1u64, end),
+            _ -> fail_step(start)
+        }
+    }
+
+    machine scan_tick_rest(
+        src: @[u8],
+        start: u64,
+        i: u64,
+        end: u64
+    ) -> RawStep
+        requires start < end, i > start, i <= end, end <= src.length
+        terminates by end - i {
+        transition i < end && |identifiers|::is_ident_cont(src[i]) {
+            true -> scan_tick_rest(src, start, i + 1u64, end),
+            _ -> ok_step(|lex|::TOK_TICK_IDENT, start, i)
+        }
+    }
+}
+
 machine scan_number(
     src: @[u8],
     i: u64,
@@ -435,7 +587,10 @@ machine prepare_count_chunk64(
     let overlaps: u64 = pairs & ((pairs >> 1u64) | (triples & (pairs >> 2u64)));
     let crosses: u64 = (pairs & (1u64 <<% 63u64)) | (triples & (1u64 <<% 62u64));
     let digit_starts: u64 = id_starts & m.digit;
-    let bad_digits: u64 = match digit_starts != 0u64 && (m.possible_first | m.operators.exponents) != 0u64 {
+    let ident_ends: u64 = (~m.ident_cont) & (m.ident_cont <<% 1u64);
+    let digit_needs_scan: bool8 = digit_starts != 0u64 && ((m.ident_cont & (1u64 <<% 63u64)) != 0u64 || (ident_ends & m.possible_first) != 0u64
+        || (m.operators.exponents & m.ident_cont) != 0u64);
+    let bad_digits: u64 = match digit_needs_scan {
         true -> scan_bad_digits(win, m.ident_cont, m.operators.exponents, digit_starts, 0u64),
         _ -> 0u64
     };
@@ -473,7 +628,98 @@ machine prepare_chunk64(
     let overlaps: u64 = pairs & ((pairs >> 1u64) | (triples & (pairs >> 2u64)));
     let crosses: u64 = (pairs & (1u64 <<% 63u64)) | (triples & (1u64 <<% 62u64));
     let digit_starts: u64 = id_starts & m.digit;
-    let bad_digits: u64 = match digit_starts != 0u64 && (m.possible_first | m.operators.exponents) != 0u64 {
+    let ident_ends: u64 = (~m.ident_cont) & (m.ident_cont <<% 1u64);
+    let digit_needs_scan: bool8 = digit_starts != 0u64 && ((m.ident_cont & (1u64 <<% 63u64)) != 0u64 || (ident_ends & m.possible_first) != 0u64
+        || (m.operators.exponents & m.ident_cont) != 0u64);
+    let bad_digits: u64 = match digit_needs_scan {
+        true -> scan_bad_digits(win, m.ident_cont, m.operators.exponents, digit_starts, 0u64),
+        _ -> 0u64
+    };
+    let last_bit: u64 = match starts != 0u64 {
+        true -> 63u64 - (|int_ops|::leading_zeros_u64(starts) % 64u64),
+        _ -> 64u64
+    };
+    let bad: u64 = starts & (m.always_complex | overlaps | crosses | m.operators.comments | m.operators.leading_float | bad_digits);
+    // Bytes beyond the first scalar bridge may belong to strings or comments.
+    let first_bad: u64 = bad & (0u64 -% bad);
+    let active: u64 = ((first_bad -% 1u64) | first_bad) & 9223372036854775807u64;
+    PreparedChunk {
+        starts: starts,
+        ident_cont: m.ident_cont,
+        digit: m.digit,
+        operators: OperatorStarts { pairs: pairs, triples: triples },
+        bad: bad,
+        radix: digit_starts & m.operators.short_radix & active,
+        last_bit: last_bit
+    }
+}
+
+machine prepare_count_chunk64_avx2(
+    win: @[u8]
+) -> CountChunk
+    requires win.length == 72u64, |x86|::cpu_supports(|x86|::Feature::Avx2)
+        && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+        && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+    ensures result.last_bit <= 64u64 {
+    let m: |sscan|::FastChunkMasks = |sscan|::classify_chunk64_fast_avx2(win, 0u64, false);
+    let id_starts: u64 = m.ident_cont & (~(m.ident_cont <<% 1u64));
+    let other: u64 = ~(m.ws | m.ident_cont);
+    let starts0: u64 = id_starts | other;
+    let pairs: u64 = m.operators.pairs;
+    let triples: u64 = m.operators.triples;
+    let continuations: u64 = (pairs <<% 1u64) | (triples <<% 2u64);
+    let starts: u64 = starts0 & (~continuations);
+
+    let overlaps: u64 = pairs & ((pairs >> 1u64) | (triples & (pairs >> 2u64)));
+    let crosses: u64 = (pairs & (1u64 <<% 63u64)) | (triples & (1u64 <<% 62u64));
+    let digit_starts: u64 = id_starts & m.digit;
+    let ident_ends: u64 = (~m.ident_cont) & (m.ident_cont <<% 1u64);
+    let digit_needs_scan: bool8 = digit_starts != 0u64 && ((m.ident_cont & (1u64 <<% 63u64)) != 0u64 || (ident_ends & m.possible_first) != 0u64
+        || (m.operators.exponents & m.ident_cont) != 0u64);
+    let bad_digits: u64 = match digit_needs_scan {
+        true -> scan_bad_digits(win, m.ident_cont, m.operators.exponents, digit_starts, 0u64),
+        _ -> 0u64
+    };
+    let last_bit: u64 = match starts != 0u64 {
+        true -> 63u64 - (|int_ops|::leading_zeros_u64(starts) % 64u64),
+        _ -> 64u64
+    };
+    let bad: u64 = starts & (m.always_complex | overlaps | crosses | m.operators.comments | m.operators.leading_float | bad_digits);
+    let first_bad: u64 = bad & (0u64 -% bad);
+    let active: u64 = ((first_bad -% 1u64) | first_bad) & 9223372036854775807u64;
+    CountChunk {
+        starts: starts,
+        bad: bad,
+        radix: digit_starts & m.operators.short_radix & active,
+        last_bit: last_bit
+    }
+}
+
+machine prepare_chunk64_avx2(
+    win: @[u8]
+) -> PreparedChunk
+    requires win.length == 72u64, |x86|::cpu_supports(|x86|::Feature::Avx2)
+        && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+        && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+    ensures result.last_bit <= 64u64 {
+    let m: |sscan|::FastChunkMasks = |sscan|::classify_chunk64_fast_avx2(win, 0u64, false);
+    let id_starts: u64 = m.ident_cont & (~(m.ident_cont <<% 1u64));
+    let other: u64 = ~(m.ws | m.ident_cont);
+    let starts0: u64 = id_starts | other;
+    let pairs: u64 = m.operators.pairs;
+    let triples: u64 = m.operators.triples;
+    let continuations: u64 = (pairs <<% 1u64) | (triples <<% 2u64);
+    let starts: u64 = starts0 & (~continuations);
+
+    // Enter the scalar bridge at the earliest operator whose continuation
+    // overlaps a later candidate or belongs to the next chunk.
+    let overlaps: u64 = pairs & ((pairs >> 1u64) | (triples & (pairs >> 2u64)));
+    let crosses: u64 = (pairs & (1u64 <<% 63u64)) | (triples & (1u64 <<% 62u64));
+    let digit_starts: u64 = id_starts & m.digit;
+    let ident_ends: u64 = (~m.ident_cont) & (m.ident_cont <<% 1u64);
+    let digit_needs_scan: bool8 = digit_starts != 0u64 && ((m.ident_cont & (1u64 <<% 63u64)) != 0u64 || (ident_ends & m.possible_first) != 0u64
+        || (m.operators.exponents & m.ident_cont) != 0u64);
+    let bad_digits: u64 = match digit_needs_scan {
         true -> scan_bad_digits(win, m.ident_cont, m.operators.exponents, digit_starts, 0u64),
         _ -> 0u64
     };
@@ -635,6 +881,578 @@ machine sat_add_u32_u64(
 
 // Pull-count every token in `src[start..end]` with zero token-array buffering,
 // accelerated by 64-byte in-register SIMD bitmask classification.
+const RAW_IDENT: u8 = 252u8;
+const RAW_SKIP_WS: u8 = 253u8;
+const RAW_CHECK_KW: u8 = 254u8;
+
+// Indexed by `b0 | ((b1 & 0x0f) << 8)` (exact across all 65,536 byte pairs).
+// Codes 0..=251 are direct 1-byte token kinds; 252 = guaranteed non-keyword ident;
+// 253 = whitespace skip; 254 = keyword candidate; 255 = special (digit/op/comment/quote).
+const RAW_PAIR_KIND: [u8; 4096] = [
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 253u8, 255u8, 255u8, 253u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 60u8, 255u8, 65u8, 64u8, 56u8, 61u8, 255u8, 42u8, 43u8, 54u8, 52u8, 48u8, 53u8,
+    255u8, 55u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 47u8, 46u8, 58u8, 57u8, 59u8, 66u8, 50u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    44u8, 255u8, 45u8, 63u8, 252u8, 255u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 40u8, 51u8, 41u8, 62u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 253u8, 255u8,
+    255u8, 253u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 60u8,
+    255u8, 65u8, 64u8, 255u8, 61u8, 255u8, 42u8, 43u8, 255u8, 255u8, 48u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 47u8, 46u8, 58u8, 57u8, 59u8, 66u8, 50u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 44u8, 255u8, 45u8, 63u8, 252u8, 255u8, 252u8, 252u8, 254u8, 254u8, 252u8,
+    254u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 254u8, 252u8, 252u8, 252u8, 252u8, 252u8, 254u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 40u8,
+    51u8, 41u8, 62u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 253u8, 255u8, 255u8, 253u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 60u8, 255u8, 65u8, 64u8, 56u8, 61u8, 255u8, 42u8, 43u8, 54u8, 52u8, 48u8, 53u8,
+    255u8, 55u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 47u8, 46u8, 58u8, 57u8, 59u8, 66u8, 50u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    44u8, 255u8, 45u8, 63u8, 252u8, 255u8, 252u8, 252u8, 254u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 254u8, 252u8, 252u8, 254u8, 252u8, 252u8, 252u8, 40u8, 51u8, 41u8, 62u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 253u8, 255u8,
+    255u8, 253u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 60u8,
+    255u8, 65u8, 64u8, 56u8, 61u8, 255u8, 42u8, 43u8, 54u8, 52u8, 48u8, 53u8, 255u8, 55u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    47u8, 46u8, 58u8, 57u8, 59u8, 66u8, 50u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 44u8, 255u8, 45u8, 63u8, 252u8, 255u8, 254u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 254u8, 252u8, 252u8, 252u8, 252u8, 252u8, 40u8, 51u8,
+    41u8, 62u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 253u8, 255u8, 255u8, 253u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 60u8, 255u8, 65u8, 64u8, 56u8, 61u8, 255u8, 42u8, 43u8, 54u8, 52u8, 48u8, 53u8, 255u8,
+    55u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 47u8, 46u8, 58u8, 57u8, 59u8, 66u8, 50u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 44u8,
+    255u8, 45u8, 63u8, 252u8, 255u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 40u8, 51u8, 41u8, 62u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 253u8, 255u8, 255u8,
+    253u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 60u8, 255u8,
+    65u8, 64u8, 255u8, 61u8, 255u8, 42u8, 43u8, 255u8, 255u8, 48u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    47u8, 46u8, 58u8, 57u8, 59u8, 66u8, 50u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 44u8, 255u8, 45u8, 63u8, 252u8, 255u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 254u8, 254u8, 252u8, 252u8, 254u8, 252u8, 254u8, 254u8, 254u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 40u8, 51u8,
+    41u8, 62u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 253u8, 255u8, 255u8, 253u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 60u8, 255u8, 65u8, 64u8, 56u8, 255u8, 255u8, 42u8, 43u8, 54u8, 52u8, 48u8, 53u8,
+    255u8, 55u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 47u8, 46u8, 58u8, 57u8, 59u8, 66u8, 50u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    44u8, 255u8, 45u8, 63u8, 252u8, 255u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 40u8, 51u8, 41u8, 62u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 253u8, 255u8,
+    255u8, 253u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 60u8,
+    255u8, 65u8, 64u8, 56u8, 61u8, 255u8, 42u8, 43u8, 54u8, 52u8, 48u8, 53u8, 255u8, 55u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    47u8, 46u8, 58u8, 57u8, 59u8, 66u8, 50u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 44u8, 255u8, 45u8, 63u8, 252u8, 255u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 40u8, 51u8,
+    41u8, 62u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 253u8, 255u8, 255u8, 253u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 60u8, 255u8, 65u8, 64u8, 56u8, 61u8, 255u8, 42u8, 43u8, 54u8, 52u8, 48u8, 53u8, 255u8,
+    55u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 47u8, 46u8, 58u8, 57u8, 59u8, 66u8, 50u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 44u8,
+    255u8, 45u8, 63u8, 252u8, 255u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 40u8, 51u8, 41u8, 62u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 253u8, 255u8, 255u8,
+    253u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 60u8, 255u8,
+    65u8, 64u8, 56u8, 61u8, 255u8, 42u8, 43u8, 54u8, 52u8, 48u8, 53u8, 255u8, 55u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 47u8,
+    46u8, 58u8, 57u8, 59u8, 66u8, 50u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 44u8, 255u8, 45u8, 63u8, 252u8, 255u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 40u8, 51u8, 41u8, 62u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 253u8, 255u8, 255u8, 253u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 60u8, 255u8, 65u8, 64u8, 56u8, 61u8, 255u8, 42u8, 43u8, 54u8, 52u8, 48u8, 53u8, 49u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 46u8, 58u8, 57u8, 59u8, 66u8, 50u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 44u8, 255u8, 45u8,
+    63u8, 252u8, 255u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 40u8, 51u8, 41u8, 62u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 253u8, 255u8, 255u8, 253u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 60u8, 255u8, 65u8, 64u8, 56u8,
+    61u8, 255u8, 42u8, 43u8, 54u8, 52u8, 48u8, 53u8, 49u8, 55u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 47u8, 46u8, 58u8, 57u8,
+    59u8, 66u8, 50u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 44u8, 255u8, 45u8, 63u8, 252u8, 255u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 40u8, 51u8, 41u8, 62u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 253u8, 253u8, 255u8, 255u8, 253u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 60u8, 255u8, 65u8, 64u8, 255u8, 61u8, 255u8, 42u8, 43u8, 255u8, 255u8, 48u8, 255u8, 49u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 47u8, 46u8, 255u8, 57u8, 59u8, 66u8, 50u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 44u8, 255u8, 45u8, 63u8,
+    252u8, 255u8, 252u8, 254u8, 254u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 40u8, 255u8, 41u8, 62u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 253u8, 255u8, 255u8, 253u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 255u8, 255u8, 65u8, 64u8,
+    255u8, 61u8, 255u8, 42u8, 43u8, 255u8, 255u8, 48u8, 255u8, 49u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 47u8, 46u8,
+    255u8, 255u8, 255u8, 66u8, 50u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 44u8, 255u8, 45u8, 63u8, 252u8, 255u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 40u8, 51u8, 41u8, 62u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 253u8, 255u8, 255u8, 253u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 60u8, 255u8, 65u8, 64u8, 56u8, 61u8, 255u8, 42u8, 43u8, 54u8, 52u8, 48u8, 255u8, 255u8, 55u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 47u8, 46u8, 58u8, 57u8, 59u8, 66u8, 50u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 44u8, 255u8, 45u8,
+    63u8, 252u8, 255u8, 252u8, 252u8, 252u8, 252u8, 254u8, 252u8, 252u8, 252u8, 254u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 40u8, 51u8, 41u8, 62u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 253u8, 255u8, 255u8, 253u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 253u8, 60u8, 255u8, 65u8, 64u8, 56u8,
+    61u8, 255u8, 42u8, 43u8, 54u8, 52u8, 48u8, 53u8, 49u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 47u8, 46u8, 58u8, 57u8,
+    59u8, 66u8, 50u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 44u8, 255u8, 45u8, 63u8, 252u8, 255u8, 252u8, 254u8, 254u8, 254u8, 252u8, 252u8, 252u8, 252u8, 252u8,
+    252u8, 252u8, 252u8, 254u8, 252u8, 252u8, 252u8, 252u8, 252u8, 254u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 252u8, 40u8, 51u8, 41u8, 62u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8
+];
+
+machine inline_op_packed(
+    first: u8,
+    second: u8,
+    pair_le: u64
+) -> u64 {
+    match pair_le {
+        0x3e2du64 -> (|lex|::TOK_ARROW as u64) | (2u64 <<% 16u64),
+        0x3a3au64 -> (|lex|::TOK_COLON2 as u64) | (2u64 <<% 16u64),
+        0x3d3du64 -> (|lex|::TOK_EQ2 as u64) | (2u64 <<% 16u64),
+        0x3d21u64 -> (|lex|::TOK_NEQ as u64) | (2u64 <<% 16u64),
+        0x3d3cu64 -> (|lex|::TOK_LE as u64) | (2u64 <<% 16u64),
+        0x3d3eu64 -> (|lex|::TOK_GE as u64) | (2u64 <<% 16u64),
+        0x2626u64 -> (|lex|::TOK_AMP2 as u64) | (2u64 <<% 16u64),
+        0x7c7cu64 -> (|lex|::TOK_PIPE2 as u64) | (2u64 <<% 16u64),
+        0x252bu64 -> (|lex|::TOK_PLUS_PCT as u64) | (2u64 <<% 16u64),
+        0x252du64 -> (|lex|::TOK_MINUS_PCT as u64) | (2u64 <<% 16u64),
+        0x252au64 -> (|lex|::TOK_STAR_PCT as u64) | (2u64 <<% 16u64),
+        0x3d2bu64 -> (TOK_PLUS_EQ as u64) | (2u64 <<% 16u64),
+        0x3d2du64 -> (TOK_MINUS_EQ as u64) | (2u64 <<% 16u64),
+        _ -> {
+            let pair_tok: u16 = pair_kind(first, second);
+            match pair_tok != |lex|::TOK_EOF {
+                true -> (pair_tok as u64) | (2u64 <<% 16u64),
+                false -> (|ftab|::SINGLE_TOK_KIND[first as u64] as u64) | (1u64 <<% 16u64)
+            }
+        }
+    }
+}
+
+// True iff `word[0..width]` (1 <= width <= 8) is a decimal/suffixed integer
+// token (no `0x`/`0b`/`0o` prefix, no `e`/`E` exponent, and next byte is not `.`).
+machine is_fast_int_word(
+    word: u64,
+    width: u64,
+    after_byte: u8
+) -> bool8
+    requires width >= 1u64 && width <= 8u64 {
+    let b0: u64 = word & 255u64;
+    let b1_low: u64 = ((word >> 8u64) & 255u64) | 32u64;
+    let is_radix: bool8 = b0 == 48u64 && width >= 2u64 && (b1_low == 120u64 || b1_low == 98u64 || b1_low == 111u64);
+    let mask_w: u64 = match width == 8u64 {
+        true -> 18446744073709551615u64,
+        false -> (1u64 <<% (width <<% 3u64)) -% 1u64
+    };
+    let xe: u64 = ((word | 0x2020202020202020u64) ^ 0x6565656565656565u64) | (~mask_w);
+    let has_e: bool8 = ((xe -% 0x0101010101010101u64) & (~xe) & 0x8080808080808080u64) != 0u64;
+    after_byte != 46u8 && !is_radix && !has_e
+}
+
+// Tight `run_ends_avx2` packed batch lexer for `lex_compact_soa_packed`.
+// One `raw_pair[word & 4095]` load resolves 80.8% of runs (whitespace skip,
+// single-byte punct/ops, and non-keyword identifiers). Keyword candidates probe
+// `PREFIX_*` directly on the loaded `word` with zero calls. `win_step` loops
+// directly back to `win_step` while `rest != 0` with no chunk-bound rechecks.
+machine packed_run_avx2(
+    src: @[u8],
+    pos: u64,
+    end: u64,
+    kinds: @mutable [u8],
+    packed_spans: @mutable [u8],
+    cap: u64,
+    out_len: u64,
+    raw_pair: @[u8; 4096]
+) -> CompactLexResult
+    requires pos <= end, end <= src.length, cap <= kinds.length, cap <= 1073741824u64, cap * 8u64 <= packed_spans.length, out_len <= cap, |x86|::cpu_supports(|x86|::Feature::Avx2)
+        && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+        && |x86|::cpu_supports(|x86|::Feature::Bmi1) {
+    refill(src, pos, end, kinds, packed_spans, cap, out_len, raw_pair)
+
+    machine refill(
+        src: @[u8],
+        pos: u64,
+        end: u64,
+        kinds: @mutable [u8],
+        packed_spans: @mutable [u8],
+        cap: u64,
+        out_len: u64,
+        raw_pair: @[u8; 4096]
+    ) -> CompactLexResult
+        requires pos <= end, end <= src.length, cap <= kinds.length, cap <= 1073741824u64, cap * 8u64 <= packed_spans.length, out_len <= cap, |x86|::cpu_supports(|x86|::Feature::Avx2)
+            && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+            && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+        terminates by end - pos {
+        transition end >= 128u64 && pos <= end - 128u64 {
+            false -> tail_step(src, pos, end, kinds, packed_spans, cap, out_len),
+            true -> {
+                let mask: u64 = |sscan|::run_ends_avx2(src, pos);
+                transition mask == 0u64 {
+                    true -> fallback_step(src, pos, end, kinds, packed_spans, cap, out_len, raw_pair),
+                    false -> win_step(src, pos + 1u64, pos, end, kinds, packed_spans, cap, out_len, mask, raw_pair)
+                }
+            }
+        }
+    }
+
+    machine win_step(
+        src: @[u8],
+        origin: u64,
+        pos: u64,
+        end: u64,
+        kinds: @mutable [u8],
+        packed_spans: @mutable [u8],
+        cap: u64,
+        out_len: u64,
+        ends: u64,
+        raw_pair: @[u8; 4096]
+    ) -> CompactLexResult
+        requires end <= src.length, end >= 128u64, origin <= end - 127u64, origin + 64u64 <= end - 8u64, pos <= end - 8u64, ends != 0u64, cap <= kinds.length, cap <= 1073741824u64, cap * 8u64 <= packed_spans.length, out_len <= cap, |x86|::cpu_supports(|x86|::Feature::Avx2)
+            && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+            && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+        terminates by end - pos {
+        let next: u64 = origin + (|int_ops|::trailing_zeros_u64(ends) % 64u64);
+        let word: u64 = |bytes|::load_u64_le(src, pos);
+        let direct: u8 = raw_pair[word & 4095u64];
+        let rest: u64 = ends & (ends -% 1u64);
+        transition {
+            next <= pos -> fallback_step(src, pos, end, kinds, packed_spans, cap, out_len, raw_pair),
+            next > end - 8u64 -> fallback_step(src, pos, end, kinds, packed_spans, cap, out_len, raw_pair),
+            direct == RAW_SKIP_WS ->
+                match rest != 0u64 {
+                    true -> win_step(src, origin, next, end, kinds, packed_spans, cap, out_len, rest, raw_pair),
+                    false -> refill(src, next, end, kinds, packed_spans, cap, out_len, raw_pair)
+                },
+            direct < RAW_IDENT ->
+                match out_len < cap {
+                    false -> CompactLexResult { ok: false, count: out_len, err_pos: pos, overflow: true },
+                    true -> {
+                        kinds[out_len] = direct;
+                        |bytes|::store_u64_le(packed_spans, out_len * 8u64, (pos % 4294967296u64) | (1u64 <<% 32u64));
+                        match rest != 0u64 {
+                            true -> win_step(src, origin, next, end, kinds, packed_spans, cap, out_len + 1u64, rest, raw_pair),
+                            false -> refill(src, next, end, kinds, packed_spans, cap, out_len + 1u64, raw_pair)
+                        }
+                    }
+                },
+            direct == RAW_IDENT ->
+                match out_len < cap {
+                    false -> CompactLexResult { ok: false, count: out_len, err_pos: pos, overflow: true },
+                    true -> {
+                        let width: u64 = next - pos;
+                        kinds[out_len] = |lex|::TOK_IDENT as u8;
+                        |bytes|::store_u64_le(packed_spans, out_len * 8u64, (pos % 4294967296u64) | ((width % 4294967296u64) <<% 32u64));
+                        match rest != 0u64 {
+                            true -> win_step(src, origin, next, end, kinds, packed_spans, cap, out_len + 1u64, rest, raw_pair),
+                            false -> refill(src, next, end, kinds, packed_spans, cap, out_len + 1u64, raw_pair)
+                        }
+                    }
+                },
+            direct == RAW_CHECK_KW ->
+                match out_len < cap {
+                    false -> CompactLexResult { ok: false, count: out_len, err_pos: pos, overflow: true },
+                    true -> {
+                        let width: u64 = next - pos;
+                        let tok_kind: u8 = match {
+                            width <= 8u64 -> {
+                                let key: u32 = ((word % 65536u64) as u32) | (((width % 256u64) as u32) <<% 16u32);
+                                let slot: u64 = (((key *% 2017311405u32) >> 25u32) as u64) % 128u64;
+                                let shift: u64 = (|ftab|::PREFIX_SHIFTS[slot] as u64) % 64u64;
+                                let matched: bool8 = ((word ^ |ftab|::PREFIX_WORDS[slot]) <<% shift) == 0u64;
+                                match matched && (|ftab|::PREFIX_WIDTHS[slot] as u64) == width {
+                                    true -> |ftab|::PREFIX_KINDS[slot],
+                                    false -> |lex|::TOK_IDENT as u8
+                                }
+                            },
+                            width == 9u64 && word == 7307484516261847411u64 && src.length >= 9u64 && pos <= src.length - 9u64 && src[pos + 8u64] == 115u8 ->
+                                (|lex|::TOK_SATISFIES % 256u16) as u8,
+                            width == 10u64 && word == 7598814415774904948u64 && src.length >= 10u64 && pos <= src.length - 10u64 && src[pos + 8u64] == 111u8 && src[pos + 9u64] == 110u8 ->
+                                (|lex|::TOK_TRANSITION % 256u16) as u8,
+                            width == 10u64 && word == 8386105380227409268u64 && src.length >= 10u64 && pos <= src.length - 10u64 && src[pos + 8u64] == 101u8 && src[pos + 9u64] == 115u8 ->
+                                (|lex|::TOK_TERMINATES % 256u16) as u8,
+                            _ -> |lex|::TOK_IDENT as u8
+                        };
+                        kinds[out_len] = tok_kind;
+                        |bytes|::store_u64_le(packed_spans, out_len * 8u64, (pos % 4294967296u64) | ((width % 4294967296u64) <<% 32u64));
+                        match rest != 0u64 {
+                            true -> win_step(src, origin, next, end, kinds, packed_spans, cap, out_len + 1u64, rest, raw_pair),
+                            false -> refill(src, next, end, kinds, packed_spans, cap, out_len + 1u64, raw_pair)
+                        }
+                    }
+                },
+            _ -> win_special(src, origin, pos, next, end, word, rest, kinds, packed_spans, cap, out_len, raw_pair)
+        }
+    }
+
+    machine win_special(
+        src: @[u8],
+        origin: u64,
+        pos: u64,
+        next: u64,
+        end: u64,
+        word: u64,
+        rest: u64,
+        kinds: @mutable [u8],
+        packed_spans: @mutable [u8],
+        cap: u64,
+        out_len: u64,
+        raw_pair: @[u8; 4096]
+    ) -> CompactLexResult
+        requires end <= src.length, end >= 128u64, origin <= end - 127u64, origin + 64u64 <= end - 8u64, pos <= end - 8u64, next > pos, next <= end - 8u64, cap <= kinds.length, cap <= 1073741824u64, cap * 8u64 <= packed_spans.length, out_len <= cap, |x86|::cpu_supports(|x86|::Feature::Avx2)
+            && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+            && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+        terminates by end - pos {
+        let first: u8 = (word & 255u64) as u8;
+        let second: u8 = ((word >> 8u64) & 255u64) as u8;
+        let byte_class: u8 = |ftab|::BYTE_CLASS[first as u64];
+        transition {
+            byte_class == |ftab|::CLASS_DIGIT -> {
+                let width: u64 = next - pos;
+                let after_byte: u8 = src[next];
+                let fast_ok: bool8 = match width >= 1u64 && width <= 8u64 {
+                    true -> is_fast_int_word(word, width, after_byte),
+                    false -> false
+                };
+                transition fast_ok {
+                    false -> fallback_step(src, pos, end, kinds, packed_spans, cap, out_len, raw_pair),
+                    true ->
+                        match out_len < cap {
+                            false -> CompactLexResult { ok: false, count: out_len, err_pos: pos, overflow: true },
+                            true -> {
+                                kinds[out_len] = (|lex|::TOK_INT % 256u16) as u8;
+                                |bytes|::store_u64_le(packed_spans, out_len * 8u64, (pos % 4294967296u64) | ((width % 4294967296u64) <<% 32u64));
+                                match rest != 0u64 {
+                                    true -> win_step(src, origin, next, end, kinds, packed_spans, cap, out_len + 1u64, rest, raw_pair),
+                                    false -> refill(src, next, end, kinds, packed_spans, cap, out_len + 1u64, raw_pair)
+                                }
+                            }
+                        }
+                }
+            },
+            first == 47u8 && second == 47u8 -> {
+                let hit: u64 = |sscan|::find_nl_avx2(src, pos + 2u64, end);
+                match hit < end && hit + 1u64 > pos && hit + 1u64 <= end {
+                    true -> refill(src, hit + 1u64, end, kinds, packed_spans, cap, out_len, raw_pair),
+                    false -> CompactLexResult { ok: true, count: out_len, err_pos: 0u64, overflow: false }
+                }
+            },
+            byte_class == |ftab|::CLASS_SLASH && second == 42u8 -> fallback_step(src, pos, end, kinds, packed_spans, cap, out_len, raw_pair),
+            first == 46u8 && (second == 46u8 || |identifiers|::is_digit(second)) -> fallback_step(src, pos, end, kinds, packed_spans, cap, out_len, raw_pair),
+            first == 60u8 && second == 60u8 -> fallback_step(src, pos, end, kinds, packed_spans, cap, out_len, raw_pair),
+            byte_class == |ftab|::CLASS_PUNCTUATION || byte_class == |ftab|::CLASS_SLASH ->
+                match out_len < cap {
+                    false -> CompactLexResult { ok: false, count: out_len, err_pos: pos, overflow: true },
+                    true -> {
+                        let pair_le: u64 = word & 65535u64;
+                        let packed: u64 = match pair_le {
+                            0x3e2du64 -> (|lex|::TOK_ARROW as u64) | (2u64 <<% 16u64),
+                            0x3a3au64 -> (|lex|::TOK_COLON2 as u64) | (2u64 <<% 16u64),
+                            0x3d3du64 -> (|lex|::TOK_EQ2 as u64) | (2u64 <<% 16u64),
+                            0x3d21u64 -> (|lex|::TOK_NEQ as u64) | (2u64 <<% 16u64),
+                            0x3d3cu64 -> (|lex|::TOK_LE as u64) | (2u64 <<% 16u64),
+                            0x3d3eu64 -> (|lex|::TOK_GE as u64) | (2u64 <<% 16u64),
+                            0x2626u64 -> (|lex|::TOK_AMP2 as u64) | (2u64 <<% 16u64),
+                            0x7c7cu64 -> (|lex|::TOK_PIPE2 as u64) | (2u64 <<% 16u64),
+                            0x252bu64 -> (|lex|::TOK_PLUS_PCT as u64) | (2u64 <<% 16u64),
+                            0x252du64 -> (|lex|::TOK_MINUS_PCT as u64) | (2u64 <<% 16u64),
+                            0x252au64 -> (|lex|::TOK_STAR_PCT as u64) | (2u64 <<% 16u64),
+                            0x3d2bu64 -> (TOK_PLUS_EQ as u64) | (2u64 <<% 16u64),
+                            0x3d2du64 -> (TOK_MINUS_EQ as u64) | (2u64 <<% 16u64),
+                            _ -> inline_op_packed(first, second, pair_le)
+                        };
+                        let op_kind: u8 = (packed & 255u64) as u8;
+                        let op_len: u64 = (packed >> 16u64) & 3u64;
+                        kinds[out_len] = op_kind;
+                        |bytes|::store_u64_le(packed_spans, out_len * 8u64, (pos % 4294967296u64) | (op_len <<% 32u64));
+                        let next_op: u64 = pos +% op_len;
+                        let rest_op: u64 = match op_len == 2u64 {
+                            true -> rest & (rest -% 1u64),
+                            false -> rest
+                        };
+                        match rest_op != 0u64 && next_op > pos && next_op <= end - 8u64 {
+                            true -> win_step(src, origin, next_op, end, kinds, packed_spans, cap, out_len + 1u64, rest_op, raw_pair),
+                            false ->
+                                match next_op > pos && next_op <= end {
+                                    true -> refill(src, next_op, end, kinds, packed_spans, cap, out_len + 1u64, raw_pair),
+                                    false -> CompactLexResult {
+                                            ok: true,
+                                            count: out_len + 1u64,
+                                            err_pos: 0u64,
+                                            overflow: false
+                                        }
+                                }
+                        }
+                    }
+                },
+            _ -> fallback_step(src, pos, end, kinds, packed_spans, cap, out_len, raw_pair)
+        }
+    }
+
+    machine fallback_step(
+        src: @[u8],
+        pos: u64,
+        end: u64,
+        kinds: @mutable [u8],
+        packed_spans: @mutable [u8],
+        cap: u64,
+        out_len: u64,
+        raw_pair: @[u8; 4096]
+    ) -> CompactLexResult
+        requires pos <= end, end <= src.length, cap <= kinds.length, cap <= 1073741824u64, cap * 8u64 <= packed_spans.length, out_len <= cap, |x86|::cpu_supports(|x86|::Feature::Avx2)
+            && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+            && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+        terminates by end - pos {
+        let st: RawStep = scan_one_raw_avx2(src, pos, end);
+        transition {
+            !st.ok -> CompactLexResult {
+                    ok: false,
+                    count: out_len,
+                    err_pos: st.next_pos,
+                    overflow: false
+                },
+            st.tok.kind == |lex|::TOK_EOF -> CompactLexResult { ok: true, count: out_len, err_pos: 0u64, overflow: false },
+            out_len < cap -> {
+                kinds[out_len] = (st.tok.kind % 256u16) as u8;
+                |bytes|::store_u64_le(packed_spans, out_len * 8u64, (st.tok.start % 4294967296u64) | ((st.tok.len % 4294967296u64) <<% 32u64));
+                match st.next_pos <= end && end - st.next_pos < end - pos {
+                    true -> refill(src, st.next_pos, end, kinds, packed_spans, cap, out_len + 1u64, raw_pair),
+                    _ -> CompactLexResult {
+                            ok: true,
+                            count: out_len + 1u64,
+                            err_pos: 0u64,
+                            overflow: false
+                        }
+                }
+            },
+            _ -> CompactLexResult {
+                    ok: false,
+                    count: out_len,
+                    err_pos: st.tok.start,
+                    overflow: true
+                }
+        }
+    }
+
+    machine tail_step(
+        src: @[u8],
+        pos: u64,
+        end: u64,
+        kinds: @mutable [u8],
+        packed_spans: @mutable [u8],
+        cap: u64,
+        out_len: u64
+    ) -> CompactLexResult
+        requires pos <= end, end <= src.length, cap <= kinds.length, cap <= 1073741824u64, cap * 8u64 <= packed_spans.length, out_len <= cap, |x86|::cpu_supports(|x86|::Feature::Avx2)
+            && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+            && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+        terminates by end - pos {
+        let st: RawStep = scan_one_raw_avx2(src, pos, end);
+        transition {
+            !st.ok -> CompactLexResult {
+                    ok: false,
+                    count: out_len,
+                    err_pos: st.next_pos,
+                    overflow: false
+                },
+            st.tok.kind == |lex|::TOK_EOF -> CompactLexResult { ok: true, count: out_len, err_pos: 0u64, overflow: false },
+            out_len < cap -> {
+                kinds[out_len] = (st.tok.kind % 256u16) as u8;
+                |bytes|::store_u64_le(packed_spans, out_len * 8u64, (st.tok.start % 4294967296u64) | ((st.tok.len % 4294967296u64) <<% 32u64));
+                match st.next_pos <= end && end - st.next_pos < end - pos {
+                    true -> tail_step(src, st.next_pos, end, kinds, packed_spans, cap, out_len + 1u64),
+                    _ -> CompactLexResult {
+                            ok: true,
+                            count: out_len + 1u64,
+                            err_pos: 0u64,
+                            overflow: false
+                        }
+                }
+            },
+            _ -> CompactLexResult {
+                    ok: false,
+                    count: out_len,
+                    err_pos: st.tok.start,
+                    overflow: true
+                }
+        }
+    }
+}
+
 public machine cursor_drain_count(
     src: @[u8],
     start: u64,
@@ -643,6 +1461,8 @@ public machine cursor_drain_count(
     transition {
         end > src.length || start > end -> cursor_init_range(start, end),
         !(|x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)) -> make_err_cursor(start, end, 0u32, start),
+        |x86|::cpu_supports(|x86|::Feature::Avx2) && |x86|::cpu_supports(|x86|::Feature::Sse4_2) && |x86|::cpu_supports(|x86|::Feature::Bmi1) ->
+            loop_count_avx2(src, start, end, 0u32),
         _ -> loop_count(src, start, end, 0u32)
     }
 
@@ -748,6 +1568,75 @@ public machine cursor_drain_count(
             _ -> make_ok_cursor(end, end, sat_add_u32_u64(count, 1u64))
         }
     }
+
+    machine loop_count_avx2(
+        src: @[u8],
+        pos: u64,
+        end: u64,
+        count: u32
+    ) -> |ing|::TokenCursor
+        requires pos <= end, end <= src.length, |x86|::cpu_supports(|x86|::Feature::Avx2)
+            && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+            && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+        terminates by end - pos {
+        match end >= 72u64 && pos <= end - 72u64 {
+            true -> {
+                mutable added: u64 = 0u64;
+                mutable is_radix: bool8 = false;
+                let stop_pos: u64 = |sscan|::count_fast_run_avx2(src, pos, end, @mutable added, @mutable is_radix);
+                let next_count: u32 = sat_add_u32_u64(count, added);
+                transition {
+                    is_radix && stop_pos <= end - 72u64 -> {
+                        let win: @[u8] = @src[stop_pos..(stop_pos + 72u64)];
+                        let ch: CountChunk = prepare_count_chunk64_avx2(win);
+                        transition {
+                            ch.radix != 0u64 && has_split_radix(src, stop_pos, end, ch.radix) -> tail_count_avx2(src, stop_pos, end, next_count),
+                            _ -> {
+                                let st: RawStep = scan_one_raw_avx2(src, stop_pos, end);
+                                transition {
+                                    !st.ok -> make_err_cursor(stop_pos, end, next_count, st.next_pos),
+                                    st.tok.kind == |lex|::TOK_EOF -> make_ok_cursor(st.next_pos, end, next_count),
+                                    st.next_pos <= end && end - st.next_pos < end - pos ->
+                                        loop_count_avx2(src, st.next_pos, end, sat_add_u32_u64(next_count, 1u64)),
+                                    _ -> make_ok_cursor(end, end, sat_add_u32_u64(next_count, 1u64))
+                                }
+                            }
+                        }
+                    },
+                    stop_pos > end - 72u64 -> tail_count_avx2(src, stop_pos, end, next_count),
+                    _ -> {
+                        let st: RawStep = scan_one_raw_avx2(src, stop_pos, end);
+                        transition {
+                            !st.ok -> make_err_cursor(stop_pos, end, next_count, st.next_pos),
+                            st.tok.kind == |lex|::TOK_EOF -> make_ok_cursor(st.next_pos, end, next_count),
+                            st.next_pos <= end && end - st.next_pos < end - pos -> loop_count_avx2(src, st.next_pos, end, sat_add_u32_u64(next_count, 1u64)),
+                            _ -> make_ok_cursor(end, end, sat_add_u32_u64(next_count, 1u64))
+                        }
+                    }
+                }
+            },
+            _ -> tail_count_avx2(src, pos, end, count)
+        }
+    }
+
+    machine tail_count_avx2(
+        src: @[u8],
+        pos: u64,
+        end: u64,
+        count: u32
+    ) -> |ing|::TokenCursor
+        requires pos <= end, end <= src.length, |x86|::cpu_supports(|x86|::Feature::Avx2)
+            && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+            && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+        terminates by end - pos {
+        let st: RawStep = scan_one_raw_avx2(src, pos, end);
+        transition {
+            !st.ok -> make_err_cursor(pos, end, count, st.next_pos),
+            st.tok.kind == |lex|::TOK_EOF -> make_ok_cursor(st.next_pos, end, count),
+            st.next_pos <= end && end - st.next_pos < end - pos -> tail_count_avx2(src, st.next_pos, end, sat_add_u32_u64(count, 1u64)),
+            _ -> make_ok_cursor(end, end, sat_add_u32_u64(count, 1u64))
+        }
+    }
 }
 
 // --- Public Compact SoA Batch Lexer (`lex_compact_soa`) ---
@@ -774,6 +1663,8 @@ public machine lex_compact_soa(
         end > src.length || start > end -> CompactLexResult { ok: false, count: 0u64, err_pos: start, overflow: false },
         !(|x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)) ->
             CompactLexResult { ok: false, count: 0u64, err_pos: start, overflow: false },
+        |x86|::cpu_supports(|x86|::Feature::Avx2) && |x86|::cpu_supports(|x86|::Feature::Sse4_2) && |x86|::cpu_supports(|x86|::Feature::Bmi1) ->
+            loop_soa_avx2(src, start, end, kinds, starts, lens, cap, 0u64),
         _ -> loop_soa(@mutable masks, src, start, end, kinds, starts, lens, cap, 0u64)
     }
 
@@ -977,13 +1868,268 @@ public machine lex_compact_soa(
                 }
         }
     }
+
+    machine loop_soa_avx2(
+        src: @[u8],
+        pos: u64,
+        end: u64,
+        kinds: @mutable [u8],
+        starts: @mutable [u32],
+        lens: @mutable [u32],
+        cap: u64,
+        out_len: u64
+    ) -> CompactLexResult
+        requires pos <= end, end <= src.length, cap <= kinds.length, cap <= starts.length, cap <= lens.length, out_len <= cap, |x86|::cpu_supports(|x86|::Feature::Avx2)
+            && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+            && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+        terminates by end - pos {
+        match end >= 72u64 && pos <= end - 72u64 {
+            true -> {
+                let win: @[u8] = @src[pos..(pos + 72u64)];
+                let ch: PreparedChunk = prepare_chunk64_avx2(win);
+                transition {
+                    ch.radix != 0u64 && has_split_radix(src, pos, end, ch.radix) -> tail_soa_avx2(src, pos, end, kinds, starts, lens, cap, out_len),
+                    ch.last_bit < 64u64 -> {
+                        let has_bad: bool8 = ch.bad != 0u64;
+                        let first_bad: u64 = match has_bad {
+                            true -> (|int_ops|::trailing_zeros_u64(ch.bad) % 64u64),
+                            _ -> 64u64
+                        };
+                        let stop_bit: u64 = match first_bad < ch.last_bit {
+                            true -> first_bad,
+                            _ -> ch.last_bit
+                        };
+                        let prefix_mask: u64 = match stop_bit > 0u64 {
+                            true -> ((1u64 <<% stop_bit) -% 1u64),
+                            _ -> 0u64
+                        };
+                        let valid: u64 = ch.starts & prefix_mask;
+                        let chunk_toks: u64 = |int_ops|::count_ones_u64(valid);
+                        match chunk_toks <= cap - out_len {
+                            true -> {
+                                let p_end: u64 = pos + 72u64;
+                                let single_kind: @[u8; 256] = @|ftab|::SINGLE_TOK_KIND;
+                                let next_out: u64 = drain_bits_avx2(
+                                    win,
+                                    pos,
+                                    valid,
+                                    ch.ident_cont,
+                                    ch.digit,
+                                    ch.operators.pairs,
+                                    ch.operators.triples,
+                                    single_kind,
+                                    kinds,
+                                    starts,
+                                    lens,
+                                    cap,
+                                    out_len
+                                );
+                                transition {
+                                    first_bad < ch.last_bit && first_bad < 64u64 -> {
+                                        let spos: u64 = p_end - (72u64 - first_bad);
+                                        let st: RawStep = scan_one_raw_avx2(src, spos, end);
+                                        transition {
+                                            !st.ok -> CompactLexResult {
+                                                    ok: false,
+                                                    count: next_out,
+                                                    err_pos: st.next_pos,
+                                                    overflow: false
+                                                },
+                                            st.tok.kind == |lex|::TOK_EOF -> CompactLexResult { ok: true, count: next_out, err_pos: 0u64, overflow: false },
+                                            next_out < cap -> {
+                                                kinds[next_out] = (st.tok.kind % 256u16) as u8;
+                                                starts[next_out] = (st.tok.start % 4294967296u64) as u32;
+                                                lens[next_out] = (st.tok.len % 4294967296u64) as u32;
+                                                match st.next_pos <= end && end - st.next_pos < end - pos {
+                                                    true -> loop_soa_avx2(src, st.next_pos, end, kinds, starts, lens, cap, next_out + 1u64),
+                                                    _ -> CompactLexResult {
+                                                            ok: true,
+                                                            count: next_out + 1u64,
+                                                            err_pos: 0u64,
+                                                            overflow: false
+                                                        }
+                                                }
+                                            },
+                                            _ -> CompactLexResult {
+                                                    ok: false,
+                                                    count: next_out,
+                                                    err_pos: st.tok.start,
+                                                    overflow: true
+                                                }
+                                        }
+                                    },
+                                    ch.last_bit == 0u64 -> {
+                                        let st: RawStep = scan_one_raw_avx2(src, pos, end);
+                                        transition {
+                                            !st.ok -> CompactLexResult {
+                                                    ok: false,
+                                                    count: next_out,
+                                                    err_pos: st.next_pos,
+                                                    overflow: false
+                                                },
+                                            st.tok.kind == |lex|::TOK_EOF -> CompactLexResult { ok: true, count: next_out, err_pos: 0u64, overflow: false },
+                                            next_out < cap -> {
+                                                kinds[next_out] = (st.tok.kind % 256u16) as u8;
+                                                starts[next_out] = (st.tok.start % 4294967296u64) as u32;
+                                                lens[next_out] = (st.tok.len % 4294967296u64) as u32;
+                                                match st.next_pos <= end && end - st.next_pos < end - pos {
+                                                    true -> loop_soa_avx2(src, st.next_pos, end, kinds, starts, lens, cap, next_out + 1u64),
+                                                    _ -> CompactLexResult {
+                                                            ok: true,
+                                                            count: next_out + 1u64,
+                                                            err_pos: 0u64,
+                                                            overflow: false
+                                                        }
+                                                }
+                                            },
+                                            _ -> CompactLexResult {
+                                                    ok: false,
+                                                    count: next_out,
+                                                    err_pos: st.tok.start,
+                                                    overflow: true
+                                                }
+                                        }
+                                    },
+                                    _ -> {
+                                        let next_pos: u64 = p_end - (72u64 - ch.last_bit);
+                                        match next_pos <= end && end - next_pos < end - pos {
+                                            true -> loop_soa_avx2(src, next_pos, end, kinds, starts, lens, cap, next_out),
+                                            _ -> CompactLexResult { ok: true, count: next_out, err_pos: 0u64, overflow: false }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> CompactLexResult { ok: false, count: out_len, err_pos: pos, overflow: true }
+                        }
+                    },
+                    _ -> loop_soa_avx2(src, pos + 64u64, end, kinds, starts, lens, cap, out_len)
+                }
+            },
+            _ -> tail_soa_avx2(src, pos, end, kinds, starts, lens, cap, out_len)
+        }
+    }
+
+    machine drain_bits_avx2(
+        win: @[u8],
+        pos: u64,
+        starts_mask: u64,
+        ident_cont: u64,
+        digit: u64,
+        op_pairs: u64,
+        op_triples: u64,
+        single_kind: @[u8; 256],
+        kinds: @mutable [u8],
+        starts: @mutable [u32],
+        lens: @mutable [u32],
+        cap: u64,
+        index: u64
+    ) -> u64
+        requires win.length == 72u64 && cap <= kinds.length && cap <= starts.length && cap <= lens.length && index <= cap
+        requires |x86|::cpu_supports(|x86|::Feature::Avx2) && |x86|::cpu_supports(|x86|::Feature::Sse4_2) && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+        ensures result <= cap
+        terminates by cap - index {
+        transition starts_mask != 0u64 && index < cap {
+            false -> index,
+            true -> {
+                let lane: u64 = |int_ops|::trailing_zeros_u64(starts_mask) % 64u64;
+                let bit: u64 = 1u64 <<% lane;
+                let remaining: u64 = starts_mask & (starts_mask -% 1u64);
+                let start: u32 = ((pos +% lane) % 4294967296u64) as u32;
+                transition {
+                    (ident_cont & bit) != 0u64 -> {
+                        let width: u64 = |int_ops|::trailing_zeros_u64((~ident_cont) >> lane) % 64u64;
+                        let length: u64 = match width > 0u64 && width <= 64u64 - lane {
+                            true -> width,
+                            false -> 1u64
+                        };
+                        let tok_kind: u8 = match (digit & bit) != 0u64 {
+                            true -> (|lex|::TOK_INT % 256u16) as u8,
+                            false ->
+                                match length < 2u64 || length > 10u64 {
+                                    true -> (|lex|::TOK_IDENT % 256u16) as u8,
+                                    false -> (|ftab|::classify_keyword_fast(win, lane, length) % 256u16) as u8
+                                }
+                        };
+                        kinds[index] = tok_kind;
+                        starts[index] = start;
+                        lens[index] = (length % 4294967296u64) as u32;
+                        drain_bits_avx2(win, pos, remaining, ident_cont, digit, op_pairs, op_triples, single_kind, kinds, starts, lens, cap, index + 1u64)
+                    },
+                    (op_pairs & bit) != 0u64 -> {
+                        let first: u8 = win[lane];
+                        let second: u8 = win[lane + 1u64];
+                        let is_triple: bool8 = (op_triples & bit) != 0u64;
+                        let op_len: u32 = match is_triple {
+                            true -> 3u32,
+                            false -> 2u32
+                        };
+                        let op_kind: u16 = match is_triple {
+                            true -> triple_kind(first, second, win[lane + 2u64]),
+                            false -> pair_kind(first, second)
+                        };
+                        kinds[index] = (op_kind % 256u16) as u8;
+                        starts[index] = start;
+                        lens[index] = op_len;
+                        drain_bits_avx2(win, pos, remaining, ident_cont, digit, op_pairs, op_triples, single_kind, kinds, starts, lens, cap, index + 1u64)
+                    },
+                    _ -> {
+                        kinds[index] = single_kind[win[lane] as u64];
+                        starts[index] = start;
+                        lens[index] = 1u32;
+                        drain_bits_avx2(win, pos, remaining, ident_cont, digit, op_pairs, op_triples, single_kind, kinds, starts, lens, cap, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine tail_soa_avx2(
+        src: @[u8],
+        pos: u64,
+        end: u64,
+        kinds: @mutable [u8],
+        starts: @mutable [u32],
+        lens: @mutable [u32],
+        cap: u64,
+        out_len: u64
+    ) -> CompactLexResult
+        requires pos <= end, end <= src.length, cap <= kinds.length, cap <= starts.length, cap <= lens.length, out_len <= cap, |x86|::cpu_supports(|x86|::Feature::Avx2)
+            && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+            && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+        terminates by end - pos {
+        let st: RawStep = scan_one_raw_avx2(src, pos, end);
+        transition {
+            !st.ok -> CompactLexResult {
+                    ok: false,
+                    count: out_len,
+                    err_pos: st.next_pos,
+                    overflow: false
+                },
+            st.tok.kind == |lex|::TOK_EOF -> CompactLexResult { ok: true, count: out_len, err_pos: 0u64, overflow: false },
+            out_len < cap -> {
+                kinds[out_len] = (st.tok.kind % 256u16) as u8;
+                starts[out_len] = (st.tok.start % 4294967296u64) as u32;
+                lens[out_len] = (st.tok.len % 4294967296u64) as u32;
+                match st.next_pos <= end && end - st.next_pos < end - pos {
+                    true -> tail_soa_avx2(src, st.next_pos, end, kinds, starts, lens, cap, out_len + 1u64),
+                    _ -> CompactLexResult {
+                            ok: true,
+                            count: out_len + 1u64,
+                            err_pos: 0u64,
+                            overflow: false
+                        }
+                }
+            },
+            _ -> CompactLexResult {
+                    ok: false,
+                    count: out_len,
+                    err_pos: st.tok.start,
+                    overflow: true
+                }
+        }
+    }
 }
 
-// Compact SoA batch lexer writing `kinds: [u8]` and 8-byte little-endian
-// packed `(start: u32) | ((len: u32) << 32)` spans into `packed_spans: [u8]`.
-// Used by the zero-Unsafe parallel strip lexer (`parallel_lex.omg`) so worker
-// threads emit full SoA streams directly into byte-backed `StripWorkerSlot`
-// buffers without stack staging or unsafe casts.
 public machine lex_compact_soa_packed(
     src: @[u8],
     start: u64,
@@ -1005,6 +2151,8 @@ public machine lex_compact_soa_packed(
     transition {
         !(|x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)) ->
             CompactLexResult { ok: false, count: 0u64, err_pos: start, overflow: false },
+        cap <= 1073741824u64 && cap * 8u64 <= packed_spans.length && |x86|::cpu_supports(|x86|::Feature::Avx2) && |x86|::cpu_supports(|x86|::Feature::Sse4_2) && |x86|::cpu_supports(|x86|::Feature::Bmi1) ->
+            packed_run_avx2(src, start, end, kinds, packed_spans, cap, 0u64, @RAW_PAIR_KIND),
         _ -> loop_packed(@mutable masks, src, start, end, kinds, packed_spans, cap, 0u64)
     }
 
@@ -1208,6 +2356,263 @@ public machine lex_compact_soa_packed(
                 write_packed_span(packed_spans, out_len, st_u64 | (ln_u64 <<% 32u64));
                 match st.next_pos <= end && end - st.next_pos < end - pos {
                     true -> tail_packed(src, st.next_pos, end, kinds, packed_spans, cap, out_len + 1u64),
+                    _ -> CompactLexResult {
+                            ok: true,
+                            count: out_len + 1u64,
+                            err_pos: 0u64,
+                            overflow: false
+                        }
+                }
+            },
+            _ -> CompactLexResult {
+                    ok: false,
+                    count: out_len,
+                    err_pos: st.tok.start,
+                    overflow: true
+                }
+        }
+    }
+
+    machine loop_packed_avx2(
+        src: @[u8],
+        pos: u64,
+        end: u64,
+        kinds: @mutable [u8],
+        packed_spans: @mutable [u8],
+        cap: u64,
+        out_len: u64
+    ) -> CompactLexResult
+        requires pos <= end, end <= src.length, cap <= kinds.length, cap <= 1073741824u64, cap * 8u64 <= packed_spans.length, out_len <= cap, |x86|::cpu_supports(|x86|::Feature::Avx2)
+            && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+            && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+        terminates by end - pos {
+        match end >= 72u64 && pos <= end - 72u64 {
+            true -> {
+                let win: @[u8] = @src[pos..(pos + 72u64)];
+                let ch: PreparedChunk = prepare_chunk64_avx2(win);
+                transition {
+                    ch.radix != 0u64 && has_split_radix(src, pos, end, ch.radix) -> tail_packed_avx2(src, pos, end, kinds, packed_spans, cap, out_len),
+                    ch.last_bit < 64u64 -> {
+                        let has_bad: bool8 = ch.bad != 0u64;
+                        let first_bad: u64 = match has_bad {
+                            true -> (|int_ops|::trailing_zeros_u64(ch.bad) % 64u64),
+                            _ -> 64u64
+                        };
+                        let stop_bit: u64 = match first_bad < ch.last_bit {
+                            true -> first_bad,
+                            _ -> ch.last_bit
+                        };
+                        let prefix_mask: u64 = match stop_bit > 0u64 {
+                            true -> ((1u64 <<% stop_bit) -% 1u64),
+                            _ -> 0u64
+                        };
+                        let valid: u64 = ch.starts & prefix_mask;
+                        let chunk_toks: u64 = |int_ops|::count_ones_u64(valid);
+                        match chunk_toks <= cap - out_len {
+                            true -> {
+                                let p_end: u64 = pos + 72u64;
+                                let single_kind: @[u8; 256] = @|ftab|::SINGLE_TOK_KIND;
+                                let next_out: u64 = drain_bits_avx2(
+                                    win,
+                                    pos,
+                                    valid,
+                                    ch.ident_cont,
+                                    ch.digit,
+                                    ch.operators.pairs,
+                                    ch.operators.triples,
+                                    single_kind,
+                                    kinds,
+                                    packed_spans,
+                                    cap,
+                                    out_len
+                                );
+                                transition {
+                                    first_bad < ch.last_bit && first_bad < 64u64 -> {
+                                        let spos: u64 = p_end - (72u64 - first_bad);
+                                        let st: RawStep = scan_one_raw_avx2(src, spos, end);
+                                        transition {
+                                            !st.ok -> CompactLexResult {
+                                                    ok: false,
+                                                    count: next_out,
+                                                    err_pos: st.next_pos,
+                                                    overflow: false
+                                                },
+                                            st.tok.kind == |lex|::TOK_EOF -> CompactLexResult { ok: true, count: next_out, err_pos: 0u64, overflow: false },
+                                            next_out < cap -> {
+                                                kinds[next_out] = (st.tok.kind % 256u16) as u8;
+                                                let st_u64: u64 = st.tok.start % 4294967296u64;
+                                                let ln_u64: u64 = st.tok.len % 4294967296u64;
+                                                write_packed_span(packed_spans, next_out, st_u64 | (ln_u64 <<% 32u64));
+                                                match st.next_pos <= end && end - st.next_pos < end - pos {
+                                                    true -> loop_packed_avx2(src, st.next_pos, end, kinds, packed_spans, cap, next_out + 1u64),
+                                                    _ -> CompactLexResult {
+                                                            ok: true,
+                                                            count: next_out + 1u64,
+                                                            err_pos: 0u64,
+                                                            overflow: false
+                                                        }
+                                                }
+                                            },
+                                            _ -> CompactLexResult {
+                                                    ok: false,
+                                                    count: next_out,
+                                                    err_pos: st.tok.start,
+                                                    overflow: true
+                                                }
+                                        }
+                                    },
+                                    ch.last_bit == 0u64 -> {
+                                        let st: RawStep = scan_one_raw_avx2(src, pos, end);
+                                        transition {
+                                            !st.ok -> CompactLexResult {
+                                                    ok: false,
+                                                    count: next_out,
+                                                    err_pos: st.next_pos,
+                                                    overflow: false
+                                                },
+                                            st.tok.kind == |lex|::TOK_EOF -> CompactLexResult { ok: true, count: next_out, err_pos: 0u64, overflow: false },
+                                            next_out < cap -> {
+                                                kinds[next_out] = (st.tok.kind % 256u16) as u8;
+                                                let st_u64: u64 = st.tok.start % 4294967296u64;
+                                                let ln_u64: u64 = st.tok.len % 4294967296u64;
+                                                write_packed_span(packed_spans, next_out, st_u64 | (ln_u64 <<% 32u64));
+                                                match st.next_pos <= end && end - st.next_pos < end - pos {
+                                                    true -> loop_packed_avx2(src, st.next_pos, end, kinds, packed_spans, cap, next_out + 1u64),
+                                                    _ -> CompactLexResult {
+                                                            ok: true,
+                                                            count: next_out + 1u64,
+                                                            err_pos: 0u64,
+                                                            overflow: false
+                                                        }
+                                                }
+                                            },
+                                            _ -> CompactLexResult {
+                                                    ok: false,
+                                                    count: next_out,
+                                                    err_pos: st.tok.start,
+                                                    overflow: true
+                                                }
+                                        }
+                                    },
+                                    _ -> {
+                                        let next_pos: u64 = p_end - (72u64 - ch.last_bit);
+                                        match next_pos <= end && end - next_pos < end - pos {
+                                            true -> loop_packed_avx2(src, next_pos, end, kinds, packed_spans, cap, next_out),
+                                            _ -> CompactLexResult { ok: true, count: next_out, err_pos: 0u64, overflow: false }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> CompactLexResult { ok: false, count: out_len, err_pos: pos, overflow: true }
+                        }
+                    },
+                    _ -> loop_packed_avx2(src, pos + 64u64, end, kinds, packed_spans, cap, out_len)
+                }
+            },
+            _ -> tail_packed_avx2(src, pos, end, kinds, packed_spans, cap, out_len)
+        }
+    }
+
+    machine drain_bits_avx2(
+        win: @[u8],
+        pos: u64,
+        starts_mask: u64,
+        ident_cont: u64,
+        digit: u64,
+        op_pairs: u64,
+        op_triples: u64,
+        single_kind: @[u8; 256],
+        kinds: @mutable [u8],
+        packed_spans: @mutable [u8],
+        cap: u64,
+        index: u64
+    ) -> u64
+        requires win.length == 72u64 && cap <= kinds.length && cap <= 1073741824u64 && cap * 8u64 <= packed_spans.length && index <= cap
+        requires |x86|::cpu_supports(|x86|::Feature::Avx2) && |x86|::cpu_supports(|x86|::Feature::Sse4_2) && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+        ensures result <= cap
+        terminates by cap - index {
+        transition starts_mask != 0u64 && index < cap {
+            false -> index,
+            true -> {
+                let lane: u64 = |int_ops|::trailing_zeros_u64(starts_mask) % 64u64;
+                let bit: u64 = 1u64 <<% lane;
+                let remaining: u64 = starts_mask & (starts_mask -% 1u64);
+                let start: u64 = (pos +% lane) % 4294967296u64;
+                let span_off: u64 = index * 8u64;
+                transition {
+                    (ident_cont & bit) != 0u64 -> {
+                        let width: u64 = |int_ops|::trailing_zeros_u64((~ident_cont) >> lane) % 64u64;
+                        let length: u64 = match width > 0u64 && width <= 64u64 - lane {
+                            true -> width,
+                            false -> 1u64
+                        };
+                        let tok_kind: u8 = match (digit & bit) != 0u64 {
+                            true -> (|lex|::TOK_INT % 256u16) as u8,
+                            false ->
+                                match length < 2u64 || length > 10u64 {
+                                    true -> (|lex|::TOK_IDENT % 256u16) as u8,
+                                    false -> (|ftab|::classify_keyword_fast(win, lane, length) % 256u16) as u8
+                                }
+                        };
+                        kinds[index] = tok_kind;
+                        |bytes|::store_u64_le(packed_spans, span_off, start | (length <<% 32u64));
+                        drain_bits_avx2(win, pos, remaining, ident_cont, digit, op_pairs, op_triples, single_kind, kinds, packed_spans, cap, index + 1u64)
+                    },
+                    (op_pairs & bit) != 0u64 -> {
+                        let first: u8 = win[lane];
+                        let second: u8 = win[lane + 1u64];
+                        let is_triple: bool8 = (op_triples & bit) != 0u64;
+                        let op_len: u64 = match is_triple {
+                            true -> 3u64,
+                            false -> 2u64
+                        };
+                        let op_kind: u16 = match is_triple {
+                            true -> triple_kind(first, second, win[lane + 2u64]),
+                            false -> pair_kind(first, second)
+                        };
+                        kinds[index] = (op_kind % 256u16) as u8;
+                        |bytes|::store_u64_le(packed_spans, span_off, start | (op_len <<% 32u64));
+                        drain_bits_avx2(win, pos, remaining, ident_cont, digit, op_pairs, op_triples, single_kind, kinds, packed_spans, cap, index + 1u64)
+                    },
+                    _ -> {
+                        kinds[index] = single_kind[win[lane] as u64];
+                        |bytes|::store_u64_le(packed_spans, span_off, start | (1u64 <<% 32u64));
+                        drain_bits_avx2(win, pos, remaining, ident_cont, digit, op_pairs, op_triples, single_kind, kinds, packed_spans, cap, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine tail_packed_avx2(
+        src: @[u8],
+        pos: u64,
+        end: u64,
+        kinds: @mutable [u8],
+        packed_spans: @mutable [u8],
+        cap: u64,
+        out_len: u64
+    ) -> CompactLexResult
+        requires pos <= end, end <= src.length, cap <= kinds.length, cap <= 1073741824u64, out_len <= cap, |x86|::cpu_supports(|x86|::Feature::Avx2)
+            && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+            && |x86|::cpu_supports(|x86|::Feature::Bmi1)
+        terminates by end - pos {
+        let st: RawStep = scan_one_raw_avx2(src, pos, end);
+        transition {
+            !st.ok -> CompactLexResult {
+                    ok: false,
+                    count: out_len,
+                    err_pos: st.next_pos,
+                    overflow: false
+                },
+            st.tok.kind == |lex|::TOK_EOF -> CompactLexResult { ok: true, count: out_len, err_pos: 0u64, overflow: false },
+            out_len < cap -> {
+                kinds[out_len] = (st.tok.kind % 256u16) as u8;
+                let st_u64: u64 = st.tok.start % 4294967296u64;
+                let ln_u64: u64 = st.tok.len % 4294967296u64;
+                write_packed_span(packed_spans, out_len, st_u64 | (ln_u64 <<% 32u64));
+                match st.next_pos <= end && end - st.next_pos < end - pos {
+                    true -> tail_packed_avx2(src, st.next_pos, end, kinds, packed_spans, cap, out_len + 1u64),
                     _ -> CompactLexResult {
                             ok: true,
                             count: out_len + 1u64,

@@ -12,8 +12,6 @@ Zero `terminates?`: every traversal uses a proved `terminates by` bound.
 
 use {wire}/hashes/digest_encoder.omg as de;
 
-public const MAX_REQUEST_ROWS: u64 = 16;
-public const MAX_DEPLOYMENTS: u64 = 8;
 public const MAX_UNBOUNDED_REQUEST_ROWS: u64 = 4294967295u64;
 
 public const GRANT_OK: u8 = 0;
@@ -224,17 +222,6 @@ public machine upsert_request_slice(
             }
         }
     }
-}
-
-// Fixed-capacity (`MAX_REQUEST_ROWS = 16`) sorted upsert wrapper delegating to `upsert_request_slice`.
-public machine upsert_request(
-    rows: @mutable [RequestRow; 16],
-    len: u64,
-    key: [u8; 32],
-    text_hash: u64
-) -> UpsertResult
-    requires len <= MAX_REQUEST_ROWS {
-    upsert_request_slice(@mutable rows[..], len, key, text_hash)
 }
 
 machine count_merged_requests_loop(
@@ -461,21 +448,6 @@ public machine merge_sorted_requests_into(
     }
 }
 
-// Fixed-capacity (`MAX_REQUEST_ROWS = 16`) wrapper delegating to `merge_sorted_requests_into`.
-public machine merge_sorted_requests(
-    existing: @[RequestRow],
-    existing_count: u64,
-    incoming: @[RequestRow],
-    incoming_count: u64,
-    merged: @mutable [RequestRow; 16]
-) -> UpsertResult
-    requires existing_count <= existing.length
-    requires incoming_count <= incoming.length
-    requires existing_count <= MAX_REQUEST_ROWS
-    requires incoming_count <= MAX_REQUEST_ROWS {
-    merge_sorted_requests_into(existing, existing_count, incoming, incoming_count, @mutable merged[..])
-}
-
 // =========================================================================
 // 2. Bit-exact BLAKE3 framing (`dependency_subject`, `BuildPhaseGrants::{new,key}`)
 // =========================================================================
@@ -652,16 +624,6 @@ public machine select_occurrence_build_grants_into(
             }
         }
     }
-}
-
-// Fixed-capacity (`MAX_DEPLOYMENTS = 8`) wrapper delegating to `select_occurrence_build_grants_into`.
-public machine select_occurrence_build_grants(
-    sections: @[SectionOriginMatch],
-    sec_len: u64,
-    out_masks: @mutable [u64; 8]
-) -> SelectGrantsResult
-    requires sec_len <= sections.length {
-    select_occurrence_build_grants_into(sections, sec_len, @mutable out_masks[..])
 }
 
 machine all_deployments_admit_loop(

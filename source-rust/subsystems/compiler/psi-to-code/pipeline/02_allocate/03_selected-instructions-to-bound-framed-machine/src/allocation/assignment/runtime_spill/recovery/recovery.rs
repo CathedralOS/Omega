@@ -123,13 +123,33 @@ fn reanalyze_unsealed(
     current_facts: &UnsealedRecoveryFacts,
     selected: &impl ValidatedSelectedAnalysis,
 ) -> Result<UnsealedRecoveryFacts, RuntimeSpillAllocationError> {
+    let mut scratch = selected_instruction_analyses::ReanalysisScratch::default();
+    reanalyze_unsealed_with_scratch(
+        environment,
+        availability,
+        previous,
+        current_facts,
+        selected,
+        &mut scratch,
+    )
+}
+
+fn reanalyze_unsealed_with_scratch(
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    availability: &ValidatedAllocatorAvailability,
+    previous: &impl ValidatedSelectedAnalysis,
+    current_facts: &UnsealedRecoveryFacts,
+    selected: &impl ValidatedSelectedAnalysis,
+    scratch: &mut selected_instruction_analyses::ReanalysisScratch,
+) -> Result<UnsealedRecoveryFacts, RuntimeSpillAllocationError> {
     current_facts
-        .reanalyze_changed_functions(
+        .reanalyze_changed_functions_with_scratch(
             previous,
             selected,
             availability,
             environment.physical(),
             environment.reservations(),
+            scratch,
         )
         .map_err(map_reanalysis_error)
 }
@@ -272,11 +292,11 @@ fn publish_recovery(
     retain_liveness: bool,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
     let facts = seal_recovery_facts(&source, facts, &rewrite.selected(), retain_liveness)?;
-    let homes = assign_reusing(
-        &source.environment,
-        &facts.ranges,
+    let homes = crate::allocation::assignment::home_assignment::assign_register_homes_taking(
         &facts.legality,
-        Some(home_reuse),
+        &facts.ranges,
+        &source.environment,
+        home_reuse,
     )
     .map_err(RuntimeSpillAllocationError::Homes)?;
     let manifest = project_recovery_manifest(

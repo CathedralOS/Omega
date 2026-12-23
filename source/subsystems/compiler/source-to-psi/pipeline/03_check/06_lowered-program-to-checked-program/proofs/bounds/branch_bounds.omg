@@ -1106,14 +1106,6 @@ public machine relative(
     }
 }
 
-public data DifferenceBound [copy] {
-    proved: bool8;
-    strict: bool8;
-    upper_local: u32;
-    upper_is_length: bool8;
-    upper_range: |checks|::Interval;
-}
-
 // An integer field of a single immutable record value is stable across
 // calls and joins. An immutable reference can still point to changing data.
 machine fixed_field(
@@ -1121,325 +1113,31 @@ machine fixed_field(
     left: |ir|::LoweredInst,
     right: |ir|::LoweredInst
 ) -> bool8 {
-    let id: u64 = left.arg_a as u64;
-    transition {
-        left.op != |ir|::OP_FIELD_READ || right.op != left.op || left.type_id != right.type_id || left.imm_u64 != right.imm_u64 || left.arg_b != right.arg_b ->
-            false,
-        id == 0 || id > program.insts.length || |types|::type_kind(@program.types.pool, left.type_id) != |types|::TY_KIND_INT -> false,
-        _ -> {
-            let producer: |ir|::LoweredInst = program.insts[id - 1];
-            let kind: u8 = |types|::type_kind(@program.types.pool, producer.type_id);
-            let local: u64 = loaded_local(program, left.arg_a) as u64;
-            transition {
-                kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE -> false,
-                producer.op == |ir|::OP_CALL || producer.op == |ir|::OP_STRUCT_INIT || producer.op == |ir|::OP_CASE_INIT -> left.arg_a == right.arg_a,
-                local == 0 || local > program.locals.length || local != (loaded_local(program, right.arg_a) as u64) -> false,
-                _ -> !program.locals[local - 1].is_mutable && (program.locals[local - 1].is_param || unique_immutable_init(program, left.arg_a) != left.arg_a)
-            }
-        }
-    }
-}
+    left.op == |ir|::OP_FIELD_READ && right.op == left.op && left.type_id == right.type_id && left.imm_u64 == right.imm_u64 && left.arg_b == right.arg_b
+        && |types|::type_kind(@program.types.pool, left.type_id) == |types|::TY_KIND_INT && same_record(program, left.arg_a, right.arg_a, program.insts.length)
 
-// Difference bounds need the identity of both addends. A field
-// read has no local of its own, so retain its SSA selector here.
-data Addend [copy] {
-    value: Operand;
-    field: u32;
-}
-
-data AddendMatch [copy] {
-    matched: bool8;
-    strict: bool8;
-}
-
-public machine branch_difference_bound(
-    program: @|ir|::LoweredProgram,
-    facts: @|types|::LoweredTypes,
-    verdict: @|checks|::CheckedProgramVerdict,
-    carrier: u32,
-    branches: @[Branch],
-    positive: @BlockSet,
-    negative: @BlockSet,
-    a_val: u32,
-    b_val: u32,
-    want_strict: bool8,
-    want_upper_local: u32,
-    want_upper_length: bool8
-) -> DifferenceBound {
-    let carrier_ty: u32 = unwrap_integer_carrier(facts, carrier);
-    let unsigned_carrier: bool8 = carrier_ty != |types|::TYPE_NONE && |types|::type_data_a(@facts.pool, carrier_ty) == 0u32;
-    let a_op: Addend = addend(program, facts, verdict, a_val);
-    let b_op: Addend = addend(program, facts, verdict, b_val);
-    let limit: u64 = match positive.limit > negative.limit {
-        true -> positive.limit,
-        false -> negative.limit
-    };
-    transition !unsigned_carrier || a_op.value.float_kind != FLOAT_NONE || b_op.value.float_kind != FLOAT_NONE || a_op.value.delta != 0i128 || b_op.value.delta != 0i128
-            || (a_op.field == 0 && a_op.value.local == 0 && !singleton(a_op.value)) || (b_op.field == 0 && b_op.value.local == 0 && !singleton(b_op.value)) {
-        true -> DifferenceBound { .. },
-        false ->
-            scan_diff(program, facts, verdict, carrier_ty, branches, positive, negative, a_op, b_op, want_strict, want_upper_local, want_upper_length, limit)
-    }
-
-    machine addend(
+    machine same_record(
         program: @|ir|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        verdict: @|checks|::CheckedProgramVerdict,
-        id: u32
-    ) -> Addend {
-        let value: Operand = affine_operand(program, facts, verdict, id);
-        let field: u32 = match id > 0 && id <= program.insts.length && id <= program.inst_count && program.insts[id - 1].op == |ir|::OP_FIELD_READ {
-            true -> id,
-            false -> 0
-        };
-        Addend { value: value, field: field }
-    }
-
-    machine same_addend(
-        program: @|ir|::LoweredProgram,
-        left: Addend,
-        right: Addend
-    ) -> bool8 {
-        same(left.value, right.value) || (left.field > 0 && left.field <= program.insts.length && right.field > 0 && right.field <= program.insts.length
-            && fixed_field(program, program.insts[left.field - 1], program.insts[right.field - 1]))
-    }
-
-    machine is_length_expr(
-        program: @|ir|::LoweredProgram,
-        id: u32
-    ) -> bool8 {
-        let init: u32 = unique_immutable_init(program, id);
-        let idx: u64 = init as u64;
-        idx > 0u64 && idx <= (program.inst_count as u64) && idx <= program.insts.length && program.insts[idx - 1u64].op == |ir|::OP_COLLECTION_LENGTH
-    }
-
-    machine match_addend(
-        program: @|ir|::LoweredProgram,
-        y_op: Addend,
-        z_op: Addend,
-        edge_strict: bool8
-    ) -> AddendMatch {
-        transition {
-            same_addend(program, y_op, z_op) -> AddendMatch { matched: true, strict: edge_strict },
-            z_op.value.range.known && y_op.value.range.known && z_op.value.range.minimum >= 0i128 && z_op.value.range.maximum <= y_op.value.range.minimum ->
-                AddendMatch {
-                    matched: true,
-                    strict: edge_strict || z_op.value.range.maximum < y_op.value.range.minimum
-                },
-            _ -> AddendMatch { .. }
-        }
-    }
-
-    machine match_sub_edge(
-        program: @|ir|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        verdict: @|checks|::CheckedProgramVerdict,
-        carrier_ty: u32,
-        sub_id: u32,
-        cmp_id: u32,
-        edge_strict: bool8,
-        a_op: Addend,
-        b_op: Addend,
-        want_strict: bool8,
-        want_upper_local: u32,
-        want_upper_length: bool8
-    ) -> DifferenceBound {
-        let sub_idx: u64 = unwrap_exact_sub(program, facts, verdict, sub_id, 4u64);
-        transition sub_idx == 0u64 || sub_idx > program.insts.length {
-            true -> DifferenceBound { .. },
-            false -> {
-                let sub: |ir|::LoweredInst = program.insts[sub_idx - 1u64];
-                transition unwrap_integer_carrier(facts, sub.type_id) != carrier_ty {
-                    true -> DifferenceBound { .. },
-                    false -> {
-                        let u_op: Operand = affine_operand(program, facts, verdict, sub.arg_a);
-                        let x_op: Addend = addend(program, facts, verdict, sub.arg_b);
-                        let y_op: Addend = addend(program, facts, verdict, cmp_id);
-                        let u_is_len: bool8 = is_length_expr(program, sub.arg_a);
-                        transition {
-                            u_op.float_kind != FLOAT_NONE || x_op.value.float_kind != FLOAT_NONE || y_op.value.float_kind != FLOAT_NONE ->
-                                DifferenceBound { .. },
-                            u_op.delta != 0i128 || x_op.value.delta != 0i128 || y_op.value.delta != 0i128 -> DifferenceBound { .. },
-                            u_op.local == 0u32 && !singleton(u_op) -> DifferenceBound { .. },
-                            want_upper_local != 0u32 && (u_op.local != want_upper_local || (want_upper_length && !u_is_len)) -> DifferenceBound { .. },
-                            _ -> {
-                                let m1: AddendMatch = match same_addend(program, x_op, a_op) {
-                                    true -> match_addend(program, y_op, b_op, edge_strict),
-                                    false -> AddendMatch { .. }
-                                };
-                                let m2: AddendMatch = match same_addend(program, x_op, b_op) {
-                                    true -> match_addend(program, y_op, a_op, edge_strict),
-                                    false -> AddendMatch { .. }
-                                };
-                                let matched: bool8 = m1.matched || m2.matched;
-                                let strict: bool8 = (m1.matched && m1.strict) || (m2.matched && m2.strict);
-                                match matched && (!want_strict || strict) {
-                                    true ->
-                                        DifferenceBound {
-                                            proved: true,
-                                            strict: strict,
-                                            upper_local: u_op.local,
-                                            upper_is_length: u_is_len,
-                                            upper_range: u_op.range
-                                        },
-                                    false -> DifferenceBound { .. }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine scan_diff(
-        program: @|ir|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        verdict: @|checks|::CheckedProgramVerdict,
-        carrier_ty: u32,
-        branches: @[Branch],
-        positive: @BlockSet,
-        negative: @BlockSet,
-        a_op: Addend,
-        b_op: Addend,
-        want_strict: bool8,
-        want_upper_local: u32,
-        want_upper_length: bool8,
+        left: u32,
+        right: u32,
         remaining: u64
-    ) -> DifferenceBound
+    ) -> bool8
         terminates by remaining {
-        transition remaining == 0u64 {
-            true -> DifferenceBound { .. },
-            false -> {
-                let slot: u64 = remaining - 1u64;
-                let yes: bool8 = slot < branches.length && has_block(positive, slot);
-                let no: bool8 = slot < branches.length && has_block(negative, slot);
-                transition slot < branches.length && yes != no {
-                    false ->
-                        scan_diff(
-                            program,
-                            facts,
-                            verdict,
-                            carrier_ty,
-                            branches,
-                            positive,
-                            negative,
-                            a_op,
-                            b_op,
-                            want_strict,
-                            want_upper_local,
-                            want_upper_length,
-                            slot
-                        ),
-                    true -> {
-                        let edge: Branch = branches[slot];
-                        let op: u8 = edge.op;
-                        let eq_edge: bool8 = (yes && op == |ir|::OP_EQ) || (!yes && op == |ir|::OP_NE);
-                        let left_le_right: bool8 = (yes && op == |ir|::OP_LE) || (!yes && op == |ir|::OP_GT);
-                        let left_lt_right: bool8 = (yes && op == |ir|::OP_LT) || (!yes && op == |ir|::OP_GE);
-                        let right_le_left: bool8 = (yes && op == |ir|::OP_GE) || (!yes && op == |ir|::OP_LT);
-                        let right_lt_left: bool8 = (yes && op == |ir|::OP_GT) || (!yes && op == |ir|::OP_LE);
-                        let first_bound: DifferenceBound = match {
-                            left_le_right || eq_edge ->
-                                match_sub_edge(
-                                    program,
-                                    facts,
-                                    verdict,
-                                    carrier_ty,
-                                    edge.right_value,
-                                    edge.left_value,
-                                    false,
-                                    a_op,
-                                    b_op,
-                                    want_strict,
-                                    want_upper_local,
-                                    want_upper_length
-                                ),
-                            left_lt_right ->
-                                match_sub_edge(
-                                    program,
-                                    facts,
-                                    verdict,
-                                    carrier_ty,
-                                    edge.right_value,
-                                    edge.left_value,
-                                    true,
-                                    a_op,
-                                    b_op,
-                                    want_strict,
-                                    want_upper_local,
-                                    want_upper_length
-                                ),
-                            right_le_left ->
-                                match_sub_edge(
-                                    program,
-                                    facts,
-                                    verdict,
-                                    carrier_ty,
-                                    edge.left_value,
-                                    edge.right_value,
-                                    false,
-                                    a_op,
-                                    b_op,
-                                    want_strict,
-                                    want_upper_local,
-                                    want_upper_length
-                                ),
-                            right_lt_left ->
-                                match_sub_edge(
-                                    program,
-                                    facts,
-                                    verdict,
-                                    carrier_ty,
-                                    edge.left_value,
-                                    edge.right_value,
-                                    true,
-                                    a_op,
-                                    b_op,
-                                    want_strict,
-                                    want_upper_local,
-                                    want_upper_length
-                                ),
-                            _ -> DifferenceBound { .. }
-                        };
-                        let found: DifferenceBound = match first_bound.proved || !eq_edge {
-                            true -> first_bound,
-                            false ->
-                                match_sub_edge(
-                                    program,
-                                    facts,
-                                    verdict,
-                                    carrier_ty,
-                                    edge.left_value,
-                                    edge.right_value,
-                                    false,
-                                    a_op,
-                                    b_op,
-                                    want_strict,
-                                    want_upper_local,
-                                    want_upper_length
-                                )
-                        };
-                        transition found.proved {
-                            true -> found,
-                            false ->
-                                scan_diff(
-                                    program,
-                                    facts,
-                                    verdict,
-                                    carrier_ty,
-                                    branches,
-                                    positive,
-                                    negative,
-                                    a_op,
-                                    b_op,
-                                    want_strict,
-                                    want_upper_local,
-                                    want_upper_length,
-                                    slot
-                                )
-                        }
-                    }
+        transition {
+            remaining == 0 || left == 0 || right == 0 || left > program.inst_count || right > program.inst_count || left > program.insts.length || right > program.insts.length ->
+                false,
+            _ -> {
+                let a: |ir|::LoweredInst = program.insts[left - 1];
+                let b: |ir|::LoweredInst = program.insts[right - 1];
+                let kind: u8 = |types|::type_kind(@program.types.pool, a.type_id);
+                let local: u64 = loaded_local(program, left) as u64;
+                transition {
+                    a.type_id != b.type_id || (kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE) -> false,
+                    a.op == |ir|::OP_FIELD_READ && (b.op != a.op || a.arg_b != b.arg_b || a.imm_u64 != b.imm_u64) -> false,
+                    a.op == |ir|::OP_FIELD_READ -> same_record(program, a.arg_a, b.arg_a, remaining - 1),
+                    a.op == |ir|::OP_CALL || a.op == |ir|::OP_STRUCT_INIT || a.op == |ir|::OP_CASE_INIT -> left == right,
+                    local == 0 || local > program.locals.length || local != (loaded_local(program, right) as u64) -> false,
+                    _ -> !program.locals[local - 1].is_mutable && (program.locals[local - 1].is_param || unique_immutable_init(program, left) != left)
                 }
             }
         }

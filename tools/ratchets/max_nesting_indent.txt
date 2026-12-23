@@ -655,7 +655,6 @@
 84 source/subsystems/compiler/psi-to-code/verification/behavior-exclusions/closure.omg
 52 source/subsystems/compiler/psi-to-code/verification/behavior-exclusions/exclusions.omg
 84 source/subsystems/compiler/psi-to-code/verification/behavior-exclusions/receipt.omg
-72 source/subsystems/compiler/psi-to-code/verification/checks/provider_and_installation_verifier.omg
 96 source/subsystems/compiler/psi-to-code/verification/checks/published_object_and_isa_verifier.omg
 64 source/subsystems/compiler/psi-to-code/verification/checks/stage_and_policy_verifier.omg
 96 source/subsystems/compiler/psi-to-code/verification/component-description/retained_plan/retained_plan.omg
@@ -673,7 +672,6 @@
 92 source/subsystems/compiler/psi-to-code/verification/isa-conformance/checks/narrow_load.omg
 92 source/subsystems/compiler/psi-to-code/verification/isa-conformance/checks/system_call.omg
 64 source/subsystems/compiler/psi-to-code/verification/isa-conformance/harness/conformance_harness.omg
-80 source/subsystems/compiler/psi-to-code/verification/native-bindings/bindings.omg
 60 source/subsystems/compiler/psi-to-code/verification/native-bindings/function_field.omg
 112 source/subsystems/compiler/psi-to-code/verification/native-bindings/function_field_provenance.omg
 80 source/subsystems/compiler/psi-to-code/verification/native-bindings/provenance.omg
@@ -688,14 +686,12 @@
 72 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/review_context/review_context.omg
 88 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/terminal_authority_policy/terminal_authority_policy.omg
 80 source/subsystems/compiler/psi-to-code/verification/provider-admission/bindings/policy_catalog/policy_catalog.omg
-88 source/subsystems/compiler/psi-to-code/verification/provider-admission/bindings/source_evaluated_bindings/source_evaluated_bindings.omg
 96 source/subsystems/compiler/psi-to-code/verification/provider-admission/bindings/source_imports/source_imports.omg
 128 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/fixed_activations/fixed_activations.omg
 68 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/installed_interrupt_helpers/installed_interrupt_helpers.omg
 100 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/static_interrupts/static_interrupts.omg
 80 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/task_activations/task_activations.omg
 108 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/call_validation/call_validation.omg
-96 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/provider_installation_and_bindings/provider_installation_and_bindings.omg
 80 source/subsystems/compiler/psi-to-code/verification/provider-admission/task_stack_and_entries.omg
 80 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/bodies.omg
 56 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/boundary.omg

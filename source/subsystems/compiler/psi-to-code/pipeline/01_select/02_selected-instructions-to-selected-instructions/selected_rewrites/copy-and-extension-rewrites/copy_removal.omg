@@ -937,22 +937,6 @@ public machine admit_copy_removal_into(
     }
 }
 
-// Legacy 256-vreg facade delegating to `admit_copy_removal_into`.
-public machine admit_copy_removal(
-    insts: @[SelectedInstruction],
-    operands: @[SelectedOperand],
-    vregs: @[VirtualRegister],
-    spill_slots: @[u32],
-    successor_bindings: @[SuccessorBinding],
-    copy_id: u32,
-    base_scan_steps: u64,
-    budget_limit: u64,
-    out_uses: @mutable [CopyUse]
-) -> CopyRemovalAdmission {
-    mutable in_home: [bool8; 256];
-    admit_copy_removal_into(insts, operands, vregs, spill_slots, successor_bindings, copy_id, base_scan_steps, budget_limit, out_uses, @mutable in_home[..])
-}
-
 machine admit_copy_after_pair(
     insts: @[SelectedInstruction],
     operands: @[SelectedOperand],

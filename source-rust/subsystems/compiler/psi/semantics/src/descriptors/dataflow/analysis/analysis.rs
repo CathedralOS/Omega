@@ -322,6 +322,15 @@ pub struct DescriptorSourceObservation {
     pub origins: Option<Vec<DescriptorSourceOrigin>>,
 }
 
+/// Immutable type/row indexes and thread-safe summary/state tables shared across
+/// workers during a single native returned-view resolution pass.
+pub struct ReturnedViewTable<'a> {
+    types: &'a [StructuralTypeDeclaration],
+    type_index: crate::descriptor_lifetimes::locations::StructuralTypeIndex<'a>,
+    slice_rows: super::engine::SliceRowsById<'a>,
+    summaries: super::module_summaries::ModuleSummaries<'a>,
+}
+
 impl<'a> DescriptorAnalysis<'a> {
     pub(crate) fn nominal_calls(&self) -> &[terminal_psi::generic_calls::NominalCallType] {
         self.nominal_calls
@@ -459,6 +468,50 @@ impl<'a> DescriptorAnalysis<'a> {
 
     /// Native returned-view analysis follows normal exits in current direct
     /// callees. Source contract analysis also checks declared continuations.
+    /// Build shared type, row, summary, and state tables once for parallel
+    /// `for_native_returned_views_shared` workers over an immutable `graph`.
+    pub fn new_returned_view_table(
+        types: &'a [StructuralTypeDeclaration],
+        machines: &'a [DescriptorMachine],
+    ) -> ReturnedViewTable<'a> {
+        let type_index = crate::descriptor_lifetimes::locations::StructuralTypeIndex::new(types);
+        let slice_rows = super::engine::SliceRowsById::new(machines);
+        let summaries = super::module_summaries::ModuleSummaries::for_returned_views(
+            types,
+            machines.iter().map(|machine| machine.id),
+        );
+        ReturnedViewTable {
+            types,
+            type_index,
+            slice_rows,
+            summaries,
+        }
+    }
+
+    /// Returned-view analysis sharing `table`'s type index, row lookup, summaries,
+    /// and prepared states across workers.
+    pub fn for_native_returned_views_shared(
+        table: &'a ReturnedViewTable<'a>,
+        machines: &'a [DescriptorMachine],
+    ) -> Self {
+        let mut dataflow = DescriptorDataflow::with_type_index_and_rows(
+            table.types,
+            &table.type_index,
+            crate::module_analyses::DescriptorRowView::from(machines),
+            &table.slice_rows,
+            DescriptorSlotKind::BorrowedStorage,
+        );
+        dataflow.follows_current_returns = true;
+        dataflow.shared = Some(&table.summaries);
+        Self {
+            dataflow,
+            nominal_calls: &[],
+            package_sites: None,
+            storage_queries: StorageQueries::default(),
+            flows: PreparedFlowTable::default(),
+        }
+    }
+
     pub fn for_native_returned_views(
         types: &'a [StructuralTypeDeclaration],
         machines: impl Into<crate::module_analyses::DescriptorRowView<'a>>,

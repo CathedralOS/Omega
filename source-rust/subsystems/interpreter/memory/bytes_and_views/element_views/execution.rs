@@ -500,7 +500,9 @@ impl TerminalExecution<'_> {
                             let (root, _) = self.array_storage_root_staged(
                                 source.place,
                                 &mut cursor,
-                                &mut RuntimeRows::new(self.account.as_ref()),
+                                &mut crate::storage::runtime_rows::DensePlaceRows::new_local(
+                                    self.local_account.as_ref(),
+                                ),
                             )?;
                             crate::engine::custody::project_structural_value(
                                 &self.structural_types(),
@@ -548,7 +550,7 @@ impl TerminalExecution<'_> {
             };
             let (byte_row, view_row) = if descriptor.is_borrowed_byte_view() {
                 (
-                    Some(RuntimeRows::from_rows(
+                    Some(crate::storage::runtime_rows::DensePlaceRows::from_rows(
                         self.account.as_ref(),
                         [(
                             result.place,
@@ -562,7 +564,7 @@ impl TerminalExecution<'_> {
             } else if matches!(descriptor, StructuralTypeShape::ElementView { .. }) {
                 (
                     None,
-                    Some(RuntimeRows::from_rows(
+                    Some(crate::storage::runtime_rows::DensePlaceRows::from_rows(
                         self.account.as_ref(),
                         [(result.place, view)],
                     )?),
@@ -570,8 +572,10 @@ impl TerminalExecution<'_> {
             } else {
                 return Err(malformed());
             };
-            let mut value_row =
-                RuntimeRows::from_rows(self.account.as_ref(), [(result.place, value)])?;
+            let mut value_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+                self.local_account.as_ref(),
+                [(result.place, value)],
+            )?;
             if let Some(byte_row) = &byte_row {
                 self.byte_sequence_values.validate_append(byte_row)?;
             }
@@ -670,7 +674,7 @@ impl TerminalExecution<'_> {
                 )?;
                 descriptor_value = value;
                 (
-                    Some(RuntimeRows::from_rows(
+                    Some(crate::storage::runtime_rows::DensePlaceRows::from_rows(
                         self.account.as_ref(),
                         [(result.place, binding)],
                     )?),
@@ -690,7 +694,7 @@ impl TerminalExecution<'_> {
                 let extent = view.length;
                 (
                     None,
-                    Some(RuntimeRows::from_rows(
+                    Some(crate::storage::runtime_rows::DensePlaceRows::from_rows(
                         self.account.as_ref(),
                         [(
                             result.place,
@@ -706,8 +710,10 @@ impl TerminalExecution<'_> {
                     )?),
                 )
             };
-            let mut value_row =
-                RuntimeRows::from_rows(self.account.as_ref(), [(result.place, descriptor_value)])?;
+            let mut value_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+                self.local_account.as_ref(),
+                [(result.place, descriptor_value)],
+            )?;
             if let Some(byte_row) = &byte_row {
                 self.byte_sequence_values.validate_append(byte_row)?;
             }
@@ -747,7 +753,7 @@ impl TerminalExecution<'_> {
                 projected_qualifications: result.projected_qualifications.clone(),
                 path: Vec::new(),
             };
-            let mut view_row = RuntimeRows::from_rows(
+            let mut view_row = crate::storage::runtime_rows::DensePlaceRows::from_rows(
                 self.account.as_ref(),
                 [(
                     result.place,
@@ -761,8 +767,10 @@ impl TerminalExecution<'_> {
                     },
                 )],
             )?;
-            let mut value_row =
-                RuntimeRows::from_rows(self.account.as_ref(), [(result.place, descriptor_value)])?;
+            let mut value_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+                self.local_account.as_ref(),
+                [(result.place, descriptor_value)],
+            )?;
             self.element_view_values.validate_append(&view_row)?;
             self.structural_values.validate_append(&value_row)?;
             self.element_view_values.append(&mut view_row)?;
@@ -847,7 +855,7 @@ impl TerminalExecution<'_> {
                 };
                 let binding = binding.with_descriptor_home(descriptor_value.clone());
                 (
-                    Some(RuntimeRows::from_rows(
+                    Some(crate::storage::runtime_rows::DensePlaceRows::from_rows(
                         self.account.as_ref(),
                         [(result.place, binding)],
                     )?),
@@ -878,7 +886,9 @@ impl TerminalExecution<'_> {
                             let (root, _) = self.array_storage_root_staged(
                                 source.place,
                                 &mut cursor,
-                                &mut RuntimeRows::new(self.account.as_ref()),
+                                &mut crate::storage::runtime_rows::DensePlaceRows::new_local(
+                                    self.local_account.as_ref(),
+                                ),
                             )?;
                             crate::engine::custody::project_structural_value(
                                 &self.structural_types(),
@@ -898,15 +908,17 @@ impl TerminalExecution<'_> {
                 .with_descriptor_home(descriptor_value.clone());
                 (
                     None,
-                    Some(RuntimeRows::from_rows(
+                    Some(crate::storage::runtime_rows::DensePlaceRows::from_rows(
                         self.account.as_ref(),
                         [(result.place, view)],
                     )?),
                 )
             }
         };
-        let mut value_row =
-            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, descriptor_value)])?;
+        let mut value_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+            self.local_account.as_ref(),
+            [(result.place, descriptor_value)],
+        )?;
         if let Some(byte_row) = &byte_row {
             self.byte_sequence_values.validate_append(byte_row)?;
         }
@@ -1487,8 +1499,10 @@ impl TerminalExecution<'_> {
                 },
             )],
         )?;
-        let mut value_row =
-            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, carrier)])?;
+        let mut value_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+            self.local_account.as_ref(),
+            [(result.place, carrier)],
+        )?;
         self.reference_referents.validate_append(&ref_row)?;
         self.structural_values.validate_append(&value_row)?;
         self.reference_referents.append(&mut ref_row)?;
@@ -1593,10 +1607,14 @@ impl TerminalExecution<'_> {
             self.element_view_values.insert(result.place, window)?;
             self.structural_values.insert(result.place, destination)?;
         } else {
-            let mut view_row =
-                RuntimeRows::from_rows(self.account.as_ref(), [(result.place, window)])?;
-            let mut value_row =
-                RuntimeRows::from_rows(self.account.as_ref(), [(result.place, destination)])?;
+            let mut view_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+                self.local_account.as_ref(),
+                [(result.place, window)],
+            )?;
+            let mut value_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+                self.local_account.as_ref(),
+                [(result.place, destination)],
+            )?;
             self.element_view_values.validate_append(&view_row)?;
             self.structural_values.validate_append(&value_row)?;
             self.element_view_values.append(&mut view_row)?;

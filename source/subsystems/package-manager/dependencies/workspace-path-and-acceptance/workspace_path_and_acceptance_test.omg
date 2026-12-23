@@ -17,76 +17,6 @@ machine assert_true(
     }
 }
 
-machine zero64(
-) -> [u8; 64] {
-    [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ]
-}
-
 machine empty_pkg(
 ) -> |wpa|::PackageEntry {
     |wpa|::PackageEntry {
@@ -101,104 +31,44 @@ machine empty_pkg(
 public machine test_normalize_member_path_sibling_and_escape_rules()
     satisfies WorkspacePathAndAcceptanceTests::run
     crashes? Trap {
-    // requester = "pkgs/a" (6 bytes), location = "../b" (4 bytes) -> ["pkgs", "b"]
-    mutable req: [u8; 64] = zero64();
-    req[0u64] = 112u8;
-    req[1u64] = 107u8;
-    req[2u64] = 103u8;
-    req[3u64] = 115u8;
-    req[4u64] = 47u8;
-    req[5u64] = 97u8;
-
-    mutable loc: [u8; 64] = zero64();
-    loc[0u64] = 46u8;
-    loc[1u64] = 46u8;
-    loc[2u64] = 47u8;
-    loc[3u64] = 98u8;
-
-    let sib: |wpa|::MemberPathResult = |wpa|::normalize_member_path(true, @req, 6u64, @loc, 4u64);
+    mutable segs: [|wpa|::PathSegment; 8];
+    // requester = "pkgs/a", location = "../b" -> ["pkgs", "b"]
+    let sib: |wpa|::MemberPathHeader = |wpa|::normalize_member_path_into(true, "pkgs/a", "../b", @mutable segs[..]);
     assert_true(sib.err == |wpa|::PATH_OK);
     assert_true(sib.seg_count == 2u64);
-    assert_true(sib.seg_from_req[0u64]);
-    assert_true(sib.seg_lens[0u64] == 4u64);
-    assert_true(!sib.seg_from_req[1u64]);
-    assert_true(sib.seg_starts[1u64] == 3u64);
-    assert_true(sib.seg_lens[1u64] == 1u64);
+    assert_true(segs[0u64].from_req);
+    assert_true(segs[0u64].len == 4u64);
+    assert_true(!segs[1u64].from_req);
+    assert_true(segs[1u64].start == 3u64);
+    assert_true(segs[1u64].len == 1u64);
     assert_true(sib.per_component_heap_allocs == 0u64);
 
-    // Escaping workspace: requester = "a" (1 byte), location = "../../x" (7 bytes)
-    req[0u64] = 97u8;
-    loc[0u64] = 46u8;
-    loc[1u64] = 46u8;
-    loc[2u64] = 47u8;
-    loc[3u64] = 46u8;
-    loc[4u64] = 46u8;
-    loc[5u64] = 47u8;
-    loc[6u64] = 120u8;
-    let esc: |wpa|::MemberPathResult = |wpa|::normalize_member_path(true, @req, 1u64, @loc, 7u64);
+    // Escaping workspace: requester = "a", location = "../../x"
+    let esc: |wpa|::MemberPathHeader = |wpa|::normalize_member_path_into(true, "a", "../../x", @mutable segs[..]);
     assert_true(esc.err == |wpa|::PATH_ESCAPES_WORKSPACE);
 
     // Resolving to workspace root: requester = "a", location = ".."
-    let root_err: |wpa|::MemberPathResult = |wpa|::normalize_member_path(true, @req, 1u64, @loc, 2u64);
+    let root_err: |wpa|::MemberPathHeader = |wpa|::normalize_member_path_into(true, "a", "..", @mutable segs[..]);
     assert_true(root_err.err == |wpa|::PATH_IS_ROOT);
 
     // Backslash rejected as non-portable
-    loc[0u64] = 97u8;
-    loc[1u64] = 92u8;
-    loc[2u64] = 98u8;
-    let bs: |wpa|::MemberPathResult = |wpa|::normalize_member_path(false, @req, 0u64, @loc, 3u64);
+    let bs: |wpa|::MemberPathHeader = |wpa|::normalize_member_path_into(false, "", "a\\b", @mutable segs[..]);
     assert_true(bs.err == |wpa|::PATH_NOT_PORTABLE);
 
-    // Requester exceeding 8 segments ("a/b/c/d/e/f/g/h/i" = 17 bytes) or > 64 bytes fails closed.
-    mutable deep_req: [u8; 64] = zero64();
-    deep_req[0u64] = 97u8;
-    deep_req[1u64] = 47u8;
-    deep_req[2u64] = 98u8;
-    deep_req[3u64] = 47u8;
-    deep_req[4u64] = 99u8;
-    deep_req[5u64] = 47u8;
-    deep_req[6u64] = 100u8;
-    deep_req[7u64] = 47u8;
-    deep_req[8u64] = 101u8;
-    deep_req[9u64] = 47u8;
-    deep_req[10u64] = 102u8;
-    deep_req[11u64] = 47u8;
-    deep_req[12u64] = 103u8;
-    deep_req[13u64] = 47u8;
-    deep_req[14u64] = 104u8;
-    deep_req[15u64] = 47u8;
-    deep_req[16u64] = 105u8;
-    loc[0u64] = 46u8;
-    loc[1u64] = 46u8;
-    let deep_res: |wpa|::MemberPathResult = |wpa|::normalize_member_path(true, @deep_req, 17u64, @loc, 2u64);
-    assert_true(deep_res.err == |wpa|::PATH_NOT_PORTABLE);
-    let too_long_req: |wpa|::MemberPathResult = |wpa|::normalize_member_path(true, @deep_req, 65u64, @loc, 2u64);
-    assert_true(too_long_req.err == |wpa|::PATH_NOT_PORTABLE);
+    // Requester exceeding 8-segment buffer fails closed with PATH_ERR_CAPACITY.
+    let deep_res: |wpa|::MemberPathHeader = |wpa|::normalize_member_path_into(true, "a/b/c/d/e/f/g/h/i", "..", @mutable segs[..]);
+    assert_true(deep_res.err == |wpa|::PATH_ERR_CAPACITY);
 
-    // Requester with ".." traversal ("../etc") or non-portable space byte ("a b") fails closed.
-    mutable trav_req: [u8; 64] = zero64();
-    trav_req[0u64] = 46u8;
-    trav_req[1u64] = 46u8;
-    trav_req[2u64] = 47u8;
-    trav_req[3u64] = 101u8;
-    trav_req[4u64] = 116u8;
-    trav_req[5u64] = 99u8;
-    loc[0u64] = 112u8;
-    assert_true(|wpa|::normalize_member_path(true, @trav_req, 6u64, @loc, 1u64).err == |wpa|::PATH_NOT_PORTABLE);
-
-    // Surviving location segment with non-portable space byte ("pkg name") fails closed.
-    mutable space_loc: [u8; 64] = zero64();
-    space_loc[0u64] = 112u8;
-    space_loc[1u64] = 32u8;
-    space_loc[2u64] = 113u8;
-    assert_true(|wpa|::normalize_member_path(false, @req, 0u64, @space_loc, 3u64).err == |wpa|::PATH_NOT_PORTABLE);
+    // Requester with ".." traversal ("../etc") or non-portable space byte ("p q") fails closed.
+    assert_true(|wpa|::normalize_member_path_into(true, "../etc", "p", @mutable segs[..]).err == |wpa|::PATH_NOT_PORTABLE);
+    assert_true(|wpa|::normalize_member_path_into(false, "", "p q", @mutable segs[..]).err == |wpa|::PATH_NOT_PORTABLE);
 }
 
 public machine test_require_current_acceptance_aligned_fast_path_and_staleness()
     satisfies WorkspacePathAndAcceptanceTests::run
     crashes? Trap {
-    mutable cur: [|wpa|::PackageEntry; 4] = [empty_pkg(), empty_pkg(), empty_pkg(), empty_pkg()];
-    mutable acc: [|wpa|::PackageEntry; 4] = [empty_pkg(), empty_pkg(), empty_pkg(), empty_pkg()];
+    mutable cur: [|wpa|::PackageEntry; 2] = [empty_pkg(), empty_pkg()];
+    mutable acc: [|wpa|::PackageEntry; 2] = [empty_pkg(), empty_pkg()];
 
     cur[0u64] = |wpa|::PackageEntry {
         key: 10u64,
@@ -218,7 +88,7 @@ public machine test_require_current_acceptance_aligned_fast_path_and_staleness()
     acc[1u64] = cur[1u64];
 
     // Canonical aligned match: 2 O(1) hits, 0 linear fallbacks
-    let ok: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance(true, true, true, @cur, 2u64, @acc, 2u64, 777u64);
+    let ok: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(true, true, true, @cur[..], 2u64, @acc[..], 2u64, 777u64);
     assert_true(ok.err == |wpa|::ACCEPT_OK);
     assert_true(ok.aligned_hits == 2u64);
     assert_true(ok.linear_fallbacks == 0u64);
@@ -226,12 +96,12 @@ public machine test_require_current_acceptance_aligned_fast_path_and_staleness()
     // Swapped order still succeeds via linear fallback
     acc[0u64] = cur[1u64];
     acc[1u64] = cur[0u64];
-    let swap_ok: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance(true, true, true, @cur, 2u64, @acc, 2u64, 777u64);
+    let swap_ok: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(true, true, true, @cur[..], 2u64, @acc[..], 2u64, 777u64);
     assert_true(swap_ok.err == |wpa|::ACCEPT_OK);
     assert_true(swap_ok.linear_fallbacks == 2u64);
 
     // Compiler mismatch rejected
-    let bad_cc: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance(true, true, true, @cur, 2u64, @acc, 2u64, 888u64);
+    let bad_cc: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(true, true, true, @cur[..], 2u64, @acc[..], 2u64, 888u64);
     assert_true(bad_cc.err == |wpa|::ACCEPT_COMPILER_CHANGED);
 
     // Resolution drift rejected
@@ -242,87 +112,21 @@ public machine test_require_current_acceptance_aligned_fast_path_and_staleness()
         navigation: 2u64,
         compiler_id: 777u64
     };
-    let bad_src: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance(true, true, true, @cur, 2u64, @acc, 2u64, 777u64);
+    let bad_src: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(true, true, true, @cur[..], 2u64, @acc[..], 2u64, 777u64);
     assert_true(bad_src.err == |wpa|::ACCEPT_SOURCE_CHANGED);
 
     // Duplicate package keys ([10, 10]) in current or accepted fail closed instead of matching [10, 20].
     acc[0u64] = cur[0u64];
     acc[1u64] = cur[1u64];
-    mutable dup_cur: [|wpa|::PackageEntry; 4] = [cur[0u64], cur[0u64], empty_pkg(), empty_pkg()];
-    assert_true(|wpa|::require_current_acceptance(true, true, true, @dup_cur, 2u64, @acc, 2u64, 777u64).err == |wpa|::ACCEPT_DEPS_CHANGED);
-    assert_true(|wpa|::require_current_acceptance(true, true, true, @cur, 2u64, @dup_cur, 2u64, 777u64).err == |wpa|::ACCEPT_DEPS_CHANGED);
+    let dup_cur: [|wpa|::PackageEntry; 2] = [cur[0u64], cur[0u64]];
+    assert_true(|wpa|::require_current_acceptance_in_slice(true, true, true, @dup_cur[..], 2u64, @acc[..], 2u64, 777u64).err == |wpa|::ACCEPT_DEPS_CHANGED);
+    assert_true(|wpa|::require_current_acceptance_in_slice(true, true, true, @cur[..], 2u64, @dup_cur[..], 2u64, 777u64).err == |wpa|::ACCEPT_DEPS_CHANGED);
 }
 
 public machine test_case_insensitive_blake3_pin_decode_zero_alloc()
     satisfies WorkspacePathAndAcceptanceTests::run
     crashes? Trap {
-    mutable hex: [u8; 64] = [
-        48u8,
-        49u8,
-        65u8,
-        98u8,
-        67u8,
-        100u8,
-        69u8,
-        102u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        70u8,
-        102u8
-    ];
-    let ok: |wpa|::PinDecodeResult = |wpa|::decode_hex_digest_ignore_case(@hex, 64u64);
+    let ok: |wpa|::PinDecodeResult = |wpa|::decode_hex_digest_ignore_case_slice("01AbCdEf000000000000000000000000000000000000000000000000000000Ff");
     assert_true(ok.ok);
     assert_true(ok.heap_allocs == 0u64);
     assert_true(ok.bytes[0u64] == 1u8);
@@ -332,8 +136,7 @@ public machine test_case_insensitive_blake3_pin_decode_zero_alloc()
     assert_true(ok.bytes[31u64] == 255u8);
 
     // Invalid character rejected
-    hex[63u64] = 103u8;
-    let bad: |wpa|::PinDecodeResult = |wpa|::decode_hex_digest_ignore_case(@hex, 64u64);
+    let bad: |wpa|::PinDecodeResult = |wpa|::decode_hex_digest_ignore_case_slice("01AbCdEf000000000000000000000000000000000000000000000000000000Fg");
     assert_true(!bad.ok);
     assert_true(bad.heap_allocs == 0u64);
 }
@@ -371,123 +174,16 @@ public machine test_normalize_member_path_into_beyond_8_segments_and_64_bytes()
     crashes? Trap {
     // 12 segments * 6 bytes + 11 slashes = 83 bytes (> 64 bytes and > 8 segments)
     mutable req_buf: [u8; 96] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     fill_deep_requester_loop(@mutable req_buf[..], 0u64, 12u64);
 
     // location = "../tail_1/tail_2" (16 bytes): pops seg 11, appends 2 -> 13 segments
     mutable loc_buf: [u8; 16] = [
-        46u8,
-        46u8,
-        47u8,
-        116u8,
-        97u8,
-        105u8,
-        108u8,
-        95u8,
-        49u8,
-        47u8,
-        116u8,
-        97u8,
-        105u8,
-        108u8,
-        95u8,
-        50u8
+        46u8, 46u8, 47u8, 116u8, 97u8, 105u8, 108u8, 95u8, 49u8, 47u8, 116u8, 97u8, 105u8, 108u8, 95u8, 50u8
     ];
 
     let s0: |wpa|::PathSegment = |wpa|::PathSegment { start: 0u64, len: 0u64, from_req: false };
@@ -642,86 +338,10 @@ public machine test_decode_hex_digest_ignore_case_slice()
     satisfies WorkspacePathAndAcceptanceTests::run
     crashes? Trap {
     mutable padded: [u8; 80] = [
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8
+        48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8,
+        48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8,
+        48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8,
+        48u8, 48u8, 48u8, 48u8, 48u8
     ];
     padded[4u64] = 65u8; // 'A'
     padded[5u64] = 98u8; // 'b'

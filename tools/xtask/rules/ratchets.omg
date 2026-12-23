@@ -4,6 +4,7 @@
 
 use bytes_core.omg as byte_helpers;
 use bootstrap_subset.omg as subset;
+use data_layout_ratchets.omg as layout;
 use diff_hygiene.omg as hygiene;
 use dynamic_storage.omg as dyn;
 use nesting_indent.omg as nesting;
@@ -13,7 +14,7 @@ use {system}/virtual_memory/pages.omg;
 use {system}/filesystem/filesystem.omg as fs_api;
 use {system}/virtual_memory/virtual_memory.omg as vm_api;
 
-public const RATCHET_COUNT: u64 = 11;
+public const RATCHET_COUNT: u64 = 18;
 
 public machine rust_root(
 ) -> @[u8]
@@ -129,6 +130,13 @@ public machine ratchet_baseline_path(
         8 -> "tools/ratchets/fail_open_silent_drops.txt",
         9 -> "tools/ratchets/wildcard_defaults.txt",
         10 -> "tools/ratchets/max_nesting_indent.txt",
+        11 -> "tools/ratchets/vec_insert.txt",
+        12 -> "tools/ratchets/bare_vec_fields.txt",
+        13 -> "tools/ratchets/box_recursive_trees.txt",
+        14 -> "tools/ratchets/ir_owned_strings.txt",
+        15 -> "tools/ratchets/hash_and_btree_sets.txt",
+        16 -> "tools/ratchets/lock_and_atomic_ledgers.txt",
+        17 -> "tools/ratchets/hot_dyn_dispatch.txt",
         _ -> ""
     }
 }
@@ -149,6 +157,13 @@ public machine ratchet_flag(
         8 -> "update-fail-open-silent-drops",
         9 -> "update-wildcard-defaults",
         10 -> "update-max-nesting-indent",
+        11 -> "update-vec-insert",
+        12 -> "update-bare-vec-fields",
+        13 -> "update-box-recursive-trees",
+        14 -> "update-ir-owned-strings",
+        15 -> "update-hash-and-btree-sets",
+        16 -> "update-lock-and-atomic-ledgers",
+        17 -> "update-hot-dyn-dispatch",
         _ -> ""
     }
 }
@@ -194,6 +209,13 @@ machine ratchet_noun(
         8 -> "fail-open silent-drop/is_none_or patterns",
         9 -> "wildcard defaults",
         10 -> "leading spaces at the deepest code line (ceiling 48 for unlisted files)",
+        11 -> "Vec::insert / .insert(0, ...) index-shifting inserts",
+        12 -> "bare Vec<T> fields in structs/enums",
+        13 -> "Box<T> recursive tree fields in compiler/interpreter structs/enums",
+        14 -> "owned String/PathBuf fields in compiler/interpreter structs/enums",
+        15 -> "HashSet/BTreeMap/BTreeSet/FxHashSet/IndexSet uses",
+        16 -> "RwLock/Mutex ledgers and Atomic*::fetch_* operations",
+        17 -> "dyn Trait dispatch in hot pipeline/interpreter crates",
         _ -> ""
     }
 }
@@ -218,6 +240,14 @@ machine ratchet_advice(
         9 -> "Match valid variants explicitly and refuse unsupported input.",
         10 ->
             "Flatten the `transition`/`match` staircase into a state machine: move each nested arm into a nested `machine step(...)` or a named machine that takes the state it needs.",
+        11 ->
+            "Avoid O(N) Vec::insert / .insert(0, ...) shifts: append into a recycled ZII Arena<T> with (start, len) ranges, linked-list indices, or CSR edge arrays.",
+        12 -> "Replace bare Vec<T> fields in structs/enums with recycled ZII Arena<T> handles and flat (start, len) ranges.",
+        13 -> "Replace Box<T> recursive tree nodes in compiler/interpreter types with dense arena handles (NodeId/ExprId) into a flat Arena<T>.",
+        14 -> "Replace owned String/PathBuf fields in compiler/interpreter types with interned StrId/PathId/PropId handles backed by a flat byte pool.",
+        15 -> "Replace HashSet/BTreeMap/BTreeSet with dense-ID bitsets, epoch arrays, flat sorted slices, or CSR graphs indexed by dense IDs.",
+        16 -> "Replace RwLock/Mutex lookup ledgers and Atomic*::fetch_* counters with thread-local/per-worker arenas merged once after the parallel phase.",
+        17 -> "Replace hot `dyn Trait` dispatch with closed enums or onion-peeled monomorphic `api_raw` calls in compiler/interpreter pipelines.",
         _ -> ""
     }
 }
@@ -1359,6 +1389,40 @@ public machine count_dense_id_maps(
             |byte_helpers|::buffer_release(move clean_storage);
             call_outcome
         }
+    }
+}
+
+public machine count_data_layout_single(
+    text: @[u8],
+    rel: @[u8],
+    ratchet_index: u64
+) -> u64
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |vm_api|::OsPageMemory {
+    let in_subsystems: bool8 = |layout|::in_subsystems_scope(rel);
+    let in_compiler_or_interp: bool8 = |layout|::in_compiler_or_interp_scope(rel);
+    let in_hot_dyn: bool8 = |layout|::in_hot_dyn_scope(rel);
+    transition !in_subsystems && !in_compiler_or_interp && !in_hot_dyn {
+        true -> 0,
+        false ->
+            match |byte_helpers|::buffer_allocate(text.length +| 1) {
+                |byte_helpers|::BufferCreateOutcome::Failed -> 0,
+                |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_buffer_storage } -> {
+                    let clean_storage: |byte_helpers|::DynamicBytes = product_text(text, move output_buffer_storage);
+                    let clean_view: @[u8] = |pages|::as_slice::<u8>(@clean_storage.run);
+                    let safe_length: u64 = |byte_helpers|::min_u64(clean_storage.length, clean_view.length);
+                    let counts: |layout|::DataLayoutCounts = |layout|::count_data_layout_clean(
+                        @clean_view[0..safe_length],
+                        in_subsystems,
+                        in_compiler_or_interp,
+                        in_hot_dyn
+                    );
+                    |byte_helpers|::buffer_release(move clean_storage);
+                    |layout|::count_for_index(counts, ratchet_index)
+                }
+            }
     }
 }
 
@@ -2864,6 +2928,197 @@ machine mask_omega_buffer(
     }
 }
 
+public data DataLayoutRatchetMaps [linear] {
+    vec_insert: |dyn|::StringMap;
+    bare_vec_fields: |dyn|::StringMap;
+    box_recursive_trees: |dyn|::StringMap;
+    ir_owned_strings: |dyn|::StringMap;
+    hash_and_btree_sets: |dyn|::StringMap;
+    lock_and_atomic_ledgers: |dyn|::StringMap;
+    hot_dyn_dispatch: |dyn|::StringMap;
+}
+
+data DataLayoutMapsOutcome {
+    case Ok(maps: DataLayoutRatchetMaps);
+    case Failed;
+}
+
+machine release_data_layout_ratchet_maps(
+    maps: DataLayoutRatchetMaps
+)
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    let DataLayoutRatchetMaps {
+        vec_insert,
+        bare_vec_fields,
+        box_recursive_trees,
+        ir_owned_strings,
+        hash_and_btree_sets,
+        lock_and_atomic_ledgers,
+        hot_dyn_dispatch
+    } = move maps;
+    |dyn|::string_map_release(move vec_insert);
+    |dyn|::string_map_release(move bare_vec_fields);
+    |dyn|::string_map_release(move box_recursive_trees);
+    |dyn|::string_map_release(move ir_owned_strings);
+    |dyn|::string_map_release(move hash_and_btree_sets);
+    |dyn|::string_map_release(move lock_and_atomic_ledgers);
+    |dyn|::string_map_release(move hot_dyn_dispatch);
+}
+
+machine allocate_data_layout_ratchet_maps(
+) -> DataLayoutMapsOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    transition |dyn|::string_map_new() {
+        |dyn|::StringMapOutcome::Failed -> DataLayoutMapsOutcome::Failed,
+        |dyn|::StringMapOutcome::Ok { map as vec_insert } -> step_1(move vec_insert)
+    }
+
+    machine step_1(
+        vec_insert: |dyn|::StringMap
+    ) -> DataLayoutMapsOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |vm_api|::OsPageMemory {
+        transition |dyn|::string_map_new() {
+            |dyn|::StringMapOutcome::Failed -> {
+                |dyn|::string_map_release(move vec_insert);
+                DataLayoutMapsOutcome::Failed
+            },
+            |dyn|::StringMapOutcome::Ok { map as bare_vec_fields } -> step_2(move vec_insert, move bare_vec_fields)
+        }
+    }
+
+    machine step_2(
+        vec_insert: |dyn|::StringMap,
+        bare_vec_fields: |dyn|::StringMap
+    ) -> DataLayoutMapsOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |vm_api|::OsPageMemory {
+        transition |dyn|::string_map_new() {
+            |dyn|::StringMapOutcome::Failed -> {
+                |dyn|::string_map_release(move vec_insert);
+                |dyn|::string_map_release(move bare_vec_fields);
+                DataLayoutMapsOutcome::Failed
+            },
+            |dyn|::StringMapOutcome::Ok { map as box_recursive_trees } -> step_3(move vec_insert, move bare_vec_fields, move box_recursive_trees)
+        }
+    }
+
+    machine step_3(
+        vec_insert: |dyn|::StringMap,
+        bare_vec_fields: |dyn|::StringMap,
+        box_recursive_trees: |dyn|::StringMap
+    ) -> DataLayoutMapsOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |vm_api|::OsPageMemory {
+        transition |dyn|::string_map_new() {
+            |dyn|::StringMapOutcome::Failed -> {
+                |dyn|::string_map_release(move vec_insert);
+                |dyn|::string_map_release(move bare_vec_fields);
+                |dyn|::string_map_release(move box_recursive_trees);
+                DataLayoutMapsOutcome::Failed
+            },
+            |dyn|::StringMapOutcome::Ok { map as ir_owned_strings } ->
+                step_4(move vec_insert, move bare_vec_fields, move box_recursive_trees, move ir_owned_strings)
+        }
+    }
+
+    machine step_4(
+        vec_insert: |dyn|::StringMap,
+        bare_vec_fields: |dyn|::StringMap,
+        box_recursive_trees: |dyn|::StringMap,
+        ir_owned_strings: |dyn|::StringMap
+    ) -> DataLayoutMapsOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |vm_api|::OsPageMemory {
+        transition |dyn|::string_map_new() {
+            |dyn|::StringMapOutcome::Failed -> {
+                |dyn|::string_map_release(move vec_insert);
+                |dyn|::string_map_release(move bare_vec_fields);
+                |dyn|::string_map_release(move box_recursive_trees);
+                |dyn|::string_map_release(move ir_owned_strings);
+                DataLayoutMapsOutcome::Failed
+            },
+            |dyn|::StringMapOutcome::Ok { map as hash_and_btree_sets } ->
+                step_5(move vec_insert, move bare_vec_fields, move box_recursive_trees, move ir_owned_strings, move hash_and_btree_sets)
+        }
+    }
+
+    machine step_5(
+        vec_insert: |dyn|::StringMap,
+        bare_vec_fields: |dyn|::StringMap,
+        box_recursive_trees: |dyn|::StringMap,
+        ir_owned_strings: |dyn|::StringMap,
+        hash_and_btree_sets: |dyn|::StringMap
+    ) -> DataLayoutMapsOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |vm_api|::OsPageMemory {
+        transition |dyn|::string_map_new() {
+            |dyn|::StringMapOutcome::Failed -> {
+                |dyn|::string_map_release(move vec_insert);
+                |dyn|::string_map_release(move bare_vec_fields);
+                |dyn|::string_map_release(move box_recursive_trees);
+                |dyn|::string_map_release(move ir_owned_strings);
+                |dyn|::string_map_release(move hash_and_btree_sets);
+                DataLayoutMapsOutcome::Failed
+            },
+            |dyn|::StringMapOutcome::Ok { map as lock_and_atomic_ledgers } ->
+                step_6(
+                    move vec_insert,
+                    move bare_vec_fields,
+                    move box_recursive_trees,
+                    move ir_owned_strings,
+                    move hash_and_btree_sets,
+                    move lock_and_atomic_ledgers
+                )
+        }
+    }
+
+    machine step_6(
+        vec_insert: |dyn|::StringMap,
+        bare_vec_fields: |dyn|::StringMap,
+        box_recursive_trees: |dyn|::StringMap,
+        ir_owned_strings: |dyn|::StringMap,
+        hash_and_btree_sets: |dyn|::StringMap,
+        lock_and_atomic_ledgers: |dyn|::StringMap
+    ) -> DataLayoutMapsOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |vm_api|::OsPageMemory {
+        transition |dyn|::string_map_new() {
+            |dyn|::StringMapOutcome::Failed -> {
+                |dyn|::string_map_release(move vec_insert);
+                |dyn|::string_map_release(move bare_vec_fields);
+                |dyn|::string_map_release(move box_recursive_trees);
+                |dyn|::string_map_release(move ir_owned_strings);
+                |dyn|::string_map_release(move hash_and_btree_sets);
+                |dyn|::string_map_release(move lock_and_atomic_ledgers);
+                DataLayoutMapsOutcome::Failed
+            },
+            |dyn|::StringMapOutcome::Ok { map as hot_dyn_dispatch } ->
+                DataLayoutMapsOutcome::Ok {
+                    maps: DataLayoutRatchetMaps {
+                        vec_insert: move vec_insert,
+                        bare_vec_fields: move bare_vec_fields,
+                        box_recursive_trees: move box_recursive_trees,
+                        ir_owned_strings: move ir_owned_strings,
+                        hash_and_btree_sets: move hash_and_btree_sets,
+                        lock_and_atomic_ledgers: move lock_and_atomic_ledgers,
+                        hot_dyn_dispatch: move hot_dyn_dispatch
+                    }
+                }
+        }
+    }
+}
+
 public data PatternRatchetMaps [linear] {
     source_reads: |dyn|::StringMap;
     status_phrases: |dyn|::StringMap;
@@ -2875,6 +3130,7 @@ public data PatternRatchetMaps [linear] {
     fail_open_patterns: |dyn|::StringMap;
     fail_open_silent_drops: |dyn|::StringMap;
     wildcard_defaults: |dyn|::StringMap;
+    data_layout: DataLayoutRatchetMaps;
 }
 
 machine release_pattern_ratchet_maps(
@@ -2893,7 +3149,8 @@ machine release_pattern_ratchet_maps(
         workspace_crates,
         fail_open_patterns,
         fail_open_silent_drops,
-        wildcard_defaults
+        wildcard_defaults,
+        data_layout
     } = move maps;
     |dyn|::string_map_release(move source_reads);
     |dyn|::string_map_release(move status_phrases);
@@ -2905,6 +3162,7 @@ machine release_pattern_ratchet_maps(
     |dyn|::string_map_release(move fail_open_patterns);
     |dyn|::string_map_release(move fail_open_silent_drops);
     |dyn|::string_map_release(move wildcard_defaults);
+    release_data_layout_ratchet_maps(move data_layout);
 }
 
 public data AllRatchetMaps [linear] {
@@ -3760,19 +4018,36 @@ machine compute_pattern_ratchet_counts(
                                                                                         EightMapsOutcome::Failed
                                                                                     },
                                                                                     |dyn|::StringMapOutcome::Ok { map as wildcard_defaults } ->
-                                                                                        EightMapsOutcome::Ok {
-                                                                                            maps: PatternRatchetMaps {
-                                                                                                source_reads: move source_reads,
-                                                                                                status_phrases: move status_phrases,
-                                                                                                dense_id_maps: move dense_id_maps,
-                                                                                                cache_state: move cache_state,
-                                                                                                place_transport: move place_transport,
-                                                                                                clause_term_readers: move clause_term_readers,
-                                                                                                workspace_crates: move workspace_crates,
-                                                                                                fail_open_patterns: move fail_open_patterns,
-                                                                                                fail_open_silent_drops: move fail_open_silent_drops,
-                                                                                                wildcard_defaults: move wildcard_defaults
-                                                                                            }
+                                                                                        match allocate_data_layout_ratchet_maps() {
+                                                                                            DataLayoutMapsOutcome::Failed -> {
+                                                                                                |dyn|::string_map_release(move source_reads);
+                                                                                                |dyn|::string_map_release(move status_phrases);
+                                                                                                |dyn|::string_map_release(move dense_id_maps);
+                                                                                                |dyn|::string_map_release(move cache_state);
+                                                                                                |dyn|::string_map_release(move place_transport);
+                                                                                                |dyn|::string_map_release(move clause_term_readers);
+                                                                                                |dyn|::string_map_release(move workspace_crates);
+                                                                                                |dyn|::string_map_release(move fail_open_patterns);
+                                                                                                |dyn|::string_map_release(move fail_open_silent_drops);
+                                                                                                |dyn|::string_map_release(move wildcard_defaults);
+                                                                                                EightMapsOutcome::Failed
+                                                                                            },
+                                                                                            DataLayoutMapsOutcome::Ok { maps as data_layout } ->
+                                                                                                EightMapsOutcome::Ok {
+                                                                                                    maps: PatternRatchetMaps {
+                                                                                                        source_reads: move source_reads,
+                                                                                                        status_phrases: move status_phrases,
+                                                                                                        dense_id_maps: move dense_id_maps,
+                                                                                                        cache_state: move cache_state,
+                                                                                                        place_transport: move place_transport,
+                                                                                                        clause_term_readers: move clause_term_readers,
+                                                                                                        workspace_crates: move workspace_crates,
+                                                                                                        fail_open_patterns: move fail_open_patterns,
+                                                                                                        fail_open_silent_drops: move fail_open_silent_drops,
+                                                                                                        wildcard_defaults: move wildcard_defaults,
+                                                                                                        data_layout: move data_layout
+                                                                                                    }
+                                                                                                }
                                                                                         }
                                                                                 }
                                                                         }
@@ -3852,7 +4127,8 @@ machine compute_pattern_ratchet_counts(
                                             workspace_crates,
                                             fail_open_patterns,
                                             fail_open_silent_drops,
-                                            wildcard_defaults
+                                            wildcard_defaults,
+                                            data_layout
                                         } = move maps;
                                         let m6_filled: |dyn|::StringMap = map_set(move workspace_crates, rust_root(), cargo_toml_count);
                                         let contract_scan: ContractScanOutcome = blocks? scan_contract_loop(
@@ -3876,6 +4152,7 @@ machine compute_pattern_ratchet_counts(
                                                 |dyn|::string_map_release(move fail_open_patterns);
                                                 |dyn|::string_map_release(move fail_open_silent_drops);
                                                 |dyn|::string_map_release(move wildcard_defaults);
+                                                release_data_layout_ratchet_maps(move data_layout);
                                                 |dyn|::string_list_release(move interior_v);
                                                 PatternRatchetOutcome::Failed { error_message: move failure_message_buffer }
                                             },
@@ -3902,6 +4179,7 @@ machine compute_pattern_ratchet_counts(
                                                         |dyn|::string_map_release(move place_transport);
                                                         |dyn|::string_map_release(move clause_term_readers);
                                                         |dyn|::string_map_release(move m6_filled);
+                                                        release_data_layout_ratchet_maps(move data_layout);
                                                         |dyn|::string_list_release(move interior_v);
                                                         PatternRatchetOutcome::Failed { error_message: move error_step_two }
                                                     },
@@ -3919,6 +4197,7 @@ machine compute_pattern_ratchet_counts(
                                                                 |dyn|::string_map_release(move place_transport);
                                                                 |dyn|::string_map_release(move clause_term_readers);
                                                                 |dyn|::string_map_release(move m6_filled);
+                                                                release_data_layout_ratchet_maps(move data_layout);
                                                                 |dyn|::string_list_release(move interior_v);
                                                                 PatternRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
                                                             },
@@ -3938,7 +4217,8 @@ machine compute_pattern_ratchet_counts(
                                                                         workspace_crates: move m6_filled,
                                                                         fail_open_patterns: move done_m7,
                                                                         fail_open_silent_drops: move omega_silent_drops,
-                                                                        wildcard_defaults: move done_m9
+                                                                        wildcard_defaults: move done_m9,
+                                                                        data_layout: move data_layout
                                                                     },
                                                                     move interior_v,
                                                                     move reusable_read_step_two,
@@ -4344,7 +4624,8 @@ machine compute_pattern_ratchet_counts(
                                     workspace_crates,
                                     fail_open_patterns,
                                     fail_open_silent_drops,
-                                    wildcard_defaults
+                                    wildcard_defaults,
+                                    data_layout
                                 } = move maps;
                                 let reads: u64 = count_source_reads(text);
                                 let next_m0: |dyn|::StringMap = match reads > 0 {
@@ -4386,7 +4667,8 @@ machine compute_pattern_ratchet_counts(
                                                 workspace_crates: move workspace_crates,
                                                 fail_open_patterns: move fail_open_patterns,
                                                 fail_open_silent_drops: move fail_open_silent_drops,
-                                                wildcard_defaults: move wildcard_defaults
+                                                wildcard_defaults: move wildcard_defaults,
+                                                data_layout: move data_layout
                                             },
                                             move next_iv,
                                             move ready_read,
@@ -4449,6 +4731,13 @@ machine compute_pattern_ratchet_counts(
                                                 }
                                             }
                                         };
+                                        let layout_counts: |layout|::DataLayoutCounts = |layout|::count_data_layout_clean(
+                                            clean,
+                                            |layout|::in_subsystems_scope(rel),
+                                            |layout|::in_compiler_or_interp_scope(rel),
+                                            |layout|::in_hot_dyn_scope(rel)
+                                        );
+                                        let next_data_layout: DataLayoutRatchetMaps = update_data_layout_maps(move data_layout, rel, layout_counts);
                                         blocks? scan_rust_loop(
                                             repo_root,
                                             semantic_ids,
@@ -4464,7 +4753,8 @@ machine compute_pattern_ratchet_counts(
                                                 workspace_crates: move workspace_crates,
                                                 fail_open_patterns: move next_fail_open,
                                                 fail_open_silent_drops: move next_silent_drops,
-                                                wildcard_defaults: move wildcard_defaults
+                                                wildcard_defaults: move wildcard_defaults,
+                                                data_layout: move next_data_layout
                                             },
                                             move next_iv,
                                             move ready_read,
@@ -4476,6 +4766,55 @@ machine compute_pattern_ratchet_counts(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    machine update_data_layout_maps(
+        maps: DataLayoutRatchetMaps,
+        rel: @[u8],
+        counts: |layout|::DataLayoutCounts
+    ) -> DataLayoutRatchetMaps
+        crashes? Trap
+        crashes? Abort
+        reaches |vm_api|::OsPageMemory {
+        let DataLayoutRatchetMaps {
+            vec_insert,
+            bare_vec_fields,
+            box_recursive_trees,
+            ir_owned_strings,
+            hash_and_btree_sets,
+            lock_and_atomic_ledgers,
+            hot_dyn_dispatch
+        } = move maps;
+        DataLayoutRatchetMaps {
+            vec_insert: match counts.vec_insert > 0 {
+                true -> map_set(move vec_insert, rel, counts.vec_insert),
+                false -> move vec_insert
+            },
+            bare_vec_fields: match counts.bare_vec_fields > 0 {
+                true -> map_set(move bare_vec_fields, rel, counts.bare_vec_fields),
+                false -> move bare_vec_fields
+            },
+            box_recursive_trees: match counts.box_recursive_trees > 0 {
+                true -> map_set(move box_recursive_trees, rel, counts.box_recursive_trees),
+                false -> move box_recursive_trees
+            },
+            ir_owned_strings: match counts.ir_owned_strings > 0 {
+                true -> map_set(move ir_owned_strings, rel, counts.ir_owned_strings),
+                false -> move ir_owned_strings
+            },
+            hash_and_btree_sets: match counts.hash_and_btree_sets > 0 {
+                true -> map_set(move hash_and_btree_sets, rel, counts.hash_and_btree_sets),
+                false -> move hash_and_btree_sets
+            },
+            lock_and_atomic_ledgers: match counts.lock_and_atomic_ledgers > 0 {
+                true -> map_set(move lock_and_atomic_ledgers, rel, counts.lock_and_atomic_ledgers),
+                false -> move lock_and_atomic_ledgers
+            },
+            hot_dyn_dispatch: match counts.hot_dyn_dispatch > 0 {
+                true -> map_set(move hot_dyn_dispatch, rel, counts.hot_dyn_dispatch),
+                false -> move hot_dyn_dispatch
             }
         }
     }
@@ -5272,7 +5611,7 @@ public machine compute_ratchet_counts(
                 let path: @[u8] = @sf_text_view[path_span.start..path_span.end_offset];
                 let rel_span: |byte_helpers|::ByteSpan = |dyn|::strip_repo_prefix_span(repo_root, path);
                 let rel: @[u8] = @path[rel_span.start..rel_span.end_offset];
-                let skip_test: bool8 = (index == 2 || index == 3 || index == 4 || index == 5) && !|hygiene|::is_product_rel_path(rel);
+                let skip_test: bool8 = (index == 2 || index == 3 || index == 4 || index == 5 || index >= 11) && !|hygiene|::is_product_rel_path(rel);
                 match skip_test {
                     true -> blocks? score_loop(repo_root, index, semantic_ids, files, scan_position + 1, move counts, move read_storage),
                     false ->
@@ -5302,6 +5641,13 @@ public machine compute_ratchet_counts(
                                             3 -> count_cache_state(text),
                                             4 -> count_place_transport(text),
                                             5 -> count_clause_term_readers(text),
+                                            11 -> count_data_layout_single(text, rel, 11),
+                                            12 -> count_data_layout_single(text, rel, 12),
+                                            13 -> count_data_layout_single(text, rel, 13),
+                                            14 -> count_data_layout_single(text, rel, 14),
+                                            15 -> count_data_layout_single(text, rel, 15),
+                                            16 -> count_data_layout_single(text, rel, 16),
+                                            17 -> count_data_layout_single(text, rel, 17),
                                             _ -> 0
                                         };
                                         let next_counts: |dyn|::StringMap = match index == 5 {
@@ -5438,6 +5784,41 @@ public machine format_ratchet_file(
                 append_s(
                     move buffer,
                     "# Leading spaces at the deepest code line of each non-test source/**/*.omg file\n# indented past 48. Blank and // lines do not count. Depths may only fall:\n# flatten transition/match staircases into nested or named state machines.\n"
+                ),
+            11 ->
+                append_s(
+                    move buffer,
+                    "# Vec::insert / .insert(0, ...) index-shifting inserts per non-test file in\n# source-rust/subsystems/. Counts may only fall: append into a recycled ZII\n# Arena<T> with (start, len) ranges, linked indices, or CSR edge arrays.\n"
+                ),
+            12 ->
+                append_s(
+                    move buffer,
+                    "# Bare Vec<T> fields in structs/enums per non-test file in\n# source-rust/subsystems/. Counts may only fall: use recycled ZII Arena<T>\n# handles and flat (start, len) ranges.\n"
+                ),
+            13 ->
+                append_s(
+                    move buffer,
+                    "# Box<T> recursive tree fields in structs/enums per non-test file in\n# source-rust/subsystems/compiler and source-rust/subsystems/interpreter.\n# Counts may only fall: use dense arena handles into a flat Arena<T>.\n"
+                ),
+            14 ->
+                append_s(
+                    move buffer,
+                    "# Owned String/PathBuf fields in structs/enums per non-test file in\n# source-rust/subsystems/compiler and source-rust/subsystems/interpreter.\n# Counts may only fall: use interned StrId/PathId/PropId byte-pool handles.\n"
+                ),
+            15 ->
+                append_s(
+                    move buffer,
+                    "# HashSet/BTreeMap/BTreeSet/FxHashSet/IndexSet uses per non-test file in\n# source-rust/subsystems/. Counts may only fall: use dense-ID bitsets,\n# epoch arrays, flat sorted slices, or CSR graphs.\n"
+                ),
+            16 ->
+                append_s(
+                    move buffer,
+                    "# RwLock/Mutex uses and Atomic*::fetch_* / .fetch_*( operations per non-test\n# file in source-rust/subsystems/compiler and source-rust/subsystems/interpreter.\n# Counts may only fall: use thread-local arenas merged once post-phase.\n"
+                ),
+            17 ->
+                append_s(
+                    move buffer,
+                    "# `dyn Trait` dispatch per non-test file in hot compiler pipeline and\n# interpreter crates. Counts may only fall: use closed enums or onion-peeled\n# monomorphic `api_raw` calls.\n"
                 ),
             _ -> move buffer
         }

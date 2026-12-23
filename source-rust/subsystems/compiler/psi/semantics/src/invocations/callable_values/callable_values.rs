@@ -52,10 +52,10 @@ pub use reachable::{
 pub(crate) use terminal::terminal_callable_values_with_boundary_implementations;
 pub use terminal::{
     CallableValuePreparationError, ReachedBoundaryCalls, boundary_call_reach,
-    boundary_call_reach_in, prepare_callable_value_rows, project_callable_invocation,
-    project_callable_invocation_indexed, project_owned_cleanup_invocation,
-    project_owned_cleanup_invocation_indexed, reached_boundary_calls, stored_callable_definition,
-    terminal_callable_values,
+    boundary_call_reach_in, boundary_call_reach_in_with_callbacks, callback_roots,
+    prepare_callable_value_rows, project_callable_invocation, project_callable_invocation_indexed,
+    project_owned_cleanup_invocation, project_owned_cleanup_invocation_indexed,
+    reached_boundary_calls, stored_callable_definition, terminal_callable_values,
 };
 pub(crate) use terminal::{bind_declared_implementations, terminal_callable_values_in};
 pub use terminal_psi::execution::callable_reach::{
@@ -418,13 +418,21 @@ impl<'a> CallableValueProgram<'a> {
             return Ok(self);
         }
         let bindings = self.view().checked_bindings(implementations)?;
+        let Some((first_binding, last_binding)) = bindings.first().zip(bindings.last()) else {
+            return Ok(self);
+        };
+        let (min_boundary, max_boundary) = (first_binding.boundary, last_binding.boundary);
         for (_, body) in &mut self.bodies {
             for invocation in body
                 .invocations
                 .iter_mut()
                 .filter_map(|row| row.value.as_mut().ok())
             {
-                if let Some(machine) = bound_machine(&bindings, invocation)? {
+                if invocation
+                    .boundary
+                    .is_some_and(|boundary| boundary >= min_boundary && boundary <= max_boundary)
+                    && let Some(machine) = bound_machine(&bindings, invocation)?
+                {
                     invocation.target = CallableInvocationTarget::Machine(machine);
                 }
             }
@@ -443,7 +451,9 @@ impl<'a> CallableValueProgram<'a> {
 
     /// Keep the projected rows and bodies without the module references, so
     /// a holder that outlives one module borrow can store them.
-    pub(crate) fn into_rows(self) -> CallableValueRows {
+    pub fn into_rows(self) -> CallableValueRows {
+        let graph_order = classify_graph_order(&self.graph);
+        let dense_bodies = bodies_are_dense(&self.bodies);
         let reachable_sites = (0..self.bodies.len())
             .map(|_| std::sync::OnceLock::new())
             .collect();
@@ -451,8 +461,46 @@ impl<'a> CallableValueProgram<'a> {
             graph: self.graph,
             bodies: self.bodies,
             reachable_sites,
+            graph_order,
+            dense_bodies,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum GraphOrder {
+    #[default]
+    Unchecked,
+    Dense,
+    Sorted,
+}
+
+pub(crate) fn classify_graph_order(graph: &[DescriptorMachine]) -> GraphOrder {
+    let mut dense = true;
+    let mut previous_id: Option<MachineId> = None;
+    for (index, row) in graph.iter().enumerate() {
+        if row.id.get() != (index as u64) + 1 {
+            dense = false;
+        }
+        if let Some(previous) = previous_id
+            && row.id <= previous
+        {
+            return GraphOrder::Unchecked;
+        }
+        previous_id = Some(row.id);
+    }
+    if dense {
+        GraphOrder::Dense
+    } else {
+        GraphOrder::Sorted
+    }
+}
+
+pub(crate) fn bodies_are_dense(bodies: &[(MachineId, CallableValueBody)]) -> bool {
+    bodies
+        .iter()
+        .enumerate()
+        .all(|(index, (id, _))| id.get() == (index as u64) + 1)
 }
 
 /// The rows and bodies of a program projected from a module. The catalog and
@@ -460,7 +508,9 @@ impl<'a> CallableValueProgram<'a> {
 pub struct CallableValueRows {
     graph: Vec<DescriptorMachine>,
     bodies: Vec<(MachineId, CallableValueBody)>, // Sorted strictly ascending by `MachineId`.
-    reachable_sites: Vec<std::sync::OnceLock<CallableValueResult<Vec<usize>>>>, // Parallel to `bodies`; caches entry-reachable invocation indices per machine.
+    reachable_sites: Vec<std::sync::OnceLock<CallableValueResult<Vec<usize>>>>, // Parallel to `bodies`; keeps entry-reachable invocation indices per machine.
+    graph_order: GraphOrder,
+    dense_bodies: bool,
 }
 
 impl Drop for CallableValueRows {
@@ -490,14 +540,31 @@ impl CallableValueRows {
         module: &'p terminal_psi::TerminalModule,
         type_index: Option<&'p crate::descriptor_lifetimes::StructuralTypeIndex<'p>>,
     ) -> CallableValueView<'p> {
+        self.view_with_catalog(
+            &module.execution.callables,
+            &module.types.structural_types,
+            type_index,
+        )
+    }
+
+    /// Read the rows against an explicit callable catalog and structural type
+    /// table (used by optimized-unit lowering without a `TerminalModule`).
+    pub fn view_with_catalog<'p>(
+        &'p self,
+        catalog: &'p TerminalCallableCatalog,
+        structural_types: &'p [StructuralTypeDeclaration],
+        type_index: Option<&'p crate::descriptor_lifetimes::StructuralTypeIndex<'p>>,
+    ) -> CallableValueView<'p> {
         CallableValueView {
-            catalog: &module.execution.callables,
-            structural_types: &module.types.structural_types,
+            catalog,
+            structural_types,
             type_index,
             graph: &self.graph,
             bodies: &self.bodies,
             bindings: &[],
             reachable_sites: Some(&self.reachable_sites),
+            graph_order: self.graph_order,
+            dense_bodies: self.dense_bodies,
         }
     }
 }
@@ -571,6 +638,8 @@ pub struct CallableValueView<'p> {
     /// Sorted by boundary, one body per boundary.
     bindings: &'p [CallableBoundaryImplementation],
     reachable_sites: Option<&'p [std::sync::OnceLock<CallableValueResult<Vec<usize>>>]>,
+    graph_order: GraphOrder,
+    dense_bodies: bool,
 }
 
 impl<'p, 'a: 'p> From<&'p CallableValueProgram<'a>> for CallableValueView<'p> {
@@ -583,6 +652,8 @@ impl<'p, 'a: 'p> From<&'p CallableValueProgram<'a>> for CallableValueView<'p> {
             bodies: &program.bodies,
             bindings: &[],
             reachable_sites: None,
+            graph_order: GraphOrder::Unchecked,
+            dense_bodies: false,
         }
     }
 }

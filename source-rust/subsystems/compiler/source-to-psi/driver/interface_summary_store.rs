@@ -3,7 +3,8 @@
 #![forbid(unsafe_code)]
 
 use std::cmp::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use worker_budget::prelude::*;
 
 use checked_program_to_psi::Section6InterfaceBundle;
 use symbol_resolved_trees::side_table::{
@@ -16,9 +17,73 @@ use terminal_codec::{
     TrustedInterfaceArtifact, load_psi_interface_summary,
 };
 
-use crate::driver::core_store;
-
 const KEY_DOMAIN: &[u8] = b"omega-psi-section6-package-key-v1";
+
+const PARALLEL_HASH_CHUNK_BYTES: usize = 1 << 20;
+
+/// Identity of this compiler build, including its host target.
+pub fn compiler_binary_identity() -> &'static str {
+    static ID: OnceLock<String> = OnceLock::new();
+    ID.get_or_init(|| {
+        format!(
+            "{}-{}-{}",
+            format_hex_digest(&compiler_identity::compiler_identity()),
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        )
+    })
+}
+
+fn digest_with_workers(domain: &[u8], segments: &[&[u8]], parallel: bool) -> [u8; 32] {
+    let mut hasher = wire::crypto::blake3::Hasher::new();
+    hasher.update(&(domain.len() as u64).to_le_bytes());
+    hasher.update(domain);
+    for segment in segments {
+        hasher.update(&(segment.len() as u64).to_le_bytes());
+        // The `1u8` / `0u8` mode byte separates chunked leaf-folding from
+        // direct hashing so the two representations can never collide.
+        if segment.len() >= PARALLEL_HASH_CHUNK_BYTES * 2 {
+            hasher.update(&[1u8]);
+            if parallel {
+                let leaf_digests: Vec<[u8; 32]> = segment
+                    .par_chunks(PARALLEL_HASH_CHUNK_BYTES)
+                    .map(|chunk| *wire::crypto::blake3::hash(chunk).as_bytes())
+                    .collect();
+                for leaf in &leaf_digests {
+                    hasher.update(leaf);
+                }
+            } else {
+                for chunk in segment.chunks(PARALLEL_HASH_CHUNK_BYTES) {
+                    hasher.update(wire::crypto::blake3::hash(chunk).as_bytes());
+                }
+            }
+        } else {
+            hasher.update(&[0u8]);
+            hasher.update(segment);
+        }
+    }
+    *hasher.finalize().as_bytes()
+}
+
+/// Domain-separated, length-prefixed BLAKE3 commitment for interface-summary
+/// keys and payload integrity checks.
+///
+/// Segments of at least two chunks (`>= 2 MiB`) hash fixed 1 MiB leaves (in
+/// parallel when multiple workers are available) and fold those leaf digests
+/// in order, so the output is identical regardless of worker count.
+pub fn core_artifact_digest(domain: &[u8], segments: &[&[u8]]) -> [u8; 32] {
+    digest_with_workers(domain, segments, worker_budget::current_workers() > 1)
+}
+
+fn format_hex_digest(digest: &[u8; 32]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for &byte in digest {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
 const MAX_IN_PROCESS_INTERFACES: usize = 256;
 
 /// One upstream source file contributing to an upstream package's cryptographic
@@ -210,7 +275,7 @@ pub fn package_interface_source_key(
     upstream_sources: &[UpstreamSourceUnit<'_>],
 ) -> [u8; 32] {
     let (ordered, _, _) = sort_upstream_sources(upstream_sources);
-    let compiler_id = core_store::compiler_binary_identity();
+    let compiler_id = compiler_binary_identity();
     let mut segments: Vec<&[u8]> = Vec::with_capacity(2 + ordered.len() * 2);
     segments.push(compiler_id.as_bytes());
     segments.push(package_name.as_bytes());
@@ -218,7 +283,7 @@ pub fn package_interface_source_key(
         segments.push(unit.relative_path.as_bytes());
         segments.push(unit.source_text.as_bytes());
     }
-    core_store::core_artifact_digest(KEY_DOMAIN, &segments)
+    core_artifact_digest(KEY_DOMAIN, &segments)
 }
 
 fn lookup_in_process(
@@ -912,5 +977,52 @@ mod tests {
             after_admit_us < before_us,
             "Section 6 admission ({after_admit_us} us) should beat full source compile ({before_us} us)"
         );
+    }
+
+    #[test]
+    fn compiler_key_uses_the_embedded_binary_identity() {
+        let fingerprint = compiler_identity::compiler_identity();
+        let expected = format!(
+            "{}-{}-{}",
+            super::format_hex_digest(&fingerprint),
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        );
+        assert_eq!(super::compiler_binary_identity(), expected);
+    }
+
+    #[test]
+    fn blake3_domain_hash_separates_domains_and_segment_boundaries() {
+        assert_ne!(
+            super::core_artifact_digest(b"domain-a", &[b"payload"]),
+            super::core_artifact_digest(b"domain-b", &[b"payload"]),
+        );
+        assert_ne!(
+            super::core_artifact_digest(b"domain", &[b"ab", b"c"]),
+            super::core_artifact_digest(b"domain", &[b"a", b"bc"]),
+        );
+    }
+
+    #[test]
+    fn blake3_chunked_hash_matches_sequential_and_detects_single_byte_tamper() {
+        let mut buf = vec![0x5au8; super::PARALLEL_HASH_CHUNK_BYTES * 2 + 137];
+        buf[0] = 1;
+        buf[super::PARALLEL_HASH_CHUNK_BYTES] = 2;
+        buf[super::PARALLEL_HASH_CHUNK_BYTES * 2 + 136] = 3;
+
+        let seq = super::digest_with_workers(b"payload", &[b"key", &buf], false);
+        let par = super::digest_with_workers(b"payload", &[b"key", &buf], true);
+        assert_eq!(seq, par);
+        assert_eq!(
+            super::core_artifact_digest(b"payload", &[b"key", &buf]),
+            seq
+        );
+
+        for pos in [0, super::PARALLEL_HASH_CHUNK_BYTES, buf.len() - 1] {
+            let mut tampered = buf.clone();
+            tampered[pos] ^= 1;
+            let digest = super::digest_with_workers(b"payload", &[b"key", &tampered], true);
+            assert_ne!(digest, par, "tamper at byte {pos} must change digest");
+        }
     }
 }

@@ -296,6 +296,7 @@ public machine resolve_transaction_targets_with_scratch(
     has_host_target: bool8,
     host_target_id: u64,
     accepted_ids_scratch: @mutable [u64],
+    sorted_req_scratch: @mutable [u64],
     out_targets: @mutable [u64]
 ) -> TargetListOutcome
     ensures result.count <= out_targets.length {
@@ -305,6 +306,7 @@ public machine resolve_transaction_targets_with_scratch(
         @accepted_ids_scratch[0u64..accepted_count],
         has_host_target,
         host_target_id,
+        sorted_req_scratch,
         out_targets
     );
     transition resolved.status != |tx_life|::TARGET_RESOLVE_OK || resolved.count == 0u64 || resolved.count > out_targets.length {
@@ -326,19 +328,6 @@ public machine resolve_transaction_targets_with_scratch(
             }
         }
     }
-}
-
-public machine resolve_transaction_targets(
-    requested_ids: @[u64],
-    has_lock: bool8,
-    lock_bytes: @[u8],
-    has_host_target: bool8,
-    host_target_id: u64,
-    out_targets: @mutable [u64]
-) -> TargetListOutcome
-    ensures result.count <= out_targets.length {
-    mutable accepted_ids: [u64; 32];
-    resolve_transaction_targets_with_scratch(requested_ids, has_lock, lock_bytes, has_host_target, host_target_id, @mutable accepted_ids[..], out_targets)
 }
 
 machine find_lf(
@@ -485,7 +474,8 @@ public machine build_canonical_proposal(
                     let empty_keys: [[u8; 32]; 1] = [zero_value::<[u8; 32]>()];
                     let empty_inputs: [|prop_encode|::ProposalBuildInput; 1] = [|prop_encode|::ProposalBuildInput { is_required: false, path: |views|::FieldSpan { offset: 0u64, length: 0u64 } }];
                     let empty_reqs: [|prop_encode|::ProposalBuildRequest; 1] = [|prop_encode|::ProposalBuildRequest { key: zero_value::<[u8; 32]>(), description: |views|::FieldSpan { offset: 0u64, length: 0u64 } }];
-                    let encoded: |prop_encode|::ProposalEncodeOutcome = |txe|::tx_encode_proposal(
+                    mutable prefix_stack: [|views|::FieldSpan; 1];
+                    let encoded: |prop_encode|::ProposalEncodeOutcome = |txe|::tx_encode_proposal_with_scratch(
                         @header,
                         target_ids,
                         @empty_keys[0u64..0u64],
@@ -495,6 +485,7 @@ public machine build_canonical_proposal(
                         @empty_reqs[0u64..0u64],
                         "",
                         @source_closure[0u64..source_len],
+                        @mutable prefix_stack[..],
                         output
                     );
                     transition !encoded.ok || encoded.written == 0u64 || encoded.written > output.length {

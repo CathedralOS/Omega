@@ -9,11 +9,32 @@ use super::{
     VirtualLiveRange, VirtualOccurrence, after_point, before_point, operand_point,
 };
 use crate::liveness::compute::FunctionFlow;
-use register_model::RegisterMask;
+use register_model::{RegisterMask, RegisterUnitId};
 use selected_instructions::{
     EdgeRegisterTransfer, SelectedBlock, SelectedFunction, SelectedInstruction, VirtualRegisterId,
     terminator_instruction, terminator_successors,
 };
+
+/// Caller-owned reusable buffers for `compute_function_from_flow_with_scratch`.
+#[derive(Default)]
+pub struct FromFlowScratch {
+    block_first_pos: Vec<u32>,
+    observed_values: Vec<semantic_vocabulary::ValueId>,
+    register_index: Vec<u32>,
+    operand_counts: Vec<u32>,
+    frag_counts: Vec<u32>,
+    edge_counts: Vec<u32>,
+    plain_in_degree: Vec<u32>,
+    fixed_head: Vec<u32>,
+    fixed_tail: Vec<u32>,
+    fixed_nodes: Vec<(VirtualFixedConstraint, u32)>,
+    scratch_live: Vec<VirtualRegisterId>,
+    frag_open_end: Vec<u32>,
+    frag_touched: Vec<(u32, u32)>,
+    frag_exit: Vec<u64>,
+    frag_param: Vec<u64>,
+    interference: super::interference::InterferenceScratch,
+}
 
 pub(crate) fn compute_function_from_flow(
     function_index: usize,
@@ -21,12 +42,25 @@ pub(crate) fn compute_function_from_flow(
     flow: &FunctionFlow,
     abi: Option<&target_vocabulary::LegalizedFunctionAbi>,
 ) -> Result<FunctionLiveRanges, LiveRangeError> {
+    let mut scratch = FromFlowScratch::default();
+    compute_function_from_flow_with_scratch(function_index, selected, flow, abi, &mut scratch)
+}
+
+pub(crate) fn compute_function_from_flow_with_scratch(
+    function_index: usize,
+    selected: &SelectedFunction,
+    flow: &FunctionFlow,
+    abi: Option<&target_vocabulary::LegalizedFunctionAbi>,
+    scratch: &mut FromFlowScratch,
+) -> Result<FunctionLiveRanges, LiveRangeError> {
     if selected.blocks.len() != flow.blocks.len() {
         return Err(LiveRangeError::FunctionMismatch {
             function: function_index,
         });
     }
-    let mut block_first_pos = Vec::with_capacity(selected.blocks.len());
+    scratch.block_first_pos.clear();
+    scratch.block_first_pos.reserve(selected.blocks.len());
+    let block_first_pos = &mut scratch.block_first_pos;
     let mut block_domains = Vec::with_capacity(selected.blocks.len());
     let mut next_position = 0_u32;
     for block in &selected.blocks {
@@ -58,12 +92,13 @@ pub(crate) fn compute_function_from_flow(
     }
 
     let (tied_pairs, early_clobbers) =
-        derive_constraints_from_selected(function_index, selected, &block_first_pos)?;
+        derive_constraints_from_selected(function_index, selected, block_first_pos)?;
     let edge_transfers = derive_edge_transfers_from_flow(function_index, selected, flow)?;
     let copy_affinities = super::copy_affinities::derive(function_index, selected)?;
     let consecutive_tuples = super::copy_affinities::derive_consecutive_tuples(selected);
 
-    let mut observed_values = Vec::new();
+    scratch.observed_values.clear();
+    let observed_values = &mut scratch.observed_values;
     let assembly_view = if let Some(abi) = abi.filter(|abi| abi.assembly_return.is_some()) {
         observed_values.extend(abi.assembly_register_versions.iter().map(|row| row.value));
         observed_values.sort_unstable();
@@ -102,11 +137,11 @@ pub(crate) fn compute_function_from_flow(
             max_reg_id = id;
         }
     }
-    let mut register_index = if regs_identity {
-        Vec::new()
-    } else {
-        vec![u32::MAX; max_reg_id + 1]
-    };
+    scratch.register_index.clear();
+    if !regs_identity {
+        scratch.register_index.resize(max_reg_id + 1, u32::MAX);
+    }
+    let register_index = &mut scratch.register_index;
     let mut has_duplicate_register_ids = false;
     if !regs_identity {
         for (idx, register) in selected.virtual_registers.iter().enumerate() {
@@ -136,8 +171,12 @@ pub(crate) fn compute_function_from_flow(
         .iter()
         .any(|block| !terminator_successors(&block.terminator).is_empty());
 
-    let mut operand_counts = vec![0u32; register_count];
-    let mut frag_counts = vec![0u32; register_count];
+    scratch.operand_counts.clear();
+    scratch.operand_counts.resize(register_count, 0u32);
+    let operand_counts = &mut scratch.operand_counts;
+    scratch.frag_counts.clear();
+    scratch.frag_counts.resize(register_count, 0u32);
+    let frag_counts = &mut scratch.frag_counts;
     for block in &selected.blocks {
         for instruction in block_instructions(block) {
             for operand in &instruction.operands {
@@ -154,13 +193,15 @@ pub(crate) fn compute_function_from_flow(
         }
     }
 
-    let mut edge_counts = if has_edges {
-        vec![0u32; register_count]
-    } else {
-        Vec::new()
-    };
+    scratch.edge_counts.clear();
     if has_edges {
-        let mut plain_in_degree = vec![0u32; selected.blocks.len()];
+        scratch.edge_counts.resize(register_count, 0u32);
+    }
+    let edge_counts = &mut scratch.edge_counts;
+    if has_edges {
+        scratch.plain_in_degree.clear();
+        scratch.plain_in_degree.resize(selected.blocks.len(), 0u32);
+        let plain_in_degree = &mut scratch.plain_in_degree;
         for (block_index, block) in selected.blocks.iter().enumerate() {
             let succ_count = terminator_successors(&block.terminator).len();
             for ordinal in 0..succ_count {
@@ -192,12 +233,16 @@ pub(crate) fn compute_function_from_flow(
         function_index,
         selected,
         flow,
-        &block_first_pos,
+        block_first_pos,
         &block_domains,
         register_count,
         regs_identity,
-        &register_index,
-        &frag_counts,
+        register_index,
+        frag_counts,
+        &mut scratch.frag_open_end,
+        &mut scratch.frag_touched,
+        &mut scratch.frag_exit,
+        &mut scratch.frag_param,
     )?;
 
     let entry_block_idx = selected
@@ -247,9 +292,12 @@ pub(crate) fn compute_function_from_flow(
     // Most virtual registers have no fixed-register constraints; store them in an intrusive
     // linked list allocated lazily on the first constraint rather than one `Vec` per register.
     const EMPTY_FIXED_NODE: u32 = u32::MAX;
-    let mut fixed_head: Vec<u32> = Vec::new();
-    let mut fixed_tail: Vec<u32> = Vec::new();
-    let mut fixed_nodes: Vec<(VirtualFixedConstraint, u32)> = Vec::new();
+    scratch.fixed_head.clear();
+    scratch.fixed_tail.clear();
+    scratch.fixed_nodes.clear();
+    let fixed_head = &mut scratch.fixed_head;
+    let fixed_tail = &mut scratch.fixed_tail;
+    let fixed_nodes = &mut scratch.fixed_nodes;
     let mut push_fixed = |idx: usize, constraint: VirtualFixedConstraint| {
         if fixed_head.is_empty() {
             fixed_head.resize(register_count, EMPTY_FIXED_NODE);
@@ -353,7 +401,8 @@ pub(crate) fn compute_function_from_flow(
         Vec::new()
     };
     if has_edges {
-        let mut scratch_live = Vec::<VirtualRegisterId>::new();
+        scratch.scratch_live.clear();
+        let scratch_live = &mut scratch.scratch_live;
         for (block_index, block) in selected.blocks.iter().enumerate() {
             let term = terminator_instruction(&block.terminator);
             for (ordinal, successor) in terminator_successors(&block.terminator).iter().enumerate()
@@ -400,7 +449,7 @@ pub(crate) fn compute_function_from_flow(
                     }
                     scratch_live.sort_unstable();
                     scratch_live.dedup();
-                    for &register in &scratch_live {
+                    for &register in scratch_live.iter() {
                         if let Some(idx) = lookup_reg(register) {
                             edge_rows[idx].push(conn);
                         }
@@ -488,16 +537,22 @@ pub(crate) fn compute_function_from_flow(
         function_index,
         selected,
         flow,
-        &block_first_pos,
+        block_first_pos,
         &block_domains,
     )?;
 
-    let interference = super::filter_copy_equivalent_interference(
-        super::interference_with_domains(&virtual_rows, &block_domains),
+    let raw_interference = super::interference::interference_with_domains_scratch(
+        &virtual_rows,
+        &block_domains,
+        &mut scratch.interference,
+    );
+    let interference = super::interference::filter_copy_equivalent_interference_scratch(
+        raw_interference,
         selected,
         &virtual_rows,
         &block_domains,
         &edge_transfers,
+        &mut scratch.interference,
     );
     Ok(FunctionLiveRanges {
         machine: selected.machine,
@@ -774,6 +829,7 @@ fn derive_edge_transfers_from_flow(
     Ok(rows)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn register_fragments_from_flow(
     function: usize,
     selected: &SelectedFunction,
@@ -784,6 +840,10 @@ fn register_fragments_from_flow(
     regs_identity: bool,
     register_index: &[u32],
     frag_counts: &[u32],
+    open_end: &mut Vec<u32>,
+    touched_in_block: &mut Vec<(u32, u32)>,
+    scratch_exit: &mut Vec<u64>,
+    scratch_param: &mut Vec<u64>,
 ) -> Result<Vec<Vec<LiveRangeFragment>>, LiveRangeError> {
     let lookup_reg = |reg: VirtualRegisterId| -> Option<usize> {
         let id = reg.0 as usize;
@@ -801,25 +861,23 @@ fn register_fragments_from_flow(
         .iter()
         .map(|&count| Vec::with_capacity(count as usize))
         .collect();
-    let mut open_end = vec![u32::MAX; register_count];
-    let mut touched_in_block = Vec::<(u32, u32)>::new();
+    open_end.clear();
+    open_end.resize(register_count, u32::MAX);
+    touched_in_block.clear();
     let word_count = flow.word_count();
-    let mut scratch_exit = vec![0u64; word_count];
-    let mut scratch_param = vec![0u64; word_count];
+    scratch_exit.clear();
+    scratch_exit.resize(word_count, 0u64);
+    scratch_param.clear();
+    scratch_param.resize(word_count, 0u64);
     for (block_index, block) in selected.blocks.iter().enumerate() {
         let block_start = block_domains[block_index].start.0;
         let block_end = block_domains[block_index].end.0;
         let first_pos = block_first_pos[block_index];
-        flow.for_each_virtual_exit(
-            block_index,
-            &mut scratch_exit,
-            &mut scratch_param,
-            |register| {
-                if let Some(idx) = lookup_reg(register) {
-                    open_end[idx] = block_end;
-                }
-            },
-        );
+        flow.for_each_virtual_exit(block_index, scratch_exit, scratch_param, |register| {
+            if let Some(idx) = lookup_reg(register) {
+                open_end[idx] = block_end;
+            }
+        });
         let term = terminator_instruction(&block.terminator);
         let term_idx = block.instructions.len();
         let mut visit_inst =
@@ -925,6 +983,58 @@ fn architectural_units_from_flow(
     let mut open_unit_end = Vec::<u32>::new();
     let mut touched_units = Vec::<(usize, usize)>::new();
     let mut unit_effect_indices = Vec::<usize>::new();
+
+    // Calls clobber most units, so a few units collect one action per call.
+    // Count each unit's actions and connectors first and allocate them once.
+    // Every counted unit receives a row below, and rows are sorted at the end.
+    let mut action_counts = [0usize; RegisterMask::CAPACITY];
+    let mut connector_counts = [0usize; RegisterMask::CAPACITY];
+    let count_unit = |counts: &mut [usize; RegisterMask::CAPACITY], unit: RegisterUnitId| {
+        if let Some(count) = counts.get_mut(usize::from(unit.0)) {
+            *count += 1;
+        }
+    };
+    for (block_index, block) in selected.blocks.iter().enumerate() {
+        for instruction in block
+            .instructions
+            .iter()
+            .chain(std::iter::once(terminator_instruction(&block.terminator)))
+        {
+            for &unit in instruction
+                .implicit_uses
+                .iter()
+                .chain(instruction.implicit_defs.iter())
+                .chain(instruction.clobbers.iter())
+            {
+                count_unit(&mut action_counts, unit);
+            }
+        }
+        for ordinal in 0..terminator_successors(&block.terminator).len() {
+            let (target, _) = flow.edge_target_and_subs(block_index, ordinal);
+            for &unit in &flow.blocks[target].unit_entry {
+                count_unit(&mut connector_counts, unit);
+            }
+        }
+    }
+    let counted = |index: &usize| action_counts[*index] != 0 || connector_counts[*index] != 0;
+    let counted_units = (0..RegisterMask::CAPACITY).filter(counted).count();
+    rows.reserve_exact(counted_units);
+    open_unit_end.reserve_exact(counted_units);
+    for (index, unit) in (0..RegisterMask::CAPACITY).zip((0..).map(RegisterUnitId)) {
+        if counted(&index) {
+            let slot = ensure_unit(
+                unit,
+                &mut fast_unit_indices,
+                &mut high_unit_indices,
+                &mut rows,
+                &mut open_unit_end,
+            );
+            rows[slot].actions.reserve_exact(action_counts[index]);
+            rows[slot]
+                .edge_connectors
+                .reserve_exact(connector_counts[index]);
+        }
+    }
 
     for (block_index, block) in selected.blocks.iter().enumerate() {
         let state = &flow.blocks[block_index];

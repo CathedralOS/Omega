@@ -28,12 +28,15 @@ use {installation_admission}/resources/ram.omg as inst_ram;
 use {installation_admission}/guards/arrival.omg as inst_arrival;
 use {installation_admission}/resources/cpu.omg as inst_cpu;
 use {native_provider_admission}/admission_and_handles.omg as prov_admission;
-use {native_provider_admission}/installation_and_bindings.omg as prov_install;
+use {provider_admission_source_evaluated_bindings}/source_evaluated_bindings.omg as seb;
+use {provider_admission_installation_and_bindings}/provider_installation_and_bindings.omg as catalog;
 use {provider_correspondence}/bodies.omg as prov_bodies;
 use {provider_correspondence}/boundary.omg as prov_boundary;
 use {provider_correspondence}/callbacks/callbacks.omg as prov_callbacks;
 use {provider_correspondence}/provider_correspondence.omg as prov_corr_entry;
 use {provider_correspondence}/selection/external_providers.omg as prov_external;
+use {backend_calling_conventions}/vocabulary.omg as binding_cc;
+use {backend_calling_conventions}/plans/plan_identity.omg as binding_pi;
 use {native_binding_admission}/bindings.omg as native_bindings;
 use {backend_target_providers}/target_providers.omg;
 use {backend_target_providers}/providers/synchronous_invocations.omg as sync_invocations;
@@ -134,7 +137,7 @@ public machine verify_published_object_and_runtime_boundary(
     upstream_invalid: @mutable [bool8],
     isa_input: |published_verifier|::IsaConformanceInput,
     syscall_accesses: @[u8],
-    effect_catalog: @|system_call|::MachineEffectCatalog,
+    effect_declarations: @[|system_call|::MachineEffectDeclaration],
     runtime_input: |published_verifier|::RuntimePublicationCustodyInput,
     root_calls: @[|runtime_pub|::ComponentCallProvision],
     components: @[|runtime_pub|::RuntimeComponentView],
@@ -180,7 +183,7 @@ public machine verify_published_object_and_runtime_boundary(
                     let isa_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_isa_conformance_descriptors(
                         isa_input,
                         syscall_accesses,
-                        effect_catalog
+                        effect_declarations
                     );
                     transition !isa_result.passed {
                         true -> verdict_refused(VER_ERR_ISA_CONFORMANCE_FAILED, DOMAIN_ISA_CONFORMANCE, isa_result.status_code, 1u64),
@@ -271,11 +274,20 @@ public machine verify_installation_provider_and_binding_boundary(
     interrupt_callback_index_scratch: @mutable [|si|::SiCallbackIndex],
     interrupt_admitted_applications_out: @mutable [|si|::SiKeyIndex],
     interrupt_admitted_placements_out: @mutable [|si|::SiKeyIndex],
-    provider_candidates: @[|prov_install|::CandidateRow],
-    selected_adapters: @[|prov_install|::SelectedAdapterRow],
-    out_selected_machines: @mutable [u64],
-    exact_plans: @[|prov_install|::ExactPlanRow],
-    supplied_imports: @[|prov_install|::SuppliedImportRow],
+    provider_plan_psi: [u8; 32],
+    provider_artifact_psi: [u8; 32],
+    provider_candidates: @[|catalog|::CandidateRow],
+    selected_adapters: @[|catalog|::SelectedAdapterRow],
+    candidate_scratch: @mutable [|catalog|::CandidateRow],
+    adapter_scratch: @mutable [|catalog|::SelectedAdapterRow],
+    selected_providers: @mutable [|catalog|::CandidateRow],
+    source_text: @[u8],
+    source_names: @[|seb|::Name],
+    source_plans: @[|seb|::PlanRow],
+    source_demands: @[u32],
+    source_settlements: @[|seb|::Settlement],
+    source_slots: @mutable [|seb|::Demand],
+    source_prepared: @mutable [|seb|::Settlement],
     correspondence_input: |admission_verifier|::ProviderCorrespondenceInput,
     correspondence_plans: @[|prov_external|::PlanSummary],
     correspondence_provenance: @[|prov_boundary|::PlanProvenanceEntry],
@@ -289,9 +301,14 @@ public machine verify_installation_provider_and_binding_boundary(
     callback_operations: @[|prov_callbacks|::CallbackOperationRecord],
     callback_occurrences: @[|prov_callbacks|::TerminalCallbackOccurrenceProposal],
     binding_input: |admission_verifier|::NativeBindingAdmissionInput,
-    digest_rows: @[|native_bindings|::RetainedBindingDigestRow],
+    bindings: @[|native_bindings|::RetainedNativeBinding],
+    binding_evidence: @[|admission_verifier|::NativeBindingEvidence],
+    binding_params: @[|binding_cc|::ValueShape],
+    binding_slots: @mutable [|binding_pi|::PlacementRef],
     suppliers: @[|native_bindings|::EntryTableSupplier],
-    unique_boundary_ids: @[u64],
+    boundary_scratch: @mutable [u64],
+    opaque_scratch: @mutable [|native_bindings|::OpaqueCustodyRow],
+    opaque_seen: @mutable [bool8],
     retained_calling_apps: @[|native_bindings|::RetainedCallingAppEntry],
     expected_opaque_custody: @[|native_bindings|::OpaqueCustodyRow],
     actual_opaque_custody: @[|native_bindings|::OpaqueCustodyRow],
@@ -385,11 +402,20 @@ public machine verify_installation_provider_and_binding_boundary(
                 interrupt_callback_index_scratch,
                 interrupt_admitted_applications_out,
                 interrupt_admitted_placements_out,
+                provider_plan_psi,
+                provider_artifact_psi,
                 provider_candidates,
                 selected_adapters,
-                out_selected_machines,
-                exact_plans,
-                supplied_imports
+                candidate_scratch,
+                adapter_scratch,
+                selected_providers,
+                source_text,
+                source_names,
+                source_plans,
+                source_demands,
+                source_settlements,
+                source_slots,
+                source_prepared
             );
             transition !provider_result.passed {
                 true -> verdict_refused(VER_ERR_PROVIDER_ADMISSION_FAILED, DOMAIN_PROVIDER_ADMISSION, provider_result.status_code, 1u64),
@@ -413,9 +439,14 @@ public machine verify_installation_provider_and_binding_boundary(
                         false -> {
                             let binding_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_native_binding_admission(
                                 binding_input,
-                                digest_rows,
+                                bindings,
+                                binding_evidence,
+                                binding_params,
+                                binding_slots,
                                 suppliers,
-                                unique_boundary_ids,
+                                boundary_scratch,
+                                opaque_scratch,
+                                opaque_seen,
                                 retained_calling_apps,
                                 expected_opaque_custody,
                                 actual_opaque_custody

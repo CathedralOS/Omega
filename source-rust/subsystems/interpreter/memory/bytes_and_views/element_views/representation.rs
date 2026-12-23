@@ -8,8 +8,8 @@ use crate::boundary::values::{
 };
 use crate::engine::custody::resolve_single_structural_argument;
 use crate::engine::execution::TerminalExecution;
+use crate::storage::byte_sequences::read::RepresentationByteReader;
 use crate::storage::byte_sequences::{ByteSequenceView, binding::ByteSequenceBinding};
-use crate::storage::runtime_rows::RuntimeRows;
 use semantic_vocabulary::{
     ClosedScalarType, IeeeFloatFormat, IntegerSign, IntegerType, IntegerValue, PlaceId, ScalarType,
     StructuralTypeId,
@@ -360,9 +360,14 @@ impl TerminalExecution<'_> {
             let (root, home) = self.array_storage_root_staged(
                 source.place,
                 &mut cursor,
-                &mut RuntimeRows::new(self.account.as_ref()),
+                &mut crate::storage::runtime_rows::DensePlaceRows::new_local(
+                    self.local_account.as_ref(),
+                ),
             )?;
-            let values = RuntimeRows::from_rows(self.account.as_ref(), [(source.place, root)])?;
+            let values = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
+                self.local_account.as_ref(),
+                [(source.place, root)],
+            )?;
             let referent =
                 resolve_single_structural_argument(&self.structural_types(), &values, source)?;
             if referent.structural_type != collection || !referent.qualifications.is_empty() {
@@ -681,24 +686,32 @@ impl TerminalExecution<'_> {
             }
         }
     }
+}
 
-    pub(crate) fn read_raw_representation_byte(
+impl RepresentationByteReader for TerminalExecution<'_> {
+    fn read_representation_byte(
         &self,
         view: &ElementView,
         index: usize,
     ) -> Result<u8, TerminalInterpretError> {
-        if !crate::storage::reference::access_covers(view.access(), StructuralAccess::SharedBorrow)
-        {
-            return Err(malformed());
+        // A byte slice can borrow an array recast over aggregate storage.
+        // Let the element reader resolve the original layout and window in
+        // both cases. A byte within a wider element is not a byte element.
+        match &view.backing {
+            ElementViewBacking::SharedAggregate(_) => {}
+            ElementViewBacking::Representation(representation)
+                if is_single_unsigned_byte_layout(&representation.layout) => {}
+            _ => return Err(malformed()),
         }
-        let ElementViewBacking::Representation(representation) = &view.backing else {
+        let byte = IntegerType::new(IntegerSign::Unsigned, 8).map_err(|_| malformed())?;
+        let TerminalScalarValue::Integer {
+            value: IntegerValue::Unsigned(value),
+            ..
+        } = self.read_element_view_scalar(view, index, &[], ScalarType::Integer(byte))?
+        else {
             return Err(malformed());
         };
-        if !is_single_unsigned_byte_layout(&representation.layout) {
-            return Err(malformed());
-        }
-        let position = representation.view_element_offset(view, index, 1)?;
-        self.representation_storage_byte(&representation.storage, position)
+        u8::try_from(value).map_err(|_| malformed())
     }
 }
 
@@ -1023,25 +1036,15 @@ mod closed_geometry_tests {
             .unwrap()
             .subslice(1, 2, StructuralAccess::MutableBorrow)
             .unwrap();
-        assert_eq!(
-            execution.read_raw_representation_byte(&window, 0).unwrap(),
-            9
-        );
-        assert!(execution.read_raw_representation_byte(&window, 1).is_err());
+        assert_eq!(execution.read_representation_byte(&window, 0).unwrap(), 9);
+        assert!(execution.read_representation_byte(&window, 1).is_err());
         assert!(execution.write_representation_byte(&window, 1, 42).is_err());
         execution.write_representation_byte(&window, 0, 42).unwrap();
         assert_eq!(
-            execution
-                .read_raw_representation_byte(&reborrow, 2)
-                .unwrap(),
+            execution.read_representation_byte(&reborrow, 2).unwrap(),
             42
         );
-        assert_eq!(
-            execution
-                .read_raw_representation_byte(&reborrow, 0)
-                .unwrap(),
-            7
-        );
+        assert_eq!(execution.read_representation_byte(&reborrow, 0).unwrap(), 7);
     }
 
     #[test]

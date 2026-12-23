@@ -2818,77 +2818,77 @@ public machine test_inspect_packages_transaction_and_sources_orchestration(
     mutable selected_buf: [|ipkg|::TargetIdentityEntry; 16];
 
     // 1a. Empty request with accepted lock selects all accepted targets.
-    let sel_acc: |ipkg|::SelectTargetsResult = |ie|::inspect_select_targets(
+    let sel_acc: |ipkg|::SelectTargetsResult = |ie|::inspect_select_targets_into(
         @empty_req[0u64..0u64],
         true,
         @accepted[0u64..3u64],
         true,
         t_x64,
         pool,
-        @mutable selected_buf
+        @mutable selected_buf[..]
     );
     assert_true(sel_acc.status == |ipkg|::INSPECT_OK && sel_acc.count == 3u64);
     assert_true(selected_buf[0u64].target_id == 1u32 && selected_buf[1u64].target_id == 2u32 && selected_buf[2u64].target_id == 3u32);
 
     // 1b. Empty request without lock selects host target, or refuses when host is unsupported.
-    let sel_host: |ipkg|::SelectTargetsResult = |ie|::inspect_select_targets(
+    let sel_host: |ipkg|::SelectTargetsResult = |ie|::inspect_select_targets_into(
         @empty_req[0u64..0u64],
         false,
         @accepted[0u64..0u64],
         true,
         t_x64,
         pool,
-        @mutable selected_buf
+        @mutable selected_buf[..]
     );
     assert_true(sel_host.status == |ipkg|::INSPECT_OK && sel_host.count == 1u64 && selected_buf[0u64].target_id == 2u32);
-    let sel_no_host: |ipkg|::SelectTargetsResult = |ie|::inspect_select_targets(
+    let sel_no_host: |ipkg|::SelectTargetsResult = |ie|::inspect_select_targets_into(
         @empty_req[0u64..0u64],
         false,
         @accepted[0u64..0u64],
         false,
         t_x64,
         pool,
-        @mutable selected_buf
+        @mutable selected_buf[..]
     );
     assert_true(sel_no_host.status == |ipkg|::INSPECT_ERR_NO_HOST_PROFILE);
 
     // 1c. Unsorted multi-target request sorts canonically by identity bytes.
     let unsorted_req: [|ipkg|::TargetIdentityEntry; 3] = [t_mac, t_arm, t_x64];
-    let sel_sorted: |ipkg|::SelectTargetsResult = |ie|::inspect_select_targets(
+    let sel_sorted: |ipkg|::SelectTargetsResult = |ie|::inspect_select_targets_into(
         @unsorted_req[0u64..3u64],
         true,
         @accepted[0u64..3u64],
         true,
         t_x64,
         pool,
-        @mutable selected_buf
+        @mutable selected_buf[..]
     );
     assert_true(sel_sorted.status == |ipkg|::INSPECT_OK && sel_sorted.count == 3u64);
     assert_true(selected_buf[0u64].target_id == 1u32 && selected_buf[1u64].target_id == 2u32 && selected_buf[2u64].target_id == 3u32);
 
     // 1d. Duplicate target (non-adjacent before sort) refused.
     let dup_req: [|ipkg|::TargetIdentityEntry; 3] = [t_x64, t_arm, t_x64];
-    let sel_dup: |ipkg|::SelectTargetsResult = |ie|::inspect_select_targets(
+    let sel_dup: |ipkg|::SelectTargetsResult = |ie|::inspect_select_targets_into(
         @dup_req[0u64..3u64],
         true,
         @accepted[0u64..3u64],
         true,
         t_x64,
         pool,
-        @mutable selected_buf
+        @mutable selected_buf[..]
     );
     assert_true(sel_dup.status == |ipkg|::INSPECT_ERR_DUPLICATE_TARGET);
 
     // 1e. Target absent from accepted lock refused with exact offending target_id.
     let missing_req: [|ipkg|::TargetIdentityEntry; 2] = [t_x64, t_win];
-    let sel_missing: |ipkg|::SelectTargetsResult = |ie|::inspect_select_targets(
+    let sel_missing: |ipkg|::SelectTargetsResult = |ie|::inspect_select_targets_into(
         @missing_req[0u64..2u64],
         true,
         @accepted[0u64..3u64],
         true,
         t_x64,
         pool,
-        @mutable selected_buf
+        @mutable selected_buf[..]
     );
     assert_true(sel_missing.status == |ipkg|::INSPECT_ERR_TARGET_NOT_IN_LOCK && sel_missing.offending_target_id == 4u32);
 
@@ -2926,10 +2926,11 @@ public machine test_inspect_packages_transaction_and_sources_orchestration(
     let lock_d: [u8; 32] = inspect_make_digest(0x22u8);
     let changed_d: [u8; 32] = inspect_make_digest(0x99u8);
     let two_req: [|ipkg|::TargetIdentityEntry; 2] = [t_x64, t_arm];
-    mutable state: |ipkg|::PreparedInspectionState;
+    mutable state_targets: [|ipkg|::TargetIdentityEntry; 4];
+    mutable header: |ipkg|::PreparedInspectionHeader;
 
     // 3a. Foreign accepted root pins rejected at prepare.
-    let bad_begin: |ipkg|::BeginInspectionResult = |ie|::inspect_begin_prepared(
+    let bad_begin: |ipkg|::BeginInspectionResult = |ie|::inspect_begin_prepared_with_targets(
         777u64,
         false,
         false,
@@ -2947,12 +2948,13 @@ public machine test_inspect_packages_transaction_and_sources_orchestration(
         t_x64,
         2048u64,
         pool,
-        @mutable state
+        @mutable state_targets[..],
+        @mutable header
     );
     assert_true(bad_begin.status == |ipkg|::INSPECT_ERR_FOREIGN_ROOT_PINS);
 
     // 3b. Valid prepare admits 2 canonically sorted targets: [t_arm, t_x64].
-    let ok_begin: |ipkg|::BeginInspectionResult = |ie|::inspect_begin_prepared(
+    let ok_begin: |ipkg|::BeginInspectionResult = |ie|::inspect_begin_prepared_with_targets(
         777u64,
         false,
         true,
@@ -2970,10 +2972,11 @@ public machine test_inspect_packages_transaction_and_sources_orchestration(
         t_x64,
         2048u64,
         pool,
-        @mutable state
+        @mutable state_targets[..],
+        @mutable header
     );
     assert_true(ok_begin.status == |ipkg|::INSPECT_OK && ok_begin.target_count == 2u64);
-    assert_true(state.targets[0u64].target_id == 1u32 && state.targets[1u64].target_id == 2u32);
+    assert_true(state_targets[0u64].target_id == 1u32 && state_targets[1u64].target_id == 2u32);
 
     let empty_span: |ren|::TextSpan = |ren|::TextSpan { start: 0u64, len: 0u64 };
     let root_lineage: |ren|::SourceLineageView = |ren|::SourceLineageView {
@@ -3032,8 +3035,9 @@ public machine test_inspect_packages_transaction_and_sources_orchestration(
         unavailable_reason_span: s_drift,
         has_explicit_unavailable_reason: false
     };
-    let bad_order_res: |ipkg|::ReviewTargetResult = |ie|::inspect_review_target(
-        @mutable state,
+    let bad_order_res: |ipkg|::ReviewTargetResult = |ie|::inspect_review_target_with_targets(
+        @mutable header,
+        @state_targets[..],
         @bad_order_in,
         base_report_in,
         @dummy_pkgs[0u64..0u64],
@@ -3063,8 +3067,9 @@ public machine test_inspect_packages_transaction_and_sources_orchestration(
         unavailable_reason_span: s_drift,
         has_explicit_unavailable_reason: false
     };
-    let bad_tok_res: |ipkg|::ReviewTargetResult = |ie|::inspect_review_target(
-        @mutable state,
+    let bad_tok_res: |ipkg|::ReviewTargetResult = |ie|::inspect_review_target_with_targets(
+        @mutable header,
+        @state_targets[..],
         @bad_tok_in,
         base_report_in,
         @dummy_pkgs[0u64..0u64],
@@ -3094,8 +3099,9 @@ public machine test_inspect_packages_transaction_and_sources_orchestration(
         unavailable_reason_span: s_drift,
         has_explicit_unavailable_reason: false
     };
-    let t0_res: |ipkg|::ReviewTargetResult = |ie|::inspect_review_target(
-        @mutable state,
+    let t0_res: |ipkg|::ReviewTargetResult = |ie|::inspect_review_target_with_targets(
+        @mutable header,
+        @state_targets[..],
         @ok_t0_in,
         base_report_in,
         @dummy_pkgs[0u64..0u64],
@@ -3112,10 +3118,10 @@ public machine test_inspect_packages_transaction_and_sources_orchestration(
         @mutable bufs.out_buf[0u64..2048u64]
     );
     assert_true(t0_res.status == |ipkg|::INSPECT_OK && !t0_res.degraded_by_graph_drift && t0_res.section_bytes > 0u64);
-    assert_true(state.completed_targets == 1u64 && state.complete && state.requires_decision);
+    assert_true(header.completed_targets == 1u64 && header.complete && header.requires_decision);
 
     // Premature finish before all targets completed refused.
-    let early_fin: |ipkg|::PackageInspectionOutcome = |ie|::inspect_finish(@state, @build_d, true, @lock_d);
+    let early_fin: |ipkg|::PackageInspectionOutcome = |ie|::inspect_finish_header(@header, @build_d, true, @lock_d);
     assert_true(early_fin.status == |ipkg|::INSPECT_ERR_INCOMPLETE_TARGETS);
 
     // 3f. Target 1 (linux_x86_64): mutable-local-graph drift degrades fresh findings cleanly.
@@ -3130,8 +3136,9 @@ public machine test_inspect_packages_transaction_and_sources_orchestration(
         unavailable_reason_span: s_drift,
         has_explicit_unavailable_reason: true
     };
-    let t1_res: |ipkg|::ReviewTargetResult = |ie|::inspect_review_target(
-        @mutable state,
+    let t1_res: |ipkg|::ReviewTargetResult = |ie|::inspect_review_target_with_targets(
+        @mutable header,
+        @state_targets[..],
         @drift_t1_in,
         base_report_in,
         @dummy_pkgs[0u64..0u64],
@@ -3156,7 +3163,7 @@ public machine test_inspect_packages_transaction_and_sources_orchestration(
             crash Trap;
         }
     };
-    assert_true(state.completed_targets == 2u64 && !state.complete && state.requires_decision);
+    assert_true(header.completed_targets == 2u64 && !header.complete && header.requires_decision);
 
     // Verify rendered multi-target report contains both sections.
     let total_len: u64 = t1_res.total_report_bytes;
@@ -3174,14 +3181,14 @@ public machine test_inspect_packages_transaction_and_sources_orchestration(
     };
 
     // 3g. Finish refuses changed build.omg or omega.lock, and succeeds on exact match.
-    let bad_fin_build: |ipkg|::PackageInspectionOutcome = |ie|::inspect_finish(@state, @changed_d, true, @lock_d);
+    let bad_fin_build: |ipkg|::PackageInspectionOutcome = |ie|::inspect_finish_header(@header, @changed_d, true, @lock_d);
     assert_true(bad_fin_build.status == |ipkg|::INSPECT_ERR_PROJECT_FILES_CHANGED);
-    let bad_fin_lock: |ipkg|::PackageInspectionOutcome = |ie|::inspect_finish(@state, @build_d, true, @changed_d);
+    let bad_fin_lock: |ipkg|::PackageInspectionOutcome = |ie|::inspect_finish_header(@header, @build_d, true, @changed_d);
     assert_true(bad_fin_lock.status == |ipkg|::INSPECT_ERR_PROJECT_FILES_CHANGED);
-    let bad_fin_missing_lock: |ipkg|::PackageInspectionOutcome = |ie|::inspect_finish(@state, @build_d, false, @lock_d);
+    let bad_fin_missing_lock: |ipkg|::PackageInspectionOutcome = |ie|::inspect_finish_header(@header, @build_d, false, @lock_d);
     assert_true(bad_fin_missing_lock.status == |ipkg|::INSPECT_ERR_PROJECT_FILES_CHANGED);
 
-    let ok_fin: |ipkg|::PackageInspectionOutcome = |ie|::inspect_finish(@state, @build_d, true, @lock_d);
+    let ok_fin: |ipkg|::PackageInspectionOutcome = |ie|::inspect_finish_header(@header, @build_d, true, @lock_d);
     assert_true(ok_fin.status == |ipkg|::INSPECT_OK && !ok_fin.complete && ok_fin.requires_decision);
     assert_true(ok_fin.completed_targets == 2u64 && ok_fin.report_len == total_len);
 }
@@ -3509,37 +3516,8 @@ public machine test_rendering_control_escaping_and_atomic_no_partial_writes(
     // 1. Rust `{:?}` control-byte escaping in `writer_push_quoted` (`\0`, `\u{1}`, `\u{b}`, `\u{1f}`, `\u{7f}`, `'`).
     let ctrl_in: [u8; 8] = [0u8, 1u8, 11u8, 31u8, 127u8, 39u8, 34u8, 92u8];
     let ctrl_exp: [u8; 31] = [
-        34u8,
-        92u8,
-        48u8,
-        92u8,
-        117u8,
-        123u8,
-        49u8,
-        125u8,
-        92u8,
-        117u8,
-        123u8,
-        98u8,
-        125u8,
-        92u8,
-        117u8,
-        123u8,
-        49u8,
-        102u8,
-        125u8,
-        92u8,
-        117u8,
-        123u8,
-        55u8,
-        102u8,
-        125u8,
-        39u8,
-        92u8,
-        34u8,
-        92u8,
-        92u8,
-        34u8
+        34u8, 92u8, 48u8, 92u8, 117u8, 123u8, 49u8, 125u8, 92u8, 117u8, 123u8, 98u8, 125u8, 92u8, 117u8, 123u8, 49u8, 102u8, 125u8, 92u8, 117u8, 123u8, 55u8,
+        102u8, 125u8, 39u8, 92u8, 34u8, 92u8, 92u8, 34u8
     ];
     fill_sentinel_bytes(@mutable bufs.out_buf[0u64..64u64], 165u8, 0u64);
     mutable w_ctrl_short: |ren|::TextWriter = |ren|::TextWriter { len: 0u64 };

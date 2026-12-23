@@ -364,10 +364,8 @@ machine same_index(
             let x: |ir|::LoweredInst = program.insts[a - 1];
             let y: |ir|::LoweredInst = program.insts[b - 1];
             let local: u32 = |bounds|::stable_local(program, left);
-            x.type_id == y.type_id && ((x.op == |ir|::OP_CONST_UINT && y.op == x.op && x.imm_u64 == y.imm_u64) || (local != 0 && local == |bounds|::stable_local(
-                program,
-                right
-            )))
+            x.type_id == y.type_id && (|bounds|::fixed_field(program, x, y) || (x.op == |ir|::OP_CONST_UINT && y.op == x.op && x.imm_u64 == y.imm_u64)
+                || (local != 0 && local == |bounds|::stable_local(program, right)))
         }
     }
 }
@@ -638,7 +636,7 @@ public machine narrow_local_field(
             true -> {
                 let row: |ir|::LoweredInst = program.insts[id - 1u64];
                 row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_b == field_offset && local_subject(program, row.arg_a) == root_local
-                    && unchanged_with_types(
+                    && (|bounds|::fixed_field(program, row, row) || unchanged_with_types(
                     program,
                     facts,
                     history,
@@ -647,7 +645,7 @@ public machine narrow_local_field(
                     root_local,
                     (field_offset as u64) + 1u64,
                     history.previous.length
-                )
+                ))
             }
         }
     }

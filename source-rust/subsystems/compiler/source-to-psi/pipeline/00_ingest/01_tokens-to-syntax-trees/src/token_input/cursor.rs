@@ -49,6 +49,7 @@ pub(crate) struct Input<'tokens, 'source> {
     start: u32, // Always points at a non-trivia token, or equals `end` when empty.
     end: u32, // Exclusive upper bound in `stream`; tightened by `slice_before` to bound sub-parses without reallocating.
     stream: &'tokens TokenStream<'source>,
+    ends: Option<&'tokens [u32]>, // Present for trivia-free Stage 01 streams: 1-load `ends[i]` with zero `skip_trivia_compact` loops.
     pub(crate) file: Option<&'tokens crate::FileContext<'tokens>>, // Present for full-file parses so `|alias|::` qualifiers are recorded; `None` in standalone sub-parses.
     source_owner: Handle<syntax_trees::RetainedSource>, // Retained `Arc<str>` handle so parsed identifiers and floats outlive `TokenStream`.
     depth: u16,      // Current nesting depth; capped at `MAX_NESTING_DEPTH` by `deepen`.
@@ -66,32 +67,39 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         stream: &'tokens TokenStream<'source>,
         syntax_trees: &mut syntax_trees::SyntaxTrees,
     ) -> Self {
-        Self::with_shared_source(source_id, stream, None, syntax_trees)
+        Self::with_shared_source(source_id, stream, None, None, syntax_trees)
     }
 
     pub(crate) fn with_shared_source(
         source_id: SourceId,
         stream: &'tokens TokenStream<'source>,
         shared_source: Option<Arc<str>>,
+        ends: Option<&'tokens [u32]>,
         syntax_trees: &mut syntax_trees::SyntaxTrees,
     ) -> Self {
         let retained = shared_source.unwrap_or_else(|| stream.shared_source());
         let source_owner = syntax_trees.text.retain(retained);
-        Self::with_source_owner(source_id, stream, source_owner)
+        Self::with_source_owner(source_id, stream, ends, source_owner)
     }
 
     pub(crate) fn with_source_owner(
         source_id: SourceId,
         stream: &'tokens TokenStream<'source>,
+        ends: Option<&'tokens [u32]>,
         source_owner: Handle<syntax_trees::RetainedSource>,
     ) -> Self {
         let end = stream.len() as u32;
-        let start = skip_trivia_compact(stream.kinds_raw(), 0, end);
+        let start = if ends.is_some() {
+            0
+        } else {
+            skip_trivia_compact(stream.kinds_raw(), 0, end)
+        };
         Self {
             source_id,
             start,
             end,
             stream,
+            ends,
             file: None,
             source_owner,
             depth: 0,
@@ -101,12 +109,58 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     #[inline(always)]
+    fn skip_trivia(&self, index: u32, end: u32) -> u32 {
+        if self.ends.is_some() {
+            index
+        } else {
+            skip_trivia_compact(self.stream.kinds_raw(), index, end)
+        }
+    }
+
+    #[inline(always)]
+    fn token_span(&self, token_index: usize) -> Span {
+        let starts = self.stream.starts();
+        let start = starts[token_index] as usize;
+        let end = match self.ends {
+            Some(ends) => ends[token_index] as usize,
+            None => starts[token_index + 1] as usize,
+        };
+        Span::new(start, end)
+    }
+
+    #[inline(always)]
+    fn token_spelling(&self, token_index: usize) -> &'tokens str {
+        let span = self.token_span(token_index);
+        &self.stream.source_text()[span.start..span.end]
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_contiguous_at(&self, offset: usize) -> bool {
+        let Some(ends) = self.ends else {
+            return true;
+        };
+        let idx = self.start as usize + offset;
+        if idx + 1 >= self.end as usize {
+            return false;
+        }
+        ends[idx] == self.stream.starts()[idx + 1]
+    }
+
+    #[inline(always)]
+    pub(crate) fn punctuation_at_contiguous(&self, offset: usize) -> Option<PunctuationKind> {
+        if offset > 0 && !self.is_contiguous_at(offset - 1) {
+            return None;
+        }
+        self.punctuation_at_raw(offset)
+    }
+
+    #[inline(always)]
     fn token_at(&self, index: u32) -> TokenView {
         let token_index = index as usize;
         TokenView {
             index,
             kind: self.stream.kind(token_index),
-            span: self.stream.span(token_index),
+            span: self.token_span(token_index),
         }
     }
 
@@ -131,9 +185,16 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     #[inline(always)]
+    pub(crate) fn first_token_len(&self) -> usize {
+        debug_assert!(self.start < self.end);
+        let span = self.token_span(self.start as usize);
+        span.end - span.start
+    }
+
+    #[inline(always)]
     pub(crate) fn first_spelling_str(&self) -> &'tokens str {
         debug_assert!(self.start < self.end);
-        self.stream.spelling(self.start as usize)
+        self.token_spelling(self.start as usize)
     }
 
     #[inline(always)]
@@ -141,7 +202,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if self.start >= self.end {
             return None;
         }
-        Some(self.stream.spelling(self.start as usize).as_bytes())
+        Some(self.token_spelling(self.start as usize).as_bytes())
     }
 
     #[inline(always)]
@@ -158,7 +219,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if self.start < self.end {
             Some(SourceSpan::new(
                 self.source_id,
-                self.stream.span(self.start as usize),
+                self.token_span(self.start as usize),
             ))
         } else {
             None
@@ -175,7 +236,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     #[inline(always)]
     fn advanced_range(&self, start: u32, end: u32) -> Self {
         Self {
-            start: skip_trivia_compact(self.stream.kinds_raw(), start, end),
+            start: self.skip_trivia(start, end),
             end,
             ..*self
         }
@@ -185,7 +246,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     pub(crate) fn restarted_after_first(self) -> Self {
         let next = self.start.saturating_add(1).min(self.end);
         Self {
-            start: skip_trivia_compact(self.stream.kinds_raw(), next, self.end),
+            start: self.skip_trivia(next, self.end),
             ..self
         }
     }
@@ -194,7 +255,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     pub(crate) fn restarted_from(self, offset: usize) -> Self {
         let next = self.start.saturating_add(offset as u32).min(self.end);
         Self {
-            start: skip_trivia_compact(self.stream.kinds_raw(), next, self.end),
+            start: self.skip_trivia(next, self.end),
             ..self
         }
     }
@@ -247,20 +308,29 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
 
     fn raw_span_before(self, end: u32) -> Span {
         debug_assert!(end >= self.start && end <= self.end);
-        // `starts` carries a trailing sentinel at `stream.len()`, so `starts[end]`
-        // is always the exact byte end of token `end - 1`.
         let starts = self.stream.starts();
         let byte_start = starts[self.start as usize] as usize;
-        let byte_end = starts[end as usize] as usize;
+        let byte_end = if let Some(ends) = self.ends {
+            if end == self.start {
+                byte_start
+            } else {
+                ends[end as usize - 1] as usize
+            }
+        } else {
+            starts[end as usize] as usize
+        };
         Span::new(byte_start, byte_end)
     }
 
     /// Cast labels include all consumed trivia up to the next grammar token.
     pub(crate) fn cast_label_until(self, rest: Self) -> Identifier {
         debug_assert_eq!(self.source_id, rest.source_id);
+        let starts = self.stream.starts();
+        let byte_start = starts[self.start as usize] as usize;
+        let byte_end = starts[rest.start as usize] as usize;
         self.identifier_at(SourceSpan::new(
             self.source_id,
-            self.raw_span_before(rest.start),
+            Span::new(byte_start, byte_end),
         ))
     }
 
@@ -268,6 +338,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     pub(crate) fn iter_tokens(&self) -> TokenIter<'tokens, 'source> {
         TokenIter {
             stream: self.stream,
+            ends: self.ends,
             index: self.start,
             end: self.end,
         }
@@ -281,6 +352,10 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     // The cursor starts on a grammar token. Trivia may separate every later pair.
     #[inline]
     fn peek_semantic_index(&self, lookahead_offset: usize) -> Option<u32> {
+        if self.ends.is_some() {
+            let token_index = self.start.checked_add(lookahead_offset as u32)?;
+            return (token_index < self.end).then_some(token_index);
+        }
         let mut token_index = self.start;
         if token_index >= self.end {
             return None;
@@ -406,7 +481,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
 
     #[inline(always)]
     pub(crate) fn token_source_span(&self, token_index: u32) -> SourceSpan {
-        SourceSpan::new(self.source_id, self.stream.span(token_index as usize))
+        SourceSpan::new(self.source_id, self.token_span(token_index as usize))
     }
 
     pub(crate) fn source_span_from_token(self, start: u32) -> SourceSpan {
@@ -419,6 +494,15 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             rest.start >= self.start && rest.start <= self.end,
             "the remaining parser cursor must descend from the starting cursor"
         );
+        if let Some(ends) = self.ends {
+            assert!(
+                self.start < rest.start,
+                "a consumed source span requires one semantic token"
+            );
+            let span_start = self.stream.starts()[self.start as usize] as usize;
+            let span_end = ends[rest.start as usize - 1] as usize;
+            return SourceSpan::new(self.source_id, Span::new(span_start, span_end));
+        }
         let kinds = self.stream.kinds_raw();
         let first_token = skip_trivia_compact(kinds, self.start, rest.start);
         assert!(
@@ -568,7 +652,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             .stream
             .compact_kind(self.start as usize)
             .is_identifier_or_keyword();
-        if is_word && self.stream.spelling(self.start as usize) == name {
+        if is_word && self.token_spelling(self.start as usize) == name {
             Ok(self.advanced_range(self.start + 1, self.end))
         } else {
             let token = self.token_at(self.start);
@@ -586,7 +670,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             .compact_kind(self.start as usize)
             .is_identifier_for_parser()
         {
-            let span = SourceSpan::new(self.source_id, self.stream.span(self.start as usize));
+            let span = SourceSpan::new(self.source_id, self.token_span(self.start as usize));
             let rest = self.advanced_range(self.start + 1, self.end);
             Ok((Identifier::source_backed(self.source_owner, span), rest))
         } else {
@@ -604,7 +688,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if self.stream.kinds_raw()[self.start as usize]
             == CompactTokenKind::encode_punctuation(PunctuationKind::DotDot)
         {
-            let span = SourceSpan::new(self.source_id, self.stream.span(self.start as usize));
+            let span = SourceSpan::new(self.source_id, self.token_span(self.start as usize));
             let rest = self.advanced_range(self.start + 1, self.end);
             Ok((Identifier::source_backed(self.source_owner, span), rest))
         } else {
@@ -651,12 +735,12 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             let token = self.token_at(self.start);
             return Err(diagnostics::expected(self, token, expected));
         };
-        let integer_spelling = self.stream.spelling(self.start as usize);
+        let integer_spelling = self.token_spelling(self.start as usize);
         parse_integer_literal(integer_spelling, integer_kind).map_err(|message| {
             ParseError::with_kind(
                 crate::ParseRefusalKind::InvalidIntegerLiteral,
                 message,
-                SourceSpan::new(self.source_id, self.stream.span(self.start as usize)),
+                SourceSpan::new(self.source_id, self.token_span(self.start as usize)),
             )
         })
     }
@@ -728,8 +812,8 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             .decode_float_literal_kind()
         {
             let float_source_span =
-                SourceSpan::new(self.source_id, self.stream.span(self.start as usize));
-            validate_float_literal(self.stream.spelling(self.start as usize), float_kind).map_err(
+                SourceSpan::new(self.source_id, self.token_span(self.start as usize));
+            validate_float_literal(self.token_spelling(self.start as usize), float_kind).map_err(
                 |message| {
                     ParseError::with_kind(
                         crate::ParseRefusalKind::InvalidFloatLiteral,
@@ -836,7 +920,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
                 .compact_kind(self.start as usize)
                 .is_identifier_for_parser()
         {
-            let span = SourceSpan::new(self.source_id, self.stream.span(self.start as usize));
+            let span = SourceSpan::new(self.source_id, self.token_span(self.start as usize));
             let after_head = self.advanced_range(self.start + 1, self.end);
             if after_head.first_compact_kind().map(|kind| kind.0) != Some(COLON_COLON) {
                 return Ok((
@@ -946,6 +1030,9 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             && CompactTokenKind(kinds[start + 1]).is_identifier_for_parser()
             && kinds[start + 2] == PIPE
             && kinds[start + 3] == COLON_COLON
+            && self.is_contiguous_at(0)
+            && self.is_contiguous_at(1)
+            && self.is_contiguous_at(2)
         {
             let alias = Self {
                 start: self.start + 1,
@@ -969,10 +1056,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             return Ok((None, self));
         }
         let (alias, declaration) = self.file_qualified_declaration()?;
-        Ok((
-            Some(self.stream.spelling(alias.start as usize)),
-            declaration,
-        ))
+        Ok((Some(self.token_spelling(alias.start as usize)), declaration))
     }
 
     pub(crate) fn file_qualified_name_until(
@@ -995,7 +1079,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     ) -> Result<(Identifier, Identifier, Self), ParseError> {
         let (alias_start, declaration_start) = self.file_qualified_declaration()?;
         let (declaration, rest) = declaration_start.take_identifier()?;
-        let alias = self.stream.spelling(alias_start.start as usize);
+        let alias = self.token_spelling(alias_start.start as usize);
         let head =
             self.file_qualified_name_until(rest, alias, declaration.source_span().span.len());
         Ok((head, declaration, rest))
@@ -1017,7 +1101,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         self.stream
             .compact_kind(self.start as usize)
             .is_identifier_or_keyword()
-            .then(|| self.stream.spelling(self.start as usize))
+            .then(|| self.token_spelling(self.start as usize))
     }
 
     #[inline(always)]
@@ -1026,6 +1110,15 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             return false;
         }
         let idx = self.start as usize;
+        if let Some(ends) = self.ends {
+            let start = self.stream.starts()[idx] as usize;
+            let end = ends[idx] as usize;
+            if end - start != name.len() {
+                return false;
+            }
+            return self.stream.compact_kind(idx).is_identifier_or_keyword()
+                && &self.stream.source_text()[start..end] == name;
+        }
         let starts = self.stream.starts();
         if (starts[idx + 1] - starts[idx]) as usize != name.len() {
             return false;
@@ -1064,7 +1157,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         let next_kind = self.stream.kind(next_index as usize);
         if next_kind == TokenKind::Keyword(KeywordKind::As)
             || (next_kind == TokenKind::Identifier
-                && self.stream.spelling(next_index as usize) == "in")
+                && self.token_spelling(next_index as usize) == "in")
         {
             return true;
         }
@@ -1120,15 +1213,19 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         }
         let idx = self.start as usize;
         let starts = self.stream.starts();
-        let len = starts[idx + 1] - starts[idx];
+        let len = match self.ends {
+            Some(ends) => ends[idx] - starts[idx],
+            None => starts[idx + 1] - starts[idx],
+        };
         let access = if len == 7
             && self.stream.compact_kind(idx).0 == CompactTokenKind::IDENTIFIER
-            && self.stream.spelling(idx) == "mutable"
+            && &self.stream.source_text()[starts[idx] as usize..starts[idx] as usize + 7]
+                == "mutable"
         {
             ReferenceAccess::Mutable
         } else if len == 5
             && self.stream.compact_kind(idx).0 == CompactTokenKind::IDENTIFIER
-            && self.stream.spelling(idx) == "write"
+            && &self.stream.source_text()[starts[idx] as usize..starts[idx] as usize + 5] == "write"
         {
             ReferenceAccess::WriteOnly
         } else {
@@ -1139,7 +1236,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
 
     pub(crate) fn at_contextual_then_string(&self, name: &str) -> bool {
         self.at_identifier()
-            && self.stream.spelling(self.start as usize) == name
+            && self.token_spelling(self.start as usize) == name
             && self.peek_semantic_index(1).is_some_and(|token_index| {
                 self.stream.kinds_raw()[token_index as usize] == CompactTokenKind::STRING_LITERAL
             })
@@ -1151,7 +1248,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
                 self.stream
                     .compact_kind(token_index as usize)
                     .is_identifier_or_keyword()
-                    && self.stream.spelling(token_index as usize) == name
+                    && self.token_spelling(token_index as usize) == name
             })
     }
 
@@ -1172,13 +1269,13 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             .is_identifier_or_keyword();
         if !is_word
             || !matches!(
-                self.stream.spelling(word_index as usize),
+                self.token_spelling(word_index as usize),
                 "decreases" | "increases"
             )
         {
             return false;
         }
-        let after_word = skip_trivia_compact(self.stream.kinds_raw(), word_index + 1, self.end);
+        let after_word = self.skip_trivia(word_index + 1, self.end);
         after_word < self.end
             && self
                 .stream
@@ -1253,6 +1350,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
 
 pub(crate) struct TokenIter<'tokens, 'source> {
     stream: &'tokens TokenStream<'source>,
+    ends: Option<&'tokens [u32]>,
     index: u32,
     end: u32,
 }
@@ -1264,10 +1362,18 @@ impl Iterator for TokenIter<'_, '_> {
     fn next(&mut self) -> Option<Self::Item> {
         if self.index < self.end {
             let token_index = self.index as usize;
+            let span = if let Some(ends) = self.ends {
+                Span::new(
+                    self.stream.starts()[token_index] as usize,
+                    ends[token_index] as usize,
+                )
+            } else {
+                self.stream.span(token_index)
+            };
             let token = TokenView {
                 index: self.index,
                 kind: self.stream.kind(token_index),
-                span: self.stream.span(token_index),
+                span,
             };
             self.index += 1;
             Some(token)

@@ -227,8 +227,7 @@ pub use provider_installation::{
     AdmittedProviderInstallation, ProviderInstallationError, SelectedProviderAdapter,
 };
 pub use source_evaluated_bindings::{
-    PreparedSourceEvaluatedBindings, SourceEvaluatedImportSettlement,
-    prepare_source_evaluated_bindings,
+    PreparedSourceEvaluatedBindings, prepare_source_evaluated_bindings,
 };
 pub use task_activations::{ActivationDemandReport, validate_task_activations};
 pub use terminal_authority_permission_policy::{

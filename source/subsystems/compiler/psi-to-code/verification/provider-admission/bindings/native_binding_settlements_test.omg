@@ -1,0 +1,239 @@
+use bindings/native_binding_settlements.omg as ns;
+use {native_binding_admission}/bindings.omg as bd;
+use {native_binding_admission}/realization.omg as physical;
+use {backend_target}/target_profile.omg as tp;
+use {backend_calling_conventions}/vocabulary.omg as cc;
+use {backend_calling_conventions}/plans/plan_identity.omg as pi;
+use {provider_admission_callback_entries}/index.omg;
+
+public trait NativeBindingSettlementTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data SettlementTest = machine() crashes? Trap;
+
+public machine run_settlement_test<const Test: SettlementTest>()
+    crashes? Trap {
+    Test();
+}
+
+machine require_true(
+    ok: bool8
+)
+    crashes? Trap {
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine binding(
+    id: u64
+) -> |bd|::RetainedNativeBinding {
+    mutable row: |bd|::RetainedNativeBinding;
+    row.boundary_id = id;
+    row.requirement_id = id +| 500;
+    row.abi_id = id +| 100;
+    row.receipt_digest[31] = 9;
+    row.contract[31] = 12;
+    row.schema_digest[31] = 4;
+    row.binding = |bd|::EvaluatedNativeBinding::Import { locator: id };
+    row.contract_check = |bd|::BindingContractCheck {
+        target_matches: true,
+        schema_commitment_nonzero: true,
+        schema_commitment_matches: true,
+        completion_matches: true,
+        may_suspend_matches: true,
+        may_block_matches: true,
+        result_is_unit: true,
+        signature_nonzero: true,
+        signature_matches: true,
+        ..
+    };
+    row
+}
+
+machine installed(
+    id: u64
+) -> |physical|::InstalledCalling {
+    mutable app: |physical|::InstalledCalling;
+    app.application.entry.requirement_id = id +| 500;
+    app.application.entry.abi_id = id +| 100;
+    app.application.entry.commitment[31] = 6;
+    app.application.entry.promise[31] = 7;
+    app.application.target = |tp|::target_linux_x64();
+    app.application.telescope_matches = true;
+    app.call.entry_control.kind = |cc|::ENTRY_CTRL_CALL_RETURN;
+    app.call.policy = |cc|::policy_native_for_target(app.application.target);
+    app
+}
+
+machine run_batch(
+    rows: @[|bd|::RetainedNativeBinding],
+    reached: @[u64],
+    selected: @[u64],
+    builtins: @[u64],
+    apps: @[|physical|::InstalledCalling],
+    scratch: @mutable [u64],
+    lookup: @mutable [|index|::Row],
+    out: @mutable [|ns|::Settlement]
+) -> |ns|::Result {
+    let retained: [|bd|::RetainedCallingAppEntry; 0] = [];
+    let parameters: [|cc|::ValueShape; 0] = [];
+    mutable placements: [|pi|::PlacementRef; 0];
+    |ns|::settle(
+        |tp|::PROFILE_LINUX_X64,
+        rows,
+        reached,
+        selected,
+        builtins,
+        apps,
+        @retained[..],
+        @parameters[..],
+        scratch,
+        lookup,
+        @mutable placements[..],
+        out
+    )
+}
+
+public machine test_scope_filters_only_after_contract_and_execution_checks()
+    satisfies NativeBindingSettlementTests::run
+    crashes? Trap {
+    let empty: [u64; 0] = [];
+    let reached: [u64; 1] = [2];
+    let selected: [u64; 1] = [501];
+    let builtin: [u64; 1] = [1];
+    mutable rows: [|bd|::RetainedNativeBinding; 2] = [binding(1), binding(2)];
+    mutable apps: [|physical|::InstalledCalling; 3] = [installed(3), installed(2), installed(3)];
+    mutable lookup: [|index|::Row; 3];
+    mutable scratch: [u64; 0];
+    mutable out: [|ns|::Settlement; 1];
+    match run_batch(@rows[..0], @empty[..], @empty[..], @empty[..], @apps[..], @mutable scratch[..], @mutable lookup[..0], @mutable out[..0]) {
+        |ns|::Result::Settled { count } -> require_true(count == 0),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match run_batch(@rows[..], @reached[..], @empty[..], @empty[..], @apps[..], @mutable scratch[..], @mutable lookup[..], @mutable out[..]) {
+        |ns|::Result::Settled { count } -> require_true(count == 1 && out[0].boundary_id == 2 && out[0].realization.entry_plan[31] == 7),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match run_batch(@rows[..], @reached[..], @selected[..], @empty[..], @apps[..], @mutable scratch[..], @mutable lookup[..], @mutable out[..]) {
+        |ns|::Result::CompetingExecution -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match run_batch(@rows[..], @reached[..], @empty[..], @builtin[..], @apps[..], @mutable scratch[..], @mutable lookup[..], @mutable out[..]) {
+        |ns|::Result::CompetingExecution -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    rows[0].contract_check.completion_matches = false;
+    match run_batch(@rows[..], @reached[..], @empty[..], @empty[..], @apps[..], @mutable scratch[..], @mutable lookup[..], @mutable out[..]) {
+        |ns|::Result::InvalidContract -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    rows[0] = binding(0);
+    match run_batch(@rows[..], @reached[..], @empty[..], @empty[..], @apps[..], @mutable scratch[..], @mutable lookup[..], @mutable out[..]) {
+        |ns|::Result::InvalidContract -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    rows[0] = binding(1);
+    apps[2] = installed(2);
+    match run_batch(@rows[..], @reached[..], @empty[..], @empty[..], @apps[..], @mutable scratch[..], @mutable lookup[..], @mutable out[..]) {
+        |ns|::Result::MissingOrAmbiguousCalling -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    apps[1].call.policy = |cc|::POLICY_NONE;
+    match run_batch(@rows[..], @reached[..], @empty[..], @empty[..], @apps[..2], @mutable scratch[..], @mutable lookup[..], @mutable out[..]) {
+        |ns|::Result::InvalidPlan -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    apps[1] = installed(2);
+    apps[1].application.entry.commitment[31] = 0;
+    match run_batch(@rows[..], @reached[..], @empty[..], @empty[..], @apps[..2], @mutable scratch[..], @mutable lookup[..], @mutable out[..]) {
+        |ns|::Result::RefusedCalling { reason } -> require_true(reason == |bd|::CALL_ERR_INCOMPLETE_COMMITMENT),
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_many_bindings_preserve_order_and_fail_closed_on_short_output()
+    satisfies NativeBindingSettlementTests::run
+    crashes? Trap {
+    mutable rows: [|bd|::RetainedNativeBinding; 48];
+    mutable apps: [|physical|::InstalledCalling; 48];
+    mutable reached: [u64; 48];
+    let empty: [u64; 0] = [];
+    mutable scratch: [u64; 48];
+    mutable lookup: [|index|::Row; 48];
+    mutable out: [|ns|::Settlement; 48];
+    fill(@mutable rows, @mutable apps, @mutable reached, 0);
+    match run_batch(@rows[..], @reached[..], @empty[..], @empty[..], @apps[..], @mutable scratch[..], @mutable lookup[..], @mutable out[..]) {
+        |ns|::Result::Settled { count } -> require_true(count == 48 && out[0].boundary_id == 48 && out[47].boundary_id == 1),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match run_batch(@rows[..], @reached[..], @empty[..], @empty[..], @apps[..], @mutable scratch[..47], @mutable lookup[..], @mutable out[..]) {
+        |ns|::Result::InsufficientStorage -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match run_batch(@rows[..], @reached[..], @empty[..], @empty[..], @apps[..], @mutable scratch[..], @mutable lookup[..47], @mutable out[..]) {
+        |ns|::Result::InsufficientStorage -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match run_batch(@rows[..], @reached[..], @empty[..], @empty[..], @apps[..], @mutable scratch[..], @mutable lookup[..], @mutable out[..47]) {
+        |ns|::Result::InsufficientStorage -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    rows[47] = rows[0];
+    match run_batch(@rows[..], @reached[..], @empty[..], @empty[..], @apps[..], @mutable scratch[..], @mutable lookup[..], @mutable out[..]) {
+        |ns|::Result::DuplicateBoundary -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+
+    machine fill(
+        batch: @mutable [|bd|::RetainedNativeBinding; 48],
+        installed_apps: @mutable [|physical|::InstalledCalling; 48],
+        demand: @mutable [u64; 48],
+        i: u64
+    )
+        requires i <= 48
+        terminates by 48 - i {
+        transition i < 48 {
+            true -> {
+                batch[i] = binding(48 - i);
+                installed_apps[i] = installed(48 - i);
+                demand[i] = i + 1;
+                fill(batch, installed_apps, demand, i + 1)
+            },
+            false -> {}
+        }
+    }
+}

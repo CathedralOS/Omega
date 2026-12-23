@@ -478,14 +478,16 @@ public machine test_candidate_projection_coverage_and_mismatches(
     bufs.roster[0u64] = |prj|::RosterOccurrence { key_digest: k1, purpose: |mrg|::PURPOSE_PRODUCT };
     bufs.roster[1u64] = |prj|::RosterOccurrence { key_digest: k2, purpose: |mrg|::PURPOSE_BUILD };
 
+    mutable cust_order: [u64; 4];
     bufs.budget = |lim|::budget_new(|lim|::default_limits());
-    let ok_res: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews(
+    let ok_res: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews_unbounded(
         @bufs.reviews[0u64..2u64],
         @bufs.custodies[0u64..2u64],
         @bufs.roster[0u64..2u64],
         @target_prod[..],
         @mutable bufs.budget,
-        @mutable bufs.rev_order[..]
+        @mutable bufs.rev_order[..],
+        @mutable cust_order[..]
     );
     assert_true(ok_res.status == |lim|::CMP_OK && ok_res.count == 2u64);
     // Sorted order places k1 (index 1) before k2 (index 0).
@@ -494,13 +496,14 @@ public machine test_candidate_projection_coverage_and_mismatches(
     // Resolution mismatch fails closed.
     bufs.custodies[0u64].resolution_digest = make_digest(99u8);
     bufs.budget = |lim|::budget_new(|lim|::default_limits());
-    let bad_res: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews(
+    let bad_res: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews_unbounded(
         @bufs.reviews[0u64..2u64],
         @bufs.custodies[0u64..2u64],
         @bufs.roster[0u64..2u64],
         @target_prod[..],
         @mutable bufs.budget,
-        @mutable bufs.rev_order[..]
+        @mutable bufs.rev_order[..],
+        @mutable cust_order[..]
     );
     assert_true(bad_res.status == |prj|::PROJ_ERR_RESOLUTION_MISMATCH);
     bufs.custodies[0u64].resolution_digest = res2;
@@ -508,13 +511,14 @@ public machine test_candidate_projection_coverage_and_mismatches(
     // Duplicate occurrence fails closed.
     bufs.reviews[0u64] = bufs.reviews[1u64];
     bufs.budget = |lim|::budget_new(|lim|::default_limits());
-    let dup_res: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews(
+    let dup_res: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews_unbounded(
         @bufs.reviews[0u64..2u64],
         @bufs.custodies[0u64..2u64],
         @bufs.roster[0u64..2u64],
         @target_prod[..],
         @mutable bufs.budget,
-        @mutable bufs.rev_order[..]
+        @mutable bufs.rev_order[..],
+        @mutable cust_order[..]
     );
     assert_true(dup_res.status == |prj|::PROJ_ERR_DUPLICATE_OCCURRENCE);
 }
@@ -780,7 +784,17 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
     };
 
     mutable pkgs_out: [|cmp|::AssembledPackageChange; 8];
-    let res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes(
+    mutable custody_order: [u64; 8];
+    mutable old_digests: [[u8; 32]; 8];
+    mutable new_digests: [[u8; 32]; 8];
+    mutable aligned: [|asm|::AlignedPackagePair; 8];
+    mutable pkg_summaries: [|asm|::PackageChangeSummary; 8];
+    mutable old_parents: [|pth|::ParentLink; 8];
+    mutable new_parents: [|pth|::ParentLink; 8];
+    mutable bfs_queue: [u32; 8];
+    mutable old_dep_ord: [u32; 8];
+    mutable new_dep_ord: [u32; 8];
+    let res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
         @header,
         "linux",
         "old-subject",
@@ -798,6 +812,16 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
         @bufs.new_deps[0u64..1u64],
         |lim|::default_limits(),
         @mutable bufs.rev_order[..],
+        @mutable custody_order[..],
+        @mutable old_digests[..],
+        @mutable new_digests[..],
+        @mutable aligned[..],
+        @mutable pkg_summaries[..],
+        @mutable old_parents[..],
+        @mutable new_parents[..],
+        @mutable bfs_queue[..],
+        @mutable old_dep_ord[..],
+        @mutable new_dep_ord[..],
         @mutable pkgs_out[..],
         @mutable bufs.changes[..],
         @mutable bufs.path_steps[..],
@@ -819,7 +843,7 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
 
     // 2. Initial baseline (`has_accepted = false`): 2 candidate packages, 0 replacements, no root-role break.
     header.has_accepted = false;
-    let init_res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes(
+    let init_res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
         @header,
         "linux",
         "",
@@ -837,6 +861,16 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
         @bufs.new_deps[0u64..1u64],
         |lim|::default_limits(),
         @mutable bufs.rev_order[..],
+        @mutable custody_order[..],
+        @mutable old_digests[..],
+        @mutable new_digests[..],
+        @mutable aligned[..],
+        @mutable pkg_summaries[..],
+        @mutable old_parents[..],
+        @mutable new_parents[..],
+        @mutable bfs_queue[..],
+        @mutable old_dep_ord[..],
+        @mutable new_dep_ord[..],
         @mutable pkgs_out[..],
         @mutable bufs.changes[..],
         @mutable bufs.path_steps[..],
@@ -851,7 +885,7 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
     // 3. Negative twin: target mismatch fails closed with CMP_ERR_TARGET_MISMATCH.
     header.has_accepted = true;
     header.accepted_target_id = 3u32;
-    let mismatch_res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes(
+    let mismatch_res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
         @header,
         "linux",
         "old-subject",
@@ -869,6 +903,16 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
         @bufs.new_deps[0u64..1u64],
         |lim|::default_limits(),
         @mutable bufs.rev_order[..],
+        @mutable custody_order[..],
+        @mutable old_digests[..],
+        @mutable new_digests[..],
+        @mutable aligned[..],
+        @mutable pkg_summaries[..],
+        @mutable old_parents[..],
+        @mutable new_parents[..],
+        @mutable bfs_queue[..],
+        @mutable old_dep_ord[..],
+        @mutable new_dep_ord[..],
         @mutable pkgs_out[..],
         @mutable bufs.changes[..],
         @mutable bufs.path_steps[..],
@@ -879,7 +923,7 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
     // 4. Negative twin: candidate custody resolution mismatch fails closed.
     header.accepted_target_id = 4u32;
     bufs.custodies[1u64].resolution_digest = res_dep_old;
-    let cust_res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes(
+    let cust_res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
         @header,
         "linux",
         "old-subject",
@@ -897,6 +941,16 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
         @bufs.new_deps[0u64..1u64],
         |lim|::default_limits(),
         @mutable bufs.rev_order[..],
+        @mutable custody_order[..],
+        @mutable old_digests[..],
+        @mutable new_digests[..],
+        @mutable aligned[..],
+        @mutable pkg_summaries[..],
+        @mutable old_parents[..],
+        @mutable new_parents[..],
+        @mutable bfs_queue[..],
+        @mutable old_dep_ord[..],
+        @mutable new_dep_ord[..],
         @mutable pkgs_out[..],
         @mutable bufs.changes[..],
         @mutable bufs.path_steps[..],
@@ -908,7 +962,7 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
     bufs.custodies[1u64].resolution_digest = res_dep_new;
     mutable tight_limits: |lim|::PackagePolicyChangeLimits = |lim|::default_limits();
     tight_limits.maximum_context_bytes = 8u64;
-    let lim_res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes(
+    let lim_res: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
         @header,
         "linux",
         "old-subject",
@@ -926,6 +980,16 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
         @bufs.new_deps[0u64..1u64],
         tight_limits,
         @mutable bufs.rev_order[..],
+        @mutable custody_order[..],
+        @mutable old_digests[..],
+        @mutable new_digests[..],
+        @mutable aligned[..],
+        @mutable pkg_summaries[..],
+        @mutable old_parents[..],
+        @mutable new_parents[..],
+        @mutable bfs_queue[..],
+        @mutable old_dep_ord[..],
+        @mutable new_dep_ord[..],
         @mutable pkgs_out[..],
         @mutable bufs.changes[..],
         @mutable bufs.path_steps[..],
@@ -1499,33 +1563,7 @@ public machine test_compare_package_policy_changes_unbounded_eighty_packages_and
     assert_true(pkgs_out[80u64].key_digest[0u64] == 81u8 && !pkgs_out[80u64].has_baseline && pkgs_out[80u64].has_candidate);
     assert_true(bufs.replacements[0u64].baseline_digest[0u64] == 80u8 && bufs.replacements[0u64].candidate_digest[0u64] == 81u8);
 
-    // 2. Negative twin 1: legacy 64-package wrapper fails closed on 80 packages with CMP_ERR_CAPACITY.
-    let cap_legacy: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes(
-        @header,
-        "linux",
-        "old-subject",
-        "new-subject",
-        @reviews[..],
-        @custodies[..],
-        @roster[..],
-        @old_pkgs[..],
-        @new_pkgs[..],
-        @old_edges[..],
-        @new_edges[..],
-        @bufs.base_rows[0u64..1u64],
-        @bufs.cand_rows[0u64..1u64],
-        @old_deps[..],
-        @new_deps[..],
-        |lim|::default_limits(),
-        @mutable rev_order[..],
-        @mutable pkgs_out[..],
-        @mutable bufs.changes[..],
-        @mutable path_steps_out[..],
-        @mutable bufs.replacements[..]
-    );
-    assert_true(cap_legacy.status == |lim|::CMP_ERR_CAPACITY);
-
-    // 3. Negative twin 2: undersized custody_order_scratch (16 < 80) fails closed with CMP_ERR_CAPACITY.
+    // 2. Negative twin: undersized custody_order_scratch (16 < 80) fails closed with CMP_ERR_CAPACITY.
     let bad_cust_ord: |cmp|::ComparePolicyChangesResult = |cmp|::compare_package_policy_changes_unbounded(
         @header,
         "linux",

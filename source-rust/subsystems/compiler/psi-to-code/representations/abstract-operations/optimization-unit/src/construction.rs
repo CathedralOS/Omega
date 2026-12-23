@@ -92,18 +92,37 @@ fn build_psi_optimization_unit_unhashed(
             pair[1].machine,
         ));
     }
-    let functions = if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        plan.functions
-            .par_iter()
-            .map(reconstruct_psi_optimization_function_seed)
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
-        plan.functions
-            .iter()
-            .map(reconstruct_psi_optimization_function_seed)
-            .collect::<Result<Vec<_>, _>>()?
-    };
+    // Fuse seed reconstruction and per-function content hashing into a single
+    // pass so each `AbstractFunction` is read once with parallel BLAKE3 hashing.
+    let pairs: Vec<(PsiOptimizationFunction, [u8; 32])> =
+        if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
+            use worker_budget::prelude::*;
+            plan.functions
+                .par_iter()
+                .map(|function| {
+                    let row = reconstruct_psi_optimization_function_seed(function)?;
+                    let digest = super::identity::unit_encoding::function_row_digest(function);
+                    Ok((row, digest))
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            plan.functions
+                .iter()
+                .map(|function| {
+                    let row = reconstruct_psi_optimization_function_seed(function)?;
+                    let digest = super::identity::unit_encoding::function_row_digest(function);
+                    Ok((row, digest))
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        };
+    let mut functions = Vec::with_capacity(pairs.len());
+    let mut row_digests = Vec::with_capacity(pairs.len());
+    for (row, digest) in pairs {
+        functions.push(row);
+        row_digests.push(digest);
+    }
+    let row_digests = row_digests.into_boxed_slice();
+    let digest = super::identity::unit_encoding::combine_function_digests(&row_digests);
     // Placeholder identity replaced by caller or `attach_verified_module_context`.
     Ok(PsiOptimizationUnit {
         identity: OptimizationUnitIdentity::from_canonical_bytes(b"pending canonical content"),
@@ -130,7 +149,8 @@ fn build_psi_optimization_unit_unhashed(
         runtime_evidence: None,
         functions: super::OptimizationFunctions {
             rows: functions,
-            digest: super::identity::unit_encoding::function_digest(&plan.functions),
+            row_digests,
+            digest,
         },
     })
 }
@@ -1876,8 +1896,12 @@ pub fn refresh_functions_after_abstract_inlining(
         rebuilt.evidence_contract_lanes = previous.evidence_contract_lanes.clone();
         rebuilt.declared_service_reach = previous.declared_service_reach.clone();
         unit.functions.rows[unit_index] = rebuilt;
+        if let Some(slot) = unit.functions.row_digests.get_mut(unit_index) {
+            *slot = super::identity::unit_encoding::function_row_digest(abstract_function);
+        }
     }
-    unit.functions.digest = super::identity::unit_encoding::function_digest(&plan.functions);
+    unit.functions.digest =
+        super::identity::unit_encoding::combine_function_digests(&unit.functions.row_digests);
     unit.identity = recompute_psi_optimization_unit_identity(unit);
     Ok(())
 }

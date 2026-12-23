@@ -732,7 +732,7 @@ public machine verify_published_object_custody(
 public machine verify_isa_conformance_descriptors(
     input: IsaConformanceInput,
     syscall_accesses: @[u8],
-    effect_catalog: @|system_call|::MachineEffectCatalog
+    effect_declarations: @[|system_call|::MachineEffectDeclaration]
 ) -> DomainCheckResult {
     let architecture: u8 = |isa_conformance|::target_architecture(input.target_profile);
     transition architecture == 0u8 {
@@ -781,7 +781,7 @@ public machine verify_isa_conformance_descriptors(
                                         detail_code: architecture as u32
                                     },
                                 false -> {
-                                    transition !|system_call|::validate_machine_effect_catalog(effect_catalog) {
+                                    transition !|system_call|::validate_machine_effect_catalog_slice(effect_declarations) {
                                         true -> DomainCheckResult {
                                                 passed: false,
                                                 status_code: ISA_ERR_EFFECT_CATALOG_INVALID,

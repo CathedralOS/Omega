@@ -2166,7 +2166,6 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 }
             }
             if let Some(snapshots) = &captured_snapshots
-                && lowered.ranked_scc.is_none()
                 && machine_slot < snapshots.len()
                 && let (Ok(layout_calls), Ok(layout_returns), Ok(content_returns)) = (
                     terminal_semantics::layout_call_conditions_in(analyses, lowered),

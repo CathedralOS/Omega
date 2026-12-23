@@ -850,7 +850,8 @@ impl SideTableBuildInterval {
     ) -> Result<LoweredBuildSubject, Vec<Diagnostic>> {
         use diagnostics::DiagnosticStage;
         use prepared_typed_trees_to_lowered_program::{
-            SideTableLoweringInput, lower_from_side_tables_with_providers_and_publication,
+            BuildPreludeLoweringReuse, SideTableLoweringInput,
+            lower_from_side_tables_with_providers_publication_calls_and_prelude,
         };
 
         let Self {
@@ -884,7 +885,7 @@ impl SideTableBuildInterval {
             .record_result_counted(
                 artifacts::compile_timings::source::LOWER,
                 || {
-                    lower_from_side_tables_with_providers_and_publication(
+                    lower_from_side_tables_with_providers_publication_calls_and_prelude(
                         SideTableLoweringInput {
                             syntax: &program.ast,
                             dense_index: &program.dense_index,
@@ -898,7 +899,9 @@ impl SideTableBuildInterval {
                         &[],
                         &[],
                         publication,
+                        BuildPreludeLoweringReuse::default(),
                     )
+                    .map(|(elaboration, _)| elaboration)
                     .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
                 },
                 |result| match result {
