@@ -1,3 +1,4 @@
+use {compiler_foundation}/language-core/intrinsics/float_operations.omg as floats;
 use proofs/bounds/collection_bounds.omg;
 use field_restoration.omg;
 use proofs/bounds/value_origins.omg;
@@ -65,6 +66,88 @@ machine indirect_args_match(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// The numeric operations in this span have homogeneous arguments. Check
+// the catalog signature before the ordinary argument walk proves SSA use.
+machine valid_float_operation(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    inst: |lpir|::LoweredInst
+) -> bool8 {
+    let key: u32 = inst.arg_a;
+    let start: u64 = inst.arg_b as u64;
+    let n: u64 = inst.imm_u64;
+    transition {
+        n == 0 || n > 3 || start +| n > program.args.length || start +| n >(program.arg_count as u64) -> false,
+        inst.op != |lpir|::OP_FLOAT_OPERATION || (key as u64) >= |floats|::CANONICAL_FLOAT_OPERATION_COUNT -> false,
+        // Operator spellings use arithmetic instructions. Float-to-integer
+        // policies and FloatClass require facts beyond a scalar signature.
+        key < 10 || (key >= 40 && key < 58) -> false,
+        _ -> {
+            // In the canonical catalog each operation pairs F32 then F64,
+            // except the two consecutive eight-entry integer conversion sets.
+            let narrow: bool8 = match key >= 24 && key < 40 {
+                true -> key < 32,
+                false -> key % 2 == 0
+            };
+            let float_ty: u32 = match narrow {
+                true -> |lowered_types|::TYPE_F32,
+                false -> |lowered_types|::TYPE_F64
+            };
+            let input: u32 = match {
+                key == 22 -> |lowered_types|::TYPE_F64,
+                key == 23 -> |lowered_types|::TYPE_F32,
+                key >= 24 && key < 40 -> integer_source(key % 8),
+                _ -> float_ty
+            };
+            let valid_result: bool8 = match key >= 58 && key < 68 {
+                true -> inst.type_id == |lowered_types|::TYPE_BOOL || |lowered_types|::boolean_width(@facts.pool, inst.type_id) == 8,
+                false -> inst.type_id == float_ty
+            };
+            let arity: u64 = match {
+                key < 12 || (key >= 16 && key < 18) || (key >= 22 && key < 68) || (key >= 92 && key < 98) -> 1,
+                key < 16 || key >= 98 -> 3,
+                _ -> 2
+            };
+            valid_result && n == arity && operands(program, start, n, input)
+        }
+    }
+
+    machine integer_source(
+        index: u32
+    ) -> u32 {
+        match index {
+            0 -> |lowered_types|::TYPE_I8,
+            1 -> |lowered_types|::TYPE_I16,
+            2 -> |lowered_types|::TYPE_I32,
+            3 -> |lowered_types|::TYPE_I64,
+            4 -> |lowered_types|::TYPE_U8,
+            5 -> |lowered_types|::TYPE_U16,
+            6 -> |lowered_types|::TYPE_U32,
+            _ -> |lowered_types|::TYPE_U64
+        }
+    }
+
+    machine operands(
+        program: @|lpir|::LoweredProgram,
+        at: u64,
+        n: u64,
+        ty: u32
+    ) -> bool8
+        terminates by n {
+        transition {
+            n == 0 -> true,
+            at >= program.args.length -> false,
+            _ -> {
+                let value: u64 = program.args[at] as u64;
+                transition value > 0 && value <= (program.inst_count as u64) && value <= program.insts.length && program.insts[value - 1].type_id == ty {
+                    true -> operands(program, at + 1, n - 1, ty),
+                    false -> false
                 }
             }
         }

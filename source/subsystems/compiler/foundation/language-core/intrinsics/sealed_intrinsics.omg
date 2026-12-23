@@ -3,6 +3,7 @@
 
 use language-core/bundled_files.omg as files;
 use language-core/intrinsics/byte_predicates.omg as bp;
+use language-core/intrinsics/float_operations.omg as floats;
 use language-core/machine/cpu_features.omg as cf;
 use language-core/machine/native_arch.omg as na;
 
@@ -115,6 +116,8 @@ public const SCALAR_BIT_LEADING_ZEROS_U64: u8 = 2u8;
 public const SCALAR_BIT_LEADING_ZEROS_U32: u8 = 3u8;
 public const SCALAR_BIT_SWAP_BYTES_U64: u8 = 4u8;
 public const SCALAR_BIT_SWAP_BYTES_U32: u8 = 5u8;
+public const SCALAR_BIT_COUNT_ONES_U64: u8 = 6u8;
+public const SCALAR_BIT_COUNT_ONES_U32: u8 = 7u8;
 
 public const NATIVE_BORROW_SHARED_AT: u8 = 0u8;
 public const NATIVE_BORROW_MUTABLE_AT: u8 = 1u8;
@@ -438,18 +441,13 @@ public machine sealed_intrinsic_classify_bundled(
                 bytes_eq(declaration, "Float::meaning32") -> found_si(SI_COMPILER_PRIMITIVE, CP_FLOAT_PROJECTION, 0u8),
                 bytes_eq(declaration, "Float::meaning64") -> found_si(SI_COMPILER_PRIMITIVE, CP_FLOAT_PROJECTION, 0u8),
                 sealed_declaration_member_of("FloatSemantics", declaration) -> found_si(SI_COMPILER_PRIMITIVE, CP_FLOAT_SEMANTICS, 0u8),
-                sealed_declaration_member_of("Float", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
-                sealed_declaration_member_of("F32", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
-                sealed_declaration_member_of("F64", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
-                sealed_declaration_member_of("I8", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
-                sealed_declaration_member_of("I16", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
-                sealed_declaration_member_of("I32", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
-                sealed_declaration_member_of("I64", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
-                sealed_declaration_member_of("U8", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
-                sealed_declaration_member_of("U16", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
-                sealed_declaration_member_of("U32", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
-                sealed_declaration_member_of("U64", declaration) -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0u8, 0u8),
-                _ -> none_si()
+                _ -> {
+                    let entry: |floats|::FloatOperationEntry = |floats|::float_declaration_lookup(declaration);
+                    transition entry.found && entry.index <= 255 {
+                        true -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0, entry.index as u8),
+                        false -> none_si()
+                    }
+                }
             }
         },
         |files|::BF_CORE_INDEXING -> {
@@ -477,6 +475,8 @@ public machine sealed_intrinsic_classify_bundled(
                 bytes_eq(declaration, "leading_zeros_u32") -> found_si(SI_COMPILER_PRIMITIVE, CP_SCALAR_BIT, SCALAR_BIT_LEADING_ZEROS_U32),
                 bytes_eq(declaration, "swap_bytes_u64") -> found_si(SI_COMPILER_PRIMITIVE, CP_SCALAR_BIT, SCALAR_BIT_SWAP_BYTES_U64),
                 bytes_eq(declaration, "swap_bytes_u32") -> found_si(SI_COMPILER_PRIMITIVE, CP_SCALAR_BIT, SCALAR_BIT_SWAP_BYTES_U32),
+                bytes_eq(declaration, "count_ones_u64") -> found_si(SI_COMPILER_PRIMITIVE, CP_SCALAR_BIT, SCALAR_BIT_COUNT_ONES_U64),
+                bytes_eq(declaration, "count_ones_u32") -> found_si(SI_COMPILER_PRIMITIVE, CP_SCALAR_BIT, SCALAR_BIT_COUNT_ONES_U32),
                 _ -> none_si()
             }
         },

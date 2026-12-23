@@ -1,3 +1,5 @@
+use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
+use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg as plans;
 use driver/source_batch/provider_members.omg as providers;
 use {omega_source_text}/source_text.omg as src;
@@ -1621,6 +1623,118 @@ machine lower_byte_module(
     ];
     prepare_files(bytes, entry, @files[..], pair);
     check(lower_files(bytes, entry, pair, program) in |lower|::ModuleResult::Complete);
+}
+
+public machine test_installed_float_operations_retain_catalog_and_operands()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap {
+    let bytes: @[u8] = "use {omega}/language/core/float/float_operations.omg as ops; machine main() { let x: f32 = |ops|::F32::from_u8(42); let y: f32 = |ops|::F32::divide_toward_positive(x, x); let z: f32 = |ops|::F32::fused_multiply_add(x, y, x); }language/core/float/float_operations.omgpublic boundary machine F32::from_u8(value: u8) -> f32; public boundary machine F32::divide_toward_positive(left: f32, right: f32) -> f32; public boundary machine F32::fused_multiply_add(left: f32, right: f32, addend: f32) -> f32;";
+    let expected: [u32; 3] = [28, 88, 14];
+    let arity: [u64; 3] = [1, 2, 3];
+    check_installed_calls(bytes, 226, 40, |core_files|::BF_CORE_FLOAT_OPERATIONS, |ir|::OP_FLOAT_OPERATION, @expected[..], @arity[..]);
+}
+
+public machine test_installed_scalar_bits_retain_catalog_and_operands()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap {
+    let bytes: @[u8] = "use {omega}/language/core/numeric/integer.omg as ops; machine main() { let x: u64 = |ops|::trailing_zeros_u64(42); let y: u64 = |ops|::leading_zeros_u64(x); let z: u64 = |ops|::swap_bytes_u64(y); let w: u64 = |ops|::count_ones_u64(z); }language/core/numeric/integer.omgpublic machine trailing_zeros_u64(value: u64) -> u64 reaches none; public machine leading_zeros_u64(value: u64) -> u64 reaches none; public machine swap_bytes_u64(value: u64) -> u64 reaches none; public machine count_ones_u64(value: u64) -> u64 reaches none;";
+    let expected: [u32; 4] = [0, 1, 2, 3];
+    let arity: [u64; 4] = [0, 0, 0, 0];
+    check_installed_calls(bytes, 236, 33, |core_files|::BF_CORE_INTEGER, |ir|::OP_SCALAR_BIT, @expected[..], @arity[..]);
+}
+
+public machine test_installed_aarch64_cpu_query_retains_feature()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap {
+    let bytes: @[u8] = "use {omega}/language/core/hardware/aarch64.omg as ops; machine main() { let supported: bool8 = |ops|::cpu_supports(|ops|::Feature::Neon); }language/core/hardware/aarch64.omg// Closed CPU features for the aarch64 instruction catalog.\npublic data Feature [copy] {\n    case Neon;\n    case DotProd;\n    case Pmull;\n    case Sha3;\n    case Sve;\n}\n\npublic machine cpu_supports(\n    feature: Feature\n) -> bool8\n    reaches none;\n";
+    let expected: [u32; 1] = [|cpu|::CPU_ARCH_AARCH64 as u32];
+    let arity: [u64; 1] = [0];
+    check_installed_calls(bytes, 139, 34, 0, |ir|::OP_CPU_SUPPORTS, @expected[..], @arity[..]);
+}
+
+public machine test_installed_x86_64_cpu_query_retains_feature()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap {
+    let bytes: @[u8] = "use {omega}/language/core/hardware/x86_64.omg as ops; machine main() { let supported: bool8 = |ops|::cpu_supports(|ops|::Feature::Ssse3); }language/core/hardware/x86_64.omg// Closed CPU features for the x86_64 instruction catalog.\npublic data Feature [copy] {\n    case Sse2;\n    case Sse3;\n    case Ssse3;\n    case Sse4_1;\n    case Sse4_2;\n    case Avx;\n    case Avx2;\n    case Fma;\n    case Pclmulqdq;\n    case Avx512f;\n    case Avx512bw;\n    case Avx512dq;\n    case Avx512vl;\n    case F16c;\n    case AvxVnni;\n    case AesNi;\n    case ShaNi;\n    case CompareExchange16Bytes;\n    case Avx512Vnni;\n    case Bmi2;\n    case Bmi1;\n}\n\npublic machine cpu_supports(\n    feature: Feature\n) -> bool8\n    reaches none;\n";
+    let expected: [u32; 1] = [|cpu|::CPU_ARCH_X86_64 as u32];
+    let arity: [u64; 1] = [0];
+    check_installed_calls(bytes, 139, 33, 0, |ir|::OP_CPU_SUPPORTS, @expected[..], @arity[..]);
+}
+
+machine check_installed_calls(
+    bytes: @[u8],
+    start: u64,
+    path_len: u64,
+    file_id: u8,
+    opcode: u8,
+    expected: @[u32],
+    arity: @[u64]
+)
+    crashes? Trap {
+    check(start <= bytes.length && path_len <= bytes.length - start);
+    let source: u64 = start + path_len;
+    check(source <= bytes.length);
+    let entry: @[u8] = @bytes[..start];
+    let files: [|custody|::SourceFile; 2] = [
+        file(0, 0, start),
+        |custody|::SourceFile {
+            source_id: |source_text|::source_id_new(1),
+            origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+            path: |custody|::TextSpan { start: start, len: path_len },
+            source: |custody|::TextSpan { start: source, len: bytes.length - source },
+            ..
+        }
+    ];
+    mutable program: |ir|::LoweredProgram;
+    mutable pair: PreparedPair;
+    prepare_files(bytes, entry, @files[..], @mutable pair);
+    // The CPU fixtures use complete sources. For longer files, first check
+    // that a short declaration with an installed path fails authentication,
+    // then supply only the module identity to isolate lowering.
+    let owner: u64 = pair.bindings[1].module_scope as u64;
+    check(owner > 0 && owner <= pair.symbols.module_intrinsic_file.length);
+    match file_id == 0 {
+        true -> check(pair.symbols.module_intrinsic_file[owner - 1] != 0),
+        false -> {
+            check(pair.symbols.module_intrinsic_file[owner - 1] == 0);
+            pair.symbols.module_intrinsic_file[owner - 1] = file_id;
+        }
+    };
+    check(lower_files(bytes, entry, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
+    check(scan(@program, opcode, expected, arity, 0, 0) == expected.length);
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        opcode: u8,
+        expected: @[u32],
+        arity: @[u64],
+        at: u64,
+        count: u64
+    ) -> u64
+        crashes? Trap
+        terminates by ((program.inst_count as u64) -| at) {
+        transition {
+            at >= (program.inst_count as u64) -> count,
+            at >= program.insts.length -> 0,
+            _ -> {
+                let inst: |ir|::LoweredInst = program.insts[at];
+                check(inst.op != |ir|::OP_CALL && inst.op != |ir|::OP_BOUNDARY_CALL);
+                transition inst.op == opcode {
+                    false -> scan(program, opcode, expected, arity, at + 1, count),
+                    true -> {
+                        check(count < expected.length && count < arity.length);
+                        check(inst.arg_a == expected[count] && inst.imm_u64 == arity[count]);
+                        match opcode {
+                            |ir|::OP_FLOAT_OPERATION -> check((inst.arg_b as u64) +| inst.imm_u64 <= (program.arg_count as u64)),
+                            |ir|::OP_SCALAR_BIT -> check(inst.arg_b > 0 && (inst.arg_b as u64) <= at),
+                            _ -> check(inst.arg_b > 0)
+                        };
+                        scan(program, opcode, expected, arity, at + 1, count +| 1)
+                    }
+                }
+            }
+        }
+    }
 }
 
 public machine test_installed_byte_words_preserve_view_offset_and_width()
