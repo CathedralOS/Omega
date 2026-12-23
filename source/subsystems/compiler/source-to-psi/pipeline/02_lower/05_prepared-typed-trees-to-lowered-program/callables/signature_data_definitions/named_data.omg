@@ -41,15 +41,6 @@ public data MatchArmDesc [copy] {
     all_payload_once_or_rest: bool8;
 }
 
-public data NamedMatchInput [copy] {
-    has_expected_result: bool8;
-    single_valid_match_capture: bool8;
-    result_is_strict_sort: bool8;
-    case_count: u64;
-    arm_count: u64;
-    arms: [MatchArmDesc; 8];
-}
-
 public data NamedMatchResult [copy] {
     status: u64;
     boxed_strict_motive: bool8;
@@ -311,19 +302,4 @@ public machine check_named_match_into(
                     }
             }
     }
-}
-
-public machine check_named_match(
-    input: @NamedMatchInput
-) -> NamedMatchResult {
-    mutable covered: [bool8; 8];
-    check_named_match_into(
-        input.has_expected_result,
-        input.single_valid_match_capture,
-        input.result_is_strict_sort,
-        input.case_count,
-        @input.arms[..],
-        input.arm_count,
-        @mutable covered[..]
-    )
 }

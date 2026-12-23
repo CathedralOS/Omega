@@ -37,9 +37,11 @@ public machine callables_select_function_strategy(
 }
 
 public machine callables_validate_fuel_shape(
-    shape: @|sfl|::FuelDataShape
+    is_data: bool8,
+    is_mutual: bool8,
+    case_arities: @[u64]
 ) -> |sfl|::FuelShapeCheck {
-    |sfl|::validate_fuel_shape(shape)
+    |sfl|::validate_fuel_shape_slice(is_data, is_mutual, case_arities)
 }
 
 public machine callables_checked_add_u64(

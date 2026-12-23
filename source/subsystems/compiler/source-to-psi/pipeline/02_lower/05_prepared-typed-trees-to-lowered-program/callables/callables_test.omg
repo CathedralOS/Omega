@@ -803,17 +803,9 @@ public machine test_wired_callables_child_subpackages()
     assert_eq_u64(|cep|::callables_select_function_strategy(@bad_spec).status, |sff|::fn_err_structural_guarantee());
 
     // 5. stage05_signature_fuel_and_lifted
-    let ok_fuel: |sfl|::FuelDataShape = |sfl|::FuelDataShape {
-        is_data: true,
-        is_mutual: false,
-        case_count: 2u64,
-        case_arities: [0u64, 1u64, 0u64, 0u64],
-        case_has_recursive: [false, true, false, false]
-    };
-    mutable bad_fuel: |sfl|::FuelDataShape = ok_fuel;
-    bad_fuel.is_mutual = true;
-    let ok_fr: |sfl|::FuelShapeCheck = |cep|::callables_validate_fuel_shape(@ok_fuel);
-    let bad_fr: |sfl|::FuelShapeCheck = |cep|::callables_validate_fuel_shape(@bad_fuel);
+    let arities: [u64; 2] = [0u64, 1u64];
+    let ok_fr: |sfl|::FuelShapeCheck = |cep|::callables_validate_fuel_shape(true, false, @arities[..]);
+    let bad_fr: |sfl|::FuelShapeCheck = |cep|::callables_validate_fuel_shape(true, true, @arities[..]);
     assert_eq_u64(ok_fr.status, |sfl|::fuel_ok());
     assert_true(ok_fr.zero_case == 0u64 && ok_fr.succ_case == 1u64);
     assert_eq_u64(bad_fr.status, |sfl|::fuel_err_mutual_data());

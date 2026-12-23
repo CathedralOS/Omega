@@ -163,23 +163,10 @@ public data MutualGroupEntry [copy] {
     subject_slot: u64;
 }
 
-public data MutualGroupResult [copy] {
-    status: u64;
-    member_count: u64;
-    entries: [MutualGroupEntry; 8];
-    data_lookups: u64;
-}
-
 public data MutualGroupSliceResult [copy] {
     status: u64;
     member_count: u64;
     data_lookups: u64;
-}
-
-public data MutualLawsResult [copy] {
-    status: u64;
-    assigned_count: u64;
-    member_machines: [u64; 4];
 }
 
 public data MutualLawsSliceResult [copy] {
@@ -1023,44 +1010,6 @@ public machine compute_mutual_group_slice(
     }
 }
 
-public machine compute_mutual_group(
-    machines: @[MachineFunctionSpec],
-    machine_count: u64,
-    origin_id: u64,
-    block_first: u64,
-    block_members: u64
-) -> MutualGroupResult {
-    mutable queue: [u64; 8];
-    mutable reached_ids: [u64; 8];
-    mutable reached_has_member: [bool8; 8];
-    mutable reached_members: [u64; 8];
-    mutable reached_subjects: [u64; 8];
-    mutable origin_seen: [u64; 8];
-    mutable entries: [MutualGroupEntry; 8];
-    mutable seen_members: [u64; 8];
-    let res: MutualGroupSliceResult = compute_mutual_group_slice(
-        machines,
-        machine_count,
-        origin_id,
-        block_first,
-        block_members,
-        @mutable queue[..],
-        @mutable reached_ids[..],
-        @mutable reached_has_member[..],
-        @mutable reached_members[..],
-        @mutable reached_subjects[..],
-        @mutable origin_seen[..],
-        @mutable entries[..],
-        @mutable seen_members[..]
-    );
-    MutualGroupResult {
-        status: res.status,
-        member_count: res.member_count,
-        entries: entries,
-        data_lookups: res.data_lookups
-    }
-}
-
 machine zero_u64_slice_loop(
     buf: @mutable [u64],
     idx: u64
@@ -1205,44 +1154,5 @@ public machine validate_mutual_laws_slice(
                     }
             }
         }
-    }
-}
-
-public machine validate_mutual_laws(
-    machines: @[MachineFunctionSpec],
-    machine_count: u64,
-    origin_id: u64,
-    block_first: u64,
-    block_members: u64
-) -> MutualLawsResult {
-    mutable queue: [u64; 8];
-    mutable reached_ids: [u64; 8];
-    mutable reached_has_member: [bool8; 8];
-    mutable reached_members: [u64; 8];
-    mutable reached_subjects: [u64; 8];
-    mutable origin_seen: [u64; 8];
-    mutable entries: [MutualGroupEntry; 8];
-    mutable seen_members: [u64; 8];
-    mutable assigned: [u64; 4];
-    let res: MutualLawsSliceResult = validate_mutual_laws_slice(
-        machines,
-        machine_count,
-        origin_id,
-        block_first,
-        block_members,
-        @mutable queue[..],
-        @mutable reached_ids[..],
-        @mutable reached_has_member[..],
-        @mutable reached_members[..],
-        @mutable reached_subjects[..],
-        @mutable origin_seen[..],
-        @mutable entries[..],
-        @mutable seen_members[..],
-        @mutable assigned[..]
-    );
-    MutualLawsResult {
-        status: res.status,
-        assigned_count: res.assigned_count,
-        member_machines: assigned
     }
 }

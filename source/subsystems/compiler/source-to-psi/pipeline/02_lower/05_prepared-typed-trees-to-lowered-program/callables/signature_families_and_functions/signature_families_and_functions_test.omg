@@ -127,7 +127,8 @@ public machine test_indexed_family_declaration_and_constraints()
     crashes? Trap {
     let family: |ifam|::FamilyRecordSpec = make_sample_family();
     let terms: [|ifam|::FamilyTermNode; 16] = make_sample_terms();
-    let ok_res: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@family, @terms[..], 4u64, 7u64);
+    mutable term_stack: [u64; 16];
+    let ok_res: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@family, @terms[..], 4u64, 7u64, @mutable term_stack[..]);
     assert_true(ok_res.status == |ifam|::fam_ok());
     assert_true(ok_res.declared.valid);
     assert_true(ok_res.declared.family_index == 7u64);
@@ -137,13 +138,13 @@ public machine test_indexed_family_declaration_and_constraints()
     // Reject a case with a Name child index term.
     mutable bad_term_family: |ifam|::FamilyRecordSpec = make_sample_family();
     bad_term_family.cases[1].child_terms[0] = 3u64;
-    let bad_term_res: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@bad_term_family, @terms[..], 4u64, 7u64);
+    let bad_term_res: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@bad_term_family, @terms[..], 4u64, 7u64, @mutable term_stack[..]);
     assert_true(bad_term_res.status == |ifam|::fam_err_invalid_child_term());
 
     // Reject a case with zero non-case constraint parts.
     mutable empty_c_family: |ifam|::FamilyRecordSpec = make_sample_family();
     empty_c_family.cases[0].requires_non_case_parts = 0u64;
-    let empty_c_res: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@empty_c_family, @terms[..], 4u64, 7u64);
+    let empty_c_res: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@empty_c_family, @terms[..], 4u64, 7u64, @mutable term_stack[..]);
     assert_true(empty_c_res.status == |ifam|::fam_err_empty_case_constraints());
 }
 
@@ -152,7 +153,8 @@ public machine test_evidence_and_family_theorem_laws()
     crashes? Trap {
     let family: |ifam|::FamilyRecordSpec = make_sample_family();
     let terms: [|ifam|::FamilyTermNode; 16] = make_sample_terms();
-    let dec: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@family, @terms[..], 4u64, 0u64);
+    mutable term_stack: [u64; 16];
+    let dec: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@family, @terms[..], 4u64, 0u64, @mutable term_stack[..]);
     assert_true(dec.status == |ifam|::fam_ok());
 
     mutable declared_list: [|ifam|::FamilyDeclared; 4];
@@ -278,20 +280,73 @@ public machine test_mutual_member_group_and_laws()
     assert_true(mem10.subject_slot == 1u64);
     assert_true(mem10.data_lookups == 1u64);
 
-    let grp: |fns|::MutualGroupResult = |fns|::compute_mutual_group(@machines[..], 3u64, 10u64, 50u64, 2u64);
+    mutable queue: [u64; 8];
+    mutable reached_ids: [u64; 8];
+    mutable reached_has_member: [bool8; 8];
+    mutable reached_members: [u64; 8];
+    mutable reached_subjects: [u64; 8];
+    mutable origin_seen: [u64; 8];
+    mutable entries: [|fns|::MutualGroupEntry; 8];
+    mutable seen_members: [u64; 8];
+    mutable assigned: [u64; 4];
+
+    let grp: |fns|::MutualGroupSliceResult = |fns|::compute_mutual_group_slice(
+        @machines[..],
+        3u64,
+        10u64,
+        50u64,
+        2u64,
+        @mutable queue[..],
+        @mutable reached_ids[..],
+        @mutable reached_has_member[..],
+        @mutable reached_members[..],
+        @mutable reached_subjects[..],
+        @mutable origin_seen[..],
+        @mutable entries[..],
+        @mutable seen_members[..]
+    );
     assert_true(grp.status == |fns|::fn_ok_mutual());
     assert_true(grp.member_count == 2u64);
     assert_true(grp.data_lookups == 2u64);
 
-    let laws: |fns|::MutualLawsResult = |fns|::validate_mutual_laws(@machines[..], 3u64, 10u64, 50u64, 2u64);
+    let laws: |fns|::MutualLawsSliceResult = |fns|::validate_mutual_laws_slice(
+        @machines[..],
+        3u64,
+        10u64,
+        50u64,
+        2u64,
+        @mutable queue[..],
+        @mutable reached_ids[..],
+        @mutable reached_has_member[..],
+        @mutable reached_members[..],
+        @mutable reached_subjects[..],
+        @mutable origin_seen[..],
+        @mutable entries[..],
+        @mutable seen_members[..],
+        @mutable assigned[..]
+    );
     assert_true(laws.status == |fns|::fn_ok_mutual());
     assert_true(laws.assigned_count == 2u64);
-    assert_true(laws.member_machines[0] == 10u64);
-    assert_true(laws.member_machines[1] == 30u64);
+    assert_true(assigned[0] == 10u64);
+    assert_true(assigned[1] == 30u64);
 
     // Duplicate member dispatch in the same cycle must be refused.
     machines[2].formals[0].data_entry = 50u64;
-    let dup_grp: |fns|::MutualGroupResult = |fns|::compute_mutual_group(@machines[..], 3u64, 10u64, 50u64, 2u64);
+    let dup_grp: |fns|::MutualGroupSliceResult = |fns|::compute_mutual_group_slice(
+        @machines[..],
+        3u64,
+        10u64,
+        50u64,
+        2u64,
+        @mutable queue[..],
+        @mutable reached_ids[..],
+        @mutable reached_has_member[..],
+        @mutable reached_members[..],
+        @mutable reached_subjects[..],
+        @mutable origin_seen[..],
+        @mutable entries[..],
+        @mutable seen_members[..]
+    );
     assert_true(dup_grp.status == |fns|::fn_err_mutual_dup_member());
 }
 
@@ -306,8 +361,9 @@ public machine test_signature_families_and_functions_entrypoints_wiring()
     assert_true(|entry|::validate_dispatch_arms(@arms[..], 1u64, 2u64) == |fns|::fn_err_bad_arms());
 
     let terms: [|ifam|::FamilyTermNode; 1] = [|ifam|::FamilyTermNode { kind: |ifam|::term_kind_index(), arg0: 0u64, arg1: 0u64 }];
-    assert_true(|entry|::eval_family_term_valid(@terms[..], 1u64, 0u64, 1u64, 0u64));
-    assert_true(!|entry|::eval_family_term_valid(@terms[..], 1u64, 0u64, 0u64, 0u64));
+    mutable stack: [u64; 4];
+    assert_true(|entry|::eval_family_term_valid_into(@terms[..], 1u64, 0u64, 1u64, 0u64, @mutable stack[..]));
+    assert_true(!|entry|::eval_family_term_valid_into(@terms[..], 1u64, 0u64, 0u64, 0u64, @mutable stack[..]));
 }
 
 machine fill_u64_dirty_fn(
@@ -396,10 +452,6 @@ public machine test_unbounded_mutual_group_and_laws_slices()
     dead_end.formals[0] = |fns|::MachineParamRecord { is_self_containing_record: true, data_entry: 500u64 };
     dead_end.callee_count = 0u64;
     machines[20] = dead_end;
-
-    // Legacy 8-slot wrapper must fail closed with fn_err_capacity.
-    let legacy_grp: |fns|::MutualGroupResult = |fns|::compute_mutual_group(@machines[..], 21u64, 100u64, 500u64, 12u64);
-    assert_true(legacy_grp.status == |fns|::fn_err_capacity());
 
     mutable queue: [u64; 32];
     mutable reached_ids: [u64; 32];
@@ -583,10 +635,9 @@ public machine test_eval_family_term_valid_unbounded_stack_twins()
     mutable stack_32: [u64; 32];
     assert_true(|entry|::eval_family_term_valid_into(@terms[..], 41u64, 0u64, 1u64, 1u64, @mutable stack_32[..]));
 
-    // Negative twin 1: undersized 16-slot stack and legacy wrapper fail closed.
+    // Negative twin 1: undersized 16-slot stack fails closed.
     mutable stack_16: [u64; 16];
     assert_true(!|entry|::eval_family_term_valid_into(@terms[..], 41u64, 0u64, 1u64, 1u64, @mutable stack_16[..]));
-    assert_true(!|ifam|::eval_family_term_valid(@terms[..], 41u64, 0u64, 1u64, 1u64));
 
     // Negative twin 2: out-of-range index leaf at depth 20 is caught and refused.
     terms[40u64] = |ifam|::FamilyTermNode { kind: |ifam|::term_kind_index(), arg0: 5u64, arg1: 0u64 };

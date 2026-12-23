@@ -9,24 +9,6 @@
 use lifted_operations.omg as lo;
 use recursion_fuel.omg as rf;
 
-public machine analyze_lift_shape(
-    input: @|lo|::LiftShapeInput
-) -> |lo|::LiftShapeResult {
-    |lo|::analyze_lift_shape(input)
-}
-
-public machine plan_lifted_function(
-    input: @|lo|::LiftFunctionInput
-) -> |lo|::LiftFunctionResult {
-    |lo|::plan_lifted_function(input)
-}
-
-public machine plan_lifted_obligations(
-    input: @|lo|::LiftFunctionInput
-) -> |lo|::LiftFunctionResult {
-    |lo|::plan_lifted_obligations(input)
-}
-
 public machine analyze_lift_shape_with_slices(
     meta: @|lo|::LiftShapeMeta,
     formals: @[|lo|::LiftFormalSpec],
@@ -78,24 +60,12 @@ public machine plan_lifted_obligations_from_shape(
     )
 }
 
-public machine validate_fuel_shape(
-    shape: @|rf|::FuelDataShape
-) -> |rf|::FuelShapeCheck {
-    |rf|::validate_fuel_shape(shape)
-}
-
 public machine validate_fuel_shape_slice(
     is_data: bool8,
     is_mutual: bool8,
     case_arities: @[u64]
 ) -> |rf|::FuelShapeCheck {
     |rf|::validate_fuel_shape_slice(is_data, is_mutual, case_arities)
-}
-
-public machine plan_by_fuel(
-    input: @|rf|::FuelPlanInput
-) -> |rf|::FuelPlanResult {
-    |rf|::plan_by_fuel(input)
 }
 
 public machine plan_by_fuel_with_cases(
@@ -109,12 +79,6 @@ public machine plan_by_fuel_with_cases(
     case_arities: @[u64]
 ) -> |rf|::FuelPlanResult {
     |rf|::plan_by_fuel_with_cases(callable_count, formal_count, measure_slot, has_natural_order, has_inhabitant, is_data, is_mutual, case_arities)
-}
-
-public machine plan_unfolding_case(
-    input: @|rf|::UnfoldingInput
-) -> |rf|::UnfoldingResult {
-    |rf|::plan_unfolding_case(input)
 }
 
 public machine plan_unfolding_case_slice(
