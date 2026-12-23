@@ -344,7 +344,7 @@ machine transfer_value(
         transition {
             block_id == 0 || block >= program.blocks.length -> false,
             program.blocks[block].terminator_kind != |lpir|::TERM_RETURN || slot < (program.blocks[block].inst_start as u64) -> false,
-            field.arg_a == 0 || parent >= program.insts.length || local >= program.locals.length || !program.locals[local].is_param -> false,
+            field.arg_a == 0 || parent >= program.insts.length || local >= program.locals.length -> false,
             _ -> {
                 let load: |lpir|::LoweredInst = program.insts[parent];
                 let kind: u8 = |lowered_types|::type_kind(@facts.pool, load.type_id);
