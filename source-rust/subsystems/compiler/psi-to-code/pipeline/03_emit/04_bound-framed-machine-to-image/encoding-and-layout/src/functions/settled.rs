@@ -56,13 +56,22 @@ pub(super) fn settle(
         && (rules.relax_conditional_branches || rules.elide_fallthrough_jumps))
         .then(|| Arc::clone(&program.layout));
     let relaxation = if rules.relax_conditional_branches {
-        let record = x86_branch_relaxation::stage_optimized_x86_branch_relaxation(
-            program.context.physical(),
-            &program.layout,
-            controls,
-            budget,
-            audit,
-        )
+        let record = if audit {
+            x86_branch_relaxation::stage_optimized_x86_branch_relaxation(
+                program.context.physical(),
+                &program.layout,
+                controls,
+                budget,
+                true,
+            )
+        } else {
+            x86_branch_relaxation::stage_optimized_x86_branch_relaxation_owned(
+                program.context.physical(),
+                program.layout,
+                controls,
+                budget,
+            )
+        }
         .map_err(ResolvedLayoutOptimizationError::Relaxation)?;
         use machine_code::layout::X86BranchRelaxationRun;
         if rules.elide_fallthrough_jumps && !audit {
