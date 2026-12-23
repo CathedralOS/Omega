@@ -2,51 +2,51 @@
 // boundary entry plans and indexes them by `(registrar_machine, operation)`
 // in placement order.
 
-use crate::target_lowering::dense_id_map::SortedMap;
+use crate::target_lowering::dense_id_map::{DenseIdMap, SortedMap};
 use crate::target_lowering::{LoweringError, NativeCallbackArgumentErrorKind};
-use abstract_operations::{AbstractOperation, AbstractOperationPlan};
+use abstract_operations::{AbstractFunction, AbstractOperation};
 use calling_conventions::validate_boundary_entry_plan_with_callback_materializations;
 use calling_conventions::{CallSignature, NativePlace, ValueShape};
-use semantic_vocabulary::OperationId;
+use semantic_vocabulary::{MachineId, OperationId};
 use target::NativeTarget;
 
-pub(crate) type NativeCallbacksByOperation = SortedMap<
-    (semantic_vocabulary::MachineId, OperationId),
-    Vec<target_operations::TargetNativeCallbackArgument>,
->;
+pub(crate) type NativeCallbacksByOperation =
+    SortedMap<(MachineId, OperationId), Vec<target_operations::TargetNativeCallbackArgument>>;
 
 pub(crate) fn bind_native_callback_arguments(
-    plan: &AbstractOperationPlan,
+    functions_by_machine: &DenseIdMap<MachineId, &AbstractFunction>,
     target: NativeTarget,
     admitted_rows: &[crate::target_lowering::AdmittedNativeCallbackArgument],
 ) -> Result<NativeCallbacksByOperation, LoweringError> {
-    let mut native_callbacks_by_operation = NativeCallbacksByOperation::new();
+    let mut seen_keys = Vec::with_capacity(admitted_rows.len());
     for admitted in admitted_rows {
-        if admitted_rows
-            .iter()
-            .filter(|row| {
-                row.terminal_operation == admitted.terminal_operation
-                    && row.placement_index == admitted.placement_index
-            })
-            .count()
-            != 1
-        {
+        seen_keys.push((admitted.terminal_operation, admitted.placement_index));
+    }
+    if seen_keys.len() > 1 {
+        if !seen_keys.is_sorted() {
+            seen_keys.sort_unstable();
+        }
+        if let Some(pair) = seen_keys.windows(2).find(|pair| pair[0] == pair[1]) {
             return Err(LoweringError::NativeCallbackArgument {
-                operation: admitted.terminal_operation,
+                operation: pair[0].0,
                 kind: NativeCallbackArgumentErrorKind::Duplicate,
             });
         }
-        let matching_calls = plan
-            .functions
-            .iter()
-            .filter(|function| function.machine == admitted.registrar_machine)
-            .flat_map(|function| function.operations())
-            .filter(|operation| {
-                matches!(operation,
-                AbstractOperation::BoundaryCall { psi_operation, .. }
-                    if *psi_operation == admitted.terminal_operation)
-            })
-            .count();
+    }
+    let mut native_callbacks_by_operation = NativeCallbacksByOperation::new();
+    for admitted in admitted_rows {
+        let matching_calls = functions_by_machine
+            .get(&admitted.registrar_machine)
+            .map_or(0, |function| {
+                function
+                    .operations()
+                    .filter(|operation| {
+                        matches!(operation,
+                        AbstractOperation::BoundaryCall { psi_operation, .. }
+                            if *psi_operation == admitted.terminal_operation)
+                    })
+                    .count()
+            });
         if matching_calls != 1 {
             return Err(LoweringError::NativeCallbackArgument {
                 operation: admitted.terminal_operation,

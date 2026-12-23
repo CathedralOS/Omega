@@ -48,17 +48,31 @@ fn surviving_installations(
     semantic_vocabulary::MachineId,
     semantic_vocabulary::OperationId,
 )> {
-    let mut operations: Vec<_> = target
-        .functions
-        .iter()
-        .flat_map(|function| {
-            function.graph.operations().filter_map(move |operation| {
+    let scan_function = |function: &target_operations::TargetFunction| -> Vec<_> {
+        function
+            .graph
+            .operations()
+            .filter_map(|operation| {
                 operation
                     .installation_operation()
                     .map(|operation| (function.machine, operation))
             })
-        })
-        .collect();
+            .collect()
+    };
+    let mut operations: Vec<_> =
+        if worker_budget::current_workers() > 1 && target.functions.len() >= 2 {
+            use worker_budget::prelude::*;
+            target
+                .functions
+                .par_iter()
+                .map(scan_function)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .flatten()
+                .collect()
+        } else {
+            target.functions.iter().flat_map(scan_function).collect()
+        };
     if operations.len() > 1 {
         if !operations.is_sorted() {
             operations.sort_unstable();

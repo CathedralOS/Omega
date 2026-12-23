@@ -22,7 +22,7 @@ use super::scalar_abi::{
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
-use abstract_operations::{AbstractOperation, AbstractOperationPlan};
+use abstract_operations::AbstractOperationPlan;
 use installed_provider_calls::validate_installed_provider_calls;
 use provider_admission::AdmittedProviderInstallation;
 use settlement_roster::validate_settlement_roster;
@@ -112,26 +112,18 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
         .collect::<DenseIdMap<_, _>>();
     let settlements_by_boundary =
         settlement_roster::index_settlement_bindings(&boundary_machines, settlement_bindings)?;
-    if let Some(operation) = plan
-        .operations()
-        .filter_map(|operation| {
-            if let AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { psi_operation, .. } =
-                operation
-            {
-                Some(*psi_operation)
-            } else {
-                None
-            }
-        })
-        .min()
-    {
-        return Err(LoweringError::UnsupportedIeeeFloatFmaRealization(operation));
-    }
     let installed_by_call =
         installed_provider_calls::index_installed_provider_calls(plan, installation)?;
-    let boundary_calls = installed_provider_calls::index_boundary_calls(plan);
-    let native_callbacks_by_operation =
-        native_callbacks::bind_native_callback_arguments(plan, target, native_callbacks)?;
+    let (earliest_fma, boundary_calls) =
+        installed_provider_calls::scan_fma_and_boundary_calls(plan);
+    if let Some(operation) = earliest_fma {
+        return Err(LoweringError::UnsupportedIeeeFloatFmaRealization(operation));
+    }
+    let native_callbacks_by_operation = native_callbacks::bind_native_callback_arguments(
+        &functions_by_machine,
+        target,
+        native_callbacks,
+    )?;
     validate_installed_provider_calls(plan, &installed_by_call, &boundary_calls)?;
     let installed_by_call =
         super::selected_boundary_calls::index(plan, installed_by_call, verified_input)?;
@@ -324,7 +316,7 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
 #[test]
 fn parallel_lowering_retains_each_machines_calling_contract() {
     use crate::test_support::*;
-    use abstract_operations::{AbstractFunctionResult, AbstractResult};
+    use abstract_operations::{AbstractFunctionResult, AbstractOperation, AbstractResult};
     use semantic_vocabulary::{IntegerValue, MachineId, ScalarType, WorkScheduleIdentity};
 
     let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
