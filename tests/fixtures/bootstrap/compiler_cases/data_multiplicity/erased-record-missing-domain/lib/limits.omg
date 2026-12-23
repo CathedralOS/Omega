@@ -1,0 +1,7 @@
+public data Extent<Space, base: address, size: u64> [linear, erased] {}
+public domain<Space, base: address, size: u64> Extent<Space, base, size>::Backed;
+public domain<Space, base: address, size: u64> Extent<Space, base, size>::Vacant;
+public data Parts<Space, start: address, count: u64> [linear, erased] {
+    left [erased]: Extent<Space, start, count> in Backed & Missing;
+    right [erased]: Extent<Space, start, count> in Backed & Missing;
+}

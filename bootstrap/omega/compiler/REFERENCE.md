@@ -1836,8 +1836,10 @@ A template with an erased field cannot supply
 a shared record or array layout. Concrete linear records keep erased fields
 for type and name checks. These fields have no runtime offset and contribute
 zero bytes to an existing loan. Construction, transfer or runtime projection
-of witnesses, nonempty erased declarations and predicates on erased markers
-still require proof checking.
+of witnesses and predicates on erased markers still require proof checking.
+An erased record template can contain explicitly erased fields. Their names,
+visibility, type arguments and domain references are checked even for a private
+template. The record remains erased and supplies no runtime layout.
 
 The parser retains `Result::<T>::Empty` as an applied literal with zero
 fields. Its span ends at `Empty`, leaving the separator to its enclosing
