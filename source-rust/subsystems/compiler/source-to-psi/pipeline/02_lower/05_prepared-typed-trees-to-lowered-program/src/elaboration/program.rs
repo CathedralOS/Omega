@@ -356,11 +356,24 @@ pub(super) fn lower_program_with_parallel(
     );
     qualifications.declare_applications(diagnostic, domains)?;
     for entry in record_declarations {
-        if let Some(declaration) = module
-            .types
-            .structural_types
-            .iter_mut()
-            .find(|ty| ty.id == entry.record_id)
+        let target_slot = usize::try_from(entry.record_id.get() - 1)
+            .ok()
+            .filter(|&slot| {
+                module
+                    .types
+                    .structural_types
+                    .get(slot)
+                    .is_some_and(|ty| ty.id == entry.record_id)
+            })
+            .or_else(|| {
+                module
+                    .types
+                    .structural_types
+                    .iter()
+                    .position(|ty| ty.id == entry.record_id)
+            });
+        if let Some(declaration) =
+            target_slot.and_then(|slot| module.types.structural_types.get_mut(slot))
         {
             declaration.declaration_identity = qualifications.identities.intern(&entry.declaration);
             match &mut declaration.shape {
@@ -442,15 +455,16 @@ pub(super) fn lower_program_with_parallel(
             .fields
             .sort_unstable_by_key(|field| field.field);
     }
+    let mut fixed_array_elements = IdSet::<StructuralTypeId>::new();
+    for (_, record) in records.iter() {
+        if let crate::StorageShape::FixedArray { element, .. } = record.shape {
+            fixed_array_elements.insert(element);
+        }
+    }
     for (value_type, structural_type) in declared.records.primitive_types() {
         if let ValueType::Scalar(scalar_type, qualifier) = value_type {
             let set = qualifications.scalar(diagnostic, scalar_type, qualifier)?;
-            let is_fixed_array_element = records.iter().any(|(_, record)| {
-                matches!(
-                    record.shape,
-                    crate::StorageShape::FixedArray { element, .. } if element == structural_type
-                )
-            });
+            let is_fixed_array_element = fixed_array_elements.contains(structural_type);
             if !set.is_empty() && !is_fixed_array_element {
                 qualifications.catalog.primitives.push(
                     terminal_psi::ScalarPrimitiveQualification {
@@ -829,7 +843,6 @@ pub(super) fn lower_program_with_parallel(
         }
     }
     module.identities = std::mem::take(&mut qualifications.identities).build();
-    module.types.scalar_qualifications = qualifications.catalog.clone();
     boundaries.publish(
         diagnostic,
         signatures.machines,

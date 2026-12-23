@@ -12,8 +12,8 @@ impl<'a> SideTableContext<'a> {
         origin: BoundaryOrigin,
     ) -> BoundaryMachineId {
         let boundary_id = self.allocate_boundary(&name, signature, origin);
-        if let Some(slot_index) = self.ensure_symbol_slot(symbol_id) {
-            self.symbol_to_boundary[slot_index] = Some(boundary_id);
+        if Self::is_ordinary_symbol(symbol_id) {
+            self.symbol_to_boundary.insert(symbol_id, boundary_id);
         }
         if let Some(app_id) = application_id
             && !self.application_to_boundary.contains_key(app_id)
@@ -360,8 +360,8 @@ impl<'a> SideTableContext<'a> {
         member: SymbolId,
         boundary: BoundaryMachineId,
     ) {
-        if let Some(index) = self.ensure_symbol_slot(member.raw()) {
-            self.symbol_to_boundary[index] = Some(boundary);
+        if Self::is_ordinary_symbol(member.raw()) {
+            self.symbol_to_boundary.insert(member.raw(), boundary);
         }
     }
 
@@ -369,10 +369,7 @@ impl<'a> SideTableContext<'a> {
         if symbol_id == 0 {
             return None;
         }
-        self.symbol_to_boundary
-            .get((symbol_id - 1) as usize)
-            .copied()
-            .flatten()
+        self.symbol_to_boundary.get(symbol_id).copied()
     }
 
     pub(crate) fn boundary_for_application(
@@ -925,18 +922,12 @@ impl<'a> SideTableContext<'a> {
         type_id: TypeId,
         contract_id: CallableContractId,
     ) {
-        let slot_index = (type_id.raw() - 1) as usize;
-        if self.type_to_callable_contract.len() <= slot_index {
-            self.type_to_callable_contract.resize(slot_index + 1, None);
-        }
-        self.type_to_callable_contract[slot_index] = Some(contract_id);
+        self.type_to_callable_contract
+            .insert(type_id.raw(), contract_id);
     }
 
     pub(super) fn callable_contract_for_type(&self, type_id: TypeId) -> Option<CallableContractId> {
-        self.type_to_callable_contract
-            .get((type_id.raw() - 1) as usize)
-            .copied()
-            .flatten()
+        self.type_to_callable_contract.get(type_id.raw()).copied()
     }
 
     /// Only a call resolved to the admitted declaration can use its primitive.

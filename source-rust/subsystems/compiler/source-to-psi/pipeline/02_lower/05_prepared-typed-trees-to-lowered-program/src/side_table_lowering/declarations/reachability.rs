@@ -61,6 +61,7 @@ pub(in crate::side_table_lowering) fn operator_supplier<'syntax>(
         .then_some((conformance, definition))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn collect_reachable_machine_sources(
     context: &SideTableContext<'_>,
     entry_spec: Option<SpecId>,
@@ -70,6 +71,7 @@ pub(super) fn collect_reachable_machine_sources(
     provider_conformance_symbols: &[(u32, bool)],
     calling_policy_specs: &[super::super::SideTableCallingPolicySpec],
     seed_primary_file: bool,
+    prelude_snapshot: Option<&super::super::prelude_declarations::BuildPreludeDeclarations>,
 ) -> ReachableProgramInfo {
     let mut reachable = FlatFnvMap::new();
     let mut worklist: Vec<MachineSource> = Vec::new();
@@ -107,8 +109,37 @@ pub(super) fn collect_reachable_machine_sources(
     // (including uncalled helpers and negative-test targets without `main`) stays checked.
     // Even when an explicit compile-time entry is selected, seed proof laws declared in
     // the entry's source file so their mathematical carriers are checked and published.
+    let appended_sources_slice: Option<&[(u32, MachineSource)]> =
+        prelude_snapshot.and_then(|snap| {
+            let prefix_len = snap.prefix_root_machine_sources.len();
+            let default_len = snap.default_machine_sources.len();
+            (all_sources.len() >= prefix_len + default_len)
+                .then(|| &all_sources[prefix_len..all_sources.len() - default_len])
+        });
+    let prelude_all_toolchain = prelude_snapshot.is_some_and(|snap| {
+        context.sources.is_some_and(|sources| {
+            snap.prelude_source_ids.iter().all(|&sid| {
+                sources
+                    .get(sid)
+                    .is_some_and(|file| file.origin.is_toolchain())
+            })
+        }) && seed_source_id.is_none_or(|sid| {
+            snap.prelude_source_ids
+                .binary_search_by_key(&sid.0, |entry| entry.0)
+                .is_err()
+        }) && entry_decl_source_id.is_none_or(|sid| {
+            snap.prelude_source_ids
+                .binary_search_by_key(&sid.0, |entry| entry.0)
+                .is_err()
+        })
+    });
     if seed_source_id.is_some() || entry_decl_source_id.is_some() {
-        for &(_, candidate) in all_sources {
+        let scan_sources = if prelude_all_toolchain {
+            appended_sources_slice.unwrap_or(all_sources)
+        } else {
+            all_sources
+        };
+        for &(_, candidate) in scan_sources {
             if let Some(cand_decl) = context.machine_decl(candidate) {
                 let cand_sid = cand_decl.name.source_span().source_id;
                 let in_primary = seed_primary_file && seed_source_id == Some(cand_sid);
@@ -162,16 +193,18 @@ pub(super) fn collect_reachable_machine_sources(
         }
     }
     let mut conformance_sources: FlatFnvMap<(u32, u32), Vec<MachineSource>> = FlatFnvMap::new();
-    for &(_, candidate) in all_sources {
-        if let Some(conformance_item) = candidate.conformance() {
-            let key = (
-                conformance_item.arena_index(),
-                conformance_item.generation(),
-            );
-            if let Some(bucket) = conformance_sources.get_mut(key) {
-                bucket.push(candidate);
-            } else {
-                conformance_sources.insert(key, vec![candidate]);
+    if !provider_conformance_symbols.is_empty() {
+        for &(_, candidate) in all_sources {
+            if let Some(conformance_item) = candidate.conformance() {
+                let key = (
+                    conformance_item.arena_index(),
+                    conformance_item.generation(),
+                );
+                if let Some(bucket) = conformance_sources.get_mut(key) {
+                    bucket.push(candidate);
+                } else {
+                    conformance_sources.insert(key, vec![candidate]);
+                }
             }
         }
     }
@@ -254,41 +287,86 @@ pub(super) fn collect_reachable_machine_sources(
     // Seed monomorphic operator machines (`machine == ...`) and data automatic
     // cleanup machines (`data T access DroppedBy<drop_t>`) so they are not
     // pruned as unreachable when lowering from an explicit entry specialization.
-    let mut cleanup_symbols: FlatFnvMap<u32, ()> = FlatFnvMap::new();
-    for item in context.syntax.root_items() {
-        let Item::Data(definition) = item else {
-            continue;
-        };
-        let Some(policy) = definition.access_policy.as_deref() else {
-            continue;
-        };
-        let Some(plan) = super::super::access::policy_plan(context, policy) else {
-            continue;
-        };
-        let Some(cleanup) = plan.auto_cleanup else {
-            continue;
-        };
-        if let Some((sym, _)) = super::super::access::callable_symbol(context, cleanup) {
-            cleanup_symbols.insert(sym.raw(), ());
+    if let (Some(snap), Some(appended)) = (prelude_snapshot, appended_sources_slice) {
+        for &candidate in &snap.prefix_public_operator_sources {
+            enqueue(candidate, &mut reachable, &mut worklist);
         }
-    }
-    // Also seed zero-argument machines referenced in fixed-array length expressions
-    // on authored data declarations (e.g. `bytes: [u8; extent()]`).
-    for extent_sym in collect_array_extent_machine_symbols_in_root_items(context) {
-        cleanup_symbols.insert(extent_sym.raw(), ());
-    }
-    for &(symbol, candidate) in all_sources {
-        if let Some(cand_decl) = context.machine_decl(candidate)
-            && cand_decl.type_parameters.is_empty()
-            && !reachable.contains_key(candidate)
-        {
-            let is_operator_in_primary = cand_decl.spelling.is_some()
-                && (cand_decl.is_public
-                    || seed_source_id
-                        .is_none_or(|sid| cand_decl.name.source_span().source_id == sid));
-            let is_cleanup = cleanup_symbols.contains_key(symbol);
-            if is_operator_in_primary || is_cleanup {
+        for &(sid, candidate) in &snap.prefix_private_operator_sources {
+            if seed_source_id.is_none_or(|seed| sid == seed) {
                 enqueue(candidate, &mut reachable, &mut worklist);
+            }
+        }
+        let mut cleanup_symbols: FlatFnvMap<u32, ()> = FlatFnvMap::new();
+        for &sym in &snap.prefix_auto_cleanup_symbols {
+            cleanup_symbols.insert(sym, ());
+            if let Some(candidate) = context.machine_source_for_symbol(sym)
+                && let Some(cand_decl) = context.machine_decl(candidate)
+                && cand_decl.type_parameters.is_empty()
+            {
+                enqueue(candidate, &mut reachable, &mut worklist);
+            }
+        }
+        for &extent_sym in &snap.prefix_array_extent_symbols {
+            cleanup_symbols.insert(extent_sym.raw(), ());
+            if let Some(candidate) = context.machine_source_for_symbol(extent_sym.raw())
+                && let Some(cand_decl) = context.machine_decl(candidate)
+                && cand_decl.type_parameters.is_empty()
+            {
+                enqueue(candidate, &mut reachable, &mut worklist);
+            }
+        }
+        for &(symbol, candidate) in appended {
+            if let Some(cand_decl) = context.machine_decl(candidate)
+                && cand_decl.type_parameters.is_empty()
+                && !reachable.contains_key(candidate)
+            {
+                let is_operator_in_primary = cand_decl.spelling.is_some()
+                    && (cand_decl.is_public
+                        || seed_source_id
+                            .is_none_or(|sid| cand_decl.name.source_span().source_id == sid));
+                let is_cleanup = cleanup_symbols.contains_key(symbol);
+                if is_operator_in_primary || is_cleanup {
+                    enqueue(candidate, &mut reachable, &mut worklist);
+                }
+            }
+        }
+    } else {
+        let mut cleanup_symbols: FlatFnvMap<u32, ()> = FlatFnvMap::new();
+        for item in context.syntax.root_items() {
+            let Item::Data(definition) = item else {
+                continue;
+            };
+            let Some(policy) = definition.access_policy.as_deref() else {
+                continue;
+            };
+            let Some(plan) = super::super::access::policy_plan(context, policy) else {
+                continue;
+            };
+            let Some(cleanup) = plan.auto_cleanup else {
+                continue;
+            };
+            if let Some((sym, _)) = super::super::access::callable_symbol(context, cleanup) {
+                cleanup_symbols.insert(sym.raw(), ());
+            }
+        }
+        // Also seed zero-argument machines referenced in fixed-array length expressions
+        // on authored data declarations (e.g. `bytes: [u8; extent()]`).
+        for extent_sym in collect_array_extent_machine_symbols_in_root_items(context) {
+            cleanup_symbols.insert(extent_sym.raw(), ());
+        }
+        for &(symbol, candidate) in all_sources {
+            if let Some(cand_decl) = context.machine_decl(candidate)
+                && cand_decl.type_parameters.is_empty()
+                && !reachable.contains_key(candidate)
+            {
+                let is_operator_in_primary = cand_decl.spelling.is_some()
+                    && (cand_decl.is_public
+                        || seed_source_id
+                            .is_none_or(|sid| cand_decl.name.source_span().source_id == sid));
+                let is_cleanup = cleanup_symbols.contains_key(symbol);
+                if is_operator_in_primary || is_cleanup {
+                    enqueue(candidate, &mut reachable, &mut worklist);
+                }
             }
         }
     }
