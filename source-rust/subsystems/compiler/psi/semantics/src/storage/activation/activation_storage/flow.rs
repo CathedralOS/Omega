@@ -638,6 +638,41 @@ pub fn validate_machine(
 
 pub fn validate_module(module: &TerminalModule) -> Result<(), &'static str> {
     let prepared = ModuleActivation::new(module)?;
+    if worker_budget::current_workers() > 1 && module.machines.len() >= 64 {
+        use worker_budget::prelude::*;
+        let mut order: Vec<usize> = (0..module.machines.len()).collect();
+        order.sort_unstable_by(|&left, &right| {
+            module.machines[right]
+                .blocks
+                .len()
+                .cmp(&module.machines[left].blocks.len())
+                .then_with(|| left.cmp(&right))
+        });
+        let outcomes: Vec<(usize, Result<(), &'static str>)> = order
+            .into_par_iter()
+            .with_max_len(1)
+            .map(|slot| {
+                (
+                    slot,
+                    prepared
+                        .validate_machine(&module.machines[slot])
+                        .map(|_| ()),
+                )
+            })
+            .collect();
+        let mut first_error: Option<(usize, &'static str)> = None;
+        for (slot, result) in outcomes {
+            if let Err(reason) = result
+                && first_error.is_none_or(|(best, _)| slot < best)
+            {
+                first_error = Some((slot, reason));
+            }
+        }
+        if let Some((_, reason)) = first_error {
+            return Err(reason);
+        }
+        return Ok(());
+    }
     for machine in &module.machines {
         prepared.validate_machine(machine)?;
     }
@@ -680,6 +715,18 @@ impl<'module> ModuleActivation<'module> {
         let mut known: Vec<_> = module.machines.iter().map(|machine| machine.id).collect();
         sort_dedup_if_needed(&mut known);
         let machine_count = known.len();
+        let known_dense = known
+            .iter()
+            .enumerate()
+            .all(|(slot, id)| usize::try_from(id.get() - 1).ok() == Some(slot));
+        let known_slot = |id: MachineId| -> Option<usize> {
+            if known_dense {
+                let slot = usize::try_from(id.get() - 1).ok()?;
+                (slot < machine_count).then_some(slot)
+            } else {
+                sorted_index_by_u64_id(&known, id.get(), |candidate| candidate.get())
+            }
+        };
         let mut is_suspending = vec![false; machine_count];
         let mut caller_head = vec![usize::MAX; machine_count];
         let mut caller_src: Vec<usize> = Vec::new();
@@ -687,8 +734,8 @@ impl<'module> ModuleActivation<'module> {
         let mut worklist: Vec<usize> = Vec::new();
         let mut machine_callees: Vec<usize> = Vec::new();
         for machine in &module.machines {
-            let caller_slot = sorted_index_by_u64_id(&known, machine.id.get(), |id| id.get())
-                .expect("module machine id is present in known");
+            let caller_slot =
+                known_slot(machine.id).expect("module machine id is present in known");
             if is_suspending[caller_slot] {
                 continue;
             }
@@ -703,7 +750,7 @@ impl<'module> ModuleActivation<'module> {
                         break 'scan_machine;
                     }
                     if let Some(callee) = operation.kind.direct_callee() {
-                        match sorted_index_by_u64_id(&known, callee.get(), |id| id.get()) {
+                        match known_slot(callee) {
                             None => {
                                 directly_suspending = true;
                                 break 'scan_machine;
@@ -717,11 +764,7 @@ impl<'module> ModuleActivation<'module> {
                         if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) =
                             action
                         {
-                            match sorted_index_by_u64_id(
-                                &known,
-                                cleanup.cleanup_machine.get(),
-                                |id| id.get(),
-                            ) {
+                            match known_slot(cleanup.cleanup_machine) {
                                 None => {
                                     directly_suspending = true;
                                     break 'scan_machine;
