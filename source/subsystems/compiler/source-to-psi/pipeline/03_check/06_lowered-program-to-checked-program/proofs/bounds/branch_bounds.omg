@@ -1325,3 +1325,173 @@ machine narrow_ordered_intervals(
         }
     }
 }
+
+public machine condition_branch(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    condition: u64
+) -> Branch {
+    comparison(program, facts, verdict, condition, 1u64, 2u64)
+}
+
+public machine is_boolean_truth_branch(
+    branch: Branch
+) -> bool8 {
+    branch.op == |ir|::OP_EQ && branch.left_value != 0u32 && branch.right_value == 0u32 && branch.right.range.known && branch.right.range.minimum == 1i128
+        && branch.right.range.maximum == 1i128
+}
+
+// Narrow an immutable local through a branch, also unwrapping immutable
+// Boolean bindings (`let ok = a && b; match ok`) and positive conjunctions
+// (`OP_LOG_AND`) / negated disjunctions (`OP_LOG_OR`). Mutable bindings fail
+// closed via `unique_immutable_init` and `stable_local`.
+public machine narrow_with_program(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    branch: Branch,
+    destination: u64,
+    local: u64,
+    prior: |checks|::Interval
+) -> |checks|::Interval {
+    let direct: |checks|::Interval = narrow(branch, destination, local, prior);
+    let positive: bool8 = destination == branch.positive;
+    let on_edge: bool8 = positive || destination == branch.negative;
+    transition {
+        !on_edge -> direct,
+        branch.op == |ir|::OP_LOG_AND && positive -> {
+            mutable ids: [u32; 16];
+            mutable dirs: [bool8; 16];
+            ids[0] = branch.left_value;
+            dirs[0] = true;
+            ids[1] = branch.right_value;
+            dirs[1] = true;
+            narrow_local_worklist(program, facts, verdict, local, @mutable ids, @mutable dirs, 2u64, direct, 32u64)
+        },
+        is_boolean_truth_branch(branch) -> {
+            let init: u32 = unique_immutable_init(program, branch.left_value);
+            match init != 0u32 && init != branch.left_value {
+                true -> {
+                    mutable ids: [u32; 16];
+                    mutable dirs: [bool8; 16];
+                    ids[0] = init;
+                    dirs[0] = positive;
+                    narrow_local_worklist(program, facts, verdict, local, @mutable ids, @mutable dirs, 1u64, direct, 32u64)
+                },
+                false -> direct
+            }
+        },
+        _ -> direct
+    }
+}
+
+data ConditionStep [copy] {
+    next_count: u64;
+    interval: |checks|::Interval;
+}
+
+machine push_pair(
+    ids: @mutable [u32; 16],
+    dirs: @mutable [bool8; 16],
+    count: u64,
+    first_id: u32,
+    second_id: u32,
+    dir: bool8
+) -> u64
+    requires count > 0u64 && count <= 16u64
+    ensures result <= 16u64 {
+    ids[count - 1u64] = first_id;
+    dirs[count - 1u64] = dir;
+    match count < 16u64 {
+        true -> {
+            ids[count] = second_id;
+            dirs[count] = dir;
+            count + 1u64
+        },
+        false -> count
+    }
+}
+
+machine step_local_condition(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    local: u64,
+    ids: @mutable [u32; 16],
+    dirs: @mutable [bool8; 16],
+    count: u64,
+    prior: |checks|::Interval
+) -> ConditionStep
+    requires count > 0u64 && count <= 16u64
+    ensures result.next_count <= 16u64 {
+    let top: u64 = count - 1u64;
+    let init: u32 = unique_immutable_init(program, ids[top]);
+    let positive: bool8 = dirs[top];
+    let idx: u64 = init as u64;
+    transition idx == 0u64 || idx >(program.inst_count as u64) || idx > program.insts.length {
+        true -> ConditionStep { next_count: top, interval: prior },
+        false -> {
+            let inst: |ir|::LoweredInst = program.insts[idx - 1u64];
+            let sub: Branch = comparison(program, facts, verdict, idx, 1u64, 2u64);
+            let eff_pos: bool8 = match sub.positive == 1u64 {
+                true -> positive,
+                false -> !positive
+            };
+            transition {
+                inst.op == |ir|::OP_LOG_OR && !positive ->
+                    ConditionStep {
+                        next_count: push_pair(ids, dirs, count, inst.arg_a, inst.arg_b, false),
+                        interval: prior
+                    },
+                sub.positive == 0u64 -> ConditionStep { next_count: top, interval: prior },
+                sub.op == |ir|::OP_LOG_AND && eff_pos ->
+                    ConditionStep {
+                        next_count: push_pair(ids, dirs, count, sub.left_value, sub.right_value, true),
+                        interval: prior
+                    },
+                sub.op == |ir|::OP_LOG_AND -> ConditionStep { next_count: top, interval: prior },
+                is_boolean_truth_branch(sub) -> {
+                    let inner: u32 = unique_immutable_init(program, sub.left_value);
+                    match inner != 0u32 && inner != sub.left_value {
+                        true -> {
+                            ids[top] = inner;
+                            dirs[top] = eff_pos;
+                            ConditionStep { next_count: count, interval: prior }
+                        },
+                        false -> ConditionStep { next_count: top, interval: prior }
+                    }
+                },
+                _ -> {
+                    let target: u64 = match eff_pos {
+                        true -> 1u64,
+                        false -> 2u64
+                    };
+                    ConditionStep { next_count: top, interval: narrow(sub, target, local, prior) }
+                }
+            }
+        }
+    }
+}
+
+machine narrow_local_worklist(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    local: u64,
+    ids: @mutable [u32; 16],
+    dirs: @mutable [bool8; 16],
+    count: u64,
+    prior: |checks|::Interval,
+    fuel: u64
+) -> |checks|::Interval
+    requires count <= 16u64
+    terminates by fuel {
+    transition count == 0u64 || fuel == 0u64 {
+        true -> prior,
+        false -> {
+            let step: ConditionStep = step_local_condition(program, facts, verdict, local, ids, dirs, count, prior);
+            narrow_local_worklist(program, facts, verdict, local, ids, dirs, step.next_count, step.interval, fuel - 1u64)
+        }
+    }
+}

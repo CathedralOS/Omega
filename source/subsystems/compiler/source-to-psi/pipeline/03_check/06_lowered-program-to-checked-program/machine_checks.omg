@@ -302,7 +302,16 @@ machine loop_rpo_blocks(
                             |local_states|::BlockEntry::Reached
                         },
                         false ->
-                            |local_states|::merge_predecessor_local_states(program, local_start as u64, local_count as u64, block_local_slot, workspace, states)
+                            |local_states|::merge_predecessor_local_states(
+                                program,
+                                facts,
+                                verdict,
+                                local_start as u64,
+                                local_count as u64,
+                                block_local_slot,
+                                workspace,
+                                states
+                            )
                     };
                     match {
                         entry in |local_states|::BlockEntry::Unreached -> {},
@@ -310,7 +319,14 @@ machine loop_rpo_blocks(
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, 0u32, 0u32, 0u32),
                         _ -> {
                             workspace.normal_path = block_local_slot == entry_local_slot || workspace.normal_entry[block_local_slot];
-                            workspace.dominators[block_local_slot] = |ssa|::compute_block_dominators(program, block_local_slot, entry_local_slot, workspace);
+                            workspace.dominators[block_local_slot] = |ssa|::compute_block_dominators(
+                                program,
+                                verdict,
+                                block_start,
+                                block_local_slot,
+                                entry_local_slot,
+                                workspace
+                            );
                             |ssa|::narrow_correlated_locals(program, local_start as u64, local_count as u64, block_local_slot, workspace, states);
                             match block_local_slot != entry_local_slot {
                                 true -> |local_states|::tighten_immutable_param_comparisons(program, facts, machine_idx, states),

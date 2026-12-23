@@ -105,6 +105,7 @@ machine tighten_collection_length(
 machine observed_length(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
     machine_idx: u32,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     states: @|check_workspace|::LocalStateTable,
@@ -114,7 +115,9 @@ machine observed_length(
     requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && collection_slot < |lpir|::MAX_LOWERED_INSTS {
     let base: |cverdict|::Interval = |projection_bounds|::interval(
         program,
+        facts,
         @workspace.history,
+        verdict,
         (collection_slot + 1) as u32,
         |projection_bounds|::Observation::Length,
         @workspace.branches[..],
@@ -1057,7 +1060,7 @@ machine check_index_bounds(
     match collection_val > 0u32 && ((collection_val - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS && index_val > 0u32 && ((index_val - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
         true -> {
             let collection_slot: u64 = (collection_val - 1u32) as u64;
-            let length: |cverdict|::Interval = observed_length(program, facts, machine_idx, workspace, states, block_local_slot, collection_slot);
+            let length: |cverdict|::Interval = observed_length(program, facts, verdict, machine_idx, workspace, states, block_local_slot, collection_slot);
             match {
                 !length.known && width == 1 -> {},
                 !length.known || length.minimum < 0 || length.minimum > 18446744073709551615i128 || length.minimum > length.maximum ->

@@ -344,6 +344,8 @@ data BlockEntry [copy] {
 
 machine merge_predecessor_local_states(
     program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
     local_start: u64,
     local_count: u64,
     block_local_slot: u64,
@@ -357,12 +359,15 @@ machine merge_predecessor_local_states(
     transition {
         pred_begin > pred_end || pred_end > |check_workspace|::MAX_MACHINE_EDGES -> BlockEntry::Capacity,
         !has_predecessor(pred_begin, pred_end, workspace) -> BlockEntry::Unreached,
-        !merge_all_locals(program, local_start, 0u64, local_count, block_local_slot, pred_begin, pred_end, workspace, states) -> BlockEntry::Capacity,
+        !merge_all_locals(program, facts, verdict, local_start, 0u64, local_count, block_local_slot, pred_begin, pred_end, workspace, states) ->
+            BlockEntry::Capacity,
         _ -> BlockEntry::Reached
     }
 
     machine merge_all_locals(
         program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
         local_start: u64,
         offset: u64,
         local_count: u64,
@@ -382,6 +387,8 @@ machine merge_predecessor_local_states(
                 let global_slot: u64 = local_start + offset;
                 let merged: bool8 = merge_one_local(
                     program,
+                    facts,
+                    verdict,
                     block_local_slot,
                     pred_begin,
                     pred_end,
@@ -399,7 +406,20 @@ machine merge_predecessor_local_states(
                 );
                 transition merged {
                     false -> false,
-                    true -> merge_all_locals(program, local_start, offset + 1u64, local_count, block_local_slot, pred_begin, pred_end, workspace, states)
+                    true ->
+                        merge_all_locals(
+                            program,
+                            facts,
+                            verdict,
+                            local_start,
+                            offset + 1u64,
+                            local_count,
+                            block_local_slot,
+                            pred_begin,
+                            pred_end,
+                            workspace,
+                            states
+                        )
                 }
             }
         }
@@ -426,6 +446,8 @@ machine merge_predecessor_local_states(
 
     machine merge_one_local(
         program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
         block_local_slot: u64,
         edge_index: u64,
         pred_end: u64,
@@ -475,6 +497,8 @@ machine merge_predecessor_local_states(
                     !workspace.block_checked[pred_slot] || skip_infeasible ->
                         merge_one_local(
                             program,
+                            facts,
+                            verdict,
                             block_local_slot,
                             edge_index + 1u64,
                             pred_end,
@@ -497,13 +521,22 @@ machine merge_predecessor_local_states(
                             false -> |s6_reach|::reached_unestablished()
                         };
                         let pred_branch: |branch_bounds|::Branch = workspace.branches[pred_slot];
-                        let has_branch_local: bool8 = pred_branch.left.local != 0u32 || pred_branch.right.local != 0u32 || pred_branch.alt_valid;
+                        let has_branch_local: bool8 = pred_branch.left.local != 0u32 || pred_branch.right.local != 0u32 || pred_branch.alt_valid
+                            || pred_branch.op == |lpir|::OP_LOG_AND;
                         let narrow_local: u64 = match workspace.exit_init[cell_slot] && has_branch_local && !program.locals[global_slot].is_mutable
                                 && !program.locals[global_slot].is_param {
                             true -> |branch_bounds|::canonical_local(program, (global_slot + 1u64) as u32) as u64,
                             false -> global_slot + 1u64
                         };
-                        let range: |cverdict|::Interval = |branch_bounds|::narrow(pred_branch, target, narrow_local, workspace.exit_ranges[cell_slot]);
+                        let range: |cverdict|::Interval = |branch_bounds|::narrow_with_program(
+                            program,
+                            facts,
+                            verdict,
+                            pred_branch,
+                            target,
+                            narrow_local,
+                            workspace.exit_ranges[cell_slot]
+                        );
                         let pred_mask: u64 = workspace.exit_kb_mask[cell_slot];
                         let pred_val: u64 = workspace.exit_kb_value[cell_slot];
                         let pred_width: u32 = workspace.exit_kb_width[cell_slot];
@@ -511,6 +544,8 @@ machine merge_predecessor_local_states(
                             true ->
                                 merge_one_local(
                                     program,
+                                    facts,
+                                    verdict,
                                     block_local_slot,
                                     edge_index + 1u64,
                                     pred_end,
@@ -535,6 +570,8 @@ machine merge_predecessor_local_states(
                                 );
                                 merge_one_local(
                                     program,
+                                    facts,
+                                    verdict,
                                     block_local_slot,
                                     edge_index + 1u64,
                                     pred_end,
