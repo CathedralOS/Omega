@@ -90,34 +90,6 @@ public data TransportArenaHeader [copy] {
     two_one: u32;
 }
 
-public data TransportArena [copy] {
-    term_count: u32;
-    two_zero: u32;
-    two_one: u32;
-    terms: [TermRow; 128];
-}
-
-machine arena_to_header(
-    arena: @TransportArena
-) -> TransportArenaHeader
-    reaches none {
-    TransportArenaHeader {
-        term_count: arena.term_count,
-        two_zero: arena.two_zero,
-        two_one: arena.two_one
-    }
-}
-
-machine header_to_arena(
-    arena: @mutable TransportArena,
-    header: TransportArenaHeader
-)
-    reaches none {
-    arena.term_count = header.term_count;
-    arena.two_zero = header.two_zero;
-    arena.two_one = header.two_one;
-}
-
 machine clear_bool_prefix(
     flags: @mutable [bool8],
     limit: u64,
@@ -172,15 +144,6 @@ public machine arena_header_init(
     }
 }
 
-public machine arena_init(
-    arena: @mutable TransportArena
-)
-    reaches none {
-    mutable header: TransportArenaHeader = arena_to_header(arena);
-    let _initialized: bool8 = arena_header_init(@mutable header, @mutable arena.terms[..]);
-    header_to_arena(arena, header);
-}
-
 machine term_rows_equal(
     left_row: TermRow,
     right_row: TermRow
@@ -231,17 +194,6 @@ public machine arena_intern_slice(
     }
 }
 
-public machine arena_intern(
-    arena: @mutable TransportArena,
-    row: TermRow
-) -> u32
-    reaches none {
-    mutable header: TransportArenaHeader = arena_to_header(arena);
-    let term_id: u32 = arena_intern_slice(@mutable header, @mutable arena.terms[..], row);
-    header_to_arena(arena, header);
-    term_id
-}
-
 public machine mk_not_slice(
     header: @mutable TransportArenaHeader,
     terms: @mutable [TermRow],
@@ -253,17 +205,6 @@ public machine mk_not_slice(
     arena_intern_slice(header, terms, TermRow { kind: TK_CASE_TWO, carrier: CARRIER_TWO, a: inner, b: two_one, c: two_zero, int_val: 0i64 })
 }
 
-public machine mk_not(
-    arena: @mutable TransportArena,
-    inner: u32
-) -> u32
-    reaches none {
-    mutable header: TransportArenaHeader = arena_to_header(arena);
-    let term_id: u32 = mk_not_slice(@mutable header, @mutable arena.terms[..], inner);
-    header_to_arena(arena, header);
-    term_id
-}
-
 public machine mk_id_two_slice(
     header: @mutable TransportArenaHeader,
     terms: @mutable [TermRow],
@@ -272,18 +213,6 @@ public machine mk_id_two_slice(
 ) -> u32
     reaches none {
     arena_intern_slice(header, terms, TermRow { kind: TK_ID, carrier: CARRIER_TWO, a: lhs, b: rhs, c: 0u32, int_val: 0i64 })
-}
-
-public machine mk_id_two(
-    arena: @mutable TransportArena,
-    lhs: u32,
-    rhs: u32
-) -> u32
-    reaches none {
-    mutable header: TransportArenaHeader = arena_to_header(arena);
-    let term_id: u32 = mk_id_two_slice(@mutable header, @mutable arena.terms[..], lhs, rhs);
-    header_to_arena(arena, header);
-    term_id
 }
 
 public machine two_literal_code_slice(
@@ -299,15 +228,6 @@ public machine two_literal_code_slice(
                 _ -> 2u8
             }
     }
-}
-
-public machine two_literal_code(
-    arena: @TransportArena,
-    term: u32
-) -> u8
-    reaches none {
-    let header: TransportArenaHeader = arena_to_header(arena);
-    two_literal_code_slice(@header, term)
 }
 
 public machine two_not_inner_slice(
@@ -326,15 +246,6 @@ public machine two_not_inner_slice(
             }
         }
     }
-}
-
-public machine two_not_inner(
-    arena: @TransportArena,
-    term: u32
-) -> u32
-    reaches none {
-    let header: TransportArenaHeader = arena_to_header(arena);
-    two_not_inner_slice(@header, @arena.terms[..], term)
 }
 
 machine simplify_two_step_slice(
@@ -401,17 +312,6 @@ public machine simplify_two_expr_slice(
     simplify_two_expr_loop(header, terms, term, 8u32)
 }
 
-public machine simplify_two_expr(
-    arena: @mutable TransportArena,
-    term: u32
-) -> u32
-    reaches none {
-    mutable header: TransportArenaHeader = arena_to_header(arena);
-    let simplified_term: u32 = simplify_two_expr_slice(@mutable header, @mutable arena.terms[..], term);
-    header_to_arena(arena, header);
-    simplified_term
-}
-
 machine context_contains_type(
     context: @[CtxEntry],
     ctx_len: u32,
@@ -460,19 +360,6 @@ public machine ctx_has_two_lit_slice(
             }
         }
     }
-}
-
-public machine ctx_has_two_lit(
-    arena: @TransportArena,
-    context: @[CtxEntry],
-    ctx_len: u32,
-    atom: u32,
-    entry_index: u32
-) -> bool8
-    requires entry_index <= ctx_len
-    reaches none {
-    let header: TransportArenaHeader = arena_to_header(arena);
-    ctx_has_two_lit_slice(@header, @arena.terms[..], context, ctx_len, atom, entry_index)
 }
 
 machine first_bool_atom_stack_slice(
@@ -705,20 +592,6 @@ public machine pick_two_split_atom_slice(
     }
 }
 
-public machine pick_two_split_atom(
-    arena: @TransportArena,
-    context: @[CtxEntry],
-    ctx_len: u32,
-    goal: u32
-) -> u32
-    reaches none {
-    let header: TransportArenaHeader = arena_to_header(arena);
-    mutable stack: [u32; 32];
-    mutable visited: [bool8; 128] = zero_value::<[bool8; 128]>();
-    let split_result: PickSplitResult = pick_two_split_atom_slice(@header, @arena.terms[..], context, ctx_len, goal, @mutable stack[..], @mutable visited[..]);
-    split_result.atom
-}
-
 machine lookup_rewrite_memo(
     memo: @[RewriteMemoRow],
     memo_len: u32,
@@ -781,17 +654,6 @@ public machine intern_unsigned_slice(
     arena_intern_slice(header, terms, TermRow { kind: kind, carrier: CARRIER_INT, a: 0u32, b: 0u32, c: 0u32, int_val: low_bits as i64 })
 }
 
-public machine intern_unsigned(
-    arena: @mutable TransportArena,
-    value: u64
-) -> u32
-    reaches none {
-    mutable header: TransportArenaHeader = arena_to_header(arena);
-    let term_id: u32 = intern_unsigned_slice(@mutable header, @mutable arena.terms[..], value);
-    header_to_arena(arena, header);
-    term_id
-}
-
 machine is_integer_literal(
     row: TermRow
 ) -> bool8 {
@@ -832,15 +694,6 @@ public machine closed_integer_slice(
             }
         }
     }
-}
-
-public machine closed_integer(
-    arena: @TransportArena,
-    term: u32
-) -> u32
-    reaches none {
-    let header: TransportArenaHeader = arena_to_header(arena);
-    closed_integer_slice(@header, @arena.terms[..], term)
 }
 
 machine closed_order_contradicts_slice(
@@ -1310,36 +1163,6 @@ public machine replacement_context_slice(
             replacement_context_stack_slice(header, terms, from, to, memo, @mutable memo_len[..], work, done_rw, done_ctx, 1u64, 0u64, clamped_expands)
         }
     }
-}
-
-public machine replacement_context(
-    arena: @mutable TransportArena,
-    orig: u32,
-    from: u32,
-    to: u32,
-    depth: u32
-) -> RewritePair
-    reaches none {
-    mutable header: TransportArenaHeader = arena_to_header(arena);
-    mutable memo: [RewriteMemoRow; 64];
-    mutable work: [RwWorkItem; 64];
-    mutable done_rw: [u32; 64];
-    mutable done_ctx: [u32; 64];
-    let rewrite_result: RewritePair = replacement_context_slice(
-        @mutable header,
-        @mutable arena.terms[..],
-        orig,
-        from,
-        to,
-        depth,
-        64u32,
-        @mutable memo[..],
-        @mutable work[..],
-        @mutable done_rw[..],
-        @mutable done_ctx[..]
-    );
-    header_to_arena(arena, header);
-    rewrite_result
 }
 
 machine saturating_add_u32(
@@ -1878,29 +1701,6 @@ public machine saturate_ctx_slice(
             }
         }
     }
-}
-
-public machine saturate_ctx(
-    arena: @mutable TransportArena,
-    hyps: @[CtxEntry],
-    hyp_len: u32,
-    context: @mutable [CtxEntry]
-) -> SaturateOutcome
-    reaches none {
-    mutable header: TransportArenaHeader = arena_to_header(arena);
-    mutable queue: [CtxEntry; 64];
-    mutable unpacked: [bool8; 128] = zero_value::<[bool8; 128]>();
-    let outcome: SaturateOutcome = saturate_ctx_slice(
-        @mutable header,
-        @mutable arena.terms[..],
-        hyps,
-        hyp_len,
-        context,
-        @mutable queue[..],
-        @mutable unpacked[..]
-    );
-    header_to_arena(arena, header);
-    outcome
 }
 
 // Mirrors `transport.rs` incremental new-pair start index for Boolean equality
