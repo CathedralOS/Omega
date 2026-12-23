@@ -287,40 +287,55 @@ pub fn encode_operation_evidence(evidence: &EvidenceSeals) -> Result<Vec<u8>, Co
     Ok(writer.finish())
 }
 
-/// Partitions `seals` into contiguous, order-preserving ranges balanced by
-/// approximate encoding work (`1 + assumptions + axioms`) so skewed machines
-/// with many chained assumptions spread evenly across workers.
+/// Estimates encoded bytes for one evidence seal including its proof tree so
+/// parallel chunking avoids heavy stragglers and chunk buffers avoid reallocs.
+fn estimate_seal_bytes(seal: &ObligationEvidenceSeal) -> usize {
+    let hypotheses = seal.assumptions.len().saturating_add(seal.axioms.len());
+    let proof_bytes =
+        psi_callable_encoding::proof_evidence::estimate_proof_evidence_bytes(&seal.proof_evidence);
+    160usize
+        .saturating_add(hypotheses.saturating_mul(160))
+        .saturating_add(proof_bytes)
+}
+
+/// Partitions `seals` into contiguous, order-preserving `(range, est_bytes)`
+/// entries balanced by estimated encoded byte size across `workers * 8` chunks.
 fn weighted_seal_ranges(
     seals: &[ObligationEvidenceSeal],
     workers: usize,
-) -> Vec<std::ops::Range<usize>> {
+) -> Vec<(std::ops::Range<usize>, usize)> {
     const MAX_SEALS_PER_CHUNK: usize = 512;
     if seals.is_empty() {
         return Vec::new();
     }
-    let target_chunks = workers.saturating_mul(4).clamp(1, seals.len());
-    let total_weight: usize = seals
+    let target_chunks = workers.saturating_mul(8).clamp(1, seals.len());
+    let weights: Vec<usize> = if workers > 1 && seals.len() >= 128 {
+        use worker_budget::prelude::*;
+        seals.par_iter().map(estimate_seal_bytes).collect()
+    } else {
+        seals.iter().map(estimate_seal_bytes).collect()
+    };
+    let total_weight: usize = weights
         .iter()
-        .map(|seal| 1usize + seal.assumptions.len() + seal.axioms.len())
-        .sum();
+        .fold(0usize, |total, &weight| total.saturating_add(weight));
     let target_weight = total_weight.div_ceil(target_chunks).max(1);
     let mut ranges = Vec::with_capacity(target_chunks + 4);
     let mut start = 0usize;
-    while start < seals.len() {
+    while start < weights.len() {
         let mut end = start;
         let mut weight = 0usize;
-        while end < seals.len() && (end - start) < MAX_SEALS_PER_CHUNK {
-            let seal_weight = 1usize + seals[end].assumptions.len() + seals[end].axioms.len();
-            if end > start && weight + seal_weight > target_weight {
+        while end < weights.len() && (end - start) < MAX_SEALS_PER_CHUNK {
+            let seal_weight = weights[end];
+            if end > start && weight.saturating_add(seal_weight) > target_weight {
                 break;
             }
-            weight += seal_weight;
+            weight = weight.saturating_add(seal_weight);
             end += 1;
             if weight >= target_weight {
                 break;
             }
         }
-        ranges.push(start..end);
+        ranges.push((start..end, weight));
         start = end;
     }
     ranges
@@ -351,13 +366,7 @@ fn encode_operation_evidence_into(
     writer: &mut Writer,
 ) -> Result<(), CodecError> {
     let encode_and_verify_chunk =
-        |seals: &[ObligationEvidenceSeal]| -> Result<Vec<u8>, CodecError> {
-            let estimated_bytes = seals.iter().fold(0usize, |total, seal| {
-                let hypotheses = seal.assumptions.len().saturating_add(seal.axioms.len());
-                total
-                    .saturating_add(160)
-                    .saturating_add(hypotheses.saturating_mul(96))
-            });
+        |seals: &[ObligationEvidenceSeal], estimated_bytes: usize| -> Result<Vec<u8>, CodecError> {
             let mut out = Writer::with_capacity(estimated_bytes);
             for seal in seals {
                 encode_and_verify_seal(&mut out, seal)?;
@@ -373,13 +382,26 @@ fn encode_operation_evidence_into(
     if workers > 1 && evidence.seals.len() >= 16 {
         use worker_budget::prelude::*;
         let ranges = weighted_seal_ranges(evidence.seals.as_slice(), workers);
-        let chunks: Vec<Vec<u8>> = ranges
+        // Dispatch heaviest chunks first (LPT), then reassemble in original order.
+        let mut work: Vec<(usize, std::ops::Range<usize>, usize)> = ranges
+            .into_iter()
+            .enumerate()
+            .map(|(index, (range, estimated_bytes))| (index, range, estimated_bytes))
+            .collect();
+        work.sort_unstable_by(|left, right| {
+            right.2.cmp(&left.2).then_with(|| left.0.cmp(&right.0))
+        });
+        let mut encoded: Vec<(usize, Vec<u8>)> = work
             .into_par_iter()
-            .map(|range| encode_and_verify_chunk(&evidence.seals[range]))
-            .collect::<Result<Vec<_>, _>>()?;
-        let total_bytes: usize = chunks.iter().map(Vec::len).sum();
+            .map(|(index, range, estimated_bytes)| {
+                let bytes = encode_and_verify_chunk(&evidence.seals[range], estimated_bytes)?;
+                Ok((index, bytes))
+            })
+            .collect::<Result<Vec<_>, CodecError>>()?;
+        encoded.sort_unstable_by_key(|(index, _)| *index);
+        let total_bytes: usize = encoded.iter().map(|(_, chunk)| chunk.len()).sum();
         writer.reserve_exact(total_bytes);
-        for chunk in chunks {
+        for (_, chunk) in encoded {
             writer.bytes(&chunk);
         }
     } else {
@@ -1357,7 +1379,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
                 let ranges = weighted_seal_ranges(seals, workers);
                 let chunk_results: Vec<Vec<Result<bool, CodecError>>> = ranges
                     .into_par_iter()
-                    .map(|range| {
+                    .map(|(range, _)| {
                         seals[range]
                             .iter()
                             .map(ObligationEvidenceSeal::intact)

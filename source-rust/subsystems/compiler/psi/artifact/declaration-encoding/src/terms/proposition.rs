@@ -84,6 +84,20 @@ impl TermEncoding for PropositionTable {
     type Term = Proposition;
     const LABEL: &'static str = "proposition";
 
+    #[inline]
+    fn is_leaf(term: &Self::Term) -> bool {
+        !matches!(
+            term,
+            Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+        )
+    }
+
     fn children<'term>(term: &'term Self::Term, children: &mut ChildSink<'term, Self::Term>) {
         match term {
             Proposition::Conjunction(members) | Proposition::Disjunction(members) => {

@@ -4,6 +4,5 @@
 # Written by `./target/release/xtask check-rules --update-hash-and-btree-sets`.
 1 source-rust/subsystems/compiler/build/planning/package_review/domains.rs
 2 source-rust/subsystems/compiler/psi-to-code/representations/operation-evidence/boundary-applications/source_guards.rs
-1 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/storage/places/reaching/reaching.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/test_pipeline.rs
 2 source-rust/subsystems/interpreter/host/src/execution/execution.rs

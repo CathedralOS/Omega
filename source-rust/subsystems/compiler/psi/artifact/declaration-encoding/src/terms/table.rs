@@ -247,6 +247,13 @@ pub trait TermEncoding: Sized {
     /// Names the family in refusals.
     const LABEL: &'static str;
 
+    /// Returns `true` when `term` is guaranteed to have zero recursive children,
+    /// allowing the encoder to bypass traversal stack initialization completely.
+    #[inline]
+    fn is_leaf(_term: &Self::Term) -> bool {
+        false
+    }
+
     /// Pushes this node's recursive children in declared order.
     fn children<'term>(term: &'term Self::Term, children: &mut ChildSink<'term, Self::Term>);
 
@@ -357,9 +364,10 @@ pub fn encode_rows<'term, T: 'term>(
     // for deep or wide trees.
     let count_offset = writer.reserve_u32();
     let mut count = 0_u32;
-    let mut completed = SmallU32Stack::new();
-    let mut pending = SmallStepStack::new();
     let mut scratch = ChildSink::new();
+    // Defer allocating and zeroing `SmallU32Stack` (128 B) and `SmallStepStack`
+    // (768 B) until a root actually has children; most term tables are leaves.
+    let mut stacks: Option<(SmallU32Stack, SmallStepStack<'term, T>)> = None;
     for root in roots {
         scratch.clear();
         children(root, &mut scratch)?;
@@ -370,6 +378,8 @@ pub fn encode_rows<'term, T: 'term>(
                 .ok_or(CodecError::CollectionTooLong(label))?;
             continue;
         }
+        let (completed, pending) =
+            stacks.get_or_insert_with(|| (SmallU32Stack::new(), SmallStepStack::new()));
         pending.push(Step::Emit(root, scratch.len()));
         scratch.for_each_rev(|child| pending.push(Step::Visit(child)));
         while let Some(step) = pending.pop() {
@@ -405,11 +415,45 @@ pub fn encode_rows<'term, T: 'term>(
     Ok(())
 }
 
+/// Estimates the number of nodes in a term tree up to `max_nodes`, returning a
+/// scaled lower bound when the frontier hits the cap so callers can balance
+/// parallel chunks and size output buffers without walking unbounded trees.
+pub fn estimate_term_table_nodes<E: TermEncoding>(term: &E::Term, max_nodes: usize) -> usize {
+    if E::is_leaf(term) || max_nodes <= 1 {
+        return 1;
+    }
+    let mut scratch = ChildSink::new();
+    E::children(term, &mut scratch);
+    if scratch.is_empty() {
+        return 1;
+    }
+    let mut stack: Vec<&E::Term> = Vec::with_capacity(32);
+    scratch.for_each_rev(|child| stack.push(child));
+    let mut visited = 1usize;
+    while let Some(node) = stack.pop() {
+        visited += 1;
+        if visited >= max_nodes {
+            return visited.saturating_add(stack.len().saturating_mul(2));
+        }
+        scratch.clear();
+        E::children(node, &mut scratch);
+        if !scratch.is_empty() {
+            scratch.for_each_rev(|child| stack.push(child));
+        }
+    }
+    visited
+}
+
 /// Encodes one term as a table with exactly one root.
+#[inline]
 pub fn encode_term_table<E: TermEncoding>(
     writer: &mut Writer,
     term: &E::Term,
 ) -> Result<(), CodecError> {
+    if E::is_leaf(term) {
+        writer.u32(1);
+        return E::write_row(term, writer);
+    }
     encode_term_forest::<E>(writer, std::iter::once(term))
 }
 
