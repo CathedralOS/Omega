@@ -5057,6 +5057,61 @@ data Pair [copy] {
     operator: |exprs|::BinaryOperator;
 }
 
+public data ParameterPath [copy] {
+    local: u32;
+    path: |ir|::FieldPath;
+}
+
+// Both the contract and the ranking expression use the prepared
+// record layout. ParameterFieldBound records offsets leaf first.
+public machine parameter_path(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    row: |ir|::LoweredMachine,
+    slot: u64
+) -> ParameterPath {
+    mutable path: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound { .. };
+    transition {
+        !|data_bounds|::param_projection(tables, resolved, typed, prepared, slot, row, program, @mutable path) || path.has_index || path.depth == 0 || path.depth > path.offsets.length ->
+            ParameterPath { .. },
+        (program.field_prefix_count as u64) + path.depth - 1 > program.field_prefixes.length -> {
+            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, path.param_local);
+            ParameterPath { .. }
+        },
+        _ -> ParameterPath {
+                local: path.param_local,
+                path: collect(program, @path, path.depth, 0)
+            }
+    }
+
+    machine collect(
+        program: @mutable |ir|::LoweredProgram,
+        path: @|ir|::ParameterFieldBound,
+        remaining: u64,
+        prefix: u32
+    ) -> |ir|::FieldPath
+        terminates by remaining {
+        let next: u64 = program.field_prefix_count as u64;
+        let offset: u32 = match remaining > 0 && remaining <= path.offsets.length {
+            true -> path.offsets[remaining - 1],
+            false -> 4294967295u32
+        };
+        transition {
+            remaining == 0 || offset == 4294967295u32 -> |ir|::FieldPath { .. },
+            remaining == 1 -> |ir|::FieldPath { field: offset + 1, prefix: prefix },
+            next >= program.field_prefixes.length -> |ir|::FieldPath { .. },
+            _ -> {
+                program.field_prefixes[next] = |ir|::FieldPath { field: offset + 1, prefix: prefix };
+                program.field_prefix_count = (next + 1) as u32;
+                collect(program, path, remaining - 1, (next + 1) as u32)
+            }
+        }
+    }
+}
+
 machine subject(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -5384,7 +5439,7 @@ machine compound(
                     let lower: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, lower_slot);
                     let upper: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, upper_slot);
                     record_parameter(program, typed, lower) && upper.local > 0 && (upper.local as u64) <= program.locals.length && !program.locals[(upper.local - 1) as u64].is_mutable
-                        && retain_guard(program, target, |tside|::TYPE_U64, |ir|::ScalarGuard::Ordered { lower: lower, upper: upper })
+                        && retain_guard(program, target, |tside|::TYPE_U64, |ir|::ScalarGuard::Ordered { lower: lower, upper: upper, upper_prefix: 0 })
                 }
             }
         },
@@ -5392,6 +5447,21 @@ machine compound(
             transition target {
                 Target::Machine { postcondition,.. } if postcondition && typed.expr_types[lower_slot] == |tside|::TYPE_U64 && lower_slot < tables.expressions.nodes.length && tables.expressions.nodes[lower_slot] in |exprs|::ExpressionNode::Name ->
                     retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, upper_slot, lower_slot, true, false, program),
+                Target::Machine { machine_index, postcondition } if !postcondition && machine_index < program.machines.length && machine_index < (program.machine_count as u64) && lower_slot < tables.expressions.nodes.length && tables.expressions.nodes[lower_slot] in |exprs|::ExpressionNode::Name -> {
+                    let lower: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, lower_slot);
+                    let row: |ir|::LoweredMachine = program.machines[machine_index];
+                    let endpoint: ParameterPath = parameter_path(tables, resolved, typed, prepared, program, row, upper_slot);
+                    lower.local != 0 && endpoint.local != 0 && endpoint.path.field != 0 && retain_guard(
+                        program,
+                        target,
+                        typed.expr_types[test.left],
+                        |ir|::ScalarGuard::Ordered {
+                            lower: lower,
+                            upper: |ir|::GuardSubject { local: endpoint.local, field: endpoint.path.field, .. },
+                            upper_prefix: endpoint.path.prefix
+                        }
+                    )
+                },
                 _ -> {
                     let lower: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, lower_slot);
                     let upper: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, upper_slot);
@@ -5399,7 +5469,7 @@ machine compound(
                         program,
                         target,
                         typed.expr_types[test.left],
-                        |ir|::ScalarGuard::Ordered { lower: lower, upper: upper }
+                        |ir|::ScalarGuard::Ordered { lower: lower, upper: upper, upper_prefix: 0 }
                     )
                 }
             }

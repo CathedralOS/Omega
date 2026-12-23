@@ -133,7 +133,7 @@ machine successor_fits(
                 branches,
                 @dominators.positive,
                 @dominators.negative
-            ) || (inst.type_id == |lowered_types|::TYPE_U64 && |record_limits|::bounded_cursor(
+            ) || (|record_limits|::unsigned_cursor(inst.type_id) && |record_limits|::bounded_cursor(
                 program,
                 machine_idx,
                 |branch_bounds|::stable_local(program, base),
