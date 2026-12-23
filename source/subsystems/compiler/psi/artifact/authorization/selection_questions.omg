@@ -2277,9 +2277,13 @@ public machine admit_selection_questions_with_consent_slice(
     join_count: u64,
     packet_pool: @[u8],
     has_build_scope: bool8,
-    build_scope: @|ds|::PackageDeclarationScope,
+    build_scope_header: @|ds|::PackageDeclarationScopeHeader,
+    build_scope_packages: @[|prov|::PackageKeyIdentity],
+    build_scope_allow_words: @[u64],
     has_product_scope: bool8,
-    product_scope: @|ds|::PackageDeclarationScope,
+    product_scope_header: @|ds|::PackageDeclarationScopeHeader,
+    product_scope_packages: @[|prov|::PackageKeyIdentity],
+    product_scope_allow_words: @[u64],
     has_consent: bool8,
     allowed_questions: @[u64],
     allowed_question_count: u64,
@@ -2340,9 +2344,13 @@ public machine admit_selection_questions_with_consent_slice(
                         questions,
                         question_count,
                         has_build_scope,
-                        build_scope,
+                        build_scope_header,
+                        build_scope_packages,
+                        build_scope_allow_words,
                         has_product_scope,
-                        product_scope,
+                        product_scope_header,
+                        product_scope_packages,
+                        product_scope_allow_words,
                         has_consent,
                         allowed_questions,
                         allowed_question_count,
@@ -2379,9 +2387,13 @@ public machine admit_selection_questions_with_consent_slice(
         questions: @[SelectionQuestion],
         question_count: u64,
         has_build_scope: bool8,
-        build_scope: @|ds|::PackageDeclarationScope,
+        build_scope_header: @|ds|::PackageDeclarationScopeHeader,
+        build_scope_packages: @[|prov|::PackageKeyIdentity],
+        build_scope_allow_words: @[u64],
         has_product_scope: bool8,
-        product_scope: @|ds|::PackageDeclarationScope,
+        product_scope_header: @|ds|::PackageDeclarationScopeHeader,
+        product_scope_packages: @[|prov|::PackageKeyIdentity],
+        product_scope_allow_words: @[u64],
         has_consent: bool8,
         allowed_questions: @[u64],
         allowed_question_count: u64,
@@ -2409,7 +2421,14 @@ public machine admit_selection_questions_with_consent_slice(
                         );
                         let req_consented: bool8 = req.custody.kind == |ds|::CUSTODY_UNOWNED_USER && req.purpose == PURPOSE_BUILD && has_invocation_scope
                             && (build_q || deferred_in) && consent_allows_q;
-                        let self_ok: bool8 = req_consented || |ds|::require_declaration_selection(req.custody, req.custody, false, build_scope) == |ds|::SEL_OK;
+                        let self_ok: bool8 = req_consented || |ds|::require_declaration_selection_slices(
+                            req.custody,
+                            req.custody,
+                            false,
+                            build_scope_header,
+                            build_scope_packages,
+                            build_scope_allow_words
+                        ) == |ds|::SEL_OK;
                         match !self_ok {
                             true -> SQ_ERR_CUSTODY_REFUSED,
                             _ ->
@@ -2420,8 +2439,24 @@ public machine admit_selection_questions_with_consent_slice(
                                             true -> true,
                                             _ ->
                                                 match q.purpose == PURPOSE_BUILD {
-                                                    true -> |ds|::require_declaration_selection(req.custody, tc, has_build_scope, build_scope) == |ds|::SEL_OK,
-                                                    _ -> |ds|::require_declaration_selection(req.custody, tc, has_product_scope, product_scope) == |ds|::SEL_OK
+                                                    true ->
+                                                        |ds|::require_declaration_selection_slices(
+                                                            req.custody,
+                                                            tc,
+                                                            has_build_scope,
+                                                            build_scope_header,
+                                                            build_scope_packages,
+                                                            build_scope_allow_words
+                                                        ) == |ds|::SEL_OK,
+                                                    _ ->
+                                                        |ds|::require_declaration_selection_slices(
+                                                            req.custody,
+                                                            tc,
+                                                            has_product_scope,
+                                                            product_scope_header,
+                                                            product_scope_packages,
+                                                            product_scope_allow_words
+                                                        ) == |ds|::SEL_OK
                                                 }
                                         };
                                         match !ok_in {
@@ -2434,9 +2469,13 @@ public machine admit_selection_questions_with_consent_slice(
                                                     questions,
                                                     question_count,
                                                     has_build_scope,
-                                                    build_scope,
+                                                    build_scope_header,
+                                                    build_scope_packages,
+                                                    build_scope_allow_words,
                                                     has_product_scope,
-                                                    product_scope,
+                                                    product_scope_header,
+                                                    product_scope_packages,
+                                                    product_scope_allow_words,
                                                     has_consent,
                                                     allowed_questions,
                                                     allowed_question_count,
@@ -2476,18 +2515,22 @@ public machine admit_selection_questions_with_consent_slice(
                                                                     _ ->
                                                                         match q.purpose == PURPOSE_BUILD {
                                                                             true ->
-                                                                                |ds|::require_declaration_selection(
+                                                                                |ds|::require_declaration_selection_slices(
                                                                                     req.custody,
                                                                                     own.custody,
                                                                                     has_build_scope,
-                                                                                    build_scope
+                                                                                    build_scope_header,
+                                                                                    build_scope_packages,
+                                                                                    build_scope_allow_words
                                                                                 ) == |ds|::SEL_OK,
                                                                             _ ->
-                                                                                |ds|::require_declaration_selection(
+                                                                                |ds|::require_declaration_selection_slices(
                                                                                     req.custody,
                                                                                     own.custody,
                                                                                     has_product_scope,
-                                                                                    product_scope
+                                                                                    product_scope_header,
+                                                                                    product_scope_packages,
+                                                                                    product_scope_allow_words
                                                                                 ) == |ds|::SEL_OK
                                                                         }
                                                                 };
@@ -2501,9 +2544,13 @@ public machine admit_selection_questions_with_consent_slice(
                                                                             questions,
                                                                             question_count,
                                                                             has_build_scope,
-                                                                            build_scope,
+                                                                            build_scope_header,
+                                                                            build_scope_packages,
+                                                                            build_scope_allow_words,
                                                                             has_product_scope,
-                                                                            product_scope,
+                                                                            product_scope_header,
+                                                                            product_scope_packages,
+                                                                            product_scope_allow_words,
                                                                             has_consent,
                                                                             allowed_questions,
                                                                             allowed_question_count,
@@ -2525,9 +2572,13 @@ public machine admit_selection_questions_with_consent_slice(
                                                     questions,
                                                     question_count,
                                                     has_build_scope,
-                                                    build_scope,
+                                                    build_scope_header,
+                                                    build_scope_packages,
+                                                    build_scope_allow_words,
                                                     has_product_scope,
-                                                    product_scope,
+                                                    product_scope_header,
+                                                    product_scope_packages,
+                                                    product_scope_allow_words,
                                                     has_consent,
                                                     allowed_questions,
                                                     allowed_question_count,
@@ -2552,9 +2603,13 @@ public machine admit_selection_questions_with_consent(
     m: @SelectionModuleView,
     p: @SelectionPacket,
     has_build_scope: bool8,
-    build_scope: @|ds|::PackageDeclarationScope,
+    build_scope_header: @|ds|::PackageDeclarationScopeHeader,
+    build_scope_packages: @[|prov|::PackageKeyIdentity],
+    build_scope_allow_words: @[u64],
     has_product_scope: bool8,
-    product_scope: @|ds|::PackageDeclarationScope,
+    product_scope_header: @|ds|::PackageDeclarationScopeHeader,
+    product_scope_packages: @[|prov|::PackageKeyIdentity],
+    product_scope_allow_words: @[u64],
     has_consent: bool8,
     consent: @InvocationConsentTable,
     sc: @mutable ValidateScratch
@@ -2581,9 +2636,13 @@ public machine admit_selection_questions_with_consent(
         p.join_count,
         @p.pool[..],
         has_build_scope,
-        build_scope,
+        build_scope_header,
+        build_scope_packages,
+        build_scope_allow_words,
         has_product_scope,
-        product_scope,
+        product_scope_header,
+        product_scope_packages,
+        product_scope_allow_words,
         has_consent,
         @consent.allowed_questions[..],
         consent.question_count,
