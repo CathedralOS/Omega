@@ -32,6 +32,14 @@ fn derive_storage_functions(
     catalog: &ValidatedPreservationStorageCatalog,
 ) -> Result<Vec<FunctionNonAuthoritativeCalleeSaveStorage>, NonAuthoritativeCalleeSaveStorageError>
 {
+    if source.functions.len() >= 64 && worker_budget::current_workers() > 1 {
+        use worker_budget::prelude::*;
+        return source
+            .functions
+            .par_iter()
+            .map(|function| derive_storage_function(function, catalog))
+            .collect();
+    }
     let mut functions = Vec::with_capacity(source.functions.len());
     for function in &source.functions {
         functions.push(derive_storage_function(function, catalog)?);

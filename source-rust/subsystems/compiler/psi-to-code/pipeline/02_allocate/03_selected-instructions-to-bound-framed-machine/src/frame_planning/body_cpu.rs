@@ -263,64 +263,67 @@ fn collect(
     let model = source.physical().model();
     let call_effects = planned_call_effects(target.architecture);
 
-    let measure_function = |function_index: usize| -> Result<FunctionCpuSummary, Error> {
-        let selected = &source.functions[function_index];
-        let machine = selected.machine;
-        let function = source
-            .machine
-            .functions
-            .get(function_index)
-            .filter(|row| row.machine == machine)
-            .ok_or(Error::Mismatch("interrupt callee lacks final native body"))?;
-        let frame_layout = layout
-            .functions
-            .get(function_index)
-            .filter(|frame| frame.machine == machine)
-            .ok_or(Error::Mismatch(
-                "entry callee lacks its actual frame layout",
-            ))?;
-        let protocol = protocols
-            .functions()
-            .get(function_index)
-            .filter(|row| row.machine == machine)
-            .ok_or(Error::Mismatch(
-                "entry callee lacks its planned frame effects",
-            ))?;
-
-        let mut frame_floating_control = false;
-        for restore in &frame_layout.unwind.restores {
-            let view = model
-                .view(restore.view)
-                .ok_or(Error::Mismatch("entry frame names unknown register view"))?;
-            for unit in view.units.iter().chain(&view.write_units) {
-                let unit = model
-                    .unit(*unit)
-                    .ok_or(Error::Mismatch("entry frame names unknown register unit"))?;
-                frame_floating_control |= unit.kind == RegisterUnitKind::FloatingControl;
-            }
-        }
-
-        let mut generated_effects = protocol.effects.clone();
-        let mut has_direct_call = false;
-        let mut masked_refusal = None;
-        let mut checked_inline = true;
-
-        let mut footprint = LocalCpuFootprint::default();
-        let mut opaque_control = false;
-        let mut selected_cursor = selected.instructions_and_terminators();
-        let mut lazy_roster: Option<SelectedInstructionRoster<'_>> = None;
-
-        for row in function.instructions() {
-            let instruction = if let Some(roster) = &lazy_roster {
-                roster
-                    .instruction_or_terminator(row.instruction)
+    let measure_function =
+        |function_index: usize| -> (Vec<MachineId>, Result<FunctionCpuSummary, Error>) {
+            let mut callees = Vec::new();
+            let selected = &source.functions[function_index];
+            let machine = selected.machine;
+            let result = (|| -> Result<FunctionCpuSummary, Error> {
+                let function = source
+                    .machine
+                    .functions
+                    .get(function_index)
+                    .filter(|row| row.machine == machine)
+                    .ok_or(Error::Mismatch("interrupt callee lacks final native body"))?;
+                let frame_layout = layout
+                    .functions
+                    .get(function_index)
+                    .filter(|frame| frame.machine == machine)
                     .ok_or(Error::Mismatch(
-                        "physical instruction has no exact selected contract",
-                    ))?
-            } else {
-                match selected_cursor.next() {
-                    Some(inst) if inst.id == row.instruction => {
-                        if let selected_instructions::SelectedInstructionKind::RegisterAccess {
+                        "entry callee lacks its actual frame layout",
+                    ))?;
+                let protocol = protocols
+                    .functions()
+                    .get(function_index)
+                    .filter(|row| row.machine == machine)
+                    .ok_or(Error::Mismatch(
+                        "entry callee lacks its planned frame effects",
+                    ))?;
+
+                let mut frame_floating_control = false;
+                for restore in &frame_layout.unwind.restores {
+                    let view = model
+                        .view(restore.view)
+                        .ok_or(Error::Mismatch("entry frame names unknown register view"))?;
+                    for unit in view.units.iter().chain(&view.write_units) {
+                        let unit = model
+                            .unit(*unit)
+                            .ok_or(Error::Mismatch("entry frame names unknown register unit"))?;
+                        frame_floating_control |= unit.kind == RegisterUnitKind::FloatingControl;
+                    }
+                }
+
+                let mut generated_effects = protocol.effects.clone();
+                let mut has_direct_call = false;
+                let mut masked_refusal = None;
+                let mut checked_inline = true;
+
+                let mut footprint = LocalCpuFootprint::default();
+                let mut opaque_control = false;
+                let mut selected_cursor = selected.instructions_and_terminators();
+                let mut lazy_roster: Option<SelectedInstructionRoster<'_>> = None;
+
+                for row in function.instructions() {
+                    let instruction = if let Some(roster) = &lazy_roster {
+                        roster
+                            .instruction_or_terminator(row.instruction)
+                            .ok_or(Error::Mismatch(
+                                "physical instruction has no exact selected contract",
+                            ))?
+                    } else {
+                        match selected_cursor.next() {
+                            Some(inst) if inst.id == row.instruction => {
+                                if let selected_instructions::SelectedInstructionKind::RegisterAccess {
                             operation,
                         } = inst.kind
                         {
@@ -332,250 +335,259 @@ fn collect(
                                 Err(error) => return Err(error),
                             }
                         }
-                        inst
+                                inst
+                            }
+                            _ => {
+                                checked_inline = false;
+                                let roster = lazy_roster.get_or_insert_with(|| {
+                                    SelectedInstructionRoster::new(selected.blocks.iter())
+                                });
+                                roster.instruction_or_terminator(row.instruction).ok_or(
+                                    Error::Mismatch(
+                                        "physical instruction has no exact selected contract",
+                                    ),
+                                )?
+                            }
+                        }
+                    };
+                    if let Some(callee) = instruction
+                        .kind
+                        .call_target()
+                        .and_then(|target| target.machine())
+                    {
+                        callees.push(callee);
+                        has_direct_call = true;
+                        continue;
                     }
-                    _ => {
-                        checked_inline = false;
+                    let effects = &row.alternative.encoded;
+                    let record_row_effects =
+                        |footprint: &mut LocalCpuFootprint| -> Result<(), Error> {
+                            for ordinal in &effects.external_operand_reads {
+                                let operand = row.operand_footprint(*ordinal).ok_or(
+                                    Error::Mismatch("physical effect has no exact operand"),
+                                )?;
+                                footprint.read_views.insert(operand.view.0);
+                            }
+                            for ordinal in &effects.external_operand_writes {
+                                let operand = row.operand_footprint(*ordinal).ok_or(
+                                    Error::Mismatch("physical effect has no exact operand"),
+                                )?;
+                                footprint.write_views.insert(operand.view.0);
+                            }
+                            footprint.record_encoded_effects(
+                                model.architecture,
+                                row.alternative.key.family,
+                                effects,
+                            )
+                        };
+                    if is_call(effects.control) {
+                        if matches!(
+                            instruction.kind.call_target(),
+                            Some(selected_instructions::SelectedCallTarget::Callable { .. })
+                        ) {
+                            let call = selected_instructions::calls::dynamic::call_record(
+                                selected,
+                                instruction,
+                            )
+                            .ok_or(Error::Mismatch(
+                                "callable CPU footprint lost its selected call contract",
+                            ))?;
+                            if let Some(targets) = callable_cpu_targets(
+                                &source.contracts,
+                                callable_invocations,
+                                machine,
+                                call.owner,
+                                call.call.target,
+                            )? {
+                                callees.extend(targets.iter().copied());
+                            }
+                            record_row_effects(&mut footprint)?;
+                            continue;
+                        }
+                        for ordinal in &effects.external_operand_reads {
+                            if row.operand_footprint(*ordinal).is_none() {
+                                return Err(Error::Mismatch(
+                                    "physical effect has no exact operand",
+                                ));
+                            }
+                        }
+                        for ordinal in &effects.external_operand_writes {
+                            if row.operand_footprint(*ordinal).is_none() {
+                                return Err(Error::Mismatch(
+                                    "physical effect has no exact operand",
+                                ));
+                            }
+                        }
+                        let call = selected
+                            .normalized_foreign_calls
+                            .iter()
+                            .find(|call| call.instruction == row.instruction)
+                            .ok_or(Error::Unsupported(
+                                "interrupt indirect call lacks admitted provider state",
+                            ))?;
+                        if !call.call.callbacks.is_empty() {
+                            return Err(Error::Unsupported(
+                                "interrupt provider callback closure has no retained state footprint",
+                            ));
+                        }
+                        if call.call.binding.boundary_entry_plan.state.preemption
+                            != Preemption::Masked
+                        {
+                            masked_refusal.get_or_insert(
+                                "opaque interrupt callee does not promise masked execution",
+                            );
+                        }
+                        let ceiling = call
+                            .call
+                            .binding
+                            .boundary_entry_plan
+                            .state
+                            .permitted_transitive_use;
+                        opaque_control |= !ceiling
+                            .intersection(MachineStateSet::new([
+                                MachineState::ControlState,
+                                MachineState::ExtendedState,
+                            ]))
+                            .is_empty();
+                        footprint.add_states(ceiling, ceiling);
+                    }
+                    record_row_effects(&mut footprint)?;
+                    if matches!(
+                        row.alternative.key.family,
+                        MachineAlternativeFamily::ModelSpecificRead
+                            | MachineAlternativeFamily::ModelSpecificWrite
+                    ) {
+                        if target.architecture != target::Architecture::X86_64 {
+                            return Err(Error::Unsupported(
+                                "MSR architectural state requires x86-64",
+                            ));
+                        }
                         let roster = lazy_roster.get_or_insert_with(|| {
                             SelectedInstructionRoster::new(selected.blocks.iter())
                         });
-                        roster
-                            .instruction_or_terminator(row.instruction)
-                            .ok_or(Error::Mismatch(
-                                "physical instruction has no exact selected contract",
-                            ))?
-                    }
-                }
-            };
-            if instruction
-                .kind
-                .call_target()
-                .and_then(|target| target.machine())
-                .is_some()
-            {
-                has_direct_call = true;
-                continue;
-            }
-            let effects = &row.alternative.encoded;
-            let record_row_effects = |footprint: &mut LocalCpuFootprint| -> Result<(), Error> {
-                for ordinal in &effects.external_operand_reads {
-                    let operand = row
-                        .operand_footprint(*ordinal)
-                        .ok_or(Error::Mismatch("physical effect has no exact operand"))?;
-                    footprint.read_views.insert(operand.view.0);
-                }
-                for ordinal in &effects.external_operand_writes {
-                    let operand = row
-                        .operand_footprint(*ordinal)
-                        .ok_or(Error::Mismatch("physical effect has no exact operand"))?;
-                    footprint.write_views.insert(operand.view.0);
-                }
-                footprint.record_encoded_effects(
-                    model.architecture,
-                    row.alternative.key.family,
-                    effects,
-                )
-            };
-            if is_call(effects.control) {
-                if matches!(
-                    instruction.kind.call_target(),
-                    Some(selected_instructions::SelectedCallTarget::Callable { .. })
-                ) {
-                    let call =
-                        selected_instructions::calls::dynamic::call_record(selected, instruction)
-                            .ok_or(Error::Mismatch(
-                            "callable CPU footprint lost its selected call contract",
-                        ))?;
-                    let _ = callable_cpu_targets(
-                        &source.contracts,
-                        callable_invocations,
-                        machine,
-                        call.owner,
-                        call.call.target,
-                    )?;
-                    record_row_effects(&mut footprint)?;
-                    continue;
-                }
-                for ordinal in &effects.external_operand_reads {
-                    if row.operand_footprint(*ordinal).is_none() {
-                        return Err(Error::Mismatch("physical effect has no exact operand"));
-                    }
-                }
-                for ordinal in &effects.external_operand_writes {
-                    if row.operand_footprint(*ordinal).is_none() {
-                        return Err(Error::Mismatch("physical effect has no exact operand"));
-                    }
-                }
-                let call = selected
-                    .normalized_foreign_calls
-                    .iter()
-                    .find(|call| call.instruction == row.instruction)
-                    .ok_or(Error::Unsupported(
-                        "interrupt indirect call lacks admitted provider state",
-                    ))?;
-                if !call.call.callbacks.is_empty() {
-                    return Err(Error::Unsupported(
-                        "interrupt provider callback closure has no retained state footprint",
-                    ));
-                }
-                if call.call.binding.boundary_entry_plan.state.preemption != Preemption::Masked {
-                    masked_refusal
-                        .get_or_insert("opaque interrupt callee does not promise masked execution");
-                }
-                let ceiling = call
-                    .call
-                    .binding
-                    .boundary_entry_plan
-                    .state
-                    .permitted_transitive_use;
-                opaque_control |= !ceiling
-                    .intersection(MachineStateSet::new([
-                        MachineState::ControlState,
-                        MachineState::ExtendedState,
-                    ]))
-                    .is_empty();
-                footprint.add_states(ceiling, ceiling);
-            }
-            record_row_effects(&mut footprint)?;
-            if matches!(
-                row.alternative.key.family,
-                MachineAlternativeFamily::ModelSpecificRead
-                    | MachineAlternativeFamily::ModelSpecificWrite
-            ) {
-                if target.architecture != target::Architecture::X86_64 {
-                    return Err(Error::Unsupported(
-                        "MSR architectural state requires x86-64",
-                    ));
-                }
-                let roster = lazy_roster
-                    .get_or_insert_with(|| SelectedInstructionRoster::new(selected.blocks.iter()));
-                let instruction =
-                    roster
-                        .body_instruction(row.instruction)
-                        .ok_or(Error::Mismatch(
-                            "MSR row has no function-local selected instruction",
-                        ))?;
-                let expected =
-                    if row.alternative.key.family == MachineAlternativeFamily::ModelSpecificRead {
-                        selected_instructions::RegisterOperation::ModelSpecificRead
-                    } else {
-                        selected_instructions::RegisterOperation::ModelSpecificWrite
-                    };
-                if instruction.kind
-                    != (selected_instructions::SelectedInstructionKind::RegisterAccess {
-                        operation: expected,
-                    })
-                {
-                    return Err(Error::Mismatch("MSR row and selected operation disagree"));
-                }
-                let selector = installation_admission::selected::selected_constant_operand(
-                    selected,
-                    row.instruction,
-                    0,
-                )?
-                .and_then(|value| u32::try_from(value).ok());
-                let architectural =
-                    target_x86_64::x86_64_model_specific_register_state(expected, selector)
-                        .map_err(Error::Unsupported)?;
-                footprint.add_states(
-                    architectural.machine_state(),
-                    architectural.clobbered_state(),
-                );
-            }
-        }
-
-        if has_direct_call {
-            generated_effects = generated_effects.compose(&call_effects);
-        }
-        if !checked_inline || selected_cursor.next().is_some() {
-            masked_refusal = None;
-            for instruction in selected.instructions_and_terminators() {
-                if let selected_instructions::SelectedInstructionKind::RegisterAccess {
-                    operation,
-                } = instruction.kind
-                {
-                    match check_mask_operation(Preemption::Masked, operation) {
-                        Ok(()) => (),
-                        Err(Error::Unsupported(reason)) => {
-                            masked_refusal.get_or_insert(reason);
+                        let instruction =
+                            roster
+                                .body_instruction(row.instruction)
+                                .ok_or(Error::Mismatch(
+                                    "MSR row has no function-local selected instruction",
+                                ))?;
+                        let expected = if row.alternative.key.family
+                            == MachineAlternativeFamily::ModelSpecificRead
+                        {
+                            selected_instructions::RegisterOperation::ModelSpecificRead
+                        } else {
+                            selected_instructions::RegisterOperation::ModelSpecificWrite
+                        };
+                        if instruction.kind
+                            != (selected_instructions::SelectedInstructionKind::RegisterAccess {
+                                operation: expected,
+                            })
+                        {
+                            return Err(Error::Mismatch("MSR row and selected operation disagree"));
                         }
-                        Err(error) => return Err(error),
+                        let selector = installation_admission::selected::selected_constant_operand(
+                            selected,
+                            row.instruction,
+                            0,
+                        )?
+                        .and_then(|value| u32::try_from(value).ok());
+                        let architectural =
+                            target_x86_64::x86_64_model_specific_register_state(expected, selector)
+                                .map_err(Error::Unsupported)?;
+                        footprint.add_states(
+                            architectural.machine_state(),
+                            architectural.clobbered_state(),
+                        );
                     }
                 }
-            }
-        }
-        Ok(FunctionCpuSummary {
-            footprint,
-            generated_effects,
-            frame_floating_control,
-            opaque_control,
-            masked_refusal,
-        })
-    };
 
-    // Phase 1: Collect reachable function indices in deterministic DFS order.
-    let mut visited = arena::IdSet::<MachineId>::default();
-    let mut pending = vec![entry];
-    pending.extend(callable_invocations.roots.iter().copied());
-    let mut reachable = Vec::new();
-    while let Some(machine) = pending.pop() {
-        if !visited.insert(machine) {
-            continue;
-        }
-        let function_index = source
-            .functions
-            .function_index(machine)
-            .ok_or(Error::Mismatch("interrupt callee lacks selected contract"))?;
-        let selected = &source.functions[function_index];
-        reachable.push(function_index);
-        for instruction in selected.instructions_and_terminators() {
-            if let Some(call_target) = instruction.kind.call_target() {
-                if let Some(callee) = call_target.machine() {
-                    pending.push(callee);
-                } else if matches!(
-                    call_target,
-                    selected_instructions::SelectedCallTarget::Callable { .. }
-                ) && let Some(call) =
-                    selected_instructions::calls::dynamic::call_record(selected, instruction)
-                    && let Ok(Some(callees)) = callable_cpu_targets(
-                        &source.contracts,
-                        callable_invocations,
-                        machine,
-                        call.owner,
-                        call.call.target,
-                    )
-                {
-                    pending.extend(callees.iter().copied());
+                if has_direct_call {
+                    generated_effects = generated_effects.compose(&call_effects);
                 }
-            }
-        }
-    }
+                if !checked_inline || selected_cursor.next().is_some() {
+                    masked_refusal = None;
+                    callees.clear();
+                    for instruction in selected.instructions_and_terminators() {
+                        if let Some(call_target) = instruction.kind.call_target() {
+                            if let Some(callee) = call_target.machine() {
+                                callees.push(callee);
+                            } else if matches!(
+                                call_target,
+                                selected_instructions::SelectedCallTarget::Callable { .. }
+                            ) && let Some(call) =
+                                selected_instructions::calls::dynamic::call_record(
+                                    selected,
+                                    instruction,
+                                )
+                                && let Ok(Some(targets)) = callable_cpu_targets(
+                                    &source.contracts,
+                                    callable_invocations,
+                                    machine,
+                                    call.owner,
+                                    call.call.target,
+                                )
+                            {
+                                callees.extend(targets.iter().copied());
+                            }
+                        }
+                        if let selected_instructions::SelectedInstructionKind::RegisterAccess {
+                            operation,
+                        } = instruction.kind
+                        {
+                            match check_mask_operation(Preemption::Masked, operation) {
+                                Ok(()) => (),
+                                Err(Error::Unsupported(reason)) => {
+                                    masked_refusal.get_or_insert(reason);
+                                }
+                                Err(error) => return Err(error),
+                            }
+                        }
+                    }
+                }
+                Ok(FunctionCpuSummary {
+                    footprint,
+                    generated_effects,
+                    frame_floating_control,
+                    opaque_control,
+                    masked_refusal,
+                })
+            })();
+            // Keep exact DFS traversal order (`pending.pop()` visits pushed callees LIFO).
+            (callees, result)
+        };
 
-    // Phase 2: Measure per-function footprints in parallel across workers.
-    let summaries: Vec<Result<FunctionCpuSummary, Error>> =
-        if reachable.len() >= 2 && worker_budget::current_workers() > 1 {
+    // Single parallel pass: measure per-function footprints AND collect direct/callable
+    // call edges together instead of sequentially scanning every reachable instruction
+    // in a separate Phase 1 DFS pass. Errors are only observed when a function is reached
+    // during Phase 3's deterministic DFS merge below.
+    let function_count = source.functions.len();
+    let mut measured: Vec<Option<(Vec<MachineId>, Result<FunctionCpuSummary, Error>)>> =
+        if function_count >= 2 && worker_budget::current_workers() > 1 {
             use worker_budget::prelude::*;
-            let mut order: Vec<usize> = (0..reachable.len()).collect();
+            let mut order: Vec<usize> = (0..function_count).collect();
             order.sort_unstable_by(|&left, &right| {
-                let left_blocks = source.functions[reachable[left]].blocks.len();
-                let right_blocks = source.functions[reachable[right]].blocks.len();
+                let left_blocks = source.functions[left].blocks.len();
+                let right_blocks = source.functions[right].blocks.len();
                 (right_blocks, left).cmp(&(left_blocks, right))
             });
-            let mut indexed: Vec<(usize, Result<FunctionCpuSummary, Error>)> = order
-                .into_par_iter()
-                .with_max_len(1)
-                .map(|pos| (pos, measure_function(reachable[pos])))
-                .collect();
-            indexed.sort_unstable_by_key(|(pos, _)| *pos);
-            indexed.into_iter().map(|(_, res)| res).collect()
+            let mut indexed: Vec<(usize, (Vec<MachineId>, Result<FunctionCpuSummary, Error>))> =
+                order
+                    .into_par_iter()
+                    .with_max_len(1)
+                    .map(|idx| (idx, measure_function(idx)))
+                    .collect();
+            indexed.sort_unstable_by_key(|(idx, _)| *idx);
+            indexed.into_iter().map(|(_, entry)| Some(entry)).collect()
         } else {
-            reachable
-                .iter()
-                .map(|&function_index| measure_function(function_index))
+            (0..function_count)
+                .map(|idx| Some(measure_function(idx)))
                 .collect()
         };
 
-    // Phase 3: Merge per-function summaries in exact deterministic DFS order.
+    // Merge per-function summaries in exact deterministic DFS order.
+    let mut visited = arena::IdSet::<MachineId>::default();
+    let mut pending = vec![entry];
+    pending.extend(callable_invocations.roots.iter().copied());
     let mut merged_footprint = LocalCpuFootprint::default();
     let mut generated_effects = StateEffectsEvidence::new(
         RegisterSet::default(),
@@ -585,8 +597,19 @@ fn collect(
     );
     let mut frame_floating_control = false;
     let mut opaque_control = false;
-    for summary in summaries {
+    while let Some(machine) = pending.pop() {
+        if !visited.insert(machine) {
+            continue;
+        }
+        let function_index = source
+            .functions
+            .function_index(machine)
+            .ok_or(Error::Mismatch("interrupt callee lacks selected contract"))?;
+        let (callees, summary) = measured[function_index]
+            .take()
+            .expect("unvisited reachable function must still hold its measured summary");
         let summary = summary?;
+        pending.extend(callees);
         merged_footprint.union_with(&summary.footprint);
         generated_effects = generated_effects.compose(&summary.generated_effects);
         frame_floating_control |= summary.frame_floating_control;

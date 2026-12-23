@@ -225,7 +225,14 @@ pub fn materialize_selected_fixed_occurrences(
                     settlement_steps,
                 },
             )?;
-            rewrite_function(function, copy_rows, constrained_operand_bound, any_tied)
+            rewrite_function_with_counts(
+                function,
+                copy_rows,
+                constrained_operand_bound,
+                any_tied,
+                scan_count,
+                operand_count,
+            )
         };
     let updates: Vec<Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError>> =
         if function_count > 1 && worker_budget::current_workers() > 1 {
@@ -301,8 +308,11 @@ impl BlockSettlements {
         }
         let block_count = function.blocks.len();
         let mut offsets = vec![0u32; block_count + 1];
+        let mut block_indices = Vec::with_capacity(function.boundary_settlements.len());
         for settlement in &function.boundary_settlements {
-            if let Some(block_index) = block_index_by_id(&function.blocks, settlement.block) {
+            let block_index = block_index_by_id(&function.blocks, settlement.block);
+            block_indices.push(block_index.unwrap_or(usize::MAX));
+            if let Some(block_index) = block_index {
                 offsets[block_index + 1] += 1;
             }
         }
@@ -310,8 +320,8 @@ impl BlockSettlements {
             offsets[block_index + 1] += offsets[block_index];
         }
         let mut indices = vec![0u32; offsets[block_count] as usize];
-        for (settlement_index, settlement) in function.boundary_settlements.iter().enumerate() {
-            if let Some(block_index) = block_index_by_id(&function.blocks, settlement.block) {
+        for (settlement_index, &block_index) in block_indices.iter().enumerate() {
+            if block_index != usize::MAX {
                 let slot = offsets[block_index] as usize;
                 indices[slot] = settlement_index as u32;
                 offsets[block_index] += 1;
@@ -359,19 +369,37 @@ struct FixedCopies {
     foreign_inputs: Vec<(u32, SelectedInstructionId, SelectedInstructionId)>,
 }
 
+#[cfg(test)]
 fn rewrite_function(
     function: &SelectedFunction,
     copy_rows: CopyRows<'_>,
     constrained_operand_bound: usize,
     any_tied: bool,
 ) -> Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError> {
-    let mut copies = FixedCopies {
-        next_register: super::runtime_spill::next_register_id(function)
-            .ok_or(FixedOccurrencesError::IdentityOverflow)?,
-        next_instruction: super::runtime_spill::next_instruction_id(function)
-            .ok_or(FixedOccurrencesError::IdentityOverflow)?,
-        foreign_inputs: Vec::new(),
-    };
+    let total_instructions: usize = function
+        .blocks
+        .iter()
+        .map(|block| block.instructions.len() + 1)
+        .sum();
+    let total_operands = function.blocks.total_operand_count().unwrap_or(0);
+    rewrite_function_with_counts(
+        function,
+        copy_rows,
+        constrained_operand_bound,
+        any_tied,
+        total_instructions,
+        total_operands,
+    )
+}
+
+fn rewrite_function_with_counts(
+    function: &SelectedFunction,
+    copy_rows: CopyRows<'_>,
+    constrained_operand_bound: usize,
+    any_tied: bool,
+    total_instructions: usize,
+    total_operands: usize,
+) -> Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError> {
     if constrained_operand_bound == 0 {
         if any_tied {
             for instruction in function.instructions().chain(
@@ -386,7 +414,7 @@ fn rewrite_function(
         bounded_settlements(function)?;
         return Ok(None);
     }
-    let occurrences = local_occurrence_registers(function)?;
+    let occurrences = local_occurrence_registers(function, total_instructions, total_operands)?;
     if occurrences
         .registers
         .iter()
@@ -395,6 +423,13 @@ fn rewrite_function(
         bounded_settlements(function)?;
         return Ok(None);
     }
+    let mut copies = FixedCopies {
+        next_register: super::runtime_spill::next_register_id(function)
+            .ok_or(FixedOccurrencesError::IdentityOverflow)?,
+        next_instruction: super::runtime_spill::next_instruction_id(function)
+            .ok_or(FixedOccurrencesError::IdentityOverflow)?,
+        foreign_inputs: Vec::new(),
+    };
     let block_settlements = BlockSettlements::build(function);
     let mut prepared_instructions = occurrences.instructions.iter();
     let mut registers: Option<Vec<VirtualRegister>> = None;
@@ -1019,13 +1054,9 @@ fn lookup_roster(
 
 fn local_occurrence_registers(
     function: &SelectedFunction,
+    total_instructions: usize,
+    total_operands: usize,
 ) -> Result<OccurrencePlan, FixedOccurrencesError> {
-    let total_instructions: usize = function
-        .blocks
-        .iter()
-        .map(|block| block.instructions.len() + 1)
-        .sum();
-    let total_operands = function.blocks.total_operand_count().unwrap_or(0);
     let mut selected_registers = Vec::new();
     let mut operand_selected = Vec::with_capacity(total_operands);
     let mut instruction_spans = Vec::with_capacity(total_instructions);
