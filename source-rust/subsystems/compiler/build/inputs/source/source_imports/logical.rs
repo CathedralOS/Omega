@@ -481,91 +481,113 @@ pub(super) fn prepopulate_shared_inventories_batch(
         return;
     }
 
-    // Probe `build.omg` entries shallowest-first across all roots in shared depth batches.
-    let mut entry_cursors = vec![0usize; prepared.len()];
-    loop {
-        let mut min_depth: Option<usize> = None;
-        for (root_index, state) in prepared.iter().enumerate() {
-            if let Some(&(depth, _)) = state.depth_entries.get(entry_cursors[root_index]) {
-                min_depth = Some(min_depth.map_or(depth, |current| current.min(depth)));
-            }
+    // Parse all `build.omg` entries in one LPT-sorted parallel batch, then walk
+    // each root's already-sorted `depth_entries` shallowest-first so nested
+    // subpackage boundaries match depth-by-depth discovery with one barrier.
+    let mut build_entries: Vec<(usize, usize, LoadedSource)> = Vec::new();
+    for (root_index, state) in prepared.iter().enumerate() {
+        for &(_, path_index) in &state.depth_entries {
+            let (path, relative) = &state.paths[path_index];
+            let Some(source) = state
+                .tree
+                .file_bytes(relative)
+                .ok()
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            else {
+                // Leave failed roots for the canonical path to diagnose deterministically.
+                return;
+            };
+            build_entries.push((
+                root_index,
+                path_index,
+                LoadedSource {
+                    path: path.clone(),
+                    source: Arc::from(source),
+                    origin: Some(origin_for(&state.root, path)),
+                    scope: DependencyScope::Product,
+                    ..Default::default()
+                },
+            ));
         }
-        let Some(target_depth) = min_depth else {
-            break;
-        };
-        let mut depth_sources: Vec<LoadedSource> = Vec::new();
-        let mut depth_targets: Vec<(usize, usize)> = Vec::new();
-        let mut failed_roots: Vec<usize> = Vec::new();
-        for (root_index, state) in prepared.iter().enumerate() {
-            let mut cursor = entry_cursors[root_index];
-            while cursor < state.depth_entries.len()
-                && state.depth_entries[cursor].0 == target_depth
-            {
-                let path_index = state.depth_entries[cursor].1;
-                let (path, relative) = &state.paths[path_index];
-                cursor += 1;
-                if excluded_by(&state.boundaries, path) {
-                    continue;
-                }
-                match state
-                    .tree
-                    .file_bytes(relative)
-                    .ok()
-                    .and_then(|bytes| std::str::from_utf8(bytes).ok())
-                {
-                    Some(source) => {
-                        depth_sources.push(LoadedSource {
-                            path: path.clone(),
-                            source: Arc::from(source),
-                            origin: Some(origin_for(&state.root, path)),
-                            scope: DependencyScope::Product,
-                            ..Default::default()
-                        });
-                        depth_targets.push((root_index, path_index));
-                    }
-                    None => {
-                        failed_roots.push(root_index);
-                        break;
-                    }
-                }
-            }
-            entry_cursors[root_index] = cursor;
+    }
+    if !build_entries.is_empty() {
+        if build_entries.len() > 1 {
+            build_entries.sort_unstable_by(|left, right| {
+                right
+                    .2
+                    .source
+                    .len()
+                    .cmp(&left.2.source.len())
+                    .then_with(|| left.0.cmp(&right.0))
+                    .then_with(|| left.1.cmp(&right.1))
+            });
         }
-        if !failed_roots.is_empty() {
-            // Leave failed roots for the canonical path to diagnose deterministically.
-            return;
-        }
-        if depth_sources.is_empty() {
-            continue;
+        let mut build_targets: Vec<(usize, usize)> = Vec::with_capacity(build_entries.len());
+        let mut build_sources: Vec<LoadedSource> = Vec::with_capacity(build_entries.len());
+        for (root_index, path_index, loaded) in build_entries {
+            build_targets.push((root_index, path_index));
+            build_sources.push(loaded);
         }
         let Ok(parsed_batch) =
-            catalogue.parsed_units(&depth_sources, &mut CompileTimings::default())
+            catalogue.parsed_units(&build_sources, &mut CompileTimings::default())
         else {
             return;
         };
-        if parsed_batch.len() != depth_targets.len() {
+        if parsed_batch.len() != build_targets.len() {
             return;
         }
-        if parsed_batch.len() >= 4 && worker_budget::current_workers() > 1 {
-            parsed_batch.par_iter().for_each(|unit| {
-                let _ = unit.declares_operator_family();
-            });
-        }
-        for ((root_index, path_index), unit) in depth_targets.into_iter().zip(parsed_batch) {
-            let state = &mut prepared[root_index];
-            if unit.free_machines("build").next().is_some() {
-                let path = &state.paths[path_index].0;
-                let boundary = path
-                    .parent()
-                    .filter(|parent| *parent != state.root.as_path())
-                    .unwrap_or(path.as_path());
-                let slot = state
-                    .boundaries
-                    .partition_point(|existing| existing.as_path() < boundary);
-                state.boundaries.push(boundary.to_owned());
-                state.boundaries[slot..].rotate_right(1);
+        let flags: Vec<(bool, bool)> =
+            if parsed_batch.len() >= 4 && worker_budget::current_workers() > 1 {
+                parsed_batch
+                    .par_iter()
+                    .map(|unit| {
+                        let _ = unit.declares_operator_family();
+                        (unit.free_machines("build").next().is_some(), true)
+                    })
+                    .collect()
             } else {
-                state.ordinary_parsed.push((path_index, unit));
+                parsed_batch
+                    .iter()
+                    .map(|unit| (unit.free_machines("build").next().is_some(), true))
+                    .collect()
+            };
+        let mut parsed_slots: Vec<Vec<(usize, Arc<RetainedSourceParse>, bool)>> =
+            vec![Vec::new(); prepared.len()];
+        for (((root_index, path_index), unit), (is_boundary, _)) in
+            build_targets.into_iter().zip(parsed_batch).zip(flags)
+        {
+            parsed_slots[root_index].push((path_index, unit, is_boundary));
+        }
+        for (state, mut units) in prepared.iter_mut().zip(parsed_slots) {
+            if units.is_empty() {
+                continue;
+            }
+            if units.len() > 1 {
+                units.sort_unstable_by_key(|&(path_index, _, _)| path_index);
+            }
+            for &(_, path_index) in &state.depth_entries {
+                let path = &state.paths[path_index].0;
+                if excluded_by(&state.boundaries, path) {
+                    continue;
+                }
+                let Ok(position) = units.binary_search_by_key(&path_index, |&(slot, _, _)| slot)
+                else {
+                    continue;
+                };
+                let (_, ref unit, is_boundary) = units[position];
+                if is_boundary {
+                    let boundary = path
+                        .parent()
+                        .filter(|parent| *parent != state.root.as_path())
+                        .unwrap_or(path.as_path());
+                    let slot = state
+                        .boundaries
+                        .partition_point(|existing| existing.as_path() < boundary);
+                    state.boundaries.push(boundary.to_owned());
+                    state.boundaries[slot..].rotate_right(1);
+                } else {
+                    state.ordinary_parsed.push((path_index, Arc::clone(unit)));
+                }
             }
         }
     }
@@ -603,8 +625,8 @@ pub(super) fn prepopulate_shared_inventories_batch(
                 continue;
             }
             let raw_bytes = state.tree.file_bytes(&relative).ok()?;
-            let text = std::str::from_utf8(raw_bytes).ok()?;
             if might_declare_operator_family_bytes(raw_bytes) {
+                let text = std::str::from_utf8(raw_bytes).ok()?;
                 candidates.push((
                     unit_index,
                     LoadedSource {
@@ -640,13 +662,29 @@ pub(super) fn prepopulate_shared_inventories_batch(
         return;
     }
 
-    let mut all_candidate_sources: Vec<LoadedSource> = Vec::new();
-    let mut all_candidate_targets: Vec<(usize, usize)> = Vec::new();
+    let mut candidate_entries: Vec<(usize, usize, LoadedSource)> = Vec::new();
     for (root_index, state) in scanned.iter_mut().enumerate() {
         for (unit_index, loaded) in state.candidates.drain(..) {
-            all_candidate_sources.push(loaded);
-            all_candidate_targets.push((root_index, unit_index));
+            candidate_entries.push((root_index, unit_index, loaded));
         }
+    }
+    if candidate_entries.len() > 1 {
+        candidate_entries.sort_unstable_by(|left, right| {
+            right
+                .2
+                .source
+                .len()
+                .cmp(&left.2.source.len())
+                .then_with(|| left.0.cmp(&right.0))
+                .then_with(|| left.1.cmp(&right.1))
+        });
+    }
+    let mut all_candidate_sources: Vec<LoadedSource> = Vec::with_capacity(candidate_entries.len());
+    let mut all_candidate_targets: Vec<(usize, usize)> =
+        Vec::with_capacity(candidate_entries.len());
+    for (root_index, unit_index, loaded) in candidate_entries {
+        all_candidate_sources.push(loaded);
+        all_candidate_targets.push((root_index, unit_index));
     }
     if !all_candidate_sources.is_empty() {
         let Ok(parsed_candidates) =
@@ -669,48 +707,51 @@ pub(super) fn prepopulate_shared_inventories_batch(
         }
     }
 
-    let mut records = Vec::with_capacity(scanned.len());
-    for state in scanned {
-        let Ok(count) = u32::try_from(state.paths.len()) else {
-            continue;
-        };
-        let shared_units: Arc<[crate::source_assembly::SharedLogicalInventoryUnit]> = state
-            .paths
-            .into_iter()
-            .zip(state.retained_by_index)
-            .map(|(path, maybe_unit)| {
-                let declares_operator_family = maybe_unit
-                    .as_ref()
-                    .is_some_and(|unit| unit.declares_operator_family());
-                crate::source_assembly::SharedLogicalInventoryUnit {
-                    path,
-                    declares_operator_family,
-                    syntax: maybe_unit,
-                }
+    let build_record =
+        |state: ScannedRoot| -> Option<crate::source_assembly::SharedLogicalInventoryRecord> {
+            let count = u32::try_from(state.paths.len()).ok()?;
+            let shared_units: Arc<[crate::source_assembly::SharedLogicalInventoryUnit]> = state
+                .paths
+                .into_iter()
+                .zip(state.retained_by_index)
+                .map(|(path, maybe_unit)| {
+                    let declares_operator_family = maybe_unit
+                        .as_ref()
+                        .is_some_and(|unit| unit.declares_operator_family());
+                    crate::source_assembly::SharedLogicalInventoryUnit {
+                        path,
+                        declares_operator_family,
+                        syntax: maybe_unit,
+                    }
+                })
+                .collect();
+            let mut by_path: Vec<u32> = (0..count).collect();
+            by_path.sort_unstable_by(|&left, &right| {
+                shared_units[left as usize]
+                    .path
+                    .cmp(&shared_units[right as usize].path)
+            });
+            let operator_family_indices: Arc<[u32]> = shared_units
+                .iter()
+                .enumerate()
+                .filter(|(_, unit)| unit.declares_operator_family)
+                .map(|(index, _)| index as u32)
+                .collect();
+            Some(crate::source_assembly::SharedLogicalInventoryRecord {
+                root: state.root,
+                mount_root: state.mount_root,
+                tree: state.tree,
+                boundaries: Arc::from(state.boundaries),
+                units: shared_units,
+                by_path: Arc::from(by_path),
+                operator_family_indices,
             })
-            .collect();
-        let mut by_path: Vec<u32> = (0..count).collect();
-        by_path.sort_unstable_by(|&left, &right| {
-            shared_units[left as usize]
-                .path
-                .cmp(&shared_units[right as usize].path)
-        });
-        let operator_family_indices: Arc<[u32]> = shared_units
-            .iter()
-            .enumerate()
-            .filter(|(_, unit)| unit.declares_operator_family)
-            .map(|(index, _)| index as u32)
-            .collect();
-        records.push(crate::source_assembly::SharedLogicalInventoryRecord {
-            root: state.root,
-            mount_root: state.mount_root,
-            tree: state.tree,
-            boundaries: Arc::from(state.boundaries),
-            units: shared_units,
-            by_path: Arc::from(by_path),
-            operator_family_indices,
-        });
-    }
+        };
+    let records: Vec<_> = if scanned.len() >= 16 && worker_budget::current_workers() > 1 {
+        scanned.into_par_iter().filter_map(build_record).collect()
+    } else {
+        scanned.into_iter().filter_map(build_record).collect()
+    };
 
     let mut entries = shared.write().unwrap_or_else(|error| error.into_inner());
     let mut appended = false;

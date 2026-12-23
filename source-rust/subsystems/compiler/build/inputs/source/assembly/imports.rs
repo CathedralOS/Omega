@@ -179,36 +179,44 @@ pub(super) fn pre_parse_product_closure(
                 break;
             }
             let frontier_paths: Vec<PathBuf> = frontier.into_iter().map(|(path, _)| path).collect();
-            let canonical_paths: Vec<PathBuf> = frontier_paths
-                .into_iter()
-                .filter_map(|path| {
-                    if core_files
+            let canonicalize_one = |path: PathBuf| -> Option<PathBuf> {
+                if core_files
+                    .as_deref()
+                    .is_some_and(|files| files.is_direct_file(&path))
+                    || build_library_files
                         .as_deref()
                         .is_some_and(|files| files.is_direct_file(&path))
-                        || build_library_files
-                            .as_deref()
-                            .is_some_and(|files| files.is_direct_file(&path))
+                {
+                    return None;
+                }
+                let canonical = source_storage.filesystem.canonicalize(&path).ok()?;
+                if source_storage
+                    .core_root()
+                    .is_some_and(|core| canonical.starts_with(core))
+                {
+                    return None;
+                }
+                if !source_storage.is_installed_source(&canonical) {
+                    let owner = packages.package_for_source(&canonical)?;
+                    if owner != packages.root() && packages.dependency_build_file(owner, &canonical)
                     {
                         return None;
                     }
-                    let canonical = source_storage.filesystem.canonicalize(&path).ok()?;
-                    if source_storage
-                        .core_root()
-                        .is_some_and(|core| canonical.starts_with(core))
-                    {
-                        return None;
-                    }
-                    if !source_storage.is_installed_source(&canonical) {
-                        let owner = packages.package_for_source(&canonical)?;
-                        if owner != packages.root()
-                            && packages.dependency_build_file(owner, &canonical)
-                        {
-                            return None;
-                        }
-                    }
-                    Some(canonical)
-                })
-                .collect();
+                }
+                Some(canonical)
+            };
+            let canonical_paths: Vec<PathBuf> =
+                if frontier_paths.len() >= 4 && worker_budget::current_workers() > 1 {
+                    frontier_paths
+                        .into_par_iter()
+                        .filter_map(canonicalize_one)
+                        .collect()
+                } else {
+                    frontier_paths
+                        .into_iter()
+                        .filter_map(canonicalize_one)
+                        .collect()
+                };
             if canonical_paths.is_empty() {
                 continue;
             }
