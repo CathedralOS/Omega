@@ -688,6 +688,30 @@ public machine test_record_defaults_follow_named_aliases_across_pages()
     check(|checking|::is_admitted(@checked));
 }
 
+public machine test_local_defaults_follow_record_aliases_across_pages()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap {
+    let bytes: @[u8] = "machine read() -> u64 { let one: View; mutable many: [View; 2]; one.value +% many[0].value } data View = Imported; data Imported = Leaf; data Leaf [copy] { value: u64; }";
+    let split: u64 = 93;
+    check(split <= bytes.length);
+    mutable pair: PreparedPair;
+    prepare_pair(bytes, split, false, @mutable pair);
+    mutable program: |ir|::LoweredProgram;
+    check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
+    check(program.locals[0].defaulted && program.locals[1].defaulted);
+    mutable checked: |verdict|::CheckedProgramVerdict;
+    |checking|::check_lowered_program(@program, @mutable checked);
+    check(|checking|::is_admitted(@checked));
+}
+
+public machine test_local_defaults_preserve_record_alias_constraints()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage06Workspace;
+    let rows: @[u8] = "data Leaf [copy] { n: u64; } domain Leaf::Positive requires self.n > 0; data View = Leaf in Positive; data Alias = View; machine read() -> u64 { mutable many: [Alias; 2]; many[0].n }";
+    check(!(|envelope|::parse_through_check_text(rows, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
 public machine test_record_default_does_not_erase_an_alias_constraint()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {

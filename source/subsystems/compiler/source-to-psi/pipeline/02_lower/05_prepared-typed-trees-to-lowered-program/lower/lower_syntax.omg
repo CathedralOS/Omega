@@ -2238,7 +2238,10 @@ machine can_zero_declaration(
                         true -> {
                             let symbol: u32 = resolved.type_syms[index - 1];
                             transition {
-                                kind == |tside|::TY_KIND_DATA -> symbol == owner && |lpir|::can_zero_record(program, owner),
+                                // Follow only plain named aliases, as for a record field.
+                                // A refinement cannot inherit its carrier's default.
+                                kind == |tside|::TY_KIND_DATA ->
+                                    |rside|::named_declaration(resolved, symbol) == owner && |lpir|::can_zero_record(program, owner),
                                 kind == |tside|::TY_KIND_GENERIC_INSTANCE -> symbol == owner && |lpir|::can_zero_application(program, owner, ty),
                                 kind == |tside|::TY_KIND_BOOL || |tside|::is_numeric_type(@typed.pool, ty) ->
                                     can_zero_named_scalar(resolved, typed, name, symbol, ty),
