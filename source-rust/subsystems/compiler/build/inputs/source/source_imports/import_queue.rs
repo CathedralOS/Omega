@@ -16,6 +16,45 @@ pub(super) fn path_hash(path: &Path) -> u64 {
     hasher.finish()
 }
 
+#[inline]
+pub(super) fn hash_clean_path(bytes: &[u8]) -> u64 {
+    const MIX: u64 = 0x517c_c1b7_2722_0a95;
+    let mut hash = (bytes.len() as u64).wrapping_mul(MIX);
+    let mut remaining = bytes;
+    while remaining.len() >= 8 {
+        let word = u64::from_ne_bytes([
+            remaining[0],
+            remaining[1],
+            remaining[2],
+            remaining[3],
+            remaining[4],
+            remaining[5],
+            remaining[6],
+            remaining[7],
+        ]);
+        hash = (hash.rotate_left(5) ^ word).wrapping_mul(MIX);
+        remaining = &remaining[8..];
+    }
+    if remaining.len() >= 4 {
+        let word =
+            u32::from_ne_bytes([remaining[0], remaining[1], remaining[2], remaining[3]]) as u64;
+        hash = (hash.rotate_left(5) ^ word).wrapping_mul(MIX);
+        remaining = &remaining[4..];
+    }
+    if remaining.len() >= 2 {
+        let word = u16::from_ne_bytes([remaining[0], remaining[1]]) as u64;
+        hash = (hash.rotate_left(5) ^ word).wrapping_mul(MIX);
+        remaining = &remaining[2..];
+    }
+    if let Some(&tail) = remaining.first() {
+        hash = (hash.rotate_left(5) ^ u64::from(tail)).wrapping_mul(MIX);
+    }
+    hash ^= hash >> 33;
+    hash = hash.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    hash ^= hash >> 33;
+    hash
+}
+
 #[derive(Debug)]
 struct ImportSource {
     path: PathBuf,
@@ -29,6 +68,7 @@ pub struct ImportQueue {
     // Only this index moves on insertion. Frontier order follows discovery.
     by_path: Vec<(u64, usize)>,
     pending: Vec<usize>,
+    non_clean_paths: bool,
 }
 
 impl ImportQueue {
@@ -47,15 +87,36 @@ impl ImportQueue {
         Ok(())
     }
 
+    fn switch_to_component_hashing(&mut self) {
+        self.non_clean_paths = true;
+        for (key, index) in &mut self.by_path {
+            *key = path_hash(&self.sources[*index].path);
+        }
+        self.by_path.sort_unstable_by_key(|&(key, _)| key);
+    }
+
     fn register(&mut self, path: Cow<'_, Path>, scope: DependencyScope, supplied: bool) {
-        let hash = path_hash(&path);
+        let path_bytes = path.as_os_str().as_encoded_bytes();
+        if !self.non_clean_paths && !crate::package::is_indexable_path(path_bytes) {
+            self.switch_to_component_hashing();
+        }
+        let hash = if !self.non_clean_paths {
+            hash_clean_path(path_bytes)
+        } else {
+            path_hash(&path)
+        };
         let start = self.by_path.partition_point(|&(key, _)| key < hash);
         for &(key, index) in &self.by_path[start..] {
             if key != hash {
                 break;
             }
             let source = &mut self.sources[index];
-            if source.scope == scope && source.path == *path {
+            let same_path = if !self.non_clean_paths {
+                source.path.as_os_str().as_encoded_bytes() == path_bytes
+            } else {
+                source.path == *path
+            };
+            if source.scope == scope && same_path {
                 source.supplied |= supplied;
                 return;
             }
@@ -70,6 +131,44 @@ impl ImportQueue {
         if !supplied {
             self.pending.push(index);
         }
+    }
+
+    pub fn contains(&self, path: &Path, scope: DependencyScope) -> bool {
+        let path_bytes = path.as_os_str().as_encoded_bytes();
+        if !self.non_clean_paths {
+            if crate::package::is_indexable_path(path_bytes) {
+                let hash = hash_clean_path(path_bytes);
+                let start = self.by_path.partition_point(|&(key, _)| key < hash);
+                for &(key, index) in &self.by_path[start..] {
+                    if key != hash {
+                        break;
+                    }
+                    let source = &self.sources[index];
+                    if source.scope == scope
+                        && source.path.as_os_str().as_encoded_bytes() == path_bytes
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            return self
+                .sources
+                .iter()
+                .any(|source| source.scope == scope && source.path == path);
+        }
+        let hash = path_hash(path);
+        let start = self.by_path.partition_point(|&(key, _)| key < hash);
+        for &(key, index) in &self.by_path[start..] {
+            if key != hash {
+                break;
+            }
+            let source = &self.sources[index];
+            if source.scope == scope && source.path == path {
+                return true;
+            }
+        }
+        false
     }
 
     pub fn mark_loaded(&mut self, path: &Path, scope: DependencyScope) {
@@ -133,5 +232,27 @@ mod tests {
             Some(vec![(a.clone(), Build), (b, Build), (a, Product)])
         );
         assert_eq!(imports.take_frontier(), None);
+        assert!(imports.contains(Path::new("folder/file.omg"), Build));
+        assert!(imports.contains(Path::new("folder/./file.omg"), Build));
+        assert!(!imports.contains(Path::new("folder/file.omg"), Product));
+    }
+
+    #[test]
+    fn contains_handles_clean_and_equivalent_non_clean_paths() {
+        let mut imports = ImportQueue::default();
+        let clean = if cfg!(windows) {
+            PathBuf::from(r"C:\work\core\alpha.omg")
+        } else {
+            PathBuf::from("/work/core/alpha.omg")
+        };
+        let alternate = if cfg!(windows) {
+            PathBuf::from(r"C:\work\core\.\alpha.omg")
+        } else {
+            PathBuf::from("/work/core/./alpha.omg")
+        };
+        imports.mark_loaded(&clean, Build);
+        assert!(imports.contains(&clean, Build));
+        assert!(imports.contains(&alternate, Build));
+        assert!(!imports.contains(&clean, Product));
     }
 }

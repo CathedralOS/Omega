@@ -285,15 +285,20 @@ pub(crate) fn build_product_file_imports(
     Vec<source_compiler::representations::source_symbols::SourceScopedTopLevelBinding>,
     Vec<Diagnostic>,
 > {
+    let has_product_files = storage
+        .sources
+        .selected_files()
+        .any(|file| file.dependency_scope == DependencyScope::Product);
     // A computed locator can use a file alias without spelling it as an expression.
     let queried: Vec<_> = query
         .into_iter()
         .flat_map(|inputs| inputs.queried_file_aliases())
         .filter_map(|(author, alias)| Some((storage.sources.rejoined_source_id(author)?, alias)))
         .collect();
+    let mut core_root: Option<PathBuf> = None;
     let mut aliases = Vec::new();
     for (_, roots) in storage.source_roots.iter() {
-        if !storage.sources.source_is_selected(roots.source_id) {
+        if roots.build_imports.is_empty() || !storage.sources.source_is_selected(roots.source_id) {
             continue;
         }
         let Some(source) = storage.sources.get(roots.source_id) else {
@@ -310,9 +315,16 @@ pub(crate) fn build_product_file_imports(
             {
                 continue;
             }
-            let (owner, filename) = match root.as_deref() {
-                Some("omega") => (
-                    FileOwner::Root(super::super::bundled_core_root()?),
+            if !has_product_files {
+                // Without admitted Product sources `bind_admitted` cannot emit bindings;
+                // preserve only `{omega}` path validation diagnostics.
+                if root.as_deref() == Some("omega") {
+                    if core_root.is_none() {
+                        core_root = Some(match storage.core_files.as_deref() {
+                            Some(core) => core.root().to_path_buf(),
+                            None => super::super::bundled_core_root()?,
+                        });
+                    }
                     core_relative_path(path).map_err(|reason| {
                         vec![
                             Diagnostic::error(reason)
@@ -321,8 +333,36 @@ pub(crate) fn build_product_file_imports(
                                 )
                                 .with_source_span(source.source_span(import.span)),
                         ]
-                    })?,
-                ),
+                    })?;
+                }
+                continue;
+            }
+            let (owner, filename) = match root.as_deref() {
+                Some("omega") => {
+                    let core = match &core_root {
+                        Some(core) => core.clone(),
+                        None => {
+                            let resolved = match storage.core_files.as_deref() {
+                                Some(core) => core.root().to_path_buf(),
+                                None => super::super::bundled_core_root()?,
+                            };
+                            core_root = Some(resolved.clone());
+                            resolved
+                        }
+                    };
+                    (
+                        FileOwner::Root(core),
+                        core_relative_path(path).map_err(|reason| {
+                            vec![
+                                Diagnostic::error(reason)
+                                    .with_refusal_kind(
+                                        diagnostics::BuildRefusalKind::SourceImportInvalid,
+                                    )
+                                    .with_source_span(source.source_span(import.span)),
+                            ]
+                        })?,
+                    )
+                }
                 Some(root) => {
                     let Some(package) = storage
                         .sources

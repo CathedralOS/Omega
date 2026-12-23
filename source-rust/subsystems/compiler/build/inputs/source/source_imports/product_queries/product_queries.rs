@@ -373,6 +373,11 @@ impl ProductQueryInputs {
         self.original.as_ref()
     }
 
+    pub(crate) fn allows_direct_core_closure(&self, core_root: &std::path::Path) -> bool {
+        self.graphs()
+            .all(|inputs| inputs.package_for_source(core_root).is_none())
+    }
+
     fn graphs(&self) -> impl Iterator<Item = &PackageCompilationInputs> {
         self.original.iter().chain(
             self.dependencies

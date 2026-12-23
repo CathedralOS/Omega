@@ -2,7 +2,7 @@
 
 use super::ReconciledPackageImportRequest;
 use super::SourceStorage;
-use super::import_queue::path_hash;
+use super::import_queue::{hash_clean_path, path_hash};
 use crate::PackageCompilationInputs;
 use diagnostics::Diagnostic;
 use source_compiler::SourceImport;
@@ -40,6 +40,23 @@ impl ImportOccurrence {
         }
     }
 
+    fn core_file(
+        source: SourceId,
+        span: source_text::Span,
+        ordinal: usize,
+        authored_path: String,
+        alias: String,
+    ) -> Self {
+        Self {
+            source,
+            span,
+            ordinal,
+            authored_path,
+            alias,
+            package_alias: None,
+        }
+    }
+
     fn error(&self, message: String) -> Diagnostic {
         Diagnostic::error(message)
             .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid)
@@ -51,6 +68,22 @@ impl ImportOccurrence {
 pub(crate) struct ResolvedSourceImport {
     pub(super) occurrence: ImportOccurrence,
     pub path: PathBuf,
+}
+
+impl ResolvedSourceImport {
+    pub(crate) fn core_file(
+        source: SourceId,
+        span: source_text::Span,
+        ordinal: usize,
+        authored_path: String,
+        alias: String,
+        path: PathBuf,
+    ) -> Self {
+        Self {
+            occurrence: ImportOccurrence::core_file(source, span, ordinal, authored_path, alias),
+            path,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
@@ -218,20 +251,25 @@ pub(crate) fn retain_import_bindings(
     if storage.resolved_imports.is_empty() {
         return Ok(bindings);
     }
-    let mut sources = storage
+    let mut selected_files = storage
         .source_roots
         .iter()
         .filter(|(_, roots)| storage.sources.source_is_selected(roots.source_id))
         .map(|(_, roots)| {
-            let file = storage
+            storage
                 .sources
                 .get(roots.source_id)
-                .expect("parsed roots retain their source-map instance");
-            (path_hash(&file.path), file)
+                .expect("parsed roots retain their source-map instance")
         })
         .collect::<Vec<_>>();
-    sources.sort_unstable_by_key(|(hash, file)| (*hash, file.source_id.0));
-    sources.dedup_by_key(|(_, file)| file.source_id);
+    if selected_files.len() > 1
+        && !selected_files
+            .windows(2)
+            .all(|pair| pair[0].source_id.0 < pair[1].source_id.0)
+    {
+        selected_files.sort_unstable_by_key(|file| file.source_id.0);
+        selected_files.dedup_by_key(|file| file.source_id);
+    }
     let mut imports = storage
         .resolved_imports
         .iter()
@@ -243,6 +281,22 @@ pub(crate) fn retain_import_bindings(
     {
         imports.sort_by_key(|import| (import.occurrence.source.0, import.occurrence.ordinal));
     }
+    let can_index_by_bytes = selected_files.iter().all(|file| {
+        crate::package::is_indexable_path(file.path.as_os_str().as_encoded_bytes())
+            || source_admission::source_identity::is_build_prelude_path(&file.path)
+    }) && imports.iter().all(|import| {
+        crate::package::is_indexable_path(import.path.as_os_str().as_encoded_bytes())
+    });
+    let target_index = if can_index_by_bytes {
+        SelectedSourceIndex::ByBytes(CleanSourceTable::build(&selected_files))
+    } else {
+        let mut sources = selected_files
+            .iter()
+            .map(|&file| (path_hash(&file.path), file))
+            .collect::<Vec<_>>();
+        sources.sort_unstable_by_key(|(hash, file)| (*hash, file.source_id.0));
+        SelectedSourceIndex::ByComponents(sources)
+    };
     bindings.reserve(imports.len());
     let mut previous: Option<(&ImportOccurrence, &source_admission::SourceFile)> = None;
     for import in imports {
@@ -251,33 +305,31 @@ pub(crate) fn retain_import_bindings(
             .sources
             .get(occurrence.source)
             .expect("selected importer retains its source-map instance");
-        let hash = path_hash(&import.path);
-        let position = sources.partition_point(|(key, _)| *key < hash);
-        let mut candidates = sources[position..]
-            .iter()
-            .take_while(|(key, _)| *key == hash)
-            .map(|(_, file)| *file)
-            .filter(|source| {
-                source.dependency_scope == importer.dependency_scope && source.path == import.path
-            });
-        let declaration = candidates.next().ok_or_else(|| {
-            vec![
-                Diagnostic::error(format!(
-                    "internal compiler error: incremental import `{}` no longer resolves to its selected source set",
-                    occurrence.authored_path,
-                ))
-                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-            ]
-        })?;
-        if candidates.next().is_some() {
-            return Err(vec![
-                Diagnostic::error(format!(
-                    "import `{}` resolves to multiple selected source instances",
-                    occurrence.authored_path,
-                ))
-                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-            ]);
-        }
+        let declaration = match target_index.lookup(
+            &selected_files,
+            &import.path,
+            importer.dependency_scope,
+        ) {
+            SelectedLookup::Unique(file) => file,
+            SelectedLookup::Missing => {
+                return Err(vec![
+                    Diagnostic::error(format!(
+                        "internal compiler error: incremental import `{}` no longer resolves to its selected source set",
+                        occurrence.authored_path,
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]);
+            }
+            SelectedLookup::Ambiguous => {
+                return Err(vec![
+                    Diagnostic::error(format!(
+                        "import `{}` resolves to multiple selected source instances",
+                        occurrence.authored_path,
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]);
+            }
+        };
         if let Some((prior, anchor)) = previous
             && prior.source == occurrence.source
             && prior.ordinal == occurrence.ordinal
@@ -310,6 +362,136 @@ pub(crate) fn retain_import_bindings(
         previous = Some((occurrence, declaration));
     }
     Ok(bindings)
+}
+
+#[inline]
+fn hash_scoped_path_bytes(bytes: &[u8], scope: DependencyScope) -> u32 {
+    let scope_tag = match scope {
+        DependencyScope::Build => 0x9e37_79b9_7f4a_7c15u64,
+        DependencyScope::Product => 0xbf58_476d_1ce4_e5b9u64,
+    };
+    (hash_clean_path(bytes) ^ scope_tag) as u32
+}
+
+enum SelectedLookup<'a> {
+    Unique(&'a source_admission::SourceFile),
+    Missing,
+    Ambiguous,
+}
+
+enum SelectedSourceIndex<'a> {
+    ByBytes(CleanSourceTable),
+    ByComponents(Vec<(u64, &'a source_admission::SourceFile)>),
+}
+
+impl<'a> SelectedSourceIndex<'a> {
+    fn lookup(
+        &self,
+        selected_files: &[&'a source_admission::SourceFile],
+        path: &std::path::Path,
+        scope: DependencyScope,
+    ) -> SelectedLookup<'a> {
+        match self {
+            Self::ByBytes(table) => table.lookup(selected_files, path, scope),
+            Self::ByComponents(sources) => {
+                let hash = path_hash(path);
+                let position = sources.partition_point(|(key, _)| *key < hash);
+                let mut candidates = sources[position..]
+                    .iter()
+                    .take_while(|(key, _)| *key == hash)
+                    .map(|(_, file)| *file)
+                    .filter(|source| source.dependency_scope == scope && source.path == path);
+                let Some(first) = candidates.next() else {
+                    return SelectedLookup::Missing;
+                };
+                if candidates.next().is_some() {
+                    SelectedLookup::Ambiguous
+                } else {
+                    SelectedLookup::Unique(first)
+                }
+            }
+        }
+    }
+}
+
+const AMBIGUOUS_SLOT_BIT: u32 = 1u32 << 31;
+
+struct CleanSourceTable {
+    buckets: Vec<(u32, u32)>,
+}
+
+impl CleanSourceTable {
+    fn build(selected_files: &[&source_admission::SourceFile]) -> Self {
+        let capacity = selected_files
+            .len()
+            .saturating_mul(10)
+            .div_ceil(7)
+            .next_power_of_two()
+            .max(8);
+        let mask = capacity - 1;
+        let mut buckets = vec![(0u32, 0u32); capacity];
+        for (index, file) in selected_files.iter().enumerate() {
+            let bytes = file.path.as_os_str().as_encoded_bytes();
+            if !crate::package::is_indexable_path(bytes) {
+                continue;
+            }
+            let hash_low = hash_scoped_path_bytes(bytes, file.dependency_scope);
+            let one_based = u32::try_from(index + 1).expect("selected files exceed index width");
+            debug_assert_eq!(one_based & AMBIGUOUS_SLOT_BIT, 0);
+            let mut slot = (hash_low as usize) & mask;
+            loop {
+                let (stored_hash, existing) = buckets[slot];
+                if existing == 0 {
+                    buckets[slot] = (hash_low, one_based);
+                    break;
+                }
+                if stored_hash == hash_low {
+                    let existing_index = ((existing & !AMBIGUOUS_SLOT_BIT) - 1) as usize;
+                    let existing_file = selected_files[existing_index];
+                    if existing_file.dependency_scope == file.dependency_scope
+                        && existing_file.path.as_os_str().as_encoded_bytes() == bytes
+                    {
+                        buckets[slot] = (hash_low, existing | AMBIGUOUS_SLOT_BIT);
+                        break;
+                    }
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+        Self { buckets }
+    }
+
+    fn lookup<'a>(
+        &self,
+        selected_files: &[&'a source_admission::SourceFile],
+        path: &std::path::Path,
+        scope: DependencyScope,
+    ) -> SelectedLookup<'a> {
+        let bytes = path.as_os_str().as_encoded_bytes();
+        let hash_low = hash_scoped_path_bytes(bytes, scope);
+        let mask = self.buckets.len() - 1;
+        let mut slot = (hash_low as usize) & mask;
+        loop {
+            let (stored_hash, encoded) = self.buckets[slot];
+            if encoded == 0 {
+                return SelectedLookup::Missing;
+            }
+            if stored_hash == hash_low {
+                let index = ((encoded & !AMBIGUOUS_SLOT_BIT) - 1) as usize;
+                let file = selected_files[index];
+                if file.dependency_scope == scope
+                    && file.path.as_os_str().as_encoded_bytes() == bytes
+                {
+                    return if (encoded & AMBIGUOUS_SLOT_BIT) != 0 {
+                        SelectedLookup::Ambiguous
+                    } else {
+                        SelectedLookup::Unique(file)
+                    };
+                }
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
 }
 
 fn lookup_sorted<T: Ord>(slice: &[T], target: &T) -> Option<usize> {
@@ -554,6 +736,65 @@ mod tests {
             import(SourceId(0), "/dep/a.omg"),
             import(SourceId(0), "/other/b.omg"),
         ];
+        assert!(retain_import_bindings(&storage, None).is_err());
+    }
+
+    #[test]
+    fn clean_path_table_matches_unique_and_refuses_ambiguous_alongside_build_prelude() {
+        let host = |unix: &str| {
+            if cfg!(windows) {
+                format!("C:{}", unix.replace('/', "\\"))
+            } else {
+                unix.to_owned()
+            }
+        };
+        let app_root = host("/work/app");
+        let dep_root = host("/work/dep");
+        let main_path = host("/work/app/main.omg");
+        let dep_path = host("/work/dep/api.omg");
+        let prelude_path = source_admission::source_identity::BUILD_PRELUDE_ROOT;
+
+        let mut files = vec![
+            file(&main_path, &app_root, "use {dep}/api.omg as chosen;"),
+            file(&dep_path, &dep_root, "public machine ping() {}"),
+            file(prelude_path, prelude_path, "public data BuildPlan {}"),
+        ];
+        for (index, source) in files.iter_mut().enumerate() {
+            source.source_id = SourceId(index);
+            source.dependency_scope = DependencyScope::Build;
+        }
+        let mut storage = SourceStorage::default();
+        storage.sources = SourceMap::from_files(files.clone());
+        for index in 0..3 {
+            storage.source_roots.append(SourceRoots {
+                source_id: SourceId(index),
+                root_items: Default::default(),
+                build_imports: Vec::new(),
+            });
+        }
+        storage.resolved_imports = vec![import(SourceId(0), &dep_path)];
+        assert_eq!(
+            retain_import_bindings(&storage, None).unwrap(),
+            [
+                source_compiler::representations::source_symbols::SourceScopedTopLevelBinding::file_import(
+                    SourceId(0),
+                    SourceId(1),
+                    "chosen",
+                )
+            ]
+        );
+
+        // Adding a duplicate selected instance at the same clean path and scope must fail closed.
+        let mut duplicate = file(&dep_path, &dep_root, "public machine duplicate() {}");
+        duplicate.source_id = SourceId(3);
+        duplicate.dependency_scope = DependencyScope::Build;
+        files.push(duplicate);
+        storage.sources = SourceMap::from_files(files);
+        storage.source_roots.append(SourceRoots {
+            source_id: SourceId(3),
+            root_items: Default::default(),
+            build_imports: Vec::new(),
+        });
         assert!(retain_import_bindings(&storage, None).is_err());
     }
 }
