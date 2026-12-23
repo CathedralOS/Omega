@@ -473,8 +473,9 @@ public machine test_wired_source_acquisition_subpackages()
     require_true(|ae|::acq_storage_saturating_add_u64(18446744073709551615u64, 1u64) == 18446744073709551615u64);
 
     // 21. storage/cache-custody-and-snapshot-address
-    require_true(|ae|::acq_storage_snapshot_publication_name_len(@all_zero_ascii, 8u64) > 8u64);
-    require_true(|ae|::acq_storage_snapshot_publication_name_len(@all_zero_ascii, 0u64) == 0u64);
+    mutable snap_name_out: [u8; 80];
+    require_true(|ae|::acq_storage_snapshot_publication_name_len(@all_zero_ascii[0u64..8u64], @mutable snap_name_out[..]) > 8u64);
+    require_true(|ae|::acq_storage_snapshot_publication_name_len(@all_zero_ascii[0u64..0u64], @mutable snap_name_out[..]) == 0u64);
 
     // 22. storage/cache-custody-locks-and-platform
     require_true(|ae|::acq_storage_same_file_identity(true, 1u64, 99u64, true, 1u64, 99u64));

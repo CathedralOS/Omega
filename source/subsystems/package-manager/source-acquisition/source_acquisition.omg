@@ -187,10 +187,10 @@ public machine acq_storage_saturating_add_u64(
 }
 
 public machine acq_storage_snapshot_publication_name_len(
-    custody_id: @[u8; 64],
-    id_len: u64
+    custody_id: @[u8],
+    dst: @mutable [u8]
 ) -> u64 {
-    |sto_addr|::snapshot_publication_name(custody_id, id_len).len
+    |sto_addr|::snapshot_publication_name_into(custody_id, dst).len
 }
 
 public machine acq_storage_same_file_identity(
