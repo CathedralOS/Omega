@@ -611,6 +611,7 @@ machine emit_hosted_image(
                     true -> {
                         let next_a64: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
                             @prog.external_imports,
+                            @prog.trapping,
                             text_store,
                             @prog.instructions[islot],
                             islot,
@@ -720,13 +721,13 @@ machine emit_hosted_image(
                                     false -> after_left
                                 };
                                 let is_call_with_args: bool8 = (inst.opcode == |machine_forms|::OP_CALL_DIRECT || inst.opcode == |machine_forms|::OP_CALL_EXTERNAL)
-                                    && inst.call_arg_count > 0u64;
+                                    && (inst.call_arg_count as u64) > 0u64;
                                 let indirect: bool8 = inst.result_storage_bytes != 0;
                                 let bank: |bound_ir|::ScalarCallLayout = |bound_ir|::argument_bank(prog.scalar_calls, prog.target_arch, indirect);
                                 let after_arguments: u64 = match is_call_with_args {
                                     true -> {
-                                        let first: u64 = inst.call_arg_start;
-                                        let count: u64 = inst.call_arg_count;
+                                        let first: u64 = inst.call_arg_start as u64;
+                                        let count: u64 = inst.call_arg_count as u64;
                                         match |bound_ir|::contains_arguments(@prog.arguments, first, count) {
                                             true ->
                                                 |calls|::emit_call_arg_marshaling(
@@ -933,6 +934,7 @@ machine emit_hosted_image(
             true ->
                 |x86|::encode_x86_64_instruction(
                     @prog.external_imports,
+                    @prog.trapping,
                     bank,
                     text_store,
                     flags_dead,
@@ -944,7 +946,19 @@ machine emit_hosted_image(
                     call_patch_offsets,
                     calls
                 ),
-            false -> |arm64|::encode_aarch64_instruction(@prog.external_imports, text_store, inst, islot, cursor, ws, slot_calls, call_patch_offsets, calls)
+            false ->
+                |arm64|::encode_aarch64_instruction(
+                    @prog.external_imports,
+                    @prog.trapping,
+                    text_store,
+                    inst,
+                    islot,
+                    cursor,
+                    ws,
+                    slot_calls,
+                    call_patch_offsets,
+                    calls
+                )
         }
     }
 }

@@ -865,9 +865,11 @@ machine emit_external_service(
     let unit: bool8 = op.destination_preg == |bound|::PHYS_REG_NONE && op.destination_spill_slot == 0;
     transition {
         op.outgoing_bytes != 0u16 || op.high_result.present || op.result_storage_bytes != 0u16 -> false,
-        !|bound|::contains_arguments(@program.arguments, op.call_arg_start, op.call_arg_count) -> false,
+        !|bound|::contains_arguments(@program.arguments, op.call_arg_start as u64, op.call_arg_count as u64) -> false,
         _ -> {
-            let args: @[|bound|::CallArgument] = @program.arguments.rows[op.call_arg_start..op.call_arg_start + op.call_arg_count];
+            let arg_start: u64 = op.call_arg_start as u64;
+            let arg_count: u64 = op.call_arg_count as u64;
+            let args: @[|bound|::CallArgument] = @program.arguments.rows[arg_start..arg_start + arg_count];
             transition {
                 op.call_target_id == ALPHA_SERVICE_CONSOLE_READ -> {
                     transition args.length == 0u64 {
@@ -1056,10 +1058,11 @@ machine emit_operation(
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
     pool: @|literals|::Pool,
+    trapping: @|bound|::BoundTrappingTable,
     op: @|bound|::BoundInstructionEntry
 ) -> bool8 {
     transition {
-        op.opcode != |machine_forms|::OP_LITERAL_ADDRESS -> |operations|::emit(t, out, func, op),
+        op.opcode != |machine_forms|::OP_LITERAL_ADDRESS -> |operations|::emit(t, out, func, trapping, op),
         !|literals|::valid(pool, op.literal) || (op.literal.start as u64) > 18446744073709551615u64 - t.literal_base -> false,
         _ -> {
             let address: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
@@ -1069,7 +1072,7 @@ machine emit_operation(
                 immediate_value: t.literal_base + (op.literal.start as u64),
                 ..
             };
-            |operations|::emit(t, out, func, @address)
+            |operations|::emit(t, out, func, trapping, @address)
         }
     }
 }
@@ -1128,7 +1131,7 @@ machine instructions(
                     }
                 },
                 op.opcode != |machine_forms|::OP_CALL_DIRECT -> {
-                    transition emit_operation(t, out, func, @program.literals, @op) {
+                    transition emit_operation(t, out, func, @program.literals, @program.trapping, @op) {
                         true ->
                             instructions(
                                 t,
@@ -1156,13 +1159,13 @@ machine instructions(
                     let unit: bool8 = op.destination_preg == |bound|::PHYS_REG_NONE && op.destination_spill_slot == 0;
                     let invalid_pair: bool8 = op.high_result.present && (indirect || unit || (op.high_result.preg == op.destination_preg && op.high_result.spill_slot == op.destination_spill_slot));
                     let bad_callee: bool8 = match callee.found {
-                        true -> callee.parameter_count != op.call_arg_count || callee.indirect_result != indirect,
-                        false -> !allow_unresolved || op.call_arg_count > |bound|::MAX_PARAMETERS
+                        true -> callee.parameter_count != (op.call_arg_count as u64) || callee.indirect_result != indirect,
+                        false -> !allow_unresolved || (op.call_arg_count as u64) > |bound|::MAX_PARAMETERS
                     };
                     transition {
                         bad_callee || invalid_pair -> false,
-                        !|bound|::contains_arguments(@program.arguments, op.call_arg_start, op.call_arg_count) -> false,
-                        !|frame|::marshal(t, out, func, @program.arguments.rows[op.call_arg_start..op.call_arg_start + op.call_arg_count], op.outgoing_bytes) ->
+                        !|bound|::contains_arguments(@program.arguments, op.call_arg_start as u64, op.call_arg_count as u64) -> false,
+                        !|frame|::marshal(t, out, func, @program.arguments.rows[(op.call_arg_start as u64)..(op.call_arg_start as u64) + (op.call_arg_count as u64)], op.outgoing_bytes) ->
                             false,
                         indirect && !|frame|::result_storage_address(t, out, func, op.memory_offset as u64, op.result_storage_bytes as u64, 0u8) -> false,
                         _ -> {
@@ -1189,7 +1192,7 @@ machine instructions(
                                                 AlphaCallPatch {
                                                     patch_offset: patch_offset,
                                                     target_machine_id: op.call_target_id,
-                                                    parameter_count: op.call_arg_count,
+                                                    parameter_count: op.call_arg_count as u64,
                                                     indirect_result: indirect
                                                 }
                                             )
@@ -1220,7 +1223,7 @@ machine instructions(
                                                 AlphaCallPatch {
                                                     patch_offset: patch_offset,
                                                     target_machine_id: op.call_target_id,
-                                                    parameter_count: op.call_arg_count,
+                                                    parameter_count: op.call_arg_count as u64,
                                                     indirect_result: indirect
                                                 }
                                             )

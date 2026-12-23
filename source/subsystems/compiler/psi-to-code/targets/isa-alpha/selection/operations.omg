@@ -1428,6 +1428,7 @@ machine calculate(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
+    trapping: @|bound|::BoundTrappingTable,
     op: @|bound|::BoundInstructionEntry
 ) -> bool8 {
     let code: u8 = op.opcode;
@@ -1487,8 +1488,9 @@ machine calculate(
                         }
                     },
                 _ -> {
-                    let trap_unary: bool8 = code == |machine_forms|::OP_TRAPPING_INTEGER && (op.trapping.form.operation == |arithmetic|::TRAP_OP_CONVERT_SIGNED
-                        || op.trapping.form.operation == |arithmetic|::TRAP_OP_CONVERT_UNSIGNED);
+                    let trap_info: |bound|::TrappingInteger = |bound|::trapping_of(trapping, op);
+                    let trap_unary: bool8 = code == |machine_forms|::OP_TRAPPING_INTEGER && (trap_info.form.operation == |arithmetic|::TRAP_OP_CONVERT_SIGNED
+                        || trap_info.form.operation == |arithmetic|::TRAP_OP_CONVERT_UNSIGNED);
                     let shift_imm: bool8 = code == |machine_forms|::OP_SHL_RI || code == |machine_forms|::OP_SHR_U_RI || code == |machine_forms|::OP_SHR_S_RI
                         || code == |machine_forms|::OP_ROR_RI;
                     let immediate: bool8 = code == |machine_forms|::OP_ALPHA_COMPARE_RI || code == |machine_forms|::OP_ADD_RI || code == |machine_forms|::OP_SUB_RI
@@ -1515,7 +1517,7 @@ machine calculate(
                         code == |machine_forms|::OP_ALPHA_MIN_MAX -> min_max(t, out, op.auxiliary_kind),
                         code == |machine_forms|::OP_ALPHA_COMPARE_RR || code == |machine_forms|::OP_ALPHA_COMPARE_RI -> compare(t, out, op.auxiliary_kind),
                         code == |machine_forms|::OP_SATURATING_INTEGER -> saturating_integer(t, out, op.saturating),
-                        code == |machine_forms|::OP_TRAPPING_INTEGER -> trapping_integer(t, out, op.trapping),
+                        code == |machine_forms|::OP_TRAPPING_INTEGER -> trapping_integer(t, out, trap_info),
                         code == |machine_forms|::OP_DIV_RR || code == |machine_forms|::OP_REM_RR ->
                             div_rem(t, out, code == |machine_forms|::OP_REM_RR, op.auxiliary_kind),
                         code == |machine_forms|::OP_AND_RR || code == |machine_forms|::OP_AND_RI || code == |machine_forms|::OP_AND_MASK -> {
@@ -1832,6 +1834,7 @@ public machine emit(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
+    trapping: @|bound|::BoundTrappingTable,
     op: @|bound|::BoundInstructionEntry
 ) -> bool8 {
     transition {
@@ -1845,7 +1848,14 @@ public machine emit(
                 _ -> {
                     let saved_tracking: bool8 = t.const_tracking;
                     t.const_tracking = false;
-                    let ok: bool8 = calculate(t, out, func, op) && |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 7);
+                    let ok: bool8 = calculate(t, out, func, trapping, op) && |frame|::write_home(
+                        t,
+                        out,
+                        func,
+                        op.destination_preg,
+                        op.destination_spill_slot,
+                        7
+                    );
                     t.const_tracking = saved_tracking;
                     match saved_tracking {
                         true -> |tape|::reset_const_cache(t),

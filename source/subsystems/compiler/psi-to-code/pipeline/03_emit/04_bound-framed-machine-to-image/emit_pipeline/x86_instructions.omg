@@ -54,6 +54,7 @@ machine emit_linux_syscall(
 
 machine encode_x86_64_instruction(
     imports: @|publication|::ExternalImportTable,
+    trapping_table: @|bound_ir|::BoundTrappingTable,
     layout: |bound_ir|::ScalarCallLayout,
     text_store: @mutable [u8],
     flags_dead: bool8,
@@ -164,7 +165,7 @@ machine encode_x86_64_instruction(
             }
         },
         op == |machine_forms|::OP_TRAPPING_INTEGER || op == |machine_forms|::OP_SATURATING_INTEGER || |machine_forms|::word_division(op) ->
-            |forms|::encode_integer_form(text_store, |machine_forms|::ARCH_X86_64, inst, site, cursor, workspace),
+            |forms|::encode_integer_form(text_store, |machine_forms|::ARCH_X86_64, trapping_table, inst, site, cursor, workspace),
         op == |machine_forms|::OP_NOP -> {
             let next_len: u64 = match cursor.text_len < text_store.length && cursor.text_len < |text|::REL32_SPAN {
                 true -> {
@@ -1661,13 +1662,13 @@ machine encode_x86_64_instruction(
                                 text_store,
                                 imports.entries[import_idx].syscall_number,
                                 imports.entries[import_idx].is_process_exit,
-                                inst.call_arg_count,
+                                inst.call_arg_count as u64,
                                 cursor.text_len,
                                 workspace
                             ),
                         false -> |text|::append_text_slice(@call_seq[..], 6u64, cursor.text_len, text_store)
                     };
-                    let slots: u64 = |calls|::outgoing_slots(inst.call_arg_count, layout.register_count);
+                    let slots: u64 = |calls|::outgoing_slots(inst.call_arg_count as u64, layout.register_count);
                     let after_call: u64 = match {
                         slots == 0 -> returned,
                         slots > |bound_ir|::MAX_PARAMETERS || layout.shadow_bytes > 32 -> |text|::INVALID_OFFSET,
@@ -1718,7 +1719,7 @@ machine encode_x86_64_instruction(
             let call_seq: [u8; 5] = [232u8, 0u8, 0u8, 0u8, 0u8];
             let patch_off: u64 = cursor.text_len +% 1u64;
             let returned: u64 = |text|::append_text_slice(@call_seq[..], 5u64, cursor.text_len, text_store);
-            let slots: u64 = |calls|::outgoing_slots(inst.call_arg_count, layout.register_count);
+            let slots: u64 = |calls|::outgoing_slots(inst.call_arg_count as u64, layout.register_count);
             let after_call: u64 = match {
                 slots == 0 -> returned,
                 slots > |bound_ir|::MAX_PARAMETERS || layout.shadow_bytes > 32 -> |text|::INVALID_OFFSET,

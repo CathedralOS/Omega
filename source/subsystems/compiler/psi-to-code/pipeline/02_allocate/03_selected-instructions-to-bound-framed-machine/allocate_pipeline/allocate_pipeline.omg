@@ -1923,6 +1923,7 @@ public machine allocate_with_state(
     out_program.block_count = 0u64;
     out_program.instruction_count = 0u64;
     out_program.arguments.count = 0;
+    out_program.trapping.count = 0u64;
     out_program.allocated_vreg_count = 0u64;
     out_program.spilled_vreg_count = 0u64;
     out_program.total_frame_bytes = 0u64;
@@ -2227,47 +2228,23 @@ public machine allocate_with_state(
     // so every field must be written. Building the row on the stack first
     // mixes one- and two-byte stores with a word-wide copy, which stalls.
     machine write_bound_instruction(
-        src_program: @|selected_ir|::SelectedInstructionProgram,
         inst: @|selected_ir|::SelectedInstructionEntry,
         state: @VregAllocationState,
-        target_arch: u8,
         capture: bool8,
         displacement: u32,
-        argument_start: u64,
-        argument_count: u64,
+        argument_start: u16,
+        argument_count: u16,
+        trapping_index: u16,
         row: @mutable |bound_ir|::BoundInstructionEntry
     ) {
         let left: u64 = (inst.source_left_vreg as u64);
         let right: u64 = (inst.source_right_vreg as u64);
         let destination: u64 = (inst.destination_vreg as u64);
         let high: u64 = (inst.high_result_vreg as u64);
-        let has_trap: bool8 = inst.trapping_index != 0u16;
-        let trap_info: |selected_ir|::TrappingInteger = match has_trap {
-            true -> |selected_ir|::trapping_of(src_program, inst),
-            false -> |selected_ir|::TrappingInteger { .. }
-        };
-        let fixed: |machine_forms|::IntegerRegisters = |machine_forms|::integer_registers(target_arch, inst.opcode, trap_info.form, inst.saturating);
         row.literal.start = inst.literal.start;
         row.literal.length = inst.literal.length;
         row.result_storage_bytes = inst.result_storage_bytes;
-        row.integer_registers.left = fixed.left;
-        row.integer_registers.right = fixed.right;
-        row.integer_registers.scratch = fixed.scratch;
-        row.integer_registers.fixed_pair = fixed.fixed_pair;
-        match has_trap {
-            true -> {
-                row.trapping.psi_operation = trap_info.psi_operation;
-                row.trapping.form.operation = trap_info.form.operation;
-                row.trapping.form.carrier = trap_info.form.carrier;
-                row.trapping.operand_carrier = trap_info.operand_carrier;
-            },
-            false -> {
-                row.trapping.psi_operation = 0u64;
-                row.trapping.form.operation = 0u8;
-                row.trapping.form.carrier = 0u8;
-                row.trapping.operand_carrier = 0u8;
-            }
-        };
+        row.trapping_index = trapping_index;
         row.saturating.operation = inst.saturating.operation;
         row.saturating.carrier = inst.saturating.carrier;
         row.word_extension.signed = inst.word_extension.signed;
@@ -2378,24 +2355,42 @@ public machine allocate_with_state(
                                                 || !bind_local(inst, state, @mutable displacement) {
                                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                                             false -> {
-                                                match count != 0u64 && first <= out_prog.arguments.rows.length && count <= out_prog.arguments.rows.length - first {
+                                                let bound_trap: u16 = match inst.trapping_index != 0u16 {
                                                     true -> {
-                                                        out_prog.arguments.count = first + count;
+                                                        let trap_info: |selected_ir|::TrappingInteger = |selected_ir|::trapping_of(src, inst);
+                                                        |bound_ir|::record_trapping(
+                                                            @mutable out_prog.trapping,
+                                                            |bound_ir|::TrappingInteger {
+                                                                psi_operation: trap_info.psi_operation,
+                                                                form: trap_info.form,
+                                                                operand_carrier: trap_info.operand_carrier
+                                                            }
+                                                        )
                                                     },
-                                                    false -> {}
+                                                    false -> 0u16
                                                 };
-                                                write_bound_instruction(
-                                                    src,
-                                                    inst,
-                                                    state,
-                                                    src.target_arch,
-                                                    capture,
-                                                    displacement,
-                                                    first,
-                                                    count,
-                                                    @mutable out_prog.instructions[islot]
-                                                );
-                                                allocate_block_instructions(src, istart, ioffset + 1u64, ilen, state, out_prog)
+                                                transition (inst.trapping_index != 0u16 && bound_trap == 0u16) || first > 65535u64 || count > 65535u64 {
+                                                    true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_CAPACITY, site: islot },
+                                                    false -> {
+                                                        match count != 0u64 && first <= out_prog.arguments.rows.length && count <= out_prog.arguments.rows.length - first {
+                                                            true -> {
+                                                                out_prog.arguments.count = first + count;
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                        write_bound_instruction(
+                                                            inst,
+                                                            state,
+                                                            capture,
+                                                            displacement,
+                                                            first as u16,
+                                                            count as u16,
+                                                            bound_trap,
+                                                            @mutable out_prog.instructions[islot]
+                                                        );
+                                                        allocate_block_instructions(src, istart, ioffset + 1u64, ilen, state, out_prog)
+                                                    }
+                                                }
                                             }
                                         }
                                     }

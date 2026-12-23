@@ -18,6 +18,7 @@ use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 
 machine encode_aarch64_instruction(
     imports: @|publication|::ExternalImportTable,
+    trapping_table: @|bound_ir|::BoundTrappingTable,
     text_store: @mutable [u8],
     inst: @|bound_ir|::BoundInstructionEntry,
     site: u64,
@@ -412,7 +413,7 @@ machine encode_aarch64_instruction(
             }
         },
         op == |machine_forms|::OP_TRAPPING_INTEGER || op == |machine_forms|::OP_SATURATING_INTEGER ->
-            |forms|::encode_integer_form(text_store, |machine_forms|::ARCH_AARCH64, inst, site, cursor, workspace),
+            |forms|::encode_integer_form(text_store, |machine_forms|::ARCH_AARCH64, trapping_table, inst, site, cursor, workspace),
         op == |machine_forms|::OP_NOP -> {
             let next_len: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_NOP, cursor.text_len, text_store);
             match next_len > |text|::REL32_SPAN {
@@ -1311,13 +1312,13 @@ machine emit_external_call(
     let index: u64 = inst.call_target_id;
     let slot: u64 = workspace.slot_call_count;
     transition {
-        index >= imports.count || index >= imports.entries.length || inst.result_storage_bytes != 0 || inst.high_result.present || inst.outgoing_bytes != 0 || inst.call_arg_count > 8 || (offset & 3) != 0 ->
+        index >= imports.count || index >= imports.entries.length || inst.result_storage_bytes != 0 || inst.high_result.present || inst.outgoing_bytes != 0 || (inst.call_arg_count as u64) > 8 || (offset & 3) != 0 ->
             |text|::INVALID_OFFSET,
         _ -> {
             let entry: |publication|::ExternalImportEntry = imports.entries[index];
             transition {
-                entry.is_process_exit && inst.call_arg_count != 1 -> |text|::INVALID_OFFSET,
-                entry.is_linux_syscall && inst.call_arg_count > 6 -> |text|::INVALID_OFFSET,
+                entry.is_process_exit && (inst.call_arg_count as u64) != 1 -> |text|::INVALID_OFFSET,
+                entry.is_linux_syscall && (inst.call_arg_count as u64) > 6 -> |text|::INVALID_OFFSET,
                 entry.is_linux_syscall -> {
                     // AAPCS64 already placed the flattened arguments in X0..X5.
                     let encoded: |arm64_offset|::AppendBytesResult = match entry.is_process_exit {

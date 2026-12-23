@@ -17,16 +17,17 @@ use {backend_isa_aarch64}/encoding/scalar_float_and_system_forms.omg as arm64_sc
 machine encode_integer_form(
     text_store: @mutable [u8],
     arch: u8,
+    trapping_table: @|bound_ir|::BoundTrappingTable,
     inst: @|bound_ir|::BoundInstructionEntry,
     site: u64,
     cursor: |text|::EncodeCursor,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> |text|::EncodeCursor {
-    let site_info: |bound_ir|::TrappingInteger = inst.trapping;
+    let site_info: |bound_ir|::TrappingInteger = |bound_ir|::trapping_of(trapping_table, inst);
     let form: |arithmetic|::TrappingForm = site_info.form;
     let sat: bool8 = inst.opcode == |machine_forms|::OP_SATURATING_INTEGER;
     let saturation: |arithmetic|::SaturatingForm = inst.saturating;
-    let layout: |machine_forms|::IntegerRegisters = inst.integer_registers;
+    let layout: |machine_forms|::IntegerRegisters = |machine_forms|::integer_registers(arch, inst.opcode, form, saturation);
     let pair: bool8 = layout.fixed_pair;
     let division: bool8 = |machine_forms|::word_division(inst.opcode);
     let trapping: bool8 = !sat && !division;

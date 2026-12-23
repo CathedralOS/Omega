@@ -75,19 +75,57 @@ public machine unsigned_bits_of_u64(
 ) -> u8 {
     match v == 0u64 {
         true -> 1u8,
-        _ -> count_width(v, 0u8, 64u8)
-    }
-
-    machine count_width(
-        cur: u64,
-        bits: u8,
-        rem: u8
-    ) -> u8
-        requires bits <= 64u8 && rem <= 64u8 && bits + rem <= 64u8
-        terminates by rem {
-        transition cur > 0u64 && rem > 0u8 {
-            true -> count_width(cur >> 1u64, bits + 1u8, rem - 1u8),
-            _ -> bits
+        _ -> {
+            let hi32: u64 = v >> 32u64;
+            let b32: u8 = match hi32 != 0u64 {
+                true -> 32u8,
+                _ -> 0u8
+            };
+            let v16: u64 = match hi32 != 0u64 {
+                true -> hi32,
+                _ -> v
+            };
+            let hi16: u64 = v16 >> 16u64;
+            let b16: u8 = match hi16 != 0u64 {
+                true -> 16u8,
+                _ -> 0u8
+            };
+            let v8: u64 = match hi16 != 0u64 {
+                true -> hi16,
+                _ -> v16
+            };
+            let hi8: u64 = v8 >> 8u64;
+            let b8: u8 = match hi8 != 0u64 {
+                true -> 8u8,
+                _ -> 0u8
+            };
+            let v4: u64 = match hi8 != 0u64 {
+                true -> hi8,
+                _ -> v8
+            };
+            let hi4: u64 = v4 >> 4u64;
+            let b4: u8 = match hi4 != 0u64 {
+                true -> 4u8,
+                _ -> 0u8
+            };
+            let v2: u64 = match hi4 != 0u64 {
+                true -> hi4,
+                _ -> v4
+            };
+            let hi2: u64 = v2 >> 2u64;
+            let b2: u8 = match hi2 != 0u64 {
+                true -> 2u8,
+                _ -> 0u8
+            };
+            let v1: u64 = match hi2 != 0u64 {
+                true -> hi2,
+                _ -> v2
+            };
+            let b1: u8 = match (v1 >> 1u64) != 0u64 {
+                true -> 1u8,
+                _ -> 0u8
+            };
+            b32 + b16 + b8 + b4 + b2 + b1 + 1u8
         }
     }
 }

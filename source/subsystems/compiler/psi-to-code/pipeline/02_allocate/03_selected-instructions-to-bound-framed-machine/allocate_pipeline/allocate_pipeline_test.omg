@@ -4,7 +4,6 @@
 
 use {native_machine_forms}/arithmetic.omg;
 use {native_machine_forms}/literals.omg;
-use {native_machine_forms}/opcodes.omg as machine_forms;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
@@ -852,7 +851,7 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
     let home: u8 = bufs.bound.instructions[1].source_right_preg;
     require_ok(bufs.bound.parameter_moves[1].source == 2 && bufs.bound.parameter_moves[1].destination == home);
     require_ok(home != 0 && home != 2 && home != 11 && bufs.bound.instructions[0].source_right_preg == home);
-    require_ok(bufs.bound.instructions[0].destination_preg != home && bufs.bound.instructions[0].trapping.form.operation == |arithmetic|::TRAP_OP_DIVIDE);
+    require_ok(bufs.bound.instructions[0].destination_preg != home && |bound_ir|::trapping_of(@bufs.bound.trapping, @bufs.bound.instructions[0]).form.operation == |arithmetic|::TRAP_OP_DIVIDE);
     // A saturating u64 product owns the same RAX:RDX pair as division.
     bufs.selected.instructions[0].opcode = |selected_ir|::SEL_OP_SATURATING_INTEGER;
     bufs.selected.instructions[0].trapping_index = 0u16;
@@ -945,9 +944,10 @@ public machine test_trapping_shift_preserves_psi_site_and_distinct_operand_carri
         let status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, abi, @mutable bufs.bound);
         require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
         let shift: |bound_ir|::BoundInstructionEntry = bufs.bound.instructions[0];
-        require_ok(shift.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER && shift.writes_flags && shift.trapping.psi_operation == 17);
-        require_ok(shift.trapping.form.operation == |arithmetic|::TRAP_OP_SHIFT_LEFT);
-        require_ok(shift.trapping.form.carrier == |arithmetic|::SAT_I16 && shift.trapping.operand_carrier == |arithmetic|::SAT_U8);
+        let shift_trap: |bound_ir|::TrappingInteger = |bound_ir|::trapping_of(@bufs.bound.trapping, shift);
+        require_ok(shift.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER && shift.writes_flags && shift_trap.psi_operation == 17);
+        require_ok(shift_trap.form.operation == |arithmetic|::TRAP_OP_SHIFT_LEFT);
+        require_ok(shift_trap.form.carrier == |arithmetic|::SAT_I16 && shift_trap.operand_carrier == |arithmetic|::SAT_U8);
         require_ok(bufs.bound.functions[0].parameter_move_mask == 0);
         require_ok(shift.source_left_preg == value_register && shift.source_right_preg == count_register);
         require_ok(shift.source_left_spill_slot == |bound_ir|::SPILL_SLOT_NONE && shift.source_right_spill_slot == |bound_ir|::SPILL_SLOT_NONE);
@@ -1309,19 +1309,16 @@ machine same_bound_instructions(
                 && left.destination_spill_slot == right.destination_spill_slot && left.source_left_spill_slot == right.source_left_spill_slot
                 && left.source_right_spill_slot == right.source_right_spill_slot && left.high_result.present == right.high_result.present && left.high_result.preg == right.high_result.preg
                 && left.high_result.spill_slot == right.high_result.spill_slot;
-            let fixed: bool8 = left.integer_registers.left == right.integer_registers.left && left.integer_registers.right == right.integer_registers.right
-                && left.integer_registers.scratch == right.integer_registers.scratch && left.integer_registers.fixed_pair == right.integer_registers.fixed_pair;
             let forms: bool8 = left.opcode == right.opcode && left.register_class == right.register_class && left.saturating.operation == right.saturating.operation
-                && left.saturating.carrier == right.saturating.carrier && left.trapping.psi_operation == right.trapping.psi_operation && left.trapping.form.operation == right.trapping.form.operation
-                && left.trapping.form.carrier == right.trapping.form.carrier && left.trapping.operand_carrier == right.trapping.operand_carrier
-                && left.word_extension.signed == right.word_extension.signed && left.word_extension.bits == right.word_extension.bits;
+                && left.saturating.carrier == right.saturating.carrier && left.trapping_index == right.trapping_index && left.word_extension.signed == right.word_extension.signed
+                && left.word_extension.bits == right.word_extension.bits;
             let values: bool8 = left.immediate_value == right.immediate_value && left.literal.start == right.literal.start && left.literal.length == right.literal.length
                 && left.auxiliary_kind == right.auxiliary_kind && left.shift_amount == right.shift_amount && left.memory_offset == right.memory_offset
                 && left.memory_width_bytes == right.memory_width_bytes && left.logical_imm_encoded == right.logical_imm_encoded && left.logical_imm_bits == right.logical_imm_bits;
             let calls: bool8 = left.call_target_id == right.call_target_id && left.call_arg_start == right.call_arg_start && left.call_arg_count == right.call_arg_count
                 && left.outgoing_bytes == right.outgoing_bytes && left.result_storage_bytes == right.result_storage_bytes && left.reads_flags == right.reads_flags
                 && left.writes_flags == right.writes_flags;
-            transition homes && fixed && forms && values && calls {
+            transition homes && forms && values && calls {
                 false -> false,
                 true -> same_bound_instructions(actual, expected, index + 1)
             }
@@ -1338,12 +1335,7 @@ machine dirty_bound_instruction(
         literal: |literals|::Span { start: 77, length: 78 },
         result_storage_bytes: 79,
         opcode: 80,
-        integer_registers: |machine_forms|::IntegerRegisters { left: 81, right: 82, scratch: 83, fixed_pair: true },
-        trapping: |bound_ir|::TrappingInteger {
-            psi_operation: 84,
-            form: |arithmetic|::TrappingForm { operation: 85, carrier: 86 },
-            operand_carrier: 87
-        },
+        trapping_index: 84u16,
         saturating: |arithmetic|::SaturatingForm { operation: 88, carrier: 89 },
         word_extension: |arithmetic|::IntegerWordExtension { signed: true, bits: 90 },
         register_class: 91,

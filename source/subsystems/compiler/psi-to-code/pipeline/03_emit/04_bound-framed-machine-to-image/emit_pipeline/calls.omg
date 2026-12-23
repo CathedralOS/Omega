@@ -208,7 +208,7 @@ machine prepare_result_address(
     let hidden: u8 = |bound_ir|::indirect_result_register(layout, arch);
     let shadow: u64 = layout.shadow_bytes as u64;
     let bank: |bound_ir|::ScalarCallLayout = |bound_ir|::argument_bank(layout, arch, true);
-    let stack: u64 = outgoing_slots(inst.call_arg_count, bank.register_count);
+    let stack: u64 = outgoing_slots(inst.call_arg_count as u64, bank.register_count);
     transition {
         pos > |text|::REL32_SPAN || inst.opcode != |machine_forms|::OP_CALL_DIRECT || inst.high_result.present -> |text|::INVALID_OFFSET,
         slots > 510 || inst.result_storage_bytes == 0 || (inst.result_storage_bytes as u64) + shadow > slots * 8 -> |text|::INVALID_OFFSET,
