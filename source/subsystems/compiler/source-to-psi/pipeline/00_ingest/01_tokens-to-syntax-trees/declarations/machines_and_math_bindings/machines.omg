@@ -14,9 +14,9 @@ use {source_parser_expressions}/parse.omg as expressions;
 use {stage01_operators_and_postfix}/operators_and_postfix.omg as operators;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {stage01_statements_and_transitions}/sequence.omg as body;
+use {stage01_types_and_cast_entries}/references.omg as refs;
 use {stage01_parameters_and_properties}/callable.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
-use {stage01_types_and_cast_entries}/references.omg as refs;
 
 public data MachineResult [copy] {
     case Parsed(declaration: |declarations|::Machine, body_span: |spans|::SyntaxSpan, rest: |input|::ParserCursor);
@@ -38,7 +38,42 @@ public machine parse_machine_prefix(
     page: @mutable |declarations|::ClausePage,
     parameters: @mutable |declarations|::ParameterPage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    _ref_stack: @mutable |refs|::Stack,
+    seq_stack: @mutable |body|::SequenceStack,
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    is_public: bool8,
+    boundary: bool8,
+    assembly_body: bool8,
+    trait_name: |ids|::Identifier,
+    generation: u32,
+    members: @mutable [|ids|::Identifier],
+    used: u32
+) -> MachineResult
+    crashes? Trap {
+    parse_machine_prefix_reusing(
+        source,
+        page,
+        parameters,
+        table,
+        seq_stack,
+        stream,
+        cursor,
+        is_public,
+        boundary,
+        assembly_body,
+        trait_name,
+        generation,
+        members,
+        used
+    )
+}
+
+public machine parse_machine_prefix_reusing(
+    source: @[u8],
+    page: @mutable |declarations|::ClausePage,
+    parameters: @mutable |declarations|::ParameterPage,
+    table: @mutable |trees|::SyntaxTreeTables,
     seq_stack: @mutable |body|::SequenceStack,
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
@@ -62,7 +97,6 @@ public machine parse_machine_prefix(
                 page,
                 parameters,
                 table,
-                stack,
                 seq_stack,
                 stream,
                 cursor,
@@ -82,7 +116,6 @@ public machine parse_machine_prefix(
                 page,
                 parameters,
                 table,
-                stack,
                 seq_stack,
                 stream,
                 cursor,
@@ -119,7 +152,6 @@ public machine parse_machine_prefix(
                         page,
                         parameters,
                         table,
-                        stack,
                         seq_stack,
                         stream,
                         cursor,
@@ -142,7 +174,6 @@ machine parse_machine_path(
     page: @mutable |declarations|::ClausePage,
     parameters: @mutable |declarations|::ParameterPage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
     seq_stack: @mutable |body|::SequenceStack,
     stream: @|tokens|::CompactTokenStream,
     start: |input|::ParserCursor,
@@ -176,7 +207,7 @@ machine parse_machine_path(
                         false -> |generics|::Syntax::MachineDeclaration,
                         true -> |generics|::Syntax::RequirementSignature
                     };
-                    transition |generics|::parse_generic_parameters_with_stack(source, stream, rest, generation, syntax, table, stack) {
+                    transition |generics|::parse_generic_parameters_with_stack(source, stream, rest, generation, syntax, table, @mutable seq_stack.parser) {
                         |generics|::Result::Incomplete -> MachineResult::Incomplete,
                         |generics|::Result::Refused { error, site } -> MachineResult::Generic { error: error, site: site },
                         |generics|::Result::Parsed { binders, after_header } -> {
@@ -190,14 +221,13 @@ machine parse_machine_path(
                                     is_requirement,
                                     parameters,
                                     table,
-                                    stack
+                                    @mutable seq_stack.parser
                                 ) {
                                 |callable|::Result::Parsed { declaration, after_signature } ->
                                     parse_contracts(
                                         source,
                                         page,
                                         table,
-                                        stack,
                                         seq_stack,
                                         stream,
                                         start,
@@ -273,7 +303,6 @@ machine path_members(
 machine parse_body(
     source: @[u8],
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
     seq_stack: @mutable |body|::SequenceStack,
     stream: @|tokens|::CompactTokenStream,
     start: |input|::ParserCursor,
@@ -288,17 +317,16 @@ machine parse_body(
         !assembly_body && code == |input|::PUNCT_SEMICOLON -> finish(stream, start, next, declaration, |spans|::SyntaxSpan { .. }),
         assembly_body || code == |input|::PUNCT_LEFT_BRACE -> {
             let parsed: |body|::Result = match assembly_body {
-                true -> |body|::parse_assembly_body_with_stack(source, stream, cursor, declaration.path.start.generation, table, stack),
+                true -> |body|::parse_assembly_body_with_stack(source, stream, cursor, declaration.path.start.generation, table, @mutable seq_stack.parser),
                 false ->
-                    |body|::parse_statements_with_stack(
+                    |body|::parse_statements_reusing(
                         source,
                         stream,
                         next,
                         declaration.path.start.generation,
                         declaration.return_type.arena_index != 0,
                         table,
-                        seq_stack,
-                        stack
+                        seq_stack
                     )
             };
             transition parsed {
@@ -338,7 +366,6 @@ machine parse_contracts(
     source: @[u8],
     page: @mutable |declarations|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
     seq_stack: @mutable |body|::SequenceStack,
     stream: @|tokens|::CompactTokenStream,
     start: |input|::ParserCursor,
@@ -354,7 +381,7 @@ machine parse_contracts(
         trait_name.kind != |ids|::IDENT_KIND_MISSING -> |clauses|::Owner::Signature,
         _ -> |clauses|::Owner::Machine
     };
-    transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, owner, page, table, stack) {
+    transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, owner, page, table, @mutable seq_stack.parser) {
         |clauses|::Result::Parsed { declaration, rest } -> {
             let status: u32 = match trait_name.kind == |ids|::IDENT_KIND_MISSING {
                 true -> |traits|::TRAIT_METHOD_OK,
@@ -387,7 +414,7 @@ machine parse_contracts(
                         issue: |clauses|::Issue::BoundOnMethod,
                         site: |input|::expected_one_of_here(stream, rest, 0u8).source_span
                     },
-                status == |traits|::TRAIT_METHOD_OK -> parse_body(source, table, stack, seq_stack, stream, start, rest, declaration, assembly_body),
+                status == |traits|::TRAIT_METHOD_OK -> parse_body(source, table, seq_stack, stream, start, rest, declaration, assembly_body),
                 _ -> MachineResult::Incomplete
             }
         },

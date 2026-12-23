@@ -1,3 +1,5 @@
+use chunk_liveness.omg as flow;
+use vectors/vec256-promotion/liveness.omg as wide;
 // Self-host Omega port of wide-vector (256-bit YMM and 512-bit ZMM) scalar
 // splat-store coalescing, predecessor inheritance, wide block-parameter
 // planning, exit flush classification, and edge-binding copy interference.
@@ -57,7 +59,6 @@ public data BlockParamEligibility [copy] {
     in_call_cycle: bool8;
     is_source_origin: bool8;
     has_existing_param_at_or_above_base: bool8;
-    written_on_entry_chunk_mask: u64;
 }
 
 public data PlannedWideParameter [copy] {
@@ -200,15 +201,6 @@ machine bit_u32_lane(
     match lane_index < 32u32 {
         true -> 1u32 << lane_index,
         false -> 0u32
-    }
-}
-
-machine bit_u64_chunk(
-    chunk_index: u32
-) -> u64 {
-    match chunk_index < 64u32 {
-        true -> 1u64 << (chunk_index as u64),
-        false -> 0u64
     }
 }
 
@@ -634,234 +626,196 @@ machine verify_block_incoming_edges(
     }
 }
 
-machine append_block_parameters_for_chunks(
-    block_index: u32,
-    live_in_mask: u64,
-    written_on_entry_mask: u64,
-    chunk_count: u32,
-    chunk_index: u32,
-    added_for_block: u32,
-    next_parameter_index: u32,
-    planned_out: @mutable [PlannedWideParameter],
-    out_cursor: u64
-) -> u64
-    requires chunk_index <= chunk_count
-    requires out_cursor <= planned_out.length
-    ensures result <= planned_out.length
-    terminates by chunk_count - chunk_index {
-    transition (chunk_index < chunk_count) {
-        false -> out_cursor,
-        true -> {
-            match added_for_block >= MAX_WIDE_PARAMETERS_PER_BLOCK || out_cursor >= planned_out.length || next_parameter_index == 4294967295u32 {
-                true -> out_cursor,
-                false -> {
-                    let chunk_bit: u64 = bit_u64_chunk(chunk_index);
-                    let eligible_chunk: bool8 = chunk_index < 64u32 && (live_in_mask & chunk_bit) != 0u64 && (written_on_entry_mask & chunk_bit) == 0u64;
-                    match eligible_chunk {
-                        true -> {
-                            planned_out[out_cursor] = PlannedWideParameter {
-                                block_index: block_index,
-                                chunk_index: chunk_index,
-                                parameter_index: next_parameter_index
-                            };
-                            append_block_parameters_for_chunks(
-                                block_index,
-                                live_in_mask,
-                                written_on_entry_mask,
-                                chunk_count,
-                                chunk_index + 1u32,
-                                saturating_add_u32(added_for_block, 1u32),
-                                next_parameter_index + 1u32,
-                                planned_out,
-                                out_cursor + 1u64
-                            )
-                        },
-                        false ->
-                            append_block_parameters_for_chunks(
-                                block_index,
-                                live_in_mask,
-                                written_on_entry_mask,
-                                chunk_count,
-                                chunk_index + 1u32,
-                                added_for_block,
-                                next_parameter_index,
-                                planned_out,
-                                out_cursor
-                            )
-                    }
-                }
-            }
-        }
-    }
+// Parameter rows stay in (block, chunk) order. A missing input or short
+// destination cannot be confused with a valid parameter-free plan.
+public data ParameterPlan [copy] {
+    valid: bool8;
+    count: u64;
 }
 
-machine plan_wide_block_parameters_step(
-    blocks: @[BlockParamEligibility],
-    edges: @[IncomingEdgeSpec],
-    inherits_from_predecessor: @[u32],
-    chunk_live_in_masks: @[u64],
-    entry_block: u32,
-    chunk_count: u32,
-    block_index: u64,
-    planned_out: @mutable [PlannedWideParameter],
-    out_cursor: u64
-) -> u64
-    requires block_index <=
-    blocks.length
-    requires out_cursor <= planned_out.length
-    terminates by
-    blocks.length - block_index {
-    transition (block_index < blocks.length) {
-        false -> out_cursor,
-        true -> {
-            let block_info: BlockParamEligibility = blocks[block_index];
-            let inherits: bool8 = match block_index < inherits_from_predecessor.length {
-                true -> inherits_from_predecessor[block_index] != NO_BLOCK,
-                false -> true
-            };
-            let block_fits_u32: bool8 = block_index <= 4294967295u64;
-            let block_u32: u32 = match block_fits_u32 {
-                true -> block_index as u32,
-                false -> NO_BLOCK
-            };
-            let live_in_mask: u64 = match block_index < chunk_live_in_masks.length {
-                true -> chunk_live_in_masks[block_index],
-                false -> 0u64
-            };
-            let next_cursor: u64 = match block_fits_u32 && block_info.is_reachable && block_u32 != entry_block && !inherits && !block_info.in_call_cycle
-                    && block_info.is_source_origin && !block_info.has_existing_param_at_or_above_base && chunk_count > 0u32 {
-                true -> {
-                    let edge_check: EdgeConsistencyResult = verify_block_incoming_edges(blocks, edges, block_u32, 0u64, false, 0u32);
-                    match edge_check.all_edges_ok {
-                        true ->
-                            append_block_parameters_for_chunks(
-                                block_u32,
-                                live_in_mask,
-                                block_info.written_on_entry_chunk_mask,
-                                chunk_count,
-                                0u32,
-                                0u32,
-                                edge_check.base_binding_length,
-                                planned_out,
-                                out_cursor
-                            ),
-                        false -> out_cursor
-                    }
-                },
-                false -> out_cursor
-            };
-            plan_wide_block_parameters_step(
-                blocks,
-                edges,
-                inherits_from_predecessor,
-                chunk_live_in_masks,
-                entry_block,
-                chunk_count,
-                block_index + 1u64,
-                planned_out,
-                next_cursor
-            )
-        }
-    }
-}
-
-// 1:1 port of Rust wide block-parameter selection loop in `promote_wide_vectors`.
 public machine plan_wide_block_parameters(
     blocks: @[BlockParamEligibility],
     edges: @[IncomingEdgeSpec],
-    inherits_from_predecessor: @[u32],
-    chunk_live_in_masks: @[u64],
-    entry_block: u32,
-    chunk_count: u32,
-    planned_out: @mutable [PlannedWideParameter]
-) -> u64 {
-    match inherits_from_predecessor.length < blocks.length || chunk_live_in_masks.length < blocks.length {
-        true -> 0u64,
-        false ->
-            plan_wide_block_parameters_step(blocks, edges, inherits_from_predecessor, chunk_live_in_masks, entry_block, chunk_count, 0u64, planned_out, 0u64)
+    inherits: @[u32],
+    chunks: @[|base|::ChunkDesc],
+    words: @[|flow|::ChunkWord],
+    writes: @[|wide|::SlotAccess],
+    entry: u32,
+    parameters: @mutable [PlannedWideParameter]
+) -> ParameterPlan {
+    let stride: u64 = |wide|::word_stride(chunks.length);
+    transition {
+        blocks.length > 4294967295u64 || chunks.length > 4294967295u64 || inherits.length != blocks.length -> ParameterPlan { .. },
+        !|wide|::valid_shape(blocks.length, stride, words.length) || !ordered_writes(writes, blocks.length, 0) -> ParameterPlan { .. },
+        _ -> plan_blocks(blocks, edges, inherits, chunks, words, stride, writes, entry, parameters, 0, 0)
     }
 }
 
-machine successor_needs_chunk_flush(
-    successor_blocks: @[u32],
-    inherits_from_predecessor: @[u32],
-    chunk_live_in_masks: @[u64],
-    successor_param_chunk_masks: @[u64],
-    current_block: u32,
-    has_chunk_index: bool8,
-    chunk_bit: u64,
-    successor_position: u64
+machine ordered_writes(
+    writes: @[|wide|::SlotAccess],
+    blocks: u64,
+    i: u64
 ) -> bool8
-    requires successor_position <= successor_blocks.length
-    terminates by successor_blocks.length - successor_position {
-    transition (successor_position < successor_blocks.length) {
-        false -> false,
-        true -> {
-            let succ_block: u32 = successor_blocks[successor_position];
-            let succ_u64: u64 = succ_block as u64;
-            let inherits_from_current: bool8 = match succ_u64 < inherits_from_predecessor.length {
-                true -> inherits_from_predecessor[succ_u64] == current_block,
-                false -> false
+    requires i <= writes.length
+    terminates by writes.length - i {
+    transition {
+        i == writes.length -> true,
+        writes[i].block >= blocks -> false,
+        i > 0 && (writes[i - 1].block > writes[i].block || (writes[i - 1].block == writes[i].block && writes[i - 1].slot >= writes[i].slot)) -> false,
+        _ -> ordered_writes(writes, blocks, i + 1)
+    }
+}
+
+machine plan_blocks(
+    blocks: @[BlockParamEligibility],
+    edges: @[IncomingEdgeSpec],
+    inherits: @[u32],
+    chunks: @[|base|::ChunkDesc],
+    words: @[|flow|::ChunkWord],
+    stride: u64,
+    writes: @[|wide|::SlotAccess],
+    entry: u32,
+    parameters: @mutable [PlannedWideParameter],
+    i: u64,
+    cursor: u64
+) -> ParameterPlan
+    requires i <=
+    blocks.length
+    terminates by
+    blocks.length - i {
+    transition {
+        i == blocks.length -> ParameterPlan { valid: true, count: cursor },
+        i >= inherits.length || i >= 4294967295u64 -> ParameterPlan { .. },
+        _ -> {
+            let b: u32 = i as u32;
+            let info: BlockParamEligibility = blocks[i];
+            let eligible: bool8 = info.is_reachable && b != entry && inherits[i] == NO_BLOCK && !info.in_call_cycle && info.is_source_origin && !info.has_existing_param_at_or_above_base;
+            let incoming: EdgeConsistencyResult = match eligible {
+                true -> verify_block_incoming_edges(blocks, edges, b, 0, false, 0),
+                false -> EdgeConsistencyResult { .. }
             };
-            let needs_here: bool8 = match inherits_from_current {
-                true -> false,
-                false -> {
-                    match has_chunk_index && chunk_bit != 0u64 {
-                        false -> true,
-                        true ->
-                            match succ_u64 < chunk_live_in_masks.length && succ_u64 < successor_param_chunk_masks.length {
-                                false -> true,
-                                true -> {
-                                    let succ_live_in: u64 = chunk_live_in_masks[succ_u64];
-                                    let succ_params: u64 = successor_param_chunk_masks[succ_u64];
-                                    (succ_live_in & chunk_bit) != 0u64 && (succ_params & chunk_bit) == 0u64
-                                }
-                            }
-                    }
-                }
+            let next: ParameterPlan = match incoming.all_edges_ok {
+                false -> ParameterPlan { valid: true, count: cursor },
+                true -> append_chunks(b, chunks, words, stride, writes, parameters, 0, incoming.base_binding_length, 0, cursor)
             };
-            match needs_here {
-                true -> true,
-                false ->
-                    successor_needs_chunk_flush(
-                        successor_blocks,
-                        inherits_from_predecessor,
-                        chunk_live_in_masks,
-                        successor_param_chunk_masks,
-                        current_block,
-                        has_chunk_index,
-                        chunk_bit,
-                        successor_position + 1u64
-                    )
+            match next.valid {
+                false -> next,
+                true -> plan_blocks(blocks, edges, inherits, chunks, words, stride, writes, entry, parameters, i + 1, next.count)
             }
         }
     }
 }
 
-// 1:1 port of Rust pending-chunk exit flush check at block terminators.
+machine append_chunks(
+    block_id: u32,
+    chunks: @[|base|::ChunkDesc],
+    words: @[|flow|::ChunkWord],
+    stride: u64,
+    writes: @[|wide|::SlotAccess],
+    parameters: @mutable [PlannedWideParameter],
+    i: u64,
+    position: u32,
+    added: u32,
+    cursor: u64
+) -> ParameterPlan
+    requires i <= chunks.length
+    terminates by chunks.length - i {
+    let index: u64 = (block_id as u64) *% stride +% (i / 64);
+    transition {
+        i == chunks.length || added >= MAX_WIDE_PARAMETERS_PER_BLOCK -> ParameterPlan { valid: true, count: cursor },
+        index >= words.length -> ParameterPlan { .. },
+        (words[index].live & |wide|::chunk_bit(i)) == 0 || has_sparse_block_slot(writes, block_id, chunks[i].slot_id) ->
+            append_chunks(block_id, chunks, words, stride, writes, parameters, i + 1, position, added, cursor),
+        cursor >= parameters.length || position == 4294967295u32 || i >= 4294967295u64 -> ParameterPlan { .. },
+        _ -> {
+            parameters[cursor] = PlannedWideParameter {
+                block_index: block_id,
+                chunk_index: i as u32,
+                parameter_index: position
+            };
+            append_chunks(block_id, chunks, words, stride, writes, parameters, i + 1, position + 1, added + 1, cursor + 1)
+        }
+    }
+}
+
+// A structural read observes memory even when every successor inherits.
+// Otherwise only a live, non-inheriting successor without a parameter needs it.
 public machine chunk_needs_exit_flush(
-    read_on_structural_edge: bool8,
-    has_chunk_index: bool8,
-    chunk_index: u32,
-    current_block: u32,
-    successor_blocks: @[u32],
-    inherits_from_predecessor: @[u32],
-    chunk_live_in_masks: @[u64],
-    successor_param_chunk_masks: @[u64]
+    chunk: u32,
+    block_id: u32,
+    successors: @[u32],
+    inherits: @[u32],
+    chunks: @[|base|::ChunkDesc],
+    words: @[|flow|::ChunkWord],
+    parameters: @[PlannedWideParameter]
 ) -> bool8 {
-    match read_on_structural_edge {
-        true -> true,
-        false ->
-            successor_needs_chunk_flush(
-                successor_blocks,
-                inherits_from_predecessor,
-                chunk_live_in_masks,
-                successor_param_chunk_masks,
-                current_block,
-                has_chunk_index,
-                bit_u64_chunk(chunk_index),
-                0u64
-            )
+    let stride: u64 = |wide|::word_stride(chunks.length);
+    let i: u64 = chunk as u64;
+    let index: u64 = (block_id as u64) *% stride +% (i / 64);
+    transition {
+        i >= chunks.length || block_id == NO_BLOCK || index >= words.length -> true,
+        !|wide|::valid_shape(inherits.length, stride, words.length) -> true,
+        (words[index].edge_reads & |wide|::chunk_bit(i)) != 0 -> true,
+        _ -> flush_for_successor(chunk, block_id, successors, inherits, words, stride, parameters, 0)
+    }
+}
+
+machine flush_for_successor(
+    chunk: u32,
+    block_id: u32,
+    successors: @[u32],
+    inherits: @[u32],
+    words: @[|flow|::ChunkWord],
+    stride: u64,
+    parameters: @[PlannedWideParameter],
+    i: u64
+) -> bool8
+    requires i <= successors.length
+    terminates by successors.length - i {
+    transition i < successors.length {
+        false -> false,
+        true -> {
+            let successor: u32 = successors[i];
+            let b: u64 = successor as u64;
+            let index: u64 = b *% stride +% ((chunk as u64) / 64);
+            let needed: bool8 = b >= inherits.length || index >= words.length || (inherits[b] != block_id && (words[index].live & |wide|::chunk_bit(chunk as u64)) != 0
+                && !has_parameter(parameters, successor, chunk, 0, parameters.length));
+            match needed {
+                true -> true,
+                false -> flush_for_successor(chunk, block_id, successors, inherits, words, stride, parameters, i + 1)
+            }
+        }
+    }
+}
+
+machine has_parameter(
+    parameters: @[PlannedWideParameter],
+    block_id: u32,
+    chunk: u32,
+    start: u64,
+    len: u64
+) -> bool8
+    requires start <= parameters.length && len <= parameters.length - start
+    terminates by len {
+    transition len == 0 {
+        true -> false,
+        false -> {
+            let rest: u64 = len - 1;
+            let half: u64 = len / 2;
+            transition half <= rest && half < parameters.length - start {
+                false -> false,
+                true -> {
+                    let mid: u64 = start + half;
+                    let row: PlannedWideParameter = parameters[mid];
+                    match {
+                        row.block_index == block_id && row.chunk_index == chunk -> true,
+                        row.block_index < block_id || (row.block_index == block_id && row.chunk_index < chunk) ->
+                            has_parameter(parameters, block_id, chunk, mid + 1, rest - half),
+                        _ -> has_parameter(parameters, block_id, chunk, start, half)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -964,20 +918,15 @@ public machine can_skip_wide_chunk_liveness(
 
 // 1:1 port of `WideSlotAnalysis::is_edge_read_slot` / `is_edge_written_slot`
 // over a flat sorted sparse `(block_index, slot_id)` table.
-public data SparseBlockSlotEntry [copy] {
-    block_index: u32;
-    slot_id: u32;
-}
-
 public machine has_sparse_block_slot(
-    entries: @[SparseBlockSlotEntry],
+    entries: @[|wide|::SlotAccess],
     target_block: u32,
     target_slot: u32
 ) -> bool8 {
     search_slot_pair(entries, target_block, target_slot, 0u64, entries.length)
 
     machine search_slot_pair(
-        entries: @[SparseBlockSlotEntry],
+        entries: @[|wide|::SlotAccess],
         target_block: u32,
         target_slot: u32,
         lower_bound: u64,
@@ -994,11 +943,11 @@ public machine has_sparse_block_slot(
                     false -> false,
                     true -> {
                         let mid_index: u64 = lower_bound + half_span;
-                        let entry: SparseBlockSlotEntry = entries[mid_index];
-                        match entry.block_index == target_block && entry.slot_id == target_slot {
+                        let entry: |wide|::SlotAccess = entries[mid_index];
+                        match entry.block == (target_block as u64) && entry.slot == target_slot {
                             true -> true,
                             false -> {
-                                let entry_less: bool8 = entry.block_index < target_block || (entry.block_index == target_block && entry.slot_id < target_slot);
+                                let entry_less: bool8 = entry.block < (target_block as u64) || (entry.block == (target_block as u64) && entry.slot < target_slot);
                                 match entry_less {
                                     true -> search_slot_pair(entries, target_block, target_slot, mid_index + 1u64, span_minus_one - half_span),
                                     false -> search_slot_pair(entries, target_block, target_slot, lower_bound, half_span)

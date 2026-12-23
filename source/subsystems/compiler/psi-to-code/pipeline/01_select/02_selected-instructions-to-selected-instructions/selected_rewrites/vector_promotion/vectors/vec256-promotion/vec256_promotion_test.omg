@@ -1,3 +1,4 @@
+use vectors/vec256-promotion/block.omg as blk;
 use {slot_analysis}/slot_analysis.omg as sa;
 use vectors/vec256-promotion/vec256_promotion.omg as vp;
 use vectors/vec256-promotion/splat_and_block_params.omg as sbp;
@@ -210,7 +211,7 @@ public machine test_escape_and_chunk_liveness()
         @mutable order[..],
         @mutable work[..]
     );
-    let reads: [|wide|::EdgeRead; 0] = [];
+    let reads: [|wide|::SlotAccess; 0] = [];
     mutable pending: [|flow|::Pending; 3];
     mutable words: [|flow|::ChunkWord; 3];
     require_true(|wide|::compute(
@@ -247,8 +248,8 @@ public machine test_symbolic_forwarding_reassembly_and_flush()
         |vp|::ChunkDesc { slot_id: 0u32, chunk_offset: 32u32 }
     ];
 
-    // Chunk 0 (live-out): PackedStore256(v10) -> PackedLoad256(fwd v10) -> Load64 partial overlap (flushes) -> PackedLoad256 (miss, reloads)
-    // Chunk 1 (dead-out): 4x Store64 -> PackedLoad256 (reassembles from qwords) -> PackedStore256 (dead store)
+    // A memory read leaves the cached vector intact. Four unrelated stores
+    // cannot be assembled into a copy of any register.
     let insts: [|vp|::InstOp; 10] = [
         |vp|::InstOp {
             kind: |vp|::OP_PACKED_STORE256,
@@ -342,32 +343,11 @@ public machine test_symbolic_forwarding_reassembly_and_flush()
         }
     ];
 
-    mutable cached_vec: [u32; 2] = [0u32, 0u32];
-    mutable qword_valid: [u32; 2] = [0u32, 0u32];
-    let z: |vp|::RewriteOutcome = |vp|::RewriteOutcome { action: 0u8, forwarded_vreg: 0u32, flushed_before: false };
-    mutable outcomes: [|vp|::RewriteOutcome; 10] = [z, z, z, z, z, z, z, z, z, z];
-
-    let summary: |vp|::BlockPromoSummary = |vp|::promote_vec256_block(
-        @insts[..],
-        @chunks[..],
-        1u64,
-        @mutable cached_vec[..],
-        @mutable qword_valid[..],
-        @mutable outcomes[..]
-    );
-
-    require_true(summary.forwarded_loads == 1u32);
-    require_true(summary.reassembled_loads == 1u32);
-    require_true(summary.flushes_emitted == 1u32);
-    require_true(summary.dead_stores_removed == 1u32);
-    require_true(summary.pending_flush_mask == 0u64);
-    require_true(outcomes[1u64].action == |vp|::ACTION_FORWARD_COPY256);
-    require_true(outcomes[1u64].forwarded_vreg == 10u32);
-    require_true(outcomes[2u64].action == |vp|::ACTION_FLUSH_AND_KEEP);
-    require_true(outcomes[2u64].flushed_before);
-    require_true(outcomes[3u64].action == |vp|::ACTION_KEEP);
-    require_true(outcomes[8u64].action == |vp|::ACTION_REASSEMBLE_QWORDS);
-    require_true(outcomes[9u64].action == |vp|::ACTION_DELETE_DEAD_STORE);
+    mutable outcomes: [|blk|::Outcome; 10];
+    let summary: |blk|::Summary = local_block(@insts[..], @chunks[..], @mutable outcomes[..]);
+    require_true(summary.valid && summary.forwarded == 2 && summary.flushes == 0);
+    require_true(outcomes[1].copy_from == 10 && outcomes[3].copy_from == 10);
+    require_true(outcomes[8].copy_from == |vp|::NO_VREG && outcomes[9].copy_from == |vp|::NO_VREG);
 }
 
 public machine test_wide_overlap_and_splat_store_coalescing()
@@ -434,29 +414,25 @@ public machine test_predecessor_inheritance_and_wide_block_params()
             is_reachable: true,
             in_call_cycle: false,
             is_source_origin: true,
-            has_existing_param_at_or_above_base: false,
-            written_on_entry_chunk_mask: 0u64
+            has_existing_param_at_or_above_base: false
         },
         |sbp|::BlockParamEligibility {
             is_reachable: true,
             in_call_cycle: false,
             is_source_origin: true,
-            has_existing_param_at_or_above_base: false,
-            written_on_entry_chunk_mask: 2u64
+            has_existing_param_at_or_above_base: false
         },
         |sbp|::BlockParamEligibility {
             is_reachable: true,
             in_call_cycle: false,
             is_source_origin: true,
-            has_existing_param_at_or_above_base: false,
-            written_on_entry_chunk_mask: 0u64
+            has_existing_param_at_or_above_base: false
         },
         |sbp|::BlockParamEligibility {
             is_reachable: true,
             in_call_cycle: true,
             is_source_origin: true,
-            has_existing_param_at_or_above_base: false,
-            written_on_entry_chunk_mask: 0u64
+            has_existing_param_at_or_above_base: false
         }
     ];
     let edges: [|sbp|::IncomingEdgeSpec; 4] = [
@@ -502,28 +478,26 @@ public machine test_predecessor_inheritance_and_wide_block_params()
     require_true(inherits[3u64] == 1u32);
 
     // Block 1 has chunks 0, 1, 2 live-in, with chunk 1 written on entry -> plans params for chunks 0 and 2 at indices 2 and 3.
-    let live_in_masks: [u64; 4] = [0u64, 7u64, 7u64, 7u64];
-    let blank: |sbp|::PlannedWideParameter = |sbp|::PlannedWideParameter { block_index: 0u32, chunk_index: 0u32, parameter_index: 0u32 };
-    mutable planned: [|sbp|::PlannedWideParameter; 16] = [
-        blank,
-        blank,
-        blank,
-        blank,
-        blank,
-        blank,
-        blank,
-        blank,
-        blank,
-        blank,
-        blank,
-        blank,
-        blank,
-        blank,
-        blank,
-        blank
-    ];
-    let planned_count: u64 = |sbp|::plan_wide_block_parameters(@blocks[..], @edges[..], @inherits[..], @live_in_masks[..], 0u32, 3u32, @mutable planned[..]);
-    require_true(planned_count == 2u64);
+    mutable words: [|flow|::ChunkWord; 4];
+    words[1].live = 7;
+    words[2].live = 7;
+    words[3].live = 7;
+    mutable chunks: [|vp|::ChunkDesc; 3];
+    chunks[1].slot_id = 1;
+    chunks[2].slot_id = 2;
+    let writes: [|wide|::SlotAccess; 1] = [|wide|::SlotAccess { block: 1, slot: 1 }];
+    mutable planned: [|sbp|::PlannedWideParameter; 2];
+    let plan: |sbp|::ParameterPlan = |sbp|::plan_wide_block_parameters(
+        @blocks[..],
+        @edges[..],
+        @inherits[..],
+        @chunks[..],
+        @words[..],
+        @writes[..],
+        0,
+        @mutable planned[..]
+    );
+    require_true(plan.valid && plan.count == 2);
     require_true(planned[0u64].block_index == 1u32);
     require_true(planned[0u64].chunk_index == 0u32);
     require_true(planned[0u64].parameter_index == 2u32);
@@ -537,15 +511,16 @@ public machine test_exit_flush_and_edge_argument_copy_classification()
     crashes? Trap {
     let succs: [u32; 2] = [1u32, 2u32];
     let inherits: [u32; 3] = [|sbp|::NO_BLOCK, |sbp|::NO_BLOCK, 0u32];
-    let live_in: [u64; 3] = [0u64, 3u64, 3u64];
-    let param_masks: [u64; 3] = [0u64, 1u64, 0u64];
-
-    // Chunk 0 is carried as a block parameter into block 1 and inherited by block 2 -> no flush needed.
-    require_true(!|sbp|::chunk_needs_exit_flush(false, true, 0u32, 0u32, @succs[..], @inherits[..], @live_in[..], @param_masks[..]));
-    // Chunk 1 is live-in to non-inheriting block 1 without a block parameter -> flush needed.
-    require_true(|sbp|::chunk_needs_exit_flush(false, true, 1u32, 0u32, @succs[..], @inherits[..], @live_in[..], @param_masks[..]));
-    // Structural edge read always forces flush.
-    require_true(|sbp|::chunk_needs_exit_flush(true, true, 0u32, 0u32, @succs[..], @inherits[..], @live_in[..], @param_masks[..]));
+    mutable chunks: [|vp|::ChunkDesc; 2];
+    chunks[1].slot_id = 1;
+    mutable words: [|flow|::ChunkWord; 3];
+    words[1].live = 3;
+    words[2].live = 3;
+    let planned: [|sbp|::PlannedWideParameter; 1] = [|sbp|::PlannedWideParameter { block_index: 1, chunk_index: 0, parameter_index: 0 }];
+    require_true(!|sbp|::chunk_needs_exit_flush(0, 0, @succs[..], @inherits[..], @chunks[..], @words[..], @planned[..]));
+    require_true(|sbp|::chunk_needs_exit_flush(1, 0, @succs[..], @inherits[..], @chunks[..], @words[..], @planned[..]));
+    words[0].edge_reads = 1;
+    require_true(|sbp|::chunk_needs_exit_flush(0, 0, @succs[..], @inherits[..], @chunks[..], @words[..], @planned[..]));
 
     // Edge argument copy reasons:
     let clean_local: |sbp|::EdgeArgumentCheck = |sbp|::EdgeArgumentCheck {
@@ -632,15 +607,13 @@ public machine test_wide_liveness_skip_gate_and_sparse_block_slots()
             is_reachable: true,
             in_call_cycle: false,
             is_source_origin: true,
-            has_existing_param_at_or_above_base: false,
-            written_on_entry_chunk_mask: 0u64
+            has_existing_param_at_or_above_base: false
         },
         |sbp|::BlockParamEligibility {
             is_reachable: true,
             in_call_cycle: false,
             is_source_origin: true,
-            has_existing_param_at_or_above_base: false,
-            written_on_entry_chunk_mask: 0u64
+            has_existing_param_at_or_above_base: false
         }
     ];
     let tree_inherits: [u32; 2] = [|sbp|::NO_BLOCK, 0u32];
@@ -655,17 +628,17 @@ public machine test_wide_liveness_skip_gate_and_sparse_block_slots()
     require_true(|sbp|::can_skip_wide_chunk_liveness(false, @tree_blocks[..], @loop_inherits[..], @loop_incoming[..], 0u32));
 
     // Sparse sorted (block_index, slot_id) lookup.
-    let sparse_slots: [|sbp|::SparseBlockSlotEntry; 3] = [
-        |sbp|::SparseBlockSlotEntry { block_index: 1u32, slot_id: 2u32 },
-        |sbp|::SparseBlockSlotEntry { block_index: 1u32, slot_id: 7u32 },
-        |sbp|::SparseBlockSlotEntry { block_index: 4u32, slot_id: 0u32 }
+    let sparse_slots: [|wide|::SlotAccess; 3] = [
+        |wide|::SlotAccess { block: 1, slot: 2u32 },
+        |wide|::SlotAccess { block: 1, slot: 7u32 },
+        |wide|::SlotAccess { block: 4, slot: 0u32 }
     ];
     require_true(|sbp|::has_sparse_block_slot(@sparse_slots[..], 1u32, 2u32));
     require_true(|sbp|::has_sparse_block_slot(@sparse_slots[..], 1u32, 7u32));
     require_true(|sbp|::has_sparse_block_slot(@sparse_slots[..], 4u32, 0u32));
     require_true(!|sbp|::has_sparse_block_slot(@sparse_slots[..], 1u32, 5u32));
     require_true(!|sbp|::has_sparse_block_slot(@sparse_slots[..], 2u32, 0u32));
-    let empty_slots: [|sbp|::SparseBlockSlotEntry; 0] = [];
+    let empty_slots: [|wide|::SlotAccess; 0] = [];
     require_true(!|sbp|::has_sparse_block_slot(@empty_slots[..], 0u32, 0u32));
 }
 
@@ -777,7 +750,7 @@ public machine test_multiword_slot_reads_and_partial_writes()
             ..
         }
     ];
-    mutable reads: [|wide|::EdgeRead; 1] = [|wide|::EdgeRead { block: 39, slot: 64 }];
+    mutable reads: [|wide|::SlotAccess; 1] = [|wide|::SlotAccess { block: 39, slot: 64 }];
     words[0].killed = 18446744073709551615u64;
     words[1].live = 99;
     written[64] = 4294967295u32;
@@ -799,6 +772,45 @@ public machine test_multiword_slot_reads_and_partial_writes()
     require_true(words[0].live == 9223372036854775808u64 && words[78].used == words[0].live);
     require_true(words[79].edge_reads == 3 && words[79].live == 3 && words[5].live == 3);
     require_true(words[3].killed == 1 && words[1].live == 2);
+    // Pass the actual second liveness word through parameter planning and
+    // exit flushing. Both high chunks share one slot, written as a unit.
+    mutable info: [|sbp|::BlockParamEligibility; 40];
+    info[0].is_reachable = true;
+    info[2] = |sbp|::BlockParamEligibility { is_reachable: true, is_source_origin: true, .. };
+    let incoming_edges: [|sbp|::IncomingEdgeSpec; 1] = [|sbp|::IncomingEdgeSpec { predecessor_block: 0, successor_block: 2, has_psi_edge: true, structural_ok: true, binding_count: 4,.. }];
+    mutable inherit: [u32; 40];
+    inherit[2] = |sbp|::NO_BLOCK;
+    let writes: [|wide|::SlotAccess; 1] = [|wide|::SlotAccess { block: 2, slot: 64 }];
+    mutable plans: [|sbp|::PlannedWideParameter; 3];
+    let plan: |sbp|::ParameterPlan = |sbp|::plan_wide_block_parameters(
+        @info[..],
+        @incoming_edges[..],
+        @inherit[..],
+        @chunks[..],
+        @words[..],
+        @writes[..0],
+        0,
+        @mutable plans[..]
+    );
+    require_true(plan.valid && plan.count == 3 && plans[0].chunk_index == 63 && plans[1].chunk_index == 64 && plans[2].chunk_index == 65 && plans[2].parameter_index == 6);
+    let next: [u32; 1] = [2u32];
+    require_true(!|sbp|::chunk_needs_exit_flush(65, 1, @next[..], @inherit[..], @chunks[..], @words[..], @plans[..]));
+    require_true(|sbp|::chunk_needs_exit_flush(65, 39, @next[..0], @inherit[..], @chunks[..], @words[..], @plans[..]));
+    let limited: |sbp|::ParameterPlan = |sbp|::plan_wide_block_parameters(
+        @info[..],
+        @incoming_edges[..],
+        @inherit[..],
+        @chunks[..],
+        @words[..],
+        @writes[..],
+        0,
+        @mutable plans[..]
+    );
+    require_true(limited.valid && limited.count == 1 && plans[0].chunk_index == 63);
+    require_true(|sbp|::chunk_needs_exit_flush(65, 1, @next[..], @inherit[..], @chunks[..], @words[..], @plans[..1]));
+    require_true(|sbp|::chunk_needs_exit_flush(64, 1, @next[..], @inherit[..], @chunks[..], @words[..], @plans[..1]));
+    inherit[2] = 1;
+    require_true(!|sbp|::chunk_needs_exit_flush(65, 1, @next[..], @inherit[..], @chunks[..], @words[..], @plans[..1]));
     spans[1].inst_count = 1;
     require_true(|wide|::compute(
         graph,
@@ -1106,7 +1118,7 @@ public machine test_wide_ptr_origin_bfs_reverse_chain_and_escape()
 public machine test_fail_closed_unaligned_splat_flush_and_liveness_bounds()
     satisfies Vec256PromotionTests::run
     crashes? Trap {
-    // 1. Unaligned PackedLoad256 overlapping a pending chunk must flush and invalidate.
+    // 1. A misaligned read of an ordinary store must miss without spoiling an aligned reload.
     let chunks: [|vp|::ChunkDesc; 1] = [|vp|::ChunkDesc { slot_id: 0u32, chunk_offset: 0u32 }];
     let insts: [|vp|::InstOp; 3] = [
         |vp|::InstOp {
@@ -1137,13 +1149,10 @@ public machine test_fail_closed_unaligned_splat_flush_and_liveness_bounds()
             access_bytes: 32u32
         }
     ];
-    mutable cv: [u32; 1] = [0u32];
-    mutable qv: [u32; 1] = [0u32];
-    let zr: |vp|::RewriteOutcome = |vp|::RewriteOutcome { action: 0u8, forwarded_vreg: 0u32, flushed_before: false };
-    mutable out: [|vp|::RewriteOutcome; 3] = [zr, zr, zr];
-    let sum: |vp|::BlockPromoSummary = |vp|::promote_vec256_block(@insts[..], @chunks[..], 1u64, @mutable cv[..], @mutable qv[..], @mutable out[..]);
-    require_true(sum.flushes_emitted == 1u32 && sum.forwarded_loads == 0u32 && sum.pending_flush_mask == 0u64);
-    require_true(out[1u64].action == |vp|::ACTION_FLUSH_AND_KEEP && out[1u64].flushed_before);
+    mutable rewrites: [|blk|::Outcome; 3];
+    let result: |blk|::Summary = local_block(@insts[..], @chunks[..], @mutable rewrites[..]);
+    require_true(result.valid && result.flushes == 0 && result.forwarded == 1);
+    require_true(rewrites[1].copy_from == |vp|::NO_VREG && rewrites[2].copy_from == 10);
 
     // 2. Invalid lane_bytes (3) and zero-splat fallback with NO_VREG fail closed in record_splat_store.
     let empty_run: |sbp|::SlotSplatRun = |sbp|::empty_splat_run();
@@ -1169,14 +1178,13 @@ public machine test_fail_closed_unaligned_splat_flush_and_liveness_bounds()
     );
     require_true(no_vreg_done.action == |sbp|::SPLAT_ACTION_INVALIDATE_ONLY);
 
-    // 3. chunk_needs_exit_flush fails closed (true) on chunk_index >= 64 or out-of-range successor tables.
+    // Unknown chunk or a malformed liveness matrix must force a flush.
     let succs: [u32; 1] = [1u32];
     let inherits: [u32; 2] = [|sbp|::NO_BLOCK, |sbp|::NO_BLOCK];
-    let live_in: [u64; 2] = [0u64, 0u64];
-    let param_masks: [u64; 2] = [0u64, 0u64];
-    require_true(|sbp|::chunk_needs_exit_flush(false, true, 64u32, 0u32, @succs[..], @inherits[..], @live_in[..], @param_masks[..]));
-    let short_live: [u64; 1] = [0u64];
-    require_true(|sbp|::chunk_needs_exit_flush(false, true, 0u32, 0u32, @succs[..], @inherits[..], @short_live[..], @param_masks[..]));
+    mutable words: [|flow|::ChunkWord; 2];
+    mutable planned: [|sbp|::PlannedWideParameter; 1];
+    require_true(|sbp|::chunk_needs_exit_flush(1, 0, @succs[..], @inherits[..], @chunks[..], @words[..], @planned[..0]));
+    require_true(|sbp|::chunk_needs_exit_flush(0, 0, @succs[..], @inherits[..], @chunks[..], @words[..1], @planned[..0]));
 
     // 4. can_skip_wide_chunk_liveness fails closed (false) when incoming_edge_counts is undersized.
     let blocks: [|sbp|::BlockParamEligibility; 2] = [
@@ -1184,15 +1192,13 @@ public machine test_fail_closed_unaligned_splat_flush_and_liveness_bounds()
             is_reachable: true,
             in_call_cycle: false,
             is_source_origin: true,
-            has_existing_param_at_or_above_base: false,
-            written_on_entry_chunk_mask: 0u64
+            has_existing_param_at_or_above_base: false
         },
         |sbp|::BlockParamEligibility {
             is_reachable: true,
             in_call_cycle: false,
             is_source_origin: true,
-            has_existing_param_at_or_above_base: false,
-            written_on_entry_chunk_mask: 0u64
+            has_existing_param_at_or_above_base: false
         }
     ];
     let short_incoming: [u32; 1] = [0u32];
@@ -1539,22 +1545,19 @@ public machine test_splat_and_block_params_fail_closed()
     require_true(!runs[0u64].active);
     require_true(runs[1u64].active);
 
-    // 3. plan_wide_block_parameters fails closed (returns 0) when inherits_from_predecessor or
-    // chunk_live_in_masks is shorter than blocks.
+    // Short input and output tables invalidate the plan.
     let blocks: [|sbp|::BlockParamEligibility; 2] = [
         |sbp|::BlockParamEligibility {
             is_reachable: true,
             in_call_cycle: false,
             is_source_origin: true,
-            has_existing_param_at_or_above_base: false,
-            written_on_entry_chunk_mask: 0u64
+            has_existing_param_at_or_above_base: false
         },
         |sbp|::BlockParamEligibility {
             is_reachable: true,
             in_call_cycle: false,
             is_source_origin: true,
-            has_existing_param_at_or_above_base: false,
-            written_on_entry_chunk_mask: 0u64
+            has_existing_param_at_or_above_base: false
         }
     ];
     let edges: [|sbp|::IncomingEdgeSpec; 2] = [
@@ -1577,14 +1580,15 @@ public machine test_splat_and_block_params_fail_closed()
     ];
     let short_inherits: [u32; 1] = [|sbp|::NO_BLOCK];
     let full_inherits: [u32; 2] = [|sbp|::NO_BLOCK, |sbp|::NO_BLOCK];
-    let short_live_in: [u64; 1] = [1u64];
-    let full_live_in: [u64; 2] = [0u64, 1u64];
-    let blank: |sbp|::PlannedWideParameter = |sbp|::PlannedWideParameter { block_index: 0u32, chunk_index: 0u32, parameter_index: 0u32 };
-    mutable planned: [|sbp|::PlannedWideParameter; 4] = [blank, blank, blank, blank];
-
-    require_true(|sbp|::plan_wide_block_parameters(@blocks[..], @edges[..], @short_inherits[..], @full_live_in[..], 0u32, 1u32, @mutable planned[..]) == 0u64);
-    require_true(|sbp|::plan_wide_block_parameters(@blocks[..], @edges[..], @full_inherits[..], @short_live_in[..], 0u32, 1u32, @mutable planned[..]) == 0u64);
-    require_true(|sbp|::plan_wide_block_parameters(@blocks[..], @edges[..], @full_inherits[..], @full_live_in[..], 0u32, 1u32, @mutable planned[..]) == 1u64);
+    mutable words: [|flow|::ChunkWord; 2];
+    words[1].live = 1;
+    mutable chunks: [|vp|::ChunkDesc; 1];
+    let writes: [|wide|::SlotAccess; 0] = [];
+    mutable planned: [|sbp|::PlannedWideParameter; 1];
+    require_true(!|sbp|::plan_wide_block_parameters(@blocks[..], @edges[..], @short_inherits[..], @chunks[..], @words[..], @writes[..], 0, @mutable planned[..]).valid);
+    require_true(!|sbp|::plan_wide_block_parameters(@blocks[..], @edges[..], @full_inherits[..], @chunks[..], @words[..1], @writes[..], 0, @mutable planned[..]).valid);
+    require_true(!|sbp|::plan_wide_block_parameters(@blocks[..], @edges[..], @full_inherits[..], @chunks[..], @words[..], @writes[..], 0, @mutable planned[..0]).valid);
+    require_true(|sbp|::plan_wide_block_parameters(@blocks[..], @edges[..], @full_inherits[..], @chunks[..], @words[..], @writes[..], 0, @mutable planned[..]).count == 1);
 }
 
 // Mirrors Rust #19232 (`vec256_promotion.rs::promote_wide_vectors`):
@@ -1688,27 +1692,9 @@ public machine test_vec128_half_copy_forwarding_and_lookup()
             access_bytes: 32u32
         }
     ];
-    mutable cv: [u32; 2] = [0u32, 0u32];
-    mutable qv: [u32; 2] = [0u32, 0u32];
-    let blank_out: |vp|::RewriteOutcome = |vp|::RewriteOutcome {
-        action: |vp|::ACTION_KEEP,
-        forwarded_vreg: |vp|::NO_VREG,
-        flushed_before: false
-    };
-    mutable out: [|vp|::RewriteOutcome; 7] = [
-        blank_out,
-        blank_out,
-        blank_out,
-        blank_out,
-        blank_out,
-        blank_out,
-        blank_out
-    ];
-    let pos_sum: |vp|::BlockPromoSummary = |vp|::promote_vec256_block(@pos_insts[..], @chunks[..], 3u64, @mutable cv[..], @mutable qv[..], @mutable out[..]);
-    require_true(pos_sum.forwarded_loads == 1u32);
-    require_true(pos_sum.reassembled_loads == 0u32);
-    require_true(out[6u64].action == |vp|::ACTION_FORWARD_COPY256);
-    require_true(out[6u64].forwarded_vreg == 10u32);
+    mutable out: [|blk|::Outcome; 7];
+    let pos_sum: |blk|::Summary = local_block(@pos_insts[..], @chunks[..], @mutable out[..]);
+    require_true(pos_sum.valid && pos_sum.forwarded == 1 && out[6].copy_from == 10);
 
     // 3. Negative twin: mismatched source vectors (v10 low half + v20 high half) must NOT forward or reassemble.
     let chunks3: [|vp|::ChunkDesc; 3] = [
@@ -1781,28 +1767,8 @@ public machine test_vec128_half_copy_forwarding_and_lookup()
             access_bytes: 32u32
         }
     ];
-    mutable cv3: [u32; 3] = [0u32, 0u32, 0u32];
-    mutable qv3: [u32; 3] = [0u32, 0u32, 0u32];
-    mutable out_mixed: [|vp|::RewriteOutcome; 7] = [
-        blank_out,
-        blank_out,
-        blank_out,
-        blank_out,
-        blank_out,
-        blank_out,
-        blank_out
-    ];
-    let mixed_sum: |vp|::BlockPromoSummary = |vp|::promote_vec256_block(
-        @mixed_insts[..],
-        @chunks3[..],
-        7u64,
-        @mutable cv3[..],
-        @mutable qv3[..],
-        @mutable out_mixed[..]
-    );
-    require_true(mixed_sum.forwarded_loads == 0u32);
-    require_true(mixed_sum.reassembled_loads == 0u32);
-    require_true(out_mixed[6u64].action == |vp|::ACTION_KEEP);
+    let mixed_sum: |blk|::Summary = local_block(@mixed_insts[..], @chunks3[..], @mutable out[..]);
+    require_true(mixed_sum.valid && mixed_sum.forwarded == 0 && out[6].copy_from == |vp|::NO_VREG);
 
     // 4. Negative twin: swapped half order (high half stored at offset 0) must NOT forward.
     let swapped_insts: [|vp|::InstOp; 6] = [
@@ -1829,24 +1795,8 @@ public machine test_vec128_half_copy_forwarding_and_lookup()
         },
         pos_insts[6u64]
     ];
-    mutable out_swap: [|vp|::RewriteOutcome; 6] = [
-        blank_out,
-        blank_out,
-        blank_out,
-        blank_out,
-        blank_out,
-        blank_out
-    ];
-    let swap_sum: |vp|::BlockPromoSummary = |vp|::promote_vec256_block(
-        @swapped_insts[..],
-        @chunks[..],
-        3u64,
-        @mutable cv[..],
-        @mutable qv[..],
-        @mutable out_swap[..]
-    );
-    require_true(swap_sum.forwarded_loads == 0u32);
-    require_true(out_swap[5u64].action == |vp|::ACTION_KEEP);
+    let swap_sum: |blk|::Summary = local_block(@swapped_insts[..], @chunks[..], @mutable out[..]);
+    require_true(swap_sum.valid && swap_sum.forwarded == 0 && out[5].copy_from == |vp|::NO_VREG);
 
     // 5. Negative twin: unknown barrier op (99u8) clears vec128_half so subsequent copy does NOT forward.
     let barrier_insts: [|vp|::InstOp; 7] = [
@@ -1874,23 +1824,233 @@ public machine test_vec128_half_copy_forwarding_and_lookup()
         pos_insts[5u64],
         pos_insts[6u64]
     ];
-    mutable out_bar: [|vp|::RewriteOutcome; 7] = [
-        blank_out,
-        blank_out,
-        blank_out,
-        blank_out,
-        blank_out,
-        blank_out,
-        blank_out
+    let bar_sum: |blk|::Summary = local_block(@barrier_insts[..], @chunks[..], @mutable out[..]);
+    require_true(bar_sum.valid && bar_sum.forwarded == 0 && out[6].copy_from == |vp|::NO_VREG);
+}
+
+machine local_block(
+    instructions: @[|vp|::InstOp],
+    chunks: @[|vp|::ChunkDesc],
+    outcomes: @mutable [|blk|::Outcome]
+) -> |blk|::Summary {
+    mutable states: [|blk|::ChunkState; 3];
+    mutable registers: [|blk|::Register; 32];
+    mutable flushes: [|blk|::Flush; 1];
+    mutable plan: [|sbp|::PlannedWideParameter; 1];
+    let none: [u32; 1] = [4294967295u32];
+    let words: [|flow|::ChunkWord; 1] = [|flow|::ChunkWord { edge_reads: 0,.. }];
+    match chunks.length <= 3 {
+        false -> |blk|::Summary { valid: false, .. },
+        true ->
+            |blk|::promote_block(
+                instructions,
+                chunks,
+                0,
+                @plan[..0],
+                @none[..0],
+                @none[..0],
+                @none[..],
+                @words[..],
+                @mutable states[..chunks.length],
+                @mutable registers[..],
+                outcomes,
+                @mutable flushes[..]
+            )
+    }
+}
+
+public machine test_assemble_only_matching_qwords()
+    satisfies Vec256PromotionTests::run
+    crashes? Trap {
+    let chunks: [|vp|::ChunkDesc; 2] = [
+        |vp|::ChunkDesc { slot_id: 0, chunk_offset: 0 },
+        |vp|::ChunkDesc { slot_id: 0, chunk_offset: 32 }
     ];
-    let bar_sum: |vp|::BlockPromoSummary = |vp|::promote_vec256_block(
-        @barrier_insts[..],
+    mutable ops: [|vp|::InstOp; 11] = [
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_STORE256,
+            src1: 10,
+            access_bytes: 32,
+            ..
+        },
+        |vp|::InstOp { kind: |vp|::OP_LOAD64, dst: 11, access_bytes: 8, .. },
+        |vp|::InstOp {
+            kind: |vp|::OP_LOAD64,
+            dst: 12,
+            offset: 8,
+            access_bytes: 8,
+            ..
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_LOAD64,
+            dst: 13,
+            offset: 16,
+            access_bytes: 8,
+            ..
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_LOAD64,
+            dst: 14,
+            offset: 24,
+            access_bytes: 8,
+            ..
+        },
+        |vp|::InstOp { kind: |vp|::OP_COPY, src0: 12, dst: 15, .. },
+        |vp|::InstOp {
+            kind: |vp|::OP_STORE64,
+            src1: 11,
+            offset: 32,
+            access_bytes: 8,
+            ..
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_STORE64,
+            src1: 15,
+            offset: 40,
+            access_bytes: 8,
+            ..
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_STORE64,
+            src1: 13,
+            offset: 48,
+            access_bytes: 8,
+            ..
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_STORE64,
+            src1: 14,
+            offset: 56,
+            access_bytes: 8,
+            ..
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_LOAD256,
+            dst: 16,
+            offset: 32,
+            access_bytes: 32,
+            ..
+        }
+    ];
+    mutable out: [|blk|::Outcome; 11];
+    let good: |blk|::Summary = local_block(@ops[..], @chunks[..], @mutable out[..]);
+    require_true(good.valid && good.forwarded == 1 && out[10].copy_from == 10);
+    ops[8].src1 = 11;
+    let bad: |blk|::Summary = local_block(@ops[..], @chunks[..], @mutable out[..]);
+    require_true(bad.valid && bad.forwarded == 0 && out[10].copy_from == |vp|::NO_VREG);
+    ops[8].src1 = 13;
+    ops[4].dst = 13;
+    let multiple: |blk|::Summary = local_block(@ops[..], @chunks[..], @mutable out[..]);
+    require_true(multiple.valid && multiple.forwarded == 0);
+    ops[4].dst = 14;
+    ops[3].access_bytes = 7;
+    let malformed: |blk|::Summary = local_block(@ops[..], @chunks[..], @mutable out[..]);
+    require_true(!malformed.valid);
+}
+
+public machine test_pending_high_chunk_is_flushed_before_observation()
+    satisfies Vec256PromotionTests::run
+    crashes? Trap {
+    mutable chunks: [|vp|::ChunkDesc; 66];
+    fill_chunks(@mutable chunks[..], 0);
+    let params: [|sbp|::PlannedWideParameter; 2] = [
+        |sbp|::PlannedWideParameter { block_index: 0, chunk_index: 64, parameter_index: 0 },
+        |sbp|::PlannedWideParameter { block_index: 0, chunk_index: 65, parameter_index: 1 }
+    ];
+    let args: [u32; 2] = [75u32, 86u32];
+    let inherits: [u32; 1] = [4294967295u32];
+    let words: [|flow|::ChunkWord; 2] = [
+        |flow|::ChunkWord { edge_reads: 0, .. },
+        |flow|::ChunkWord { edge_reads: 3, .. }
+    ];
+    mutable states: [|blk|::ChunkState; 66];
+    mutable registers: [|blk|::Register; 96];
+    mutable out: [|blk|::Outcome; 2];
+    mutable flushes: [|blk|::Flush; 2];
+    mutable ops: [|vp|::InstOp; 2] = [
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_LOAD256,
+            dst: 90,
+            slot_id: 64,
+            access_bytes: 32,
+            ..
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_STORE64,
+            src1: 30,
+            slot_id: 64,
+            offset: 8,
+            access_bytes: 8,
+            ..
+        }
+    ];
+    let summary: |blk|::Summary = |blk|::promote_block(
+        @ops[..],
         @chunks[..],
-        3u64,
-        @mutable cv[..],
-        @mutable qv[..],
-        @mutable out_bar[..]
+        0,
+        @params[..],
+        @args[..],
+        @inherits[..0],
+        @inherits[..],
+        @words[..],
+        @mutable states[..],
+        @mutable registers[..],
+        @mutable out[..],
+        @mutable flushes[..]
     );
-    require_true(bar_sum.forwarded_loads == 0u32);
-    require_true(out_bar[6u64].action == |vp|::ACTION_KEEP);
+    require_true(summary.valid && summary.forwarded == 1 && summary.flushes == 2 && out[0].copy_from == 75);
+    require_true(flushes[0].before == 1 && flushes[0].chunk == 64 && flushes[0].vector == 75);
+    require_true(flushes[1].before == 2 && flushes[1].chunk == 65 && flushes[1].vector == 86);
+    let short: |blk|::Summary = |blk|::promote_block(
+        @ops[..],
+        @chunks[..],
+        0,
+        @params[..],
+        @args[..],
+        @inherits[..0],
+        @inherits[..],
+        @words[..],
+        @mutable states[..],
+        @mutable registers[..],
+        @mutable out[..],
+        @mutable flushes[..1]
+    );
+    require_true(!short.valid);
+    ops[1] = |vp|::InstOp {
+        kind: |vp|::OP_PACKED_STORE256,
+        src1: 30,
+        slot_id: 64,
+        access_bytes: 32,
+        ..
+    };
+    let overwrite: |blk|::Summary = |blk|::promote_block(
+        @ops[..],
+        @chunks[..],
+        0,
+        @params[..],
+        @args[..],
+        @inherits[..0],
+        @inherits[..],
+        @words[..],
+        @mutable states[..],
+        @mutable registers[..],
+        @mutable out[..],
+        @mutable flushes[..1]
+    );
+    require_true(overwrite.valid && overwrite.flushes == 1 && flushes[0].chunk == 65);
+
+    machine fill_chunks(
+        chunks: @mutable [|vp|::ChunkDesc],
+        i: u64
+    )
+        requires i <= chunks.length && chunks.length == 66
+        terminates by chunks.length - i {
+        transition i < chunks.length {
+            false -> {},
+            true -> {
+                chunks[i] = |vp|::ChunkDesc { slot_id: i as u32, chunk_offset: 0 };
+                fill_chunks(chunks, i + 1)
+            }
+        }
+    }
 }

@@ -33,3 +33,6 @@ record-unknown	refuse	2	1	public data Store
 record-missing	refuse	1	2	missing)
 record-carrier	refuse	2	1	public data Store
 record-collision	refuse	2	1	public data Store
+subject-record	exit	42
+subject-overrun	refuse	2	0	used: [
+subject-template	refuse	2	0	public data Store

@@ -1302,6 +1302,31 @@ public machine test_portable_psi_cross_layer_rejections()
     |x4_tests_helpers|::require_true(cross_layer_matched);
 }
 
+public machine test_provider_admission_dependencies()
+    satisfies GraphSuite::run
+    crashes? Trap {
+    let selections: @[u8] = "source/subsystems/compiler/psi/execution-inputs/providers";
+    let admission: @[u8] = "source/subsystems/compiler/psi/execution-inputs/providers/providers.omg";
+    let component: @[u8] = "source/subsystems/compiler/psi/execution-inputs/providers/bindings/component.omg";
+    let contracts: @[u8] = "source/subsystems/compiler/psi/interfaces/provider-contracts";
+    let logical: @[u8] = "source/subsystems/compiler/psi/semantics/supply/logical-providers";
+    let proof: @[u8] = "source/subsystems/compiler/psi/semantics/supply/logical-providers/conservation.omg";
+    let forwarding: @[u8] = "source/subsystems/compiler/psi/semantics/structural/content_transformations/forwarding-and-shape";
+    let linear: @[u8] = "source/subsystems/compiler/psi/semantics/storage/synchronization/linear";
+    let tokens: @[u8] = "source/subsystems/compiler/psi/semantics/storage/synchronization/model";
+    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(logical, contracts, proof, true, "providers.omg"));
+    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(logical, forwarding, proof, true, "content_forwarding.omg"));
+    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(selections, logical, admission, true, "conservation.omg"));
+    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(selections, linear, component, true, "linear.omg"));
+    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(selections, tokens, component, true, "token_wait.omg"));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(selections, linear, admission, true, "linear.omg"));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(selections, tokens, component, true, "sync_model.omg"));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(selections, logical, component, true, "settlement.omg"));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(logical, selections, proof, true, "providers.omg"));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(logical, tokens, proof, true, "token_wait.omg"));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(logical, forwarding, proof, true, "shape.omg"));
+}
+
 public machine test_native_borrowed_view_dependencies()
     satisfies GraphSuite::run
     crashes? Trap {

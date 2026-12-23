@@ -319,6 +319,8 @@ mod tests {
                     },
                 ],
             }],
+            place_facts: Vec::new(),
+            inlined_origins: Default::default(),
         }
     }
 
@@ -428,6 +430,8 @@ mod tests {
                     },
                 ],
             }],
+            place_facts: Vec::new(),
+            inlined_origins: Default::default(),
         };
 
         let plan = AbstractOperationPlan {

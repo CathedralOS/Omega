@@ -74,7 +74,7 @@ impl Copies {
         }
         let mut protected = InstSet::new();
         for access in &function.memory_accesses {
-            if external_coalescing::is_obligation_memory_role(&access.role) {
+            if is_obligation_memory_role(&access.role) {
                 protected.insert(access.instruction);
             }
         }
@@ -121,7 +121,7 @@ impl Copies {
                 let pointer = row.operands.first()?.virtual_register;
                 if self.multiple.contains(&pointer)
                     || row.operands.len() != 2
-                    || !external_coalescing::is_unconstrained_coalesce_inst(row)
+                    || !is_unconstrained_coalesce_inst(row)
                 {
                     return None;
                 }

@@ -27,8 +27,6 @@ mod contracts;
 mod entry_lengths;
 mod exact_tokens;
 mod index_seals;
-mod inlined_callees;
-mod inlined_operands;
 mod legalized_tokens;
 mod lengths;
 mod operands;
@@ -46,8 +44,7 @@ use index_seals::{
     check_sealed_index_orders_across_stages, extract_expected_stage00_index_seals,
     index_stage00_index_seals,
 };
-use inlined_callees::{is_accounted_inlined_callee_with_callees, verify_inlined_callee_records};
-use legalized_operations::{LegalizedOperationPlan, LegalizedScalarFunction};
+use legalized_operations::LegalizedOperationPlan;
 use legalized_tokens::{collect_integer_constants, collect_legalized_exact_tokens};
 use operands::{OperandDefinitions, record_parameter_lengths, whole_byte_length};
 use operation_evidence::value_ranges::{ProvedValueRanges, SealedIndexOrder};
@@ -82,27 +79,6 @@ pub(super) fn sort_by_key_if_needed<T, K: Ord>(items: &mut [T], mut key: impl Fn
 
 // Probe dense 1-based machine slot first, then binary search sorted plans, then
 // fall back to linear scan for unsorted synthetic test plans.
-pub(super) fn lookup_legalized_function(
-    legalized_plan: &LegalizedOperationPlan,
-    machine: MachineId,
-) -> Option<&LegalizedScalarFunction> {
-    let functions = legalized_plan.scalar_functions.as_slice();
-    let probe = machine.get().saturating_sub(1) as usize;
-    if let Some(function) = functions.get(probe)
-        && function.machine == machine
-    {
-        return Some(function);
-    }
-    let position = functions.partition_point(|function| function.machine < machine);
-    if let Some(function) = functions.get(position)
-        && function.machine == machine
-    {
-        return Some(function);
-    }
-    functions
-        .iter()
-        .find(|function| function.machine == machine)
-}
 
 /// Exact arithmetic operator kind tracked across Stage 04 -> Stage 06 proof tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -529,18 +505,8 @@ pub(super) fn audit_snapshot(
         .map(|function| function.machine)
         .collect();
     sort_if_needed(&mut lowered_machines);
-    let verified_inlining_edges =
-        verify_inlined_callee_records(legalized_plan, selected_plan, &mut report);
-    let surviving_direct_callees = std::cell::OnceCell::new();
     for &machine in &lowered_machines {
-        if selected_plan.function(machine).is_none()
-            && !is_accounted_inlined_callee_with_callees(
-                selected_plan,
-                &verified_inlining_edges,
-                &surviving_direct_callees,
-                machine,
-            )
-        {
+        if selected_plan.function(machine).is_none() {
             report
                 .violations
                 .push(FactTransportViolation::UnexplainedLoss {
@@ -594,14 +560,16 @@ pub(super) fn audit_snapshot(
     report.merge(&range_report);
 
     // 2. Audit Stage 04 (LegalizedOperationPlan) -> Stage 06 (SelectedInstructionPlan) exact tokens.
-    let (upstream_tokens, retained_proofs, definitions) = collect_legalized_exact_tokens(
-        terminal_module,
-        legalized_plan,
-        selected_plan,
-        &lowered_machines,
-        origins,
-    );
-    let backed_non_exact_facts = collect_backed_non_exact_facts(legalized_plan, &lowered_machines);
+    let (upstream_tokens, retained_proofs, definitions, upstream_token_obligations) =
+        collect_legalized_exact_tokens(
+            terminal_module,
+            legalized_plan,
+            selected_plan,
+            &lowered_machines,
+            origins,
+        );
+    let (backed_non_exact_facts, backed_non_exact_obligations) =
+        collect_backed_non_exact_facts(legalized_plan, &lowered_machines);
     let integer_constants = collect_integer_constants(legalized_plan, &lowered_machines);
     let all_downstream_tokens = collect_selected_exact_tokens(
         terminal_module,
@@ -627,8 +595,8 @@ pub(super) fn audit_snapshot(
     let known_obligations = collect_module_obligations(
         terminal_module,
         &lowered_machines,
-        &upstream_tokens,
-        &backed_non_exact_facts,
+        &upstream_token_obligations,
+        &backed_non_exact_obligations,
         &abstract_plan.proved_value_ranges,
         stage00_evidence_seals,
     );
@@ -767,6 +735,7 @@ pub fn audit_exact_token_records(
         downstream_tokens,
         &[],
         &OperandDefinitions::default(),
+        &[],
         strict,
     )
 }

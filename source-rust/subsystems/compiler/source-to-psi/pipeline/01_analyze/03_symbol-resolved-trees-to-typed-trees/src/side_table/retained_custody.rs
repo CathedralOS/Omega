@@ -489,57 +489,64 @@ impl<'input> SideTableTyper<'input> {
 
     /// Collect all lifetime names written anywhere in a declared type reference.
     #[deny(clippy::wildcard_enum_match_arm)]
-    pub(super) fn written_lifetimes_in_type_ref(
+    pub(super) fn written_lifetimes_in_type_ref<'a>(
         &self,
         reference: TypeReferenceHandle,
-        lifetimes: &mut Vec<String>,
+        lifetimes: &mut Vec<&'a str>,
+    ) where
+        'input: 'a,
+    {
+        Self::collect_written_lifetimes(self.ast, reference, lifetimes);
+    }
+
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn collect_written_lifetimes<'a>(
+        ast: &'a syntax_trees::SyntaxTrees,
+        reference: TypeReferenceHandle,
+        lifetimes: &mut Vec<&'a str>,
     ) {
         if !reference.is_valid() {
             return;
         }
-        match self.ast.type_references.type_reference(reference) {
+        match ast.type_references.type_reference(reference) {
             TypeReferenceNode::Reference {
                 referee, lifetime, ..
             } => {
                 if let Some(lifetime) = lifetime {
-                    lifetimes.push(lifetime.as_str(self.ast).to_owned());
+                    lifetimes.push(lifetime.as_str(ast));
                 }
-                self.written_lifetimes_in_type_ref(*referee, lifetimes);
+                Self::collect_written_lifetimes(ast, *referee, lifetimes);
             }
             TypeReferenceNode::Generic {
                 lifetime_arguments,
                 arguments,
                 ..
             } => {
-                lifetimes.extend(
-                    lifetime_arguments
-                        .iter()
-                        .map(|name| name.as_str(self.ast).to_owned()),
-                );
-                for &argument in self.ast.type_references.type_reference_handles(*arguments) {
-                    self.written_lifetimes_in_type_ref(argument, lifetimes);
+                lifetimes.extend(lifetime_arguments.iter().map(|name| name.as_str(ast)));
+                for &argument in ast.type_references.type_reference_handles(*arguments) {
+                    Self::collect_written_lifetimes(ast, argument, lifetimes);
                 }
             }
             TypeReferenceNode::StaticSelection(argument)
             | TypeReferenceNode::ConstructorCarrier(argument) => {
-                self.written_lifetimes_in_static_argument(argument, lifetimes);
+                Self::collect_written_lifetimes_in_static_argument(ast, argument, lifetimes);
             }
             TypeReferenceNode::Callable { signature } => {
                 if signature.is_valid() {
-                    let sig = self.ast.items.state_signature(*signature);
-                    for &param_handle in self.ast.items.state_parameters(sig.parameters) {
-                        let param = self.ast.items.state_parameter(param_handle);
-                        self.written_lifetimes_in_type_ref(param.type_reference, lifetimes);
+                    let sig = ast.items.state_signature(*signature);
+                    for &param_handle in ast.items.state_parameters(sig.parameters) {
+                        let param = ast.items.state_parameter(param_handle);
+                        Self::collect_written_lifetimes(ast, param.type_reference, lifetimes);
                     }
-                    self.written_lifetimes_in_type_ref(sig.return_type, lifetimes);
+                    Self::collect_written_lifetimes(ast, sig.return_type, lifetimes);
                 }
             }
             TypeReferenceNode::Constrained { base_type, .. } => {
-                self.written_lifetimes_in_type_ref(*base_type, lifetimes);
+                Self::collect_written_lifetimes(ast, *base_type, lifetimes);
             }
             TypeReferenceNode::FixedArray { element_type, .. }
             | TypeReferenceNode::Slice { element_type } => {
-                self.written_lifetimes_in_type_ref(*element_type, lifetimes);
+                Self::collect_written_lifetimes(ast, *element_type, lifetimes);
             }
             TypeReferenceNode::Named(_)
             | TypeReferenceNode::ConstExpression(_)
@@ -548,33 +555,105 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
-    fn written_lifetimes_in_static_argument(
+    fn has_any_written_lifetime(&self, reference: TypeReferenceHandle) -> bool {
+        if !reference.is_valid() {
+            return false;
+        }
+        match self.ast.type_references.type_reference(reference) {
+            TypeReferenceNode::Reference {
+                referee, lifetime, ..
+            } => lifetime.is_some() || self.has_any_written_lifetime(*referee),
+            TypeReferenceNode::Generic {
+                lifetime_arguments,
+                arguments,
+                ..
+            } => {
+                !lifetime_arguments.is_empty()
+                    || self
+                        .ast
+                        .type_references
+                        .type_reference_handles(*arguments)
+                        .iter()
+                        .any(|&argument| self.has_any_written_lifetime(argument))
+            }
+            TypeReferenceNode::StaticSelection(argument)
+            | TypeReferenceNode::ConstructorCarrier(argument) => {
+                self.has_any_written_lifetime_in_static_argument(argument)
+            }
+            TypeReferenceNode::Callable { signature } => {
+                signature.is_valid() && {
+                    let sig = self.ast.items.state_signature(*signature);
+                    self.ast
+                        .items
+                        .state_parameters(sig.parameters)
+                        .iter()
+                        .any(|&param_handle| {
+                            self.has_any_written_lifetime(
+                                self.ast.items.state_parameter(param_handle).type_reference,
+                            )
+                        })
+                        || self.has_any_written_lifetime(sig.return_type)
+                }
+            }
+            TypeReferenceNode::Constrained { base_type, .. } => {
+                self.has_any_written_lifetime(*base_type)
+            }
+            TypeReferenceNode::FixedArray { element_type, .. }
+            | TypeReferenceNode::Slice { element_type } => {
+                self.has_any_written_lifetime(*element_type)
+            }
+            TypeReferenceNode::Named(_)
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => false,
+        }
+    }
+
+    fn has_any_written_lifetime_in_static_argument(
         &self,
         argument: &syntax_trees::expression::StaticMachineArgument,
-        lifetimes: &mut Vec<String>,
+    ) -> bool {
+        (argument.type_reference.is_valid()
+            && self.has_any_written_lifetime(argument.type_reference))
+            || argument.application.as_ref().is_some_and(|application| {
+                !application.lifetime_arguments.is_empty()
+                    || application
+                        .arguments
+                        .iter()
+                        .any(|nested| self.has_any_written_lifetime_in_static_argument(nested))
+            })
+    }
+
+    fn collect_written_lifetimes_in_static_argument<'a>(
+        ast: &'a syntax_trees::SyntaxTrees,
+        argument: &'a syntax_trees::expression::StaticMachineArgument,
+        lifetimes: &mut Vec<&'a str>,
     ) {
         if argument.type_reference.is_valid() {
-            self.written_lifetimes_in_type_ref(argument.type_reference, lifetimes);
+            Self::collect_written_lifetimes(ast, argument.type_reference, lifetimes);
         }
         if let Some(application) = &argument.application {
             lifetimes.extend(
                 application
                     .lifetime_arguments
                     .iter()
-                    .map(|name| name.as_str(self.ast).to_owned()),
+                    .map(|name| name.as_str(ast)),
             );
             for nested in &application.arguments {
-                self.written_lifetimes_in_static_argument(nested, lifetimes);
+                Self::collect_written_lifetimes_in_static_argument(ast, nested, lifetimes);
             }
         }
     }
 
     pub(super) fn type_ref_has_declared_lifetime(&self, reference: TypeReferenceHandle) -> bool {
+        if self.active_lifetimes.is_empty() || !self.has_any_written_lifetime(reference) {
+            return false;
+        }
         let mut lifetimes = Vec::new();
         self.written_lifetimes_in_type_ref(reference, &mut lifetimes);
         lifetimes
             .iter()
-            .any(|name| self.active_lifetimes.iter().any(|active| active == name))
+            .any(|name| self.active_lifetimes.contains(name))
     }
 
     /// Check whether a returned value borrows local non-parameter storage to
@@ -613,8 +692,8 @@ impl<'input> SideTableTyper<'input> {
     ) -> Vec<ExpressionHandle> {
         let mut pending = vec![expression];
         let mut sources = Vec::new();
-        let mut result_lifetimes = Vec::new();
-        let mut param_lifetimes = Vec::new();
+        let mut result_lifetimes: Vec<&str> = Vec::new();
+        let mut param_lifetimes: Vec<&str> = Vec::new();
         while let Some(expr) = pending.pop() {
             let expr = self.unwrap_transparent_return_expr(expr);
             if let ExpressionNode::StructLiteral(literal_handle) =
@@ -641,23 +720,31 @@ impl<'input> SideTableTyper<'input> {
             let actuals = self.ast.expressions.expression_handles(call.arguments);
             // A reference binds its outer lifetime. An owned carrier
             // can retain several borrows inside the declared result.
-            let carried = |ty, names: &mut Vec<String>| {
-                names.clear();
-                if self.state_return_lifetime.is_some() {
-                    if let Some(name) = self.reference_lifetime_name(ty) {
-                        names.push(name.to_owned());
-                    }
-                } else {
-                    self.written_lifetimes_in_type_ref(ty, names);
+            result_lifetimes.clear();
+            if self.state_return_lifetime.is_some() {
+                if let Some(name) = self.reference_lifetime_name(result) {
+                    result_lifetimes.push(name);
                 }
-            };
-            carried(result, &mut result_lifetimes);
+            } else {
+                Self::collect_written_lifetimes(self.ast, result, &mut result_lifetimes);
+            }
             if result_lifetimes.is_empty() {
                 continue;
             }
             for (&parameter, &actual) in params.iter().zip(actuals).rev() {
                 let param = self.ast.items.state_parameter(parameter);
-                carried(param.type_reference, &mut param_lifetimes);
+                param_lifetimes.clear();
+                if self.state_return_lifetime.is_some() {
+                    if let Some(name) = self.reference_lifetime_name(param.type_reference) {
+                        param_lifetimes.push(name);
+                    }
+                } else {
+                    Self::collect_written_lifetimes(
+                        self.ast,
+                        param.type_reference,
+                        &mut param_lifetimes,
+                    );
+                }
                 if param_lifetimes
                     .iter()
                     .any(|name| result_lifetimes.contains(name))
@@ -774,10 +861,7 @@ impl<'input> SideTableTyper<'input> {
     )> {
         if let Some(slot) = self.dense_index.expression_slot(call_handle)
             && let Some(method_id) = self.typed.trait_method(slot)
-            && let Some(schema) = self
-                .trait_schemas
-                .iter()
-                .find(|schema| schema.symbol_id == method_id.trait_symbol)
+            && let Some(schema) = self.find_trait_schema(method_id.trait_symbol)
             && let Some(method) = schema.methods.get(method_id.signature_index as usize)
         {
             let sig = self.ast.items.state_signature(method.signature_handle);
@@ -812,8 +896,8 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn expression_borrows_local(&self, expression: ExpressionHandle) -> bool {
         let mut pending = vec![expression];
-        let mut result_lifetimes = Vec::new();
-        let mut param_lifetimes = Vec::new();
+        let mut result_lifetimes: Vec<&str> = Vec::new();
+        let mut param_lifetimes: Vec<&str> = Vec::new();
         while let Some(expr) = pending.pop() {
             let expr = self.unwrap_transparent_return_expr(expr);
             match self.ast.expressions.expression(expr) {
@@ -983,9 +1067,16 @@ impl<'input> SideTableTyper<'input> {
         if params.len() != argument_handles.len() {
             return;
         }
-        let mut param_outer_lifetimes: Vec<Option<String>> = Vec::with_capacity(params.len());
-        let mut param_inner_lifetimes: Vec<Vec<String>> = Vec::with_capacity(params.len());
-        let mut distinct_lifetimes: Vec<String> = Vec::new();
+        if !params.iter().any(|&param_handle| {
+            self.has_any_written_lifetime(
+                self.ast.items.state_parameter(param_handle).type_reference,
+            )
+        }) {
+            return;
+        }
+        let mut param_outer_lifetimes: Vec<Option<&'input str>> = Vec::with_capacity(params.len());
+        let mut param_inner_lifetimes: Vec<Vec<&'input str>> = Vec::with_capacity(params.len());
+        let mut distinct_lifetimes: Vec<&'input str> = Vec::new();
         for &param_handle in params {
             let param = self.ast.items.state_parameter(param_handle);
             let mut type_ref = param.type_reference;
@@ -1002,34 +1093,31 @@ impl<'input> SideTableTyper<'input> {
                 referee, lifetime, ..
             } = self.ast.type_references.type_reference(type_ref)
             {
-                (
-                    lifetime.as_ref().map(|lt| lt.as_str(self.ast).to_owned()),
-                    *referee,
-                )
+                (lifetime.as_ref().map(|lt| lt.as_str(self.ast)), *referee)
             } else {
                 (None, type_ref)
             };
             let mut inner = Vec::new();
-            self.written_lifetimes_in_type_ref(inner_ref, &mut inner);
-            if let Some(ref name) = outer
-                && !distinct_lifetimes.contains(name)
+            Self::collect_written_lifetimes(self.ast, inner_ref, &mut inner);
+            if let Some(name) = outer
+                && !distinct_lifetimes.contains(&name)
             {
-                distinct_lifetimes.push(name.clone());
+                distinct_lifetimes.push(name);
             }
-            for name in &inner {
-                if !distinct_lifetimes.contains(name) {
-                    distinct_lifetimes.push(name.clone());
+            for &name in &inner {
+                if !distinct_lifetimes.contains(&name) {
+                    distinct_lifetimes.push(name);
                 }
             }
             param_outer_lifetimes.push(outer);
             param_inner_lifetimes.push(inner);
         }
-        for lifetime in &distinct_lifetimes {
+        for &lifetime in &distinct_lifetimes {
             let mut has_parameter_region = false;
             let mut has_local_borrow = false;
             for index in 0..params.len() {
-                let on_outer = param_outer_lifetimes[index].as_deref() == Some(lifetime.as_str());
-                let on_inner = param_inner_lifetimes[index].contains(lifetime);
+                let on_outer = param_outer_lifetimes[index] == Some(lifetime);
+                let on_inner = param_inner_lifetimes[index].contains(&lifetime);
                 if !on_outer && !on_inner {
                     continue;
                 }

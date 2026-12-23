@@ -143,6 +143,97 @@ machine check_preconditions(
         }
     }
 
+    machine prove_pair(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        block: u64,
+        base: u32,
+        owner: u64,
+        pair: |lpir|::ParameterComparison,
+        machine_idx: u32,
+        block_idx: u32,
+        inst_id: u32,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        requires owner < program.machines.length {
+        let target: |lpir|::LoweredMachine = program.machines[owner];
+        let left: u32 = actual(program, facts, target, pair.left, pair.left_length, pair.carrier, base);
+        let right: u32 = actual(program, facts, target, pair.right, pair.right_length, pair.carrier, base);
+        match comparison_holds(
+                program,
+                facts,
+                workspace,
+                machine_idx,
+                block_idx,
+                block,
+                pair.carrier,
+                pair.relation,
+                left,
+                pair.left_length,
+                right,
+                pair.right_length,
+                verdict
+            ) || (left != 0 && right != 0 && pair.owner == owner && implied_order(program, (owner + 1) as u32, pair)) {
+            true -> |check_workspace|::record_discharged_obligation(verdict),
+            false -> refuse(verdict, machine_idx, block_idx, inst_id, (owner + 1) as u32, left, 0)
+        };
+    }
+
+    // The call has already discharged this callee's guards. A checked
+    // unsigned sum a + b <= r (or == r) bounds both a and b by r.
+    // A positive offset on the right would invalidate this implication.
+    machine implied_order(
+        program: @|lpir|::LoweredProgram,
+        callee: u32,
+        pair: |lpir|::ParameterComparison
+    ) -> bool8 {
+        let indexed: bool8 = |lpir|::guard_index_ready(program);
+        let first: u64 = match indexed {
+            true -> |lpir|::first_guard_for_machine(program, callee),
+            false -> program.guard_count
+        };
+        pair.carrier == |lowered_types|::TYPE_U64 && pair.relation in |lpir|::ParameterRelation::LessOrEqual && !pair.left_length && visit(
+            program,
+            callee,
+            pair,
+            indexed,
+            first,
+            program.guard_count
+        )
+
+        machine visit(
+            program: @|lpir|::LoweredProgram,
+            callee: u32,
+            pair: |lpir|::ParameterComparison,
+            indexed: bool8,
+            slot: u64,
+            remaining: u64
+        ) -> bool8
+            terminates by remaining {
+            transition slot == 0 || slot > program.guards.length || remaining == 0 {
+                true -> false,
+                false -> {
+                    let guard: |lpir|::EntryGuard = program.guards[slot - 1];
+                    let implied: bool8 = guard.machine_id == callee && guard.carrier == pair.carrier && match guard.predicate {
+                        |lpir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } ->
+                            right_const == 0 && right.local == pair.right && right.is_length == pair.right_length && right.field == 0 && !left_a.is_length
+                                && !left_b.is_length && left_a.field == 0 && left_b.field == 0 && (left_a.local == pair.left || left_b.local == pair.left),
+                        _ -> false
+                    };
+                    let next: u64 = match indexed {
+                        true -> |lpir|::next_guard_for_machine(program, slot),
+                        false -> slot - 1
+                    };
+                    transition implied {
+                        true -> true,
+                        false -> visit(program, callee, pair, indexed, next, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+
     machine prove_comparisons_chain(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
@@ -164,27 +255,7 @@ machine check_preconditions(
                 |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0),
             _ -> {
                 let pair: |lpir|::ParameterComparison = program.comparisons[slot_one_based - 1u64];
-                let target: |lpir|::LoweredMachine = program.machines[owner];
-                let left: u32 = actual(program, facts, target, pair.left, pair.left_length, pair.carrier, base);
-                let right: u32 = actual(program, facts, target, pair.right, pair.right_length, pair.carrier, base);
-                match comparison_holds(
-                        program,
-                        facts,
-                        workspace,
-                        machine_idx,
-                        block_idx,
-                        block,
-                        pair.carrier,
-                        pair.relation,
-                        left,
-                        pair.left_length,
-                        right,
-                        pair.right_length,
-                        verdict
-                    ) {
-                    true -> |check_workspace|::record_discharged_obligation(verdict),
-                    false -> refuse(verdict, machine_idx, block_idx, inst_id, (owner + 1) as u32, left, 0)
-                };
+                prove_pair(program, facts, workspace, block, base, owner, pair, machine_idx, block_idx, inst_id, verdict);
                 prove_comparisons_chain(
                     program,
                     facts,
@@ -372,27 +443,7 @@ machine check_preconditions(
                     pair.owner >= (program.machine_count as u64) ->
                         |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0),
                     pair.owner == owner -> {
-                        let target: |lpir|::LoweredMachine = program.machines[owner];
-                        let left: u32 = actual(program, facts, target, pair.left, pair.left_length, pair.carrier, base);
-                        let right: u32 = actual(program, facts, target, pair.right, pair.right_length, pair.carrier, base);
-                        match comparison_holds(
-                                program,
-                                facts,
-                                workspace,
-                                machine_idx,
-                                block_idx,
-                                block,
-                                pair.carrier,
-                                pair.relation,
-                                left,
-                                pair.left_length,
-                                right,
-                                pair.right_length,
-                                verdict
-                            ) {
-                            true -> |check_workspace|::record_discharged_obligation(verdict),
-                            false -> refuse(verdict, machine_idx, block_idx, inst_id, (owner + 1) as u32, left, 0)
-                        };
+                        prove_pair(program, facts, workspace, block, base, owner, pair, machine_idx, block_idx, inst_id, verdict);
                     },
                     _ -> {}
                 };
@@ -1006,6 +1057,18 @@ machine push_block_param_predecessors(
     }
 }
 
+machine measured_length_collection(
+    program: @|lpir|::LoweredProgram,
+    init_id: u64,
+    is_length: bool8,
+    carrier: u32
+) -> u32 {
+    match !is_length && carrier == |lowered_types|::TYPE_U64 && init_id > 0u64 && init_id <= program.insts.length && program.insts[init_id - 1u64].op == |lpir|::OP_COLLECTION_LENGTH {
+        true -> program.insts[init_id - 1u64].arg_a,
+        false -> 0u32
+    }
+}
+
 machine comparison_holds_direct(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -1041,6 +1104,26 @@ machine comparison_holds_direct(
     };
     let a_init: u64 = |branch_bounds|::unique_immutable_init(program, eff_left) as u64;
     let b_init: u64 = |branch_bounds|::unique_immutable_init(program, eff_right) as u64;
+    let left_measured_col: u32 = measured_length_collection(program, a_init, eff_left_length, carrier);
+    let right_measured_col: u32 = measured_length_collection(program, b_init, eff_right_length, carrier);
+    let left_measured_local: u32 = match left_measured_col != 0u32 {
+        true -> |branch_bounds|::stable_collection_local(program, facts, left_measured_col),
+        false -> |lpir|::LOCAL_NONE
+    };
+    let right_measured_local: u32 = match right_measured_col != 0u32 {
+        true -> |branch_bounds|::stable_collection_local(program, facts, right_measured_col),
+        false -> |lpir|::LOCAL_NONE
+    };
+    let inh_left_local: u32 = match left_measured_local != |lpir|::LOCAL_NONE {
+        true -> left_measured_local,
+        false -> left_local
+    };
+    let inh_left_length: bool8 = eff_left_length || left_measured_local != |lpir|::LOCAL_NONE;
+    let inh_right_local: u32 = match right_measured_local != |lpir|::LOCAL_NONE {
+        true -> right_measured_local,
+        false -> right_local
+    };
+    let inh_right_length: bool8 = eff_right_length || right_measured_local != |lpir|::LOCAL_NONE;
     let same_measured_eq: bool8 = (!eff_left_length && eff_right_length && a_init > 0 && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_COLLECTION_LENGTH
         && |index_bounds|::same_collection_source(program, facts, workspace, program.insts[a_init - 1].arg_a, eff_right)) || (eff_left_length
         && !eff_right_length && b_init > 0 && b_init <= program.insts.length && program.insts[b_init - 1].op == |lpir|::OP_COLLECTION_LENGTH && |index_bounds|::same_collection_source(
@@ -1067,7 +1150,7 @@ machine comparison_holds_direct(
             let add_b: u32 = program.insts[a_init - 1].arg_b;
             let want_strict: bool8 = relation in |lpir|::ParameterRelation::Less;
             // A strict entry bound leaves room for one exact step, including equality at the endpoint.
-            let successor: bool8 = match !want_strict && right_local != |lpir|::LOCAL_NONE {
+            let successor: bool8 = match !want_strict && inh_right_local != |lpir|::LOCAL_NONE {
                 false -> false,
                 true -> {
                     let predecessor: u32 = |order_proof|::successor_base(program, program.insts[a_init - 1]);
@@ -1079,15 +1162,15 @@ machine comparison_holds_direct(
                         |lpir|::ParameterRelation::Less,
                         base,
                         false,
-                        right_local,
-                        eff_right_length
+                        inh_right_local,
+                        inh_right_length
                     ) || (|lowered_types|::type_kind(@facts.pool, carrier) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(@facts.pool, carrier) == 0
                         && block < workspace.dominators.length && |order_proof|::below(
                         program,
                         caller_machine_idx,
                         carrier,
                         |branch_bounds|::Operand { local: base, .. },
-                        |order_proof|::Limit::Parameter { local: right_local, length: eff_right_length },
+                        |order_proof|::Limit::Parameter { local: inh_right_local, length: inh_right_length },
                         @workspace.branches[..],
                         @workspace.dominators[block].positive,
                         @workspace.dominators[block].negative
@@ -1125,7 +1208,7 @@ machine comparison_holds_direct(
                     ),
                 false -> |branch_bounds|::DifferenceBound { .. }
             };
-            let any_diff: |branch_bounds|::DifferenceBound = match !by_guard && !direct_diff.proved && right_local != |lpir|::LOCAL_NONE {
+            let any_diff: |branch_bounds|::DifferenceBound = match !by_guard && !direct_diff.proved && inh_right_local != |lpir|::LOCAL_NONE {
                 true ->
                     |branch_bounds|::branch_difference_bound(
                         program,
@@ -1150,8 +1233,8 @@ machine comparison_holds_direct(
                 |lpir|::ParameterRelation::LessOrEqual,
                 any_diff.upper_local,
                 any_diff.upper_is_length,
-                right_local,
-                eff_right_length
+                inh_right_local,
+                inh_right_length
             ))
         }
     };
@@ -1174,31 +1257,31 @@ machine comparison_holds_direct(
                         false -> |branch_bounds|::stable_local(program, sub_lhs)
                     };
                     let lhs_le_right: bool8 = (!eff_right_length && !sub_lhs_is_len && (sub_lhs == eff_right || (sub_lhs_local != |lpir|::LOCAL_NONE
-                        && sub_lhs_local == right_local))) || (eff_right_length && sub_lhs_is_len && sub_lhs_local != |lpir|::LOCAL_NONE && sub_lhs_local == right_local)
-                        || (sub_lhs_local != |lpir|::LOCAL_NONE && right_local != |lpir|::LOCAL_NONE && inherited_comparison(
+                        && sub_lhs_local == right_local))) || (inh_right_length && sub_lhs_is_len && sub_lhs_local != |lpir|::LOCAL_NONE && sub_lhs_local == inh_right_local)
+                        || (sub_lhs_local != |lpir|::LOCAL_NONE && inh_right_local != |lpir|::LOCAL_NONE && inherited_comparison(
                         program,
                         caller_machine_idx,
                         carrier,
                         |lpir|::ParameterRelation::LessOrEqual,
                         sub_lhs_local,
                         sub_lhs_is_len,
-                        right_local,
-                        eff_right_length
+                        inh_right_local,
+                        inh_right_length
                     ));
                     match relation in |lpir|::ParameterRelation::LessOrEqual {
                         true -> lhs_le_right,
                         false -> {
                             let rhs_pos: bool8 = sub_exact && sub_row.arg_b > 0u32 && (sub_row.arg_b as u64) <= verdict.ranges.length && verdict.ranges[(sub_row.arg_b as u64) - 1u64].known
                                 && verdict.ranges[(sub_row.arg_b as u64) - 1u64].minimum >= 1i128;
-                            let lhs_lt_right: bool8 = sub_lhs_local != |lpir|::LOCAL_NONE && right_local != |lpir|::LOCAL_NONE && inherited_comparison(
+                            let lhs_lt_right: bool8 = sub_lhs_local != |lpir|::LOCAL_NONE && inh_right_local != |lpir|::LOCAL_NONE && inherited_comparison(
                                 program,
                                 caller_machine_idx,
                                 carrier,
                                 |lpir|::ParameterRelation::Less,
                                 sub_lhs_local,
                                 sub_lhs_is_len,
-                                right_local,
-                                eff_right_length
+                                inh_right_local,
+                                inh_right_length
                             );
                             (rhs_pos && lhs_le_right) || lhs_lt_right
                         }
@@ -1207,7 +1290,15 @@ machine comparison_holds_direct(
             }
         }
     };
-    let against_length: bool8 = carrier == |lowered_types|::TYPE_U64 && !eff_left_length && eff_right_length;
+    let len_right_val: u32 = match eff_right_length {
+        true -> eff_right,
+        false -> right_measured_col
+    };
+    let len_right_local: u32 = match eff_right_length {
+        true -> right_local,
+        false -> right_measured_local
+    };
+    let against_length: bool8 = carrier == |lowered_types|::TYPE_U64 && !eff_left_length && len_right_val != 0u32;
     transition {
         |lowered_types|::type_kind(@facts.pool, carrier) != |lowered_types|::TY_KIND_INT || |lowered_types|::type_data_a(@facts.pool, carrier) != 0 || width == 0 || width > 64 ->
             false,
@@ -1229,10 +1320,10 @@ machine comparison_holds_direct(
             true,
         eff_left_length == eff_right_length && (a == b || (left_local != |lpir|::LOCAL_NONE && left_local == right_local)) ->
             !(relation in |lpir|::ParameterRelation::Less),
-        inherited_comparison(program, caller_machine_idx, carrier, relation, left_local, eff_left_length, right_local, eff_right_length) -> true,
-        against_length && block < |check_workspace|::MAX_MACHINE_BLOCKS && relation in |lpir|::ParameterRelation::LessOrEqual && |order_proof|::at_most(program, caller_machine_idx, |branch_bounds|::affine_operand(program, facts, verdict, eff_left), right_local, true, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) ->
+        inherited_comparison(program, caller_machine_idx, carrier, relation, inh_left_local, inh_left_length, inh_right_local, inh_right_length) -> true,
+        against_length && block < |check_workspace|::MAX_MACHINE_BLOCKS && relation in |lpir|::ParameterRelation::LessOrEqual && |order_proof|::at_most(program, caller_machine_idx, |branch_bounds|::affine_operand(program, facts, verdict, eff_left), len_right_local, true, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) ->
             true,
-        against_length && block < |check_workspace|::MAX_MACHINE_BLOCKS && !(relation in |lpir|::ParameterRelation::Equal) && |index_bounds|::guarded_index_below_length(program, facts, workspace, verdict, caller_machine_idx, block_idx, block, eff_right, eff_left, 1) ->
+        against_length && block < |check_workspace|::MAX_MACHINE_BLOCKS && !(relation in |lpir|::ParameterRelation::Equal) && |index_bounds|::guarded_index_below_length(program, facts, workspace, verdict, caller_machine_idx, block_idx, block, len_right_val, eff_left, 1) ->
             true,
         _ -> {
             let first: |cverdict|::Interval = match eff_left_length {

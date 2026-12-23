@@ -1837,3 +1837,47 @@ pub fn operation_ownership(operation: &AbstractOperation) -> Vec<OwnershipEvent>
         | O::EliminateEmpty { .. } => Vec::new(),
     }
 }
+
+/// Rebuilds the `PsiOptimizationFunction` rows for the specified modified
+/// machines after target-neutral abstract-operation inlining, preserving all
+/// verified module custody metadata and recomputing the canonical unit digest
+/// and identity.
+pub fn refresh_functions_after_abstract_inlining(
+    unit: &mut PsiOptimizationUnit,
+    plan: &AbstractOperationPlan,
+    modified_machines: &[MachineId],
+) -> Result<(), OptimizationUnitBuildError> {
+    if modified_machines.is_empty() {
+        return Ok(());
+    }
+    for &machine in modified_machines {
+        let Some(abstract_function) = plan.function(machine) else {
+            continue;
+        };
+        let Some(unit_index) = unit.function_index(machine) else {
+            continue;
+        };
+        let mut rebuilt = reconstruct_psi_optimization_function_seed(abstract_function)?;
+        let previous = &unit.functions.rows[unit_index];
+        // Preserve module-attached custody metadata while keeping rebuilt
+        // structural_places (which include newly spliced callee places) plus
+        // any prior entries not emitted directly by operations.
+        for prior_place in &previous.structural_places {
+            if !rebuilt
+                .structural_places
+                .iter()
+                .any(|entry| entry.id == prior_place.id)
+            {
+                rebuilt.structural_places.push(*prior_place);
+            }
+        }
+        rebuilt.content_entry_claims = previous.content_entry_claims.clone();
+        rebuilt.verified_contract = previous.verified_contract.clone();
+        rebuilt.evidence_contract_lanes = previous.evidence_contract_lanes.clone();
+        rebuilt.declared_service_reach = previous.declared_service_reach.clone();
+        unit.functions.rows[unit_index] = rebuilt;
+    }
+    unit.functions.digest = super::identity::unit_encoding::function_digest(&plan.functions);
+    unit.identity = recompute_psi_optimization_unit_identity(unit);
+    Ok(())
+}

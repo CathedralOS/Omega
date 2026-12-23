@@ -3096,19 +3096,6 @@ pub(crate) fn fold_constant_branches(
 
 /// Eliminates redundant `SignExtendI{8,16,32}`, `ZeroExtendU{8,16,32}`,
 /// low-bit `BitwiseAndI64{Immediate,Mask}`, and zero-shift `ExtractBitsU64`
-/// instructions when the source register is already guaranteed to fit in that
-/// width — seeded from Stage 03's proved `MachineValueRanges` side-table and
-/// propagated across ISA-invariant bit-width transfer rules.
-#[cfg(test)]
-pub(super) fn eliminate_redundant_sign_extends(
-    function: &mut SelectedFunction,
-    environment: &ValidatedTargetRegisterEnvironment,
-    keys: &SelectedConstraintKeys,
-    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
-) -> bool {
-    eliminate_redundant_extensions(function, environment, keys, is_multi_def, None)
-}
-
 pub(super) fn eliminate_redundant_extensions(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -4844,6 +4831,7 @@ mod tests {
                         id: local_slot,
                         byte_size: 8,
                         alignment: 8,
+                        reason: selected_instructions::StackSlotReason::for_test_slot(local_slot),
                     }],
                     outgoing_arguments: vec![],
                     calls: vec![],
@@ -5137,6 +5125,7 @@ mod tests {
                         id: local_slot,
                         byte_size: 32,
                         alignment: 16,
+                        reason: selected_instructions::StackSlotReason::for_test_slot(local_slot),
                     }],
                     outgoing_arguments: vec![],
                     calls: vec![],
@@ -5309,6 +5298,7 @@ mod tests {
                         id: local_slot,
                         byte_size: 32,
                         alignment: 16,
+                        reason: selected_instructions::StackSlotReason::for_test_slot(local_slot),
                     }],
                     outgoing_arguments: vec![],
                     calls: vec![],
@@ -6077,6 +6067,11 @@ mod tests {
                     },
                     byte_size: 8,
                     alignment: 8,
+                    reason: selected_instructions::StackSlotReason::for_test_slot(
+                        LocalStorageSlotId::Spill {
+                            register: VirtualRegisterId(1),
+                        },
+                    ),
                 }]
             } else {
                 vec![]

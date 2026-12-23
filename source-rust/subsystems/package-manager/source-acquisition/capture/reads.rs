@@ -527,6 +527,21 @@ impl LocalDiscoveryReader {
                 .collect();
         }
 
+        if requests.len() >= 4
+            && worker_budget::on_budget_worker()
+            && worker_budget::current_workers() > 1
+        {
+            use worker_budget::prelude::*;
+            let scope_handle = current_scope();
+            return requests
+                .par_iter()
+                .map(|request| match &scope_handle {
+                    Some(active) => active.enter(|| read_one(request)),
+                    None => read_one(request),
+                })
+                .collect();
+        }
+
         #[cfg(windows)]
         const MAX_DISCOVERY_WORKERS: usize = 4;
         #[cfg(not(windows))]

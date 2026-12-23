@@ -37,6 +37,7 @@ pub(crate) fn boundary_scratch(
             id: slot,
             byte_size,
             alignment,
+            reason: selected_instructions::StackSlotReason::NonInlinedAbiCall(row.operation),
         });
     let pointer = transport_register(builder, anchor, 0)?;
     memory(
@@ -87,6 +88,38 @@ pub(crate) enum PresentedDescriptor {
     Words([VirtualRegisterId; 2]), // Two-register (data_ptr, length) descriptor passed directly.
 }
 
+fn slot_reason_for_descriptor(
+    slot: LocalStorageSlotId,
+) -> Result<selected_instructions::StackSlotReason, SelectedInstructionError> {
+    match slot {
+        LocalStorageSlotId::StructuralCallArgument { operation, .. } => Ok(
+            selected_instructions::StackSlotReason::NonInlinedAbiCall(operation),
+        ),
+        LocalStorageSlotId::InvocationArgument { edge, .. }
+        | LocalStorageSlotId::InvocationResult { edge }
+        | LocalStorageSlotId::EdgeSnapshot { edge, .. } => Ok(
+            selected_instructions::StackSlotReason::EdgeTransferScratch(edge),
+        ),
+        LocalStorageSlotId::Boundary { operation }
+        | LocalStorageSlotId::BoundaryResult { operation } => Ok(
+            selected_instructions::StackSlotReason::BoundaryStaging(operation),
+        ),
+        LocalStorageSlotId::Structural { place, .. } => {
+            Ok(selected_instructions::StackSlotReason::NonRegisterAggregate(place))
+        }
+        LocalStorageSlotId::StructuralParameter { place } => {
+            Ok(selected_instructions::StackSlotReason::StructuralParameterHome(place))
+        }
+        LocalStorageSlotId::StructuralBlockParameter { place, .. } => {
+            Ok(selected_instructions::StackSlotReason::StructuralBlockParameterHome(place))
+        }
+        LocalStorageSlotId::Spill { .. }
+        | LocalStorageSlotId::Inlined { .. }
+        | LocalStorageSlotId::WideScalar { .. }
+        | LocalStorageSlotId::WideScratch { .. } => Err(SelectedInstructionError::custody()),
+    }
+}
+
 pub(crate) fn descriptor(
     builder: &mut Builder<'_>,
     row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
@@ -101,6 +134,7 @@ pub(crate) fn descriptor(
             id: slot,
             byte_size: 16,
             alignment: 8,
+            reason: slot_reason_for_descriptor(slot)?,
         });
     store(builder, row, slot, 0, first_word)?;
     store(builder, row, slot, 8, second_word)?;
@@ -141,6 +175,7 @@ pub(crate) fn fixed_array_argument(
             id: slot,
             byte_size: descriptor_byte_size,
             alignment: 8,
+            reason: slot_reason_for_descriptor(slot)?,
         });
     store(builder, row, slot, 0, backing)?;
     Ok(PresentedDescriptor::Address(address(

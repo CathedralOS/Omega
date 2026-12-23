@@ -8,11 +8,12 @@ use legalized_operations::{
 };
 use semantic_vocabulary::OperationId;
 
-pub(crate) fn project_call(
+pub(crate) fn project_call<'facts>(
     machine: semantic_vocabulary::MachineId,
-    facts: &[optimization_unit::AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     targeted: &target_operations::TargetUnitOperation,
 ) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     let target_operations::TargetUnitOperation::Call {
         psi_operation,
         suspension_crossing,
@@ -102,13 +103,14 @@ pub(crate) fn project_call(
     }))
 }
 
-pub(crate) fn project_normalized_foreign_call(
+pub(crate) fn project_normalized_foreign_call<'facts>(
     machine: semantic_vocabulary::MachineId,
-    facts: &[optimization_unit::AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     native: &TargetOperationPlan,
     operation: OperationId,
     targeted: &target_operations::TargetUnitOperation,
 ) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     let target_operations::TargetUnitOperation::NormalizedForeignCall {
         psi_operation,
         suspension_crossing,

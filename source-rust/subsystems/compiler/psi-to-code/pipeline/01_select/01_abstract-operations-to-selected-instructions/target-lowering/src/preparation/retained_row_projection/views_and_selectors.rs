@@ -225,7 +225,9 @@ fn retained_byte_field_read_preserves_both_bounds_and_audits_the_field() {
             vec![2],
         )
     });
-    let project = |facts| project_structural_byte_sequence_field_read(machine(), facts, &row);
+    let project = |facts: &[optimization_unit::AcceptedObligationFact]| {
+        project_structural_byte_sequence_field_read(machine(), facts, &row)
+    };
     let LegalizedScalarInstructionKind::StructuralByteSequenceFieldRead {
         source: projected_source,
         field,

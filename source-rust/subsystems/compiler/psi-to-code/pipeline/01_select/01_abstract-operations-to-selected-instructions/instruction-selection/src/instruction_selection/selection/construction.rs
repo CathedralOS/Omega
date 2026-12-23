@@ -77,7 +77,7 @@ pub(super) fn build_plan(
                         terminal_psi::RegisterOperation::CpuFeatureProbe(target::CpuFeature::X86_64(feature))
                             if target::X86FeatureSet::from_feature(feature)
                                 .with_implied()
-                                .contains(target::X86TargetFeature::Avx512f)
+                                .contains(target::X86TargetFeature::Avx)
                     )
                 })
             })
@@ -163,13 +163,13 @@ pub(super) fn build_plan(
     let mut entries = Vec::new();
     if dispatch {
         use selected_instruction_analyses::feature_availability::compute_x86_entry_feature;
-        use target::X86TargetFeature::{Avx512Vnni, Avx512bw, Avx512f};
+        use target::X86TargetFeature::{Avx, Avx2, Avx512Vnni, Avx512bw, Avx512f};
         let functions: Vec<_> = bundles.iter().map(|bundle| &bundle.function).collect();
         entries.resize(
             functions.len(),
             legalized.x86_deployment_features.with_implied(),
         );
-        for feature in [Avx512f, Avx512bw, Avx512Vnni] {
+        for feature in [Avx, Avx2, Avx512f, Avx512bw, Avx512Vnni] {
             let proven = compute_x86_entry_feature(&functions, &base_contracts, feature);
             for (entry, established) in entries.iter_mut().zip(proven) {
                 if established {
@@ -192,20 +192,21 @@ pub(super) fn build_plan(
                 blocks: &bundles[position].local_wide_features,
             };
             let deployment = legalized.x86_deployment_features.with_implied();
-            if !source
-                .blocks
-                .iter()
-                .enumerate()
-                .any(|(source_index, block)| {
-                    let features = proof.at(source_index);
-                    features != deployment
-                        && block.instructions.iter().any(|row| {
-                            scalar_graph::wide_x86_feature(&row.kind).is_some_and(|feature| {
-                                !deployment.contains(feature) && features.contains(feature)
-                            })
-                        })
-                })
-            {
+            let needs_wide_reselect = source.blocks.iter().enumerate().any(|(source_index, block)| {
+                let features = proof.at(source_index).with_implied();
+                if features == deployment {
+                    return false;
+                }
+                let newly_avx = !deployment.contains(Avx) && features.contains(Avx);
+                block.instructions.iter().any(|row| {
+                    scalar_graph::wide_x86_feature(&row.kind).is_some_and(|feature| {
+                        !deployment.contains(feature) && features.contains(feature)
+                    }) || (newly_avx
+                        && (super::scalar_graph::structural::scalars::packed_int256::is_int256_op(&row.kind)
+                            || super::scalar_graph::structural::scalars::packed_f32x8::is_f32x8_op(&row.kind)))
+                }) || (newly_avx && !block.structural_parameters.is_empty())
+            });
+            if !needs_wide_reselect {
                 continue;
             }
             let (declarations, inputs) = source.native_layout_inputs();

@@ -1,5 +1,6 @@
 // We share the low-level byte framing, bounded decoding, hashing, and macro
-// helpers used across compiler artifact formats (`#![forbid(unsafe_code)]`).
+// helpers used across compiler artifact formats (`#![deny(unsafe_code)]`, with
+// `unsafe` allowed strictly inside `crypto::blake3::simd`).
 // `cursor::Cursor` reads little-endian fields from a borrowed slice and
 // advances only after all bytes of a fixed-width read are present. For counted
 // sequences, `Cursor::counted` divides the remaining byte count by the minimum
@@ -8,7 +9,8 @@
 // prefixes variable-width fields with a little-endian `u64` byte length so
 // distinct field boundaries cannot alias under concatenation; fixed-width
 // fields already have unambiguous boundaries. `fnv1a::Fnv1a` provides
-// non-cryptographic incremental hashing, `crypto` provides pure-safe BLAKE3,
+// non-cryptographic incremental hashing, `crypto` provides BLAKE3 (with scoped
+// AVX2/SSE4.1/NEON chunk-compression kernels and a pure-safe scalar fallback),
 // SHA-256, and collision-checked SHA-1, and the declarative macros
 // (`record_views!`, `tagged_vocabulary!`, `tag_from_all!`,
 // `invalid_error_display!`, `fixed_error_display!`) keep record accessors,
@@ -38,7 +40,7 @@
 //! assert_eq!(input.remaining(), 0);
 //! ```
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 pub mod codec_bytes;

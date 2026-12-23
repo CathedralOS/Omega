@@ -1899,3 +1899,74 @@ fn solved_initialization_reuses_nested_joins_and_rejects_uninitialized_and_mutat
         "mutated parameter field must not be treated as unchanged entry parameter: {mutated_verdict:?}"
     );
 }
+
+#[test]
+fn whole_aggregate_short_circuit_handles_non_copy_nested_sum_and_rejects_partial_vacate() {
+    let valid = r#"
+        data Inner {
+            first: u64;
+            second: u64;
+        }
+        data Choice {
+            case One(inner: Inner);
+            case Two(tag: u64);
+        }
+        data Outer {
+            choice: Choice;
+            extra: Inner;
+        }
+        machine take_outer(value: Outer) -> u64 {
+            let head: u64 = match value.choice {
+                Choice::One { inner } -> inner.first,
+                Choice::Two { tag } -> tag
+            };
+            head +% value.extra.second
+        }
+        machine entry(flag: bool8) -> u64 {
+            let built: Outer = Outer {
+                choice: match flag {
+                    true -> Choice::One { inner: Inner { first: 1u64, second: 2u64 } },
+                    false -> Choice::Two { tag: 3u64 }
+                },
+                extra: Inner { first: 4u64, second: 5u64 }
+            };
+            take_outer(move built)
+        }
+    "#;
+    let positive = crate::judge(Ok(storage_fixture(valid))).unwrap();
+    assert!(
+        matches!(positive, crate::RouteVerdict::Accepted(_)),
+        "whole-initialized non-copy nested record+sum must pass: {positive:?}"
+    );
+
+    // Negative twin: moving out one field of a non-copy nested record before
+    // moving the whole outer aggregate must still refuse as Unestablished.
+    let partial_vacate = r#"
+        data Inner {
+            first: u64;
+            second: u64;
+        }
+        data Outer {
+            left: Inner;
+            right: Inner;
+        }
+        machine take_inner(value: Inner) -> u64 { value.first }
+        machine take_outer(value: Outer) -> u64 { value.right.second }
+        machine entry() -> u64 {
+            let built: Outer = Outer {
+                left: Inner { first: 1u64, second: 2u64 },
+                right: Inner { first: 3u64, second: 4u64 }
+            };
+            let _used: u64 = take_inner(move built.left);
+            take_outer(move built)
+        }
+    "#;
+    let negative = crate::judge(Ok(storage_fixture(partial_vacate))).unwrap();
+    assert!(
+        matches!(
+            negative,
+            crate::RouteVerdict::Rejected { ref unestablished, .. } if !unestablished.is_empty()
+        ),
+        "partially vacated non-copy outer aggregate must refuse as Unestablished: {negative:?}"
+    );
+}

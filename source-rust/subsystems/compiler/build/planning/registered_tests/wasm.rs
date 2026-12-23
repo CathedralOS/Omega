@@ -112,7 +112,7 @@ pub(super) fn supports_private_filesystem(target: TargetProfile) -> bool {
 
 pub(super) fn execute(
     report: CompletedProduct,
-    entry: Option<semantic_vocabulary::MachineId>,
+    entry: semantic_vocabulary::MachineId,
     inputs: &TestInvocationInputs,
     expected: &TestExpectations,
     target: TargetProfile,
@@ -122,10 +122,7 @@ pub(super) fn execute(
         EngineError::Failed("the scheduled Wasm test lost its retained Wasm artifact".into())
     })?;
     let semantic = wasm_artifact.psi_artifact().semantic_module();
-    let can_exit = match entry {
-        Some(entry) => semantic.can_end_the_process_from(entry),
-        None => semantic.can_end_the_process(),
-    };
+    let can_exit = semantic.can_end_the_process_from(entry);
     let is_memory64 = target.is_64bit_wasm() || wasm_artifact.is_memory64();
     let is_shared_memory = wasm_uses_shared_memory(wasm_artifact.wasm_bytes());
 

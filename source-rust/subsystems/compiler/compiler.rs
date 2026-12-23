@@ -651,49 +651,48 @@ impl CheckedTargetRow {
     }
 }
 
-pub fn compile_runtime_cohort(
+/// Compile a checked registered-test roster. Only a multi-entry image needs
+/// a native dispatcher. Provider demand always sees the whole roster.
+pub fn compile_registered_tests(
     program: Program<'_>,
-    cohort_entries: &[semantic_vocabulary::MachineId],
+    entries: &[semantic_vocabulary::MachineId],
+    engine: ExecutionEngine,
     timings: &mut source_compiler::CompileTimings,
 ) -> Result<product_publication::CompletedProduct, Vec<Diagnostic>> {
-    if matches!(program, Program::ContainedPsi { .. }) {
-        return Err(vec![Diagnostic::error(
-            "cohort compilation requires producer trust; a contained program only runs on the interpreter",
-        ).with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed)]);
-    }
-    let prepared = program
-        .prepare_cohort(ExecutionEngine::Psi, cohort_entries, None, None, timings)
-        .map_err(Vec::from)?;
-    let admitted = prepared.admit_runtime(&[], &mut Vec::new())?;
-    Ok(product_publication::CompletedProduct::from_runtime(
-        admitted,
-    ))
-}
-
-pub fn compile_native_cohort(
-    program: Program<'_>,
-    cohort_entries: &[semantic_vocabulary::MachineId],
-    timings: &mut source_compiler::CompileTimings,
-) -> Result<product_publication::CompletedProduct, Vec<Diagnostic>> {
-    if matches!(program, Program::ContainedPsi { .. }) {
-        return Err(vec![Diagnostic::error(
-            "native compilation requires producer trust; a contained program only runs on the interpreter",
-        ).with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed)]);
+    use artifacts::compile_timings::source as stages;
+    use product_publication::CompletedProduct;
+    if entries.is_empty() || matches!(program, Program::ContainedPsi { .. }) {
+        return Err(vec![
+            Diagnostic::error(
+                "registered tests require a nonempty roster and a producer-trusted program",
+            )
+            .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
+        ]);
     }
     let application = program.application().clone();
-    use artifacts::compile_timings::source as stages;
     let prepared = timings
         .record_scope(stages::PREPARE_TARGET, |timings| {
-            program.prepare_cohort(ExecutionEngine::Native, cohort_entries, None, None, timings)
+            program.prepare_cohort(engine, entries, None, None, timings)
         })
         .map_err(Vec::from)?;
-    let image = timings.record_scope(stages::EMIT_TARGET, |timings| {
-        prepared.emit_cohort_with_timings(cohort_entries, &[], timings)
-    })?;
-    Ok(product_publication::CompletedProduct::from_native(
-        image,
-        application,
-    ))
+    match engine {
+        ExecutionEngine::Psi => prepared
+            .admit_runtime(&[], &mut Vec::new())
+            .map(CompletedProduct::from_runtime),
+        ExecutionEngine::Native => {
+            let image = timings.record_scope(stages::EMIT_TARGET, |timings| {
+                if entries.len() == 1 {
+                    prepared
+                        .emit_with_timings(&[], &Default::default(), timings)
+                        .map(|emitted| emitted.image)
+                        .map_err(stage_validators::NativeValidationError::into_diagnostics)
+                } else {
+                    prepared.emit_cohort_with_timings(entries, &[], timings)
+                }
+            })?;
+            Ok(CompletedProduct::from_native(image, application))
+        }
+    }
 }
 
 impl Program<'_> {
@@ -764,14 +763,13 @@ impl Program<'_> {
         declaration_usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
         timings: &mut source_compiler::CompileTimings,
     ) -> Result<native_compiler::NativeProgram, native_compiler::TargetPreparationError> {
-        let extra_roots = cohort_entries.get(1..).unwrap_or(&[]);
         let (compiled, subject, suppliers, runtime_consent, target) = match self {
             Self::Psi { program, target } => {
                 return native_compiler::prepare_saved_program_with_timings(
                     program,
                     target,
                     engine,
-                    extra_roots,
+                    cohort_entries,
                     timings,
                 )
                 .map_err(Into::into);
@@ -820,7 +818,7 @@ impl Program<'_> {
             |package, profile| suppliers.publish(package, profile),
             target,
             engine,
-            extra_roots,
+            cohort_entries,
             timings,
             |policy| {
                 verify_runtime_consent(

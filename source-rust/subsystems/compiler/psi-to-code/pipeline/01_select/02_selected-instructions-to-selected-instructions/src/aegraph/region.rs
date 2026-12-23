@@ -1210,7 +1210,10 @@ pub(super) fn optimize_pure_region_with_lanes(
                 let provenance = SelectedInstructionProvenance::default();
                 emitted.push(build_copy(vector, v, temporary, id, provenance)?);
                 class_vreg[root.0 as usize] = Some(temporary);
-            } else if let Some((destination, position)) = primary_root_for_class[root.0 as usize] {
+            } else if let Some((destination, position)) = primary_root_for_class[root.0 as usize]
+                .or(checked_operand_for_class[root.0 as usize])
+                && destination != v
+            {
                 let original = &region[position];
                 let provenance = original.provenance.clone();
                 emitted.push(build_copy(

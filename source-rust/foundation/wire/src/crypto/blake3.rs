@@ -1,6 +1,7 @@
-// Pure-safe BLAKE3 256-bit hasher mirroring `source/library/core/cryptography/blake3.omg`,
-// with single-block/single-chunk fast paths and 4/8-way lane-parallel chunk
-// compression across the full 54-level binary Merkle tree (up to 2^64 bytes).
+// BLAKE3 256-bit hasher mirroring `source/library/core/cryptography/blake3.omg`,
+// with single-block/single-chunk fast paths, runtime-dispatched 8-way AVX2 /
+// 4-way SSE4.1 (x86-64) and 4-way NEON (AArch64) chunk compression, and a
+// pure-safe scalar fallback across the full 54-level binary Merkle tree.
 
 use core::fmt;
 use core::ops::Deref;
@@ -283,13 +284,14 @@ impl Hasher {
         if input.len() > CHUNK_LEN {
             // Leave at least one byte for `self.chunk_state` so we never emit
             // the final chunk before knowing whether it is also the tree root.
+            const MAX_BATCH_CHUNKS: usize = 64;
             let full_chunk_count = (input.len() - 1) / CHUNK_LEN;
             let mut processed_chunk_count = 0usize;
-            let mut chaining_values = [[0u32; 8]; 8];
+            let mut chaining_values = [[0u32; 8]; MAX_BATCH_CHUNKS];
 
             while processed_chunk_count < full_chunk_count {
                 let remaining_chunk_count = full_chunk_count - processed_chunk_count;
-                let batch_chunk_count = remaining_chunk_count.min(8);
+                let batch_chunk_count = remaining_chunk_count.min(MAX_BATCH_CHUNKS);
                 let batch_bytes = &input[processed_chunk_count * CHUNK_LEN
                     ..(processed_chunk_count + batch_chunk_count) * CHUNK_LEN];
                 let batch_start_chunk_counter = self.chunk_state.chunk_counter;
@@ -925,10 +927,67 @@ pub fn hash_full_chunks_range(chunks_bytes: &[u8], base_counter: u64, out_cvs: &
     hash_full_chunks(chunks_bytes, base_counter, out_cvs);
 }
 
+#[cfg(test)]
+pub(crate) fn hash_scalar_reference(input: &[u8]) -> Hash {
+    let mut hasher = Hasher::new();
+    if input.len() <= CHUNK_LEN {
+        return hash(input);
+    }
+    let full_chunk_count = (input.len() - 1) / CHUNK_LEN;
+    let (chunk_slices, _) = input[..full_chunk_count * CHUNK_LEN].as_chunks::<CHUNK_LEN>();
+    for (chunk_index, chunk) in chunk_slices.iter().enumerate() {
+        let chaining_value = hash_full_chunk_scalar(chunk, chunk_index as u64);
+        hasher.add_chunk_chaining_value(chaining_value, (chunk_index as u64) + 1);
+    }
+    hasher.chunk_state = ChunkState::new(full_chunk_count as u64);
+    hasher
+        .chunk_state
+        .update(&input[full_chunk_count * CHUNK_LEN..]);
+    hasher.finalize()
+}
+
+#[cfg(test)]
+pub(crate) fn hash_full_chunks_scalar_reference(
+    chunks_bytes: &[u8],
+    base_counter: u64,
+    out_cvs: &mut [[u32; 8]],
+) {
+    let (chunk_slices, _) = chunks_bytes.as_chunks::<CHUNK_LEN>();
+    assert_eq!(chunk_slices.len(), out_cvs.len());
+    for (chunk_index, chunk) in chunk_slices.iter().enumerate() {
+        out_cvs[chunk_index] = hash_full_chunk_scalar(chunk, base_counter + chunk_index as u64);
+    }
+}
+
 fn hash_full_chunks(chunks_bytes: &[u8], base_counter: u64, out_cvs: &mut [[u32; 8]]) {
     let (chunk_slices, _) = chunks_bytes.as_chunks::<CHUNK_LEN>();
     debug_assert_eq!(chunk_slices.len(), out_cvs.len());
 
+    #[cfg(target_arch = "x86_64")]
+    {
+        if chunk_slices.len() >= 4 {
+            simd::hash_full_chunks_x86_64(chunk_slices, base_counter, out_cvs);
+            return;
+        }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    {
+        if chunk_slices.len() >= 4 {
+            simd::hash_full_chunks_neon(chunk_slices, base_counter, out_cvs);
+            return;
+        }
+    }
+
+    hash_full_chunks_portable(chunk_slices, base_counter, out_cvs);
+}
+
+#[cfg_attr(any(target_arch = "x86_64", target_arch = "aarch64"), allow(dead_code))]
+fn hash_full_chunks_portable(
+    chunk_slices: &[[u8; CHUNK_LEN]],
+    base_counter: u64,
+    out_cvs: &mut [[u32; 8]],
+) {
     let mut chunk_index = 0usize;
     while chunk_index + 8 <= chunk_slices.len() {
         let group: &[[u8; CHUNK_LEN]; 8] = chunk_slices[chunk_index..chunk_index + 8]
@@ -956,5 +1015,900 @@ fn hash_full_chunks(chunks_bytes: &[u8], base_counter: u64, out_cvs: &mut [[u32;
             base_counter + chunk_index as u64,
         );
         chunk_index += 1;
+    }
+}
+
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[allow(unsafe_code)]
+mod simd {
+    use super::{
+        BLOCK_LEN, CHUNK_END, CHUNK_LEN, CHUNK_START, IV, MSG_SCHEDULE, hash_full_chunk_scalar,
+    };
+
+    #[cfg(target_arch = "x86_64")]
+    use super::hash_full_chunks_portable;
+
+    #[cfg(target_arch = "x86_64")]
+    pub(super) fn hash_full_chunks_x86_64(
+        chunk_slices: &[[u8; CHUNK_LEN]],
+        base_counter: u64,
+        out_cvs: &mut [[u32; 8]],
+    ) {
+        if std::is_x86_feature_detected!("avx2") {
+            // SAFETY: runtime feature check confirmed AVX2 support on this CPU.
+            unsafe { hash_full_chunks_avx2(chunk_slices, base_counter, out_cvs) };
+        } else if std::is_x86_feature_detected!("sse4.1") {
+            // SAFETY: runtime feature check confirmed SSE4.1 support on this CPU.
+            unsafe { hash_full_chunks_sse41(chunk_slices, base_counter, out_cvs) };
+        } else {
+            hash_full_chunks_portable(chunk_slices, base_counter, out_cvs);
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn half_round_4_avx2(
+        a0: &mut core::arch::x86_64::__m256i,
+        a1: &mut core::arch::x86_64::__m256i,
+        a2: &mut core::arch::x86_64::__m256i,
+        a3: &mut core::arch::x86_64::__m256i,
+        b0: &mut core::arch::x86_64::__m256i,
+        b1: &mut core::arch::x86_64::__m256i,
+        b2: &mut core::arch::x86_64::__m256i,
+        b3: &mut core::arch::x86_64::__m256i,
+        c0: &mut core::arch::x86_64::__m256i,
+        c1: &mut core::arch::x86_64::__m256i,
+        c2: &mut core::arch::x86_64::__m256i,
+        c3: &mut core::arch::x86_64::__m256i,
+        d0: &mut core::arch::x86_64::__m256i,
+        d1: &mut core::arch::x86_64::__m256i,
+        d2: &mut core::arch::x86_64::__m256i,
+        d3: &mut core::arch::x86_64::__m256i,
+        mx0: core::arch::x86_64::__m256i,
+        mx1: core::arch::x86_64::__m256i,
+        mx2: core::arch::x86_64::__m256i,
+        mx3: core::arch::x86_64::__m256i,
+        my0: core::arch::x86_64::__m256i,
+        my1: core::arch::x86_64::__m256i,
+        my2: core::arch::x86_64::__m256i,
+        my3: core::arch::x86_64::__m256i,
+        rot16_mask: core::arch::x86_64::__m256i,
+        rot8_mask: core::arch::x86_64::__m256i,
+    ) {
+        use core::arch::x86_64::*;
+        *a0 = _mm256_add_epi32(_mm256_add_epi32(*a0, *b0), mx0);
+        *a1 = _mm256_add_epi32(_mm256_add_epi32(*a1, *b1), mx1);
+        *a2 = _mm256_add_epi32(_mm256_add_epi32(*a2, *b2), mx2);
+        *a3 = _mm256_add_epi32(_mm256_add_epi32(*a3, *b3), mx3);
+
+        *d0 = _mm256_shuffle_epi8(_mm256_xor_si256(*d0, *a0), rot16_mask);
+        *d1 = _mm256_shuffle_epi8(_mm256_xor_si256(*d1, *a1), rot16_mask);
+        *d2 = _mm256_shuffle_epi8(_mm256_xor_si256(*d2, *a2), rot16_mask);
+        *d3 = _mm256_shuffle_epi8(_mm256_xor_si256(*d3, *a3), rot16_mask);
+
+        *c0 = _mm256_add_epi32(*c0, *d0);
+        *c1 = _mm256_add_epi32(*c1, *d1);
+        *c2 = _mm256_add_epi32(*c2, *d2);
+        *c3 = _mm256_add_epi32(*c3, *d3);
+
+        let xb0 = _mm256_xor_si256(*b0, *c0);
+        let xb1 = _mm256_xor_si256(*b1, *c1);
+        let xb2 = _mm256_xor_si256(*b2, *c2);
+        let xb3 = _mm256_xor_si256(*b3, *c3);
+        *b0 = _mm256_or_si256(_mm256_srli_epi32(xb0, 12), _mm256_slli_epi32(xb0, 20));
+        *b1 = _mm256_or_si256(_mm256_srli_epi32(xb1, 12), _mm256_slli_epi32(xb1, 20));
+        *b2 = _mm256_or_si256(_mm256_srli_epi32(xb2, 12), _mm256_slli_epi32(xb2, 20));
+        *b3 = _mm256_or_si256(_mm256_srli_epi32(xb3, 12), _mm256_slli_epi32(xb3, 20));
+
+        *a0 = _mm256_add_epi32(_mm256_add_epi32(*a0, *b0), my0);
+        *a1 = _mm256_add_epi32(_mm256_add_epi32(*a1, *b1), my1);
+        *a2 = _mm256_add_epi32(_mm256_add_epi32(*a2, *b2), my2);
+        *a3 = _mm256_add_epi32(_mm256_add_epi32(*a3, *b3), my3);
+
+        *d0 = _mm256_shuffle_epi8(_mm256_xor_si256(*d0, *a0), rot8_mask);
+        *d1 = _mm256_shuffle_epi8(_mm256_xor_si256(*d1, *a1), rot8_mask);
+        *d2 = _mm256_shuffle_epi8(_mm256_xor_si256(*d2, *a2), rot8_mask);
+        *d3 = _mm256_shuffle_epi8(_mm256_xor_si256(*d3, *a3), rot8_mask);
+
+        *c0 = _mm256_add_epi32(*c0, *d0);
+        *c1 = _mm256_add_epi32(*c1, *d1);
+        *c2 = _mm256_add_epi32(*c2, *d2);
+        *c3 = _mm256_add_epi32(*c3, *d3);
+
+        let xb0 = _mm256_xor_si256(*b0, *c0);
+        let xb1 = _mm256_xor_si256(*b1, *c1);
+        let xb2 = _mm256_xor_si256(*b2, *c2);
+        let xb3 = _mm256_xor_si256(*b3, *c3);
+        *b0 = _mm256_or_si256(_mm256_srli_epi32(xb0, 7), _mm256_slli_epi32(xb0, 25));
+        *b1 = _mm256_or_si256(_mm256_srli_epi32(xb1, 7), _mm256_slli_epi32(xb1, 25));
+        *b2 = _mm256_or_si256(_mm256_srli_epi32(xb2, 7), _mm256_slli_epi32(xb2, 25));
+        *b3 = _mm256_or_si256(_mm256_srli_epi32(xb3, 7), _mm256_slli_epi32(xb3, 25));
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    unsafe fn round_avx2(
+        state: &mut [core::arch::x86_64::__m256i; 16],
+        msg: &[core::arch::x86_64::__m256i; 16],
+        round_index: usize,
+        rot16_mask: core::arch::x86_64::__m256i,
+        rot8_mask: core::arch::x86_64::__m256i,
+    ) {
+        let schedule = &MSG_SCHEDULE[round_index];
+        let [
+            mut v0,
+            mut v1,
+            mut v2,
+            mut v3,
+            mut v4,
+            mut v5,
+            mut v6,
+            mut v7,
+            mut v8,
+            mut v9,
+            mut v10,
+            mut v11,
+            mut v12,
+            mut v13,
+            mut v14,
+            mut v15,
+        ] = *state;
+        // SAFETY: caller ensures AVX2 is enabled.
+        unsafe {
+            half_round_4_avx2(
+                &mut v0,
+                &mut v1,
+                &mut v2,
+                &mut v3,
+                &mut v4,
+                &mut v5,
+                &mut v6,
+                &mut v7,
+                &mut v8,
+                &mut v9,
+                &mut v10,
+                &mut v11,
+                &mut v12,
+                &mut v13,
+                &mut v14,
+                &mut v15,
+                msg[schedule[0]],
+                msg[schedule[2]],
+                msg[schedule[4]],
+                msg[schedule[6]],
+                msg[schedule[1]],
+                msg[schedule[3]],
+                msg[schedule[5]],
+                msg[schedule[7]],
+                rot16_mask,
+                rot8_mask,
+            );
+            half_round_4_avx2(
+                &mut v0,
+                &mut v1,
+                &mut v2,
+                &mut v3,
+                &mut v5,
+                &mut v6,
+                &mut v7,
+                &mut v4,
+                &mut v10,
+                &mut v11,
+                &mut v8,
+                &mut v9,
+                &mut v15,
+                &mut v12,
+                &mut v13,
+                &mut v14,
+                msg[schedule[8]],
+                msg[schedule[10]],
+                msg[schedule[12]],
+                msg[schedule[14]],
+                msg[schedule[9]],
+                msg[schedule[11]],
+                msg[schedule[13]],
+                msg[schedule[15]],
+                rot16_mask,
+                rot8_mask,
+            );
+        }
+        *state = [
+            v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15,
+        ];
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    unsafe fn transpose_4x4_avx2(
+        r0: core::arch::x86_64::__m256i,
+        r1: core::arch::x86_64::__m256i,
+        r2: core::arch::x86_64::__m256i,
+        r3: core::arch::x86_64::__m256i,
+    ) -> [core::arch::x86_64::__m256i; 4] {
+        use core::arch::x86_64::*;
+        let t0 = _mm256_unpacklo_epi32(r0, r1);
+        let t1 = _mm256_unpackhi_epi32(r0, r1);
+        let t2 = _mm256_unpacklo_epi32(r2, r3);
+        let t3 = _mm256_unpackhi_epi32(r2, r3);
+        [
+            _mm256_unpacklo_epi64(t0, t2),
+            _mm256_unpackhi_epi64(t0, t2),
+            _mm256_unpacklo_epi64(t1, t3),
+            _mm256_unpackhi_epi64(t1, t3),
+        ]
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    unsafe fn hash_full_chunks_avx2(
+        chunk_slices: &[[u8; CHUNK_LEN]],
+        base_counter: u64,
+        out_cvs: &mut [[u32; 8]],
+    ) {
+        use core::arch::x86_64::*;
+
+        // In-lane byte shuffle masks implementing per-u32 rotate_right(16) and rotate_right(8).
+        let rot16_mask = _mm256_setr_epi8(
+            2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13, 2, 3, 0, 1, 6, 7, 4, 5, 10, 11,
+            8, 9, 14, 15, 12, 13,
+        );
+        let rot8_mask = _mm256_setr_epi8(
+            1, 2, 3, 0, 5, 6, 7, 4, 9, 10, 11, 8, 13, 14, 15, 12, 1, 2, 3, 0, 5, 6, 7, 4, 9, 10,
+            11, 8, 13, 14, 15, 12,
+        );
+        let iv_0 = _mm256_set1_epi32(IV[0] as i32);
+        let iv_1 = _mm256_set1_epi32(IV[1] as i32);
+        let iv_2 = _mm256_set1_epi32(IV[2] as i32);
+        let iv_3 = _mm256_set1_epi32(IV[3] as i32);
+        let iv_4 = _mm256_set1_epi32(IV[4] as i32);
+        let iv_5 = _mm256_set1_epi32(IV[5] as i32);
+        let iv_6 = _mm256_set1_epi32(IV[6] as i32);
+        let iv_7 = _mm256_set1_epi32(IV[7] as i32);
+        let block_len_vec = _mm256_set1_epi32(BLOCK_LEN as i32);
+        let zero_vec = _mm256_setzero_si256();
+        let chunk_start_vec = _mm256_set1_epi32(CHUNK_START as i32);
+        let chunk_end_vec = _mm256_set1_epi32(CHUNK_END as i32);
+
+        let mut chunk_index = 0usize;
+        while chunk_index + 8 <= chunk_slices.len() {
+            let group: &[[u8; CHUNK_LEN]; 8] = chunk_slices[chunk_index..chunk_index + 8]
+                .try_into()
+                .expect("8 chunks");
+            let counter_0 = base_counter + chunk_index as u64;
+            let counter_lo = _mm256_setr_epi32(
+                counter_0 as i32,
+                counter_0.wrapping_add(1) as i32,
+                counter_0.wrapping_add(2) as i32,
+                counter_0.wrapping_add(3) as i32,
+                counter_0.wrapping_add(4) as i32,
+                counter_0.wrapping_add(5) as i32,
+                counter_0.wrapping_add(6) as i32,
+                counter_0.wrapping_add(7) as i32,
+            );
+            let counter_hi = _mm256_setr_epi32(
+                (counter_0 >> 32) as i32,
+                (counter_0.wrapping_add(1) >> 32) as i32,
+                (counter_0.wrapping_add(2) >> 32) as i32,
+                (counter_0.wrapping_add(3) >> 32) as i32,
+                (counter_0.wrapping_add(4) >> 32) as i32,
+                (counter_0.wrapping_add(5) >> 32) as i32,
+                (counter_0.wrapping_add(6) >> 32) as i32,
+                (counter_0.wrapping_add(7) >> 32) as i32,
+            );
+
+            let mut cv = [iv_0, iv_1, iv_2, iv_3, iv_4, iv_5, iv_6, iv_7];
+
+            for block_index in 0..16usize {
+                let block_offset = block_index * BLOCK_LEN;
+                let mut msg = [zero_vec; 16];
+                for word_group in 0..4usize {
+                    let offset = block_offset + word_group * 16;
+                    // SAFETY: `offset + 16 <= CHUNK_LEN` for `block_index < 16` and `word_group < 4`,
+                    // and AVX2 is enabled.
+                    let transposed = unsafe {
+                        let lo0 = _mm_loadu_si128(group[0].as_ptr().add(offset).cast());
+                        let hi0 = _mm_loadu_si128(group[4].as_ptr().add(offset).cast());
+                        let lo1 = _mm_loadu_si128(group[1].as_ptr().add(offset).cast());
+                        let hi1 = _mm_loadu_si128(group[5].as_ptr().add(offset).cast());
+                        let lo2 = _mm_loadu_si128(group[2].as_ptr().add(offset).cast());
+                        let hi2 = _mm_loadu_si128(group[6].as_ptr().add(offset).cast());
+                        let lo3 = _mm_loadu_si128(group[3].as_ptr().add(offset).cast());
+                        let hi3 = _mm_loadu_si128(group[7].as_ptr().add(offset).cast());
+                        transpose_4x4_avx2(
+                            _mm256_inserti128_si256(_mm256_castsi128_si256(lo0), hi0, 1),
+                            _mm256_inserti128_si256(_mm256_castsi128_si256(lo1), hi1, 1),
+                            _mm256_inserti128_si256(_mm256_castsi128_si256(lo2), hi2, 1),
+                            _mm256_inserti128_si256(_mm256_castsi128_si256(lo3), hi3, 1),
+                        )
+                    };
+                    msg[word_group * 4] = transposed[0];
+                    msg[word_group * 4 + 1] = transposed[1];
+                    msg[word_group * 4 + 2] = transposed[2];
+                    msg[word_group * 4 + 3] = transposed[3];
+                }
+
+                let flags_vec = if block_index == 0 {
+                    chunk_start_vec
+                } else if block_index == 15 {
+                    chunk_end_vec
+                } else {
+                    zero_vec
+                };
+
+                let mut state = [
+                    cv[0],
+                    cv[1],
+                    cv[2],
+                    cv[3],
+                    cv[4],
+                    cv[5],
+                    cv[6],
+                    cv[7],
+                    iv_0,
+                    iv_1,
+                    iv_2,
+                    iv_3,
+                    counter_lo,
+                    counter_hi,
+                    block_len_vec,
+                    flags_vec,
+                ];
+
+                // SAFETY: AVX2 is enabled.
+                unsafe {
+                    round_avx2(&mut state, &msg, 0, rot16_mask, rot8_mask);
+                    round_avx2(&mut state, &msg, 1, rot16_mask, rot8_mask);
+                    round_avx2(&mut state, &msg, 2, rot16_mask, rot8_mask);
+                    round_avx2(&mut state, &msg, 3, rot16_mask, rot8_mask);
+                    round_avx2(&mut state, &msg, 4, rot16_mask, rot8_mask);
+                    round_avx2(&mut state, &msg, 5, rot16_mask, rot8_mask);
+                    round_avx2(&mut state, &msg, 6, rot16_mask, rot8_mask);
+                }
+
+                for word_index in 0..8 {
+                    cv[word_index] = _mm256_xor_si256(state[word_index], state[word_index + 8]);
+                }
+            }
+
+            // SAFETY: `out_cvs[chunk_index + lane_pair]` and `+ 4` each hold 8 `u32` (32 bytes),
+            // and AVX2 is enabled.
+            unsafe {
+                let out_lo = transpose_4x4_avx2(cv[0], cv[1], cv[2], cv[3]);
+                let out_hi = transpose_4x4_avx2(cv[4], cv[5], cv[6], cv[7]);
+                for lane_pair in 0..4usize {
+                    let dst_lo = out_cvs[chunk_index + lane_pair].as_mut_ptr();
+                    let dst_hi = out_cvs[chunk_index + lane_pair + 4].as_mut_ptr();
+                    _mm_storeu_si128(dst_lo.cast(), _mm256_castsi256_si128(out_lo[lane_pair]));
+                    _mm_storeu_si128(
+                        dst_lo.add(4).cast(),
+                        _mm256_castsi256_si128(out_hi[lane_pair]),
+                    );
+                    _mm_storeu_si128(
+                        dst_hi.cast(),
+                        _mm256_extracti128_si256(out_lo[lane_pair], 1),
+                    );
+                    _mm_storeu_si128(
+                        dst_hi.add(4).cast(),
+                        _mm256_extracti128_si256(out_hi[lane_pair], 1),
+                    );
+                }
+            }
+            chunk_index += 8;
+        }
+
+        if chunk_index + 4 <= chunk_slices.len() {
+            // SAFETY: AVX2 implies SSE4.1 support; slice lengths match.
+            unsafe {
+                hash_full_chunks_sse41(
+                    &chunk_slices[chunk_index..],
+                    base_counter + chunk_index as u64,
+                    &mut out_cvs[chunk_index..],
+                );
+            }
+            return;
+        }
+
+        while chunk_index < chunk_slices.len() {
+            out_cvs[chunk_index] = hash_full_chunk_scalar(
+                &chunk_slices[chunk_index],
+                base_counter + chunk_index as u64,
+            );
+            chunk_index += 1;
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "sse4.1")]
+    #[inline]
+    unsafe fn g_sse41(
+        state: &mut [core::arch::x86_64::__m128i; 16],
+        a: usize,
+        b: usize,
+        c: usize,
+        d: usize,
+        mx: core::arch::x86_64::__m128i,
+        my: core::arch::x86_64::__m128i,
+        rot16_mask: core::arch::x86_64::__m128i,
+        rot8_mask: core::arch::x86_64::__m128i,
+    ) {
+        use core::arch::x86_64::*;
+        state[a] = _mm_add_epi32(_mm_add_epi32(state[a], state[b]), mx);
+        state[d] = _mm_shuffle_epi8(_mm_xor_si128(state[d], state[a]), rot16_mask);
+        state[c] = _mm_add_epi32(state[c], state[d]);
+        let xor_b1 = _mm_xor_si128(state[b], state[c]);
+        state[b] = _mm_or_si128(_mm_srli_epi32(xor_b1, 12), _mm_slli_epi32(xor_b1, 20));
+        state[a] = _mm_add_epi32(_mm_add_epi32(state[a], state[b]), my);
+        state[d] = _mm_shuffle_epi8(_mm_xor_si128(state[d], state[a]), rot8_mask);
+        state[c] = _mm_add_epi32(state[c], state[d]);
+        let xor_b2 = _mm_xor_si128(state[b], state[c]);
+        state[b] = _mm_or_si128(_mm_srli_epi32(xor_b2, 7), _mm_slli_epi32(xor_b2, 25));
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "sse4.1")]
+    #[inline]
+    unsafe fn round_sse41(
+        state: &mut [core::arch::x86_64::__m128i; 16],
+        msg: &[core::arch::x86_64::__m128i; 16],
+        round_index: usize,
+        rot16_mask: core::arch::x86_64::__m128i,
+        rot8_mask: core::arch::x86_64::__m128i,
+    ) {
+        let schedule = &MSG_SCHEDULE[round_index];
+        // SAFETY: caller ensures SSE4.1 is enabled.
+        unsafe {
+            g_sse41(
+                state,
+                0,
+                4,
+                8,
+                12,
+                msg[schedule[0]],
+                msg[schedule[1]],
+                rot16_mask,
+                rot8_mask,
+            );
+            g_sse41(
+                state,
+                1,
+                5,
+                9,
+                13,
+                msg[schedule[2]],
+                msg[schedule[3]],
+                rot16_mask,
+                rot8_mask,
+            );
+            g_sse41(
+                state,
+                2,
+                6,
+                10,
+                14,
+                msg[schedule[4]],
+                msg[schedule[5]],
+                rot16_mask,
+                rot8_mask,
+            );
+            g_sse41(
+                state,
+                3,
+                7,
+                11,
+                15,
+                msg[schedule[6]],
+                msg[schedule[7]],
+                rot16_mask,
+                rot8_mask,
+            );
+            g_sse41(
+                state,
+                0,
+                5,
+                10,
+                15,
+                msg[schedule[8]],
+                msg[schedule[9]],
+                rot16_mask,
+                rot8_mask,
+            );
+            g_sse41(
+                state,
+                1,
+                6,
+                11,
+                12,
+                msg[schedule[10]],
+                msg[schedule[11]],
+                rot16_mask,
+                rot8_mask,
+            );
+            g_sse41(
+                state,
+                2,
+                7,
+                8,
+                13,
+                msg[schedule[12]],
+                msg[schedule[13]],
+                rot16_mask,
+                rot8_mask,
+            );
+            g_sse41(
+                state,
+                3,
+                4,
+                9,
+                14,
+                msg[schedule[14]],
+                msg[schedule[15]],
+                rot16_mask,
+                rot8_mask,
+            );
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "sse4.1")]
+    #[inline]
+    unsafe fn transpose_4x4_sse41(
+        r0: core::arch::x86_64::__m128i,
+        r1: core::arch::x86_64::__m128i,
+        r2: core::arch::x86_64::__m128i,
+        r3: core::arch::x86_64::__m128i,
+    ) -> [core::arch::x86_64::__m128i; 4] {
+        use core::arch::x86_64::*;
+        let t0 = _mm_unpacklo_epi32(r0, r1);
+        let t1 = _mm_unpackhi_epi32(r0, r1);
+        let t2 = _mm_unpacklo_epi32(r2, r3);
+        let t3 = _mm_unpackhi_epi32(r2, r3);
+        [
+            _mm_unpacklo_epi64(t0, t2),
+            _mm_unpackhi_epi64(t0, t2),
+            _mm_unpacklo_epi64(t1, t3),
+            _mm_unpackhi_epi64(t1, t3),
+        ]
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "sse4.1")]
+    unsafe fn hash_full_chunks_sse41(
+        chunk_slices: &[[u8; CHUNK_LEN]],
+        base_counter: u64,
+        out_cvs: &mut [[u32; 8]],
+    ) {
+        use core::arch::x86_64::*;
+
+        let rot16_mask = _mm_setr_epi8(2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13);
+        let rot8_mask = _mm_setr_epi8(1, 2, 3, 0, 5, 6, 7, 4, 9, 10, 11, 8, 13, 14, 15, 12);
+        let iv_0 = _mm_set1_epi32(IV[0] as i32);
+        let iv_1 = _mm_set1_epi32(IV[1] as i32);
+        let iv_2 = _mm_set1_epi32(IV[2] as i32);
+        let iv_3 = _mm_set1_epi32(IV[3] as i32);
+        let iv_4 = _mm_set1_epi32(IV[4] as i32);
+        let iv_5 = _mm_set1_epi32(IV[5] as i32);
+        let iv_6 = _mm_set1_epi32(IV[6] as i32);
+        let iv_7 = _mm_set1_epi32(IV[7] as i32);
+        let block_len_vec = _mm_set1_epi32(BLOCK_LEN as i32);
+        let zero_vec = _mm_setzero_si128();
+        let chunk_start_vec = _mm_set1_epi32(CHUNK_START as i32);
+        let chunk_end_vec = _mm_set1_epi32(CHUNK_END as i32);
+
+        let mut chunk_index = 0usize;
+        while chunk_index + 4 <= chunk_slices.len() {
+            let group: &[[u8; CHUNK_LEN]; 4] = chunk_slices[chunk_index..chunk_index + 4]
+                .try_into()
+                .expect("4 chunks");
+            let counter_0 = base_counter + chunk_index as u64;
+            let counter_lo = _mm_setr_epi32(
+                counter_0 as i32,
+                counter_0.wrapping_add(1) as i32,
+                counter_0.wrapping_add(2) as i32,
+                counter_0.wrapping_add(3) as i32,
+            );
+            let counter_hi = _mm_setr_epi32(
+                (counter_0 >> 32) as i32,
+                (counter_0.wrapping_add(1) >> 32) as i32,
+                (counter_0.wrapping_add(2) >> 32) as i32,
+                (counter_0.wrapping_add(3) >> 32) as i32,
+            );
+
+            let mut cv = [iv_0, iv_1, iv_2, iv_3, iv_4, iv_5, iv_6, iv_7];
+
+            for block_index in 0..16usize {
+                let block_offset = block_index * BLOCK_LEN;
+                let mut msg = [zero_vec; 16];
+                for word_group in 0..4usize {
+                    let offset = block_offset + word_group * 16;
+                    // SAFETY: `offset + 16 <= CHUNK_LEN` for `block_index < 16` and `word_group < 4`,
+                    // and SSE4.1 is enabled.
+                    let transposed = unsafe {
+                        transpose_4x4_sse41(
+                            _mm_loadu_si128(group[0].as_ptr().add(offset).cast()),
+                            _mm_loadu_si128(group[1].as_ptr().add(offset).cast()),
+                            _mm_loadu_si128(group[2].as_ptr().add(offset).cast()),
+                            _mm_loadu_si128(group[3].as_ptr().add(offset).cast()),
+                        )
+                    };
+                    msg[word_group * 4] = transposed[0];
+                    msg[word_group * 4 + 1] = transposed[1];
+                    msg[word_group * 4 + 2] = transposed[2];
+                    msg[word_group * 4 + 3] = transposed[3];
+                }
+
+                let flags_vec = if block_index == 0 {
+                    chunk_start_vec
+                } else if block_index == 15 {
+                    chunk_end_vec
+                } else {
+                    zero_vec
+                };
+
+                let mut state = [
+                    cv[0],
+                    cv[1],
+                    cv[2],
+                    cv[3],
+                    cv[4],
+                    cv[5],
+                    cv[6],
+                    cv[7],
+                    iv_0,
+                    iv_1,
+                    iv_2,
+                    iv_3,
+                    counter_lo,
+                    counter_hi,
+                    block_len_vec,
+                    flags_vec,
+                ];
+
+                // SAFETY: SSE4.1 is enabled.
+                unsafe {
+                    round_sse41(&mut state, &msg, 0, rot16_mask, rot8_mask);
+                    round_sse41(&mut state, &msg, 1, rot16_mask, rot8_mask);
+                    round_sse41(&mut state, &msg, 2, rot16_mask, rot8_mask);
+                    round_sse41(&mut state, &msg, 3, rot16_mask, rot8_mask);
+                    round_sse41(&mut state, &msg, 4, rot16_mask, rot8_mask);
+                    round_sse41(&mut state, &msg, 5, rot16_mask, rot8_mask);
+                    round_sse41(&mut state, &msg, 6, rot16_mask, rot8_mask);
+                }
+
+                for word_index in 0..8 {
+                    cv[word_index] = _mm_xor_si128(state[word_index], state[word_index + 8]);
+                }
+            }
+
+            // SAFETY: `out_cvs[chunk_index + lane]` holds 8 `u32` (32 bytes), and SSE4.1 is enabled.
+            unsafe {
+                let out_lo = transpose_4x4_sse41(cv[0], cv[1], cv[2], cv[3]);
+                let out_hi = transpose_4x4_sse41(cv[4], cv[5], cv[6], cv[7]);
+                for lane in 0..4usize {
+                    let dst = out_cvs[chunk_index + lane].as_mut_ptr();
+                    _mm_storeu_si128(dst.cast(), out_lo[lane]);
+                    _mm_storeu_si128(dst.add(4).cast(), out_hi[lane]);
+                }
+            }
+            chunk_index += 4;
+        }
+
+        while chunk_index < chunk_slices.len() {
+            out_cvs[chunk_index] = hash_full_chunk_scalar(
+                &chunk_slices[chunk_index],
+                base_counter + chunk_index as u64,
+            );
+            chunk_index += 1;
+        }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    pub(super) fn hash_full_chunks_neon(
+        chunk_slices: &[[u8; CHUNK_LEN]],
+        base_counter: u64,
+        out_cvs: &mut [[u32; 8]],
+    ) {
+        use core::arch::aarch64::*;
+
+        // SAFETY: NEON is architecturally mandatory on all AArch64 targets.
+        unsafe {
+            let rot8_bytes: [u8; 16] = [1, 2, 3, 0, 5, 6, 7, 4, 9, 10, 11, 8, 13, 14, 15, 12];
+            let rot8_mask = vld1q_u8(rot8_bytes.as_ptr());
+            let iv_0 = vdupq_n_u32(IV[0]);
+            let iv_1 = vdupq_n_u32(IV[1]);
+            let iv_2 = vdupq_n_u32(IV[2]);
+            let iv_3 = vdupq_n_u32(IV[3]);
+            let iv_4 = vdupq_n_u32(IV[4]);
+            let iv_5 = vdupq_n_u32(IV[5]);
+            let iv_6 = vdupq_n_u32(IV[6]);
+            let iv_7 = vdupq_n_u32(IV[7]);
+            let block_len_vec = vdupq_n_u32(BLOCK_LEN as u32);
+            let zero_vec = vdupq_n_u32(0);
+            let chunk_start_vec = vdupq_n_u32(CHUNK_START);
+            let chunk_end_vec = vdupq_n_u32(CHUNK_END);
+
+            #[inline(always)]
+            unsafe fn g_neon(
+                state: &mut [uint32x4_t; 16],
+                a: usize,
+                b: usize,
+                c: usize,
+                d: usize,
+                mx: uint32x4_t,
+                my: uint32x4_t,
+                rot8_mask: uint8x16_t,
+            ) {
+                unsafe {
+                    state[a] = vaddq_u32(vaddq_u32(state[a], state[b]), mx);
+                    state[d] = vreinterpretq_u32_u16(vrev32q_u16(vreinterpretq_u16_u32(
+                        veorq_u32(state[d], state[a]),
+                    )));
+                    state[c] = vaddq_u32(state[c], state[d]);
+                    let xor_b1 = veorq_u32(state[b], state[c]);
+                    state[b] = vorrq_u32(vshrq_n_u32(xor_b1, 12), vshlq_n_u32(xor_b1, 20));
+                    state[a] = vaddq_u32(vaddq_u32(state[a], state[b]), my);
+                    state[d] = vreinterpretq_u32_u8(vqtbl1q_u8(
+                        vreinterpretq_u8_u32(veorq_u32(state[d], state[a])),
+                        rot8_mask,
+                    ));
+                    state[c] = vaddq_u32(state[c], state[d]);
+                    let xor_b2 = veorq_u32(state[b], state[c]);
+                    state[b] = vorrq_u32(vshrq_n_u32(xor_b2, 7), vshlq_n_u32(xor_b2, 25));
+                }
+            }
+
+            #[inline(always)]
+            unsafe fn round_neon(
+                state: &mut [uint32x4_t; 16],
+                msg: &[uint32x4_t; 16],
+                round_index: usize,
+                rot8_mask: uint8x16_t,
+            ) {
+                let s = &MSG_SCHEDULE[round_index];
+                unsafe {
+                    g_neon(state, 0, 4, 8, 12, msg[s[0]], msg[s[1]], rot8_mask);
+                    g_neon(state, 1, 5, 9, 13, msg[s[2]], msg[s[3]], rot8_mask);
+                    g_neon(state, 2, 6, 10, 14, msg[s[4]], msg[s[5]], rot8_mask);
+                    g_neon(state, 3, 7, 11, 15, msg[s[6]], msg[s[7]], rot8_mask);
+                    g_neon(state, 0, 5, 10, 15, msg[s[8]], msg[s[9]], rot8_mask);
+                    g_neon(state, 1, 6, 11, 12, msg[s[10]], msg[s[11]], rot8_mask);
+                    g_neon(state, 2, 7, 8, 13, msg[s[12]], msg[s[13]], rot8_mask);
+                    g_neon(state, 3, 4, 9, 14, msg[s[14]], msg[s[15]], rot8_mask);
+                }
+            }
+
+            #[inline(always)]
+            unsafe fn transpose_4x4_neon(
+                r0: uint32x4_t,
+                r1: uint32x4_t,
+                r2: uint32x4_t,
+                r3: uint32x4_t,
+            ) -> [uint32x4_t; 4] {
+                unsafe {
+                    let t0 = vtrn1q_u32(r0, r1);
+                    let t1 = vtrn2q_u32(r0, r1);
+                    let t2 = vtrn1q_u32(r2, r3);
+                    let t3 = vtrn2q_u32(r2, r3);
+                    [
+                        vreinterpretq_u32_u64(vtrn1q_u64(
+                            vreinterpretq_u64_u32(t0),
+                            vreinterpretq_u64_u32(t2),
+                        )),
+                        vreinterpretq_u32_u64(vtrn1q_u64(
+                            vreinterpretq_u64_u32(t1),
+                            vreinterpretq_u64_u32(t3),
+                        )),
+                        vreinterpretq_u32_u64(vtrn2q_u64(
+                            vreinterpretq_u64_u32(t0),
+                            vreinterpretq_u64_u32(t2),
+                        )),
+                        vreinterpretq_u32_u64(vtrn2q_u64(
+                            vreinterpretq_u64_u32(t1),
+                            vreinterpretq_u64_u32(t3),
+                        )),
+                    ]
+                }
+            }
+
+            let mut chunk_index = 0usize;
+            while chunk_index + 4 <= chunk_slices.len() {
+                let group: &[[u8; CHUNK_LEN]; 4] = chunk_slices[chunk_index..chunk_index + 4]
+                    .try_into()
+                    .expect("4 chunks");
+                let counter_0 = base_counter + chunk_index as u64;
+                let lo_arr: [u32; 4] = [
+                    counter_0 as u32,
+                    counter_0.wrapping_add(1) as u32,
+                    counter_0.wrapping_add(2) as u32,
+                    counter_0.wrapping_add(3) as u32,
+                ];
+                let hi_arr: [u32; 4] = [
+                    (counter_0 >> 32) as u32,
+                    (counter_0.wrapping_add(1) >> 32) as u32,
+                    (counter_0.wrapping_add(2) >> 32) as u32,
+                    (counter_0.wrapping_add(3) >> 32) as u32,
+                ];
+                let counter_lo = vld1q_u32(lo_arr.as_ptr());
+                let counter_hi = vld1q_u32(hi_arr.as_ptr());
+
+                let mut cv = [iv_0, iv_1, iv_2, iv_3, iv_4, iv_5, iv_6, iv_7];
+
+                for block_index in 0..16usize {
+                    let block_offset = block_index * BLOCK_LEN;
+                    let mut msg = [zero_vec; 16];
+                    for word_group in 0..4usize {
+                        let offset = block_offset + word_group * 16;
+                        let r0 = vreinterpretq_u32_u8(vld1q_u8(group[0].as_ptr().add(offset)));
+                        let r1 = vreinterpretq_u32_u8(vld1q_u8(group[1].as_ptr().add(offset)));
+                        let r2 = vreinterpretq_u32_u8(vld1q_u8(group[2].as_ptr().add(offset)));
+                        let r3 = vreinterpretq_u32_u8(vld1q_u8(group[3].as_ptr().add(offset)));
+                        let transposed = transpose_4x4_neon(r0, r1, r2, r3);
+                        msg[word_group * 4] = transposed[0];
+                        msg[word_group * 4 + 1] = transposed[1];
+                        msg[word_group * 4 + 2] = transposed[2];
+                        msg[word_group * 4 + 3] = transposed[3];
+                    }
+
+                    let flags_vec = if block_index == 0 {
+                        chunk_start_vec
+                    } else if block_index == 15 {
+                        chunk_end_vec
+                    } else {
+                        zero_vec
+                    };
+
+                    let mut state = [
+                        cv[0],
+                        cv[1],
+                        cv[2],
+                        cv[3],
+                        cv[4],
+                        cv[5],
+                        cv[6],
+                        cv[7],
+                        iv_0,
+                        iv_1,
+                        iv_2,
+                        iv_3,
+                        counter_lo,
+                        counter_hi,
+                        block_len_vec,
+                        flags_vec,
+                    ];
+
+                    round_neon(&mut state, &msg, 0, rot8_mask);
+                    round_neon(&mut state, &msg, 1, rot8_mask);
+                    round_neon(&mut state, &msg, 2, rot8_mask);
+                    round_neon(&mut state, &msg, 3, rot8_mask);
+                    round_neon(&mut state, &msg, 4, rot8_mask);
+                    round_neon(&mut state, &msg, 5, rot8_mask);
+                    round_neon(&mut state, &msg, 6, rot8_mask);
+
+                    for word_index in 0..8 {
+                        cv[word_index] = veorq_u32(state[word_index], state[word_index + 8]);
+                    }
+                }
+
+                let out_lo = transpose_4x4_neon(cv[0], cv[1], cv[2], cv[3]);
+                let out_hi = transpose_4x4_neon(cv[4], cv[5], cv[6], cv[7]);
+                for lane in 0..4usize {
+                    let dst = out_cvs[chunk_index + lane].as_mut_ptr();
+                    vst1q_u32(dst, out_lo[lane]);
+                    vst1q_u32(dst.add(4), out_hi[lane]);
+                }
+                chunk_index += 4;
+            }
+
+            while chunk_index < chunk_slices.len() {
+                out_cvs[chunk_index] = hash_full_chunk_scalar(
+                    &chunk_slices[chunk_index],
+                    base_counter + chunk_index as u64,
+                );
+                chunk_index += 1;
+            }
+        }
     }
 }

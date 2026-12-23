@@ -599,9 +599,7 @@
 15 source/subsystems/compiler/psi/artifact/wire/verification/proofs/theorem_citations/theorem_citations.omg
 3 source/subsystems/compiler/psi/artifact/wire/verification/values/identity_formations/identity_formations.omg
 11 source/subsystems/compiler/psi/execution-inputs/entry-memory/entry_memory.omg
-1 source/subsystems/compiler/psi/execution-inputs/providers/bindings/component.omg
 2 source/subsystems/compiler/psi/execution-inputs/providers/bindings/memberships.omg
-4 source/subsystems/compiler/psi/execution-inputs/providers/bindings/provider_model.omg
 14 source/subsystems/compiler/psi/execution-inputs/providers/reach/call_paths.omg
 2 source/subsystems/compiler/psi/execution-inputs/providers/reach/dependency_reach.omg
 1 source/subsystems/compiler/psi/execution-inputs/providers/reach/logical_reach.omg

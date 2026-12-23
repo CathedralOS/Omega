@@ -7,11 +7,12 @@ use semantic_vocabulary::{IntegerSign, IntegerValue, ScalarType};
 
 /// A tag test reads its source, path, tag geometry and selector
 /// operands from the retained target row.
-pub(crate) fn project_structural_case_membership(
+pub(crate) fn project_structural_case_membership<'facts>(
     machine: semantic_vocabulary::MachineId,
-    facts: &[optimization_unit::AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     targeted: &target_operations::TargetUnitOperation,
 ) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     let target_operations::TargetUnitOperation::StructuralCaseMembership {
         psi_operation,
         result,
@@ -61,11 +62,12 @@ pub(crate) fn project_structural_case_membership(
 /// Every leaf copy (a moved field, a whole value, a transformed
 /// value or an empty-run boundary release) keeps its result home,
 /// source path, offset and selector operands on the target row.
-pub(crate) fn project_structural_leaf_copy(
+pub(crate) fn project_structural_leaf_copy<'facts>(
     machine: semantic_vocabulary::MachineId,
-    facts: &[optimization_unit::AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     targeted: &target_operations::TargetUnitOperation,
 ) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     let target_operations::TargetUnitOperation::StructuralLeafCopy {
         psi_operation,
         result_home,
@@ -101,12 +103,13 @@ pub(crate) fn project_structural_leaf_copy(
 /// A field store keeps its window, offset, value type and selector
 /// operands on the target row; its shape comes from the shared
 /// type catalog, not from the value's earlier definition.
-pub(crate) fn project_structural_field_store(
+pub(crate) fn project_structural_field_store<'facts>(
     machine: semantic_vocabulary::MachineId,
-    facts: &[optimization_unit::AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     types: &crate::preparation::native_geometry::NativeGeometry<'_>,
     targeted: &target_operations::TargetUnitOperation,
 ) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     let target_operations::TargetUnitOperation::StoreStructuralField {
         streaming,
         psi_operation,
@@ -141,12 +144,13 @@ pub(crate) fn project_structural_field_store(
 
 /// Length observations use the source, offset and selectors retained
 /// by target lowering.
-pub(crate) fn project_sequence_length(
+pub(crate) fn project_sequence_length<'facts>(
     machine: semantic_vocabulary::MachineId,
-    facts: &[optimization_unit::AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     operation: semantic_vocabulary::OperationId,
     targeted: &target_operations::TargetUnitOperation,
 ) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     use target_operations::{TargetIntegerExpression, TargetScalarExpression, TargetUnitOperation};
 
     if let TargetUnitOperation::StructuralByteSequenceFieldLength {
@@ -257,11 +261,12 @@ pub(crate) fn project_sequence_length(
     })
 }
 
-pub(crate) fn project_primitive_scalar_read(
+pub(crate) fn project_primitive_scalar_read<'facts>(
     machine: semantic_vocabulary::MachineId,
-    facts: &[optimization_unit::AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     targeted: &target_operations::TargetUnitOperation,
 ) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     let target_operations::TargetUnitOperation::PrimitiveScalarRead {
         storage_scalar,
         psi_operation,
@@ -288,11 +293,12 @@ pub(crate) fn project_primitive_scalar_read(
     })
 }
 
-pub(crate) fn project_write_only_primitive_store(
+pub(crate) fn project_write_only_primitive_store<'facts>(
     machine: semantic_vocabulary::MachineId,
-    facts: &[optimization_unit::AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     targeted: &target_operations::TargetUnitOperation,
 ) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     let target_operations::TargetUnitOperation::WriteOnlyPrimitiveStore {
         psi_operation,
         destination,
@@ -324,11 +330,12 @@ pub(crate) fn project_write_only_primitive_store(
     })
 }
 
-pub(crate) fn project_structural_scalar_field_store(
+pub(crate) fn project_structural_scalar_field_store<'facts>(
     machine: semantic_vocabulary::MachineId,
-    facts: &[optimization_unit::AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     targeted: &target_operations::TargetUnitOperation,
 ) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     let target_operations::TargetUnitOperation::StructuralScalarFieldStore {
         psi_operation,
         destination,
@@ -364,11 +371,12 @@ pub(crate) fn project_structural_scalar_field_store(
     })
 }
 
-pub(crate) fn project_subslice(
+pub(crate) fn project_subslice<'facts>(
     machine: semantic_vocabulary::MachineId,
-    facts: &[optimization_unit::AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     targeted: &target_operations::TargetUnitOperation,
 ) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     use target_operations::{TargetByteView, TargetElementView, TargetUnitOperation};
     #[allow(
         clippy::wildcard_enum_match_arm,
@@ -457,11 +465,12 @@ pub(crate) fn project_subslice(
     Ok(kind)
 }
 
-pub(crate) fn project_established_view(
+pub(crate) fn project_established_view<'facts>(
     machine: semantic_vocabulary::MachineId,
-    facts: &[optimization_unit::AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     targeted: &target_operations::TargetUnitOperation,
 ) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     use target_operations::{TargetElementView, TargetElementViewRegion, TargetUnitOperation};
     let TargetUnitOperation::EstablishElementView {
         result,
@@ -537,11 +546,12 @@ pub(crate) fn project_established_view(
 
 /// The target row owns the replacement and each selector used to
 /// reach its destination.
-pub(crate) fn project_byte_view_store(
+pub(crate) fn project_byte_view_store<'facts>(
     machine: semantic_vocabulary::MachineId,
-    facts: &[optimization_unit::AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     targeted: &target_operations::TargetUnitOperation,
 ) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     let target_operations::TargetUnitOperation::StructuralByteViewFieldStore {
         psi_operation,
         destination,
@@ -567,11 +577,12 @@ pub(crate) fn project_byte_view_store(
     )
 }
 
-pub(crate) fn project_structural_byte_sequence_field_read(
+pub(crate) fn project_structural_byte_sequence_field_read<'facts>(
     machine: semantic_vocabulary::MachineId,
-    facts: &[optimization_unit::AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     targeted: &target_operations::TargetUnitOperation,
 ) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     let target_operations::TargetUnitOperation::StructuralByteSequenceFieldRead {
         psi_operation,
         source,
@@ -610,12 +621,13 @@ pub(crate) fn project_structural_byte_sequence_field_read(
 
 /// Checked byte reads and writes carry their scalar operands and
 /// bounds keys in target lowering.
-pub(crate) fn project_byte_access(
+pub(crate) fn project_byte_access<'facts>(
     machine: semantic_vocabulary::MachineId,
-    facts: &[optimization_unit::AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     operation: semantic_vocabulary::OperationId,
     targeted: &target_operations::TargetUnitOperation,
 ) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     use target_operations::{TargetIntegerExpression, TargetScalarExpression, TargetUnitOperation};
 
     let accepted = |obligation| {
@@ -686,12 +698,13 @@ pub(crate) fn project_byte_access(
     }
 }
 
-pub(crate) fn project_element_view_read(
+pub(crate) fn project_element_view_read<'facts>(
     machine: semantic_vocabulary::MachineId,
-    facts: &[optimization_unit::AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     operation: semantic_vocabulary::OperationId,
     targeted: &target_operations::TargetUnitOperation,
 ) -> Result<Option<LegalizedScalarInstructionKind>, LegalizationError> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     use target_operations::{
         TargetBooleanExpression, TargetIntegerExpression, TargetScalarExpression,
         TargetUnitOperation,

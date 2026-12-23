@@ -127,6 +127,7 @@ fn pair_aarch64_packed_128_frame_transfers_rebinds_unrelated_entry_abi_transport
             id: slot,
             byte_size: 32,
             alignment: 16,
+            reason: selected_instructions::StackSlotReason::for_test_slot(slot),
         }],
         vec![
             VirtualRegister {

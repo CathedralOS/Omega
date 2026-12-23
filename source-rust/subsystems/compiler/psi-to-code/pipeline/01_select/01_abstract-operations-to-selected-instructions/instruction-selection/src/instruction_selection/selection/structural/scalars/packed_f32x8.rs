@@ -5,7 +5,7 @@ use crate::instruction_selection::native_geometry::NativeFunction;
 use crate::instruction_selection::selection::reference_input;
 use terminal_psi::StructuralAccess;
 
-pub(super) fn is_f32x8_op(kind: &LegalizedScalarInstructionKind) -> bool {
+pub(crate) fn is_f32x8_op(kind: &LegalizedScalarInstructionKind) -> bool {
     matches!(
         kind,
         LegalizedScalarInstructionKind::PackedFloatUnary {
@@ -165,7 +165,10 @@ pub(super) fn emit_f32x8(
 
     let wide_feature =
         crate::instruction_selection::selection::scalar_graph::wide_x86_feature(&row.kind);
-    let wide = wide_feature.is_some();
+    let wide = matches!(
+        wide_feature,
+        Some(target::X86TargetFeature::Avx512f | target::X86TargetFeature::Avx512Vnni)
+    );
     let vector_bytes = if wide { 64u32 } else { 32 };
     let geometry = source.geometry();
     #[allow(
@@ -289,7 +292,12 @@ pub(super) fn emit_f32x8(
     let result_shape = geometry
         .shape(result.structural_type)
         .map_err(|_| invalid())?;
-    let mut input_ptrs = [(VirtualRegisterId(0), result.place, 0u32, 0u32); 3];
+    let mut input_ptrs: [(
+        Option<VirtualRegisterId>,
+        semantic_vocabulary::PlaceId,
+        u32,
+        u32,
+    ); 3] = [(None, result.place, 0u32, 0u32); 3];
     for (idx, (argument, expected_bytes, role)) in raw_inputs[..input_count]
         .iter()
         .flatten()
@@ -342,18 +350,25 @@ pub(super) fn emit_f32x8(
             return Err(invalid());
         }
         let projected = leaf_copy::project_operand(source, row, builder, argument, &[])?;
-        let pointer = projected.pointer.ok_or_else(invalid)?;
-        let address = if projected.byte_offset == 0 {
-            pointer
+        let address = if let Some(pointer) = projected.pointer {
+            Some(if projected.byte_offset == 0 {
+                pointer
+            } else {
+                let address = transport_register(builder, argument.place, projected.byte_offset)?;
+                transport_at_byte_offset(
+                    builder,
+                    pointer,
+                    address,
+                    projected.byte_offset,
+                    provenance(row),
+                )?
+            })
+        } else if projected.indices.is_empty()
+            && builder.transport.has_packed_vector(argument.place)
+        {
+            None
         } else {
-            let address = transport_register(builder, argument.place, projected.byte_offset)?;
-            transport_at_byte_offset(
-                builder,
-                pointer,
-                address,
-                projected.byte_offset,
-                provenance(row),
-            )?
+            return Err(invalid());
         };
         input_ptrs[idx] = (
             address,
@@ -363,14 +378,22 @@ pub(super) fn emit_f32x8(
         );
     }
 
-    let slot = builder.transport.push_structural_local_slot(
-        row.operation,
-        result.place,
-        result_shape.byte_size,
-        result_shape.alignment,
-    );
-    let destination = local_storage::address(builder, row, slot, 0, result_shape.byte_size, false)?;
-    if wide_feature.is_some_and(|feature| builder.wide_features.contains(feature)) {
+    let result_vector_ssa = builder.transport.vector_ssa.spec(result.place);
+    let ensure_destination =
+        |builder: &mut Builder<'_>| -> Result<VirtualRegisterId, SelectedInstructionError> {
+            let slot = builder.transport.push_structural_local_slot(
+                row.operation,
+                result.place,
+                result_shape.byte_size,
+                result_shape.alignment,
+            );
+            local_storage::address(builder, row, slot, 0, result_shape.byte_size, false)
+        };
+    if wide_feature == Some(target::X86TargetFeature::Avx512f)
+        && builder
+            .wide_features
+            .contains(target::X86TargetFeature::Avx512f)
+    {
         use selected_instructions::MachineSemanticKind as Semantic;
         #[allow(
             clippy::wildcard_enum_match_arm,
@@ -400,12 +423,19 @@ pub(super) fn emit_f32x8(
             ),
             _ => return Err(invalid()),
         };
+        let dest_ptr = if result_vector_ssa
+            .is_some_and(|spec| spec.total_bytes == 64 && spec.chunk_bytes == 64)
+        {
+            None
+        } else {
+            Some(ensure_destination(builder)?)
+        };
         return emit_zmm_operation(
             builder,
             row,
             &input_ptrs[..input_count],
             result.place,
-            destination,
+            dest_ptr,
             kind,
             semantic,
         );
@@ -418,13 +448,30 @@ pub(super) fn emit_f32x8(
         builder.constraints.packed_load_256,
         builder.constraints.packed_store_256,
     ) else {
+        let destination = ensure_destination(builder)?;
         return emit_f32_chunks_128(builder, row, result, &input_ptrs, destination, vector_bytes);
+    };
+    let ssa_256 = result_vector_ssa
+        .is_some_and(|spec| spec.total_bytes == vector_bytes && spec.chunk_bytes == 32);
+    let ssa_128 =
+        result_vector_ssa.is_some_and(|spec| spec.total_bytes == 16 && spec.chunk_bytes == 16);
+    let destination = if ssa_256 || ssa_128 {
+        None
+    } else {
+        Some(ensure_destination(builder)?)
     };
     for byte_offset in (0..vector_bytes).step_by(32) {
         let emit_load256 = |builder: &mut Builder<'_>,
                             idx: usize|
          -> Result<VirtualRegisterId, SelectedInstructionError> {
-            let (ptr, place, base_off, bytes) = input_ptrs[idx];
+            let (ptr_opt, place, base_off, bytes) = input_ptrs[idx];
+            if ptr_opt.is_none() {
+                return builder
+                    .transport
+                    .packed_vector_chunk(place, base_off + byte_offset, 32)
+                    .ok_or_else(invalid);
+            }
+            let ptr = ptr_opt.ok_or_else(invalid)?;
             let v = push_typed_scratch(builder, load256, 1, vec256_ty)?;
             memory(
                 builder,
@@ -459,7 +506,8 @@ pub(super) fn emit_f32x8(
                     .constraints
                     .packed_splat_f32x8_reg
                     .ok_or_else(invalid)?;
-                let (ptr, place, base_off, bytes) = input_ptrs[0];
+                let (ptr_opt, place, base_off, bytes) = input_ptrs[0];
+                let ptr = ptr_opt.ok_or_else(invalid)?;
                 let v_xmm = push_typed_scratch(builder, load32, 1, vec_ty)?;
                 memory(
                     builder,
@@ -482,20 +530,26 @@ pub(super) fn emit_f32x8(
                     &[v_xmm, v_ymm],
                     provenance(row),
                 )?;
-                memory(
-                    builder,
-                    row,
-                    result.place,
-                    byte_offset,
-                    32,
-                    SelectedMemoryAccessRole::WritePlace,
-                )?;
-                builder.emit(
-                    SelectedInstructionKind::PackedStore256 { byte_offset },
-                    store256,
-                    &[destination, v_ymm],
-                    provenance(row),
-                )?;
+                if let Some(destination) = destination {
+                    memory(
+                        builder,
+                        row,
+                        result.place,
+                        byte_offset,
+                        32,
+                        SelectedMemoryAccessRole::WritePlace,
+                    )?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedStore256 { byte_offset },
+                        store256,
+                        &[destination, v_ymm],
+                        provenance(row),
+                    )?;
+                } else {
+                    builder
+                        .transport
+                        .push_packed_vector(result.place, byte_offset, 32, v_ymm);
+                }
             }
             LegalizedScalarInstructionKind::PackedFloatUnary {
                 operation: Un::HsumF32x8,
@@ -522,6 +576,7 @@ pub(super) fn emit_f32x8(
                     4,
                     SelectedMemoryAccessRole::WritePlace,
                 )?;
+                let destination = destination.ok_or_else(invalid)?;
                 builder.emit(
                     SelectedInstructionKind::PackedStore32 { byte_offset: 0 },
                     store32,
@@ -549,20 +604,26 @@ pub(super) fn emit_f32x8(
                 let vsrc = emit_load256(builder, 0)?;
                 let half = push_typed_scratch(builder, reg_key, 1, vec_ty)?;
                 builder.emit(reg_kind, reg_key, &[vsrc, half], provenance(row))?;
-                memory(
-                    builder,
-                    row,
-                    result.place,
-                    0,
-                    16,
-                    SelectedMemoryAccessRole::WritePlace,
-                )?;
-                builder.emit(
-                    SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
-                    store128,
-                    &[destination, half],
-                    provenance(row),
-                )?;
+                if let Some(destination) = destination {
+                    memory(
+                        builder,
+                        row,
+                        result.place,
+                        0,
+                        16,
+                        SelectedMemoryAccessRole::WritePlace,
+                    )?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                        store128,
+                        &[destination, half],
+                        provenance(row),
+                    )?;
+                } else {
+                    builder
+                        .transport
+                        .push_packed_vector(result.place, 0, 16, half);
+                }
             }
             LegalizedScalarInstructionKind::PackedFloatUnary {
                 operation: Un::NegF32x8,
@@ -601,20 +662,26 @@ pub(super) fn emit_f32x8(
                     &[vsrc, sign_vec, vout],
                     provenance(row),
                 )?;
-                memory(
-                    builder,
-                    row,
-                    result.place,
-                    byte_offset,
-                    32,
-                    SelectedMemoryAccessRole::WritePlace,
-                )?;
-                builder.emit(
-                    SelectedInstructionKind::PackedStore256 { byte_offset },
-                    store256,
-                    &[destination, vout],
-                    provenance(row),
-                )?;
+                if let Some(destination) = destination {
+                    memory(
+                        builder,
+                        row,
+                        result.place,
+                        byte_offset,
+                        32,
+                        SelectedMemoryAccessRole::WritePlace,
+                    )?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedStore256 { byte_offset },
+                        store256,
+                        &[destination, vout],
+                        provenance(row),
+                    )?;
+                } else {
+                    builder
+                        .transport
+                        .push_packed_vector(result.place, byte_offset, 32, vout);
+                }
             }
             LegalizedScalarInstructionKind::PackedFloatUnary {
                 operation: op @ (Un::ConvertF32x8ToI32x8Saturating | Un::ConvertI32x8ToF32x8),
@@ -635,20 +702,26 @@ pub(super) fn emit_f32x8(
                 let vsrc = emit_load256(builder, 0)?;
                 let vout = push_typed_scratch(builder, reg_key, 1, vec256_ty)?;
                 builder.emit(reg_kind, reg_key, &[vsrc, vout], provenance(row))?;
-                memory(
-                    builder,
-                    row,
-                    result.place,
-                    byte_offset,
-                    32,
-                    SelectedMemoryAccessRole::WritePlace,
-                )?;
-                builder.emit(
-                    SelectedInstructionKind::PackedStore256 { byte_offset },
-                    store256,
-                    &[destination, vout],
-                    provenance(row),
-                )?;
+                if let Some(destination) = destination {
+                    memory(
+                        builder,
+                        row,
+                        result.place,
+                        byte_offset,
+                        32,
+                        SelectedMemoryAccessRole::WritePlace,
+                    )?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedStore256 { byte_offset },
+                        store256,
+                        &[destination, vout],
+                        provenance(row),
+                    )?;
+                } else {
+                    builder
+                        .transport
+                        .push_packed_vector(result.place, byte_offset, 32, vout);
+                }
             }
             LegalizedScalarInstructionKind::PackedFloatBinary {
                 operation: Bin::ConcatPairF32x4ToF32x8,
@@ -663,7 +736,8 @@ pub(super) fn emit_f32x8(
                     .ok_or_else(invalid)?;
                 let mut halves = [VirtualRegisterId(0); 2];
                 for (slot_index, half) in halves.iter_mut().enumerate() {
-                    let (ptr, place, base_off, bytes) = input_ptrs[slot_index];
+                    let (ptr_opt, place, base_off, bytes) = input_ptrs[slot_index];
+                    let ptr = ptr_opt.ok_or_else(invalid)?;
                     let v = push_typed_scratch(builder, load128, 1, vec_ty)?;
                     memory(
                         builder,
@@ -688,20 +762,26 @@ pub(super) fn emit_f32x8(
                     &[halves[0], halves[1], vout],
                     provenance(row),
                 )?;
-                memory(
-                    builder,
-                    row,
-                    result.place,
-                    0,
-                    32,
-                    SelectedMemoryAccessRole::WritePlace,
-                )?;
-                builder.emit(
-                    SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
-                    store256,
-                    &[destination, vout],
-                    provenance(row),
-                )?;
+                if let Some(destination) = destination {
+                    memory(
+                        builder,
+                        row,
+                        result.place,
+                        0,
+                        32,
+                        SelectedMemoryAccessRole::WritePlace,
+                    )?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+                        store256,
+                        &[destination, vout],
+                        provenance(row),
+                    )?;
+                } else {
+                    builder
+                        .transport
+                        .push_packed_vector(result.place, 0, 32, vout);
+                }
             }
             LegalizedScalarInstructionKind::PackedFloatBinary { operation, .. } => {
                 let (kind, semantic) = binary_register_256(*operation).ok_or_else(invalid)?;
@@ -713,20 +793,26 @@ pub(super) fn emit_f32x8(
                 let right = emit_load256(builder, 1)?;
                 let output = push_typed_scratch(builder, key, 2, vec256_ty)?;
                 builder.emit(kind, key, &[left, right, output], provenance(row))?;
-                memory(
-                    builder,
-                    row,
-                    result.place,
-                    byte_offset,
-                    32,
-                    SelectedMemoryAccessRole::WritePlace,
-                )?;
-                builder.emit(
-                    SelectedInstructionKind::PackedStore256 { byte_offset },
-                    store256,
-                    &[destination, output],
-                    provenance(row),
-                )?;
+                if let Some(destination) = destination {
+                    memory(
+                        builder,
+                        row,
+                        result.place,
+                        byte_offset,
+                        32,
+                        SelectedMemoryAccessRole::WritePlace,
+                    )?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedStore256 { byte_offset },
+                        store256,
+                        &[destination, output],
+                        provenance(row),
+                    )?;
+                } else {
+                    builder
+                        .transport
+                        .push_packed_vector(result.place, byte_offset, 32, output);
+                }
             }
             LegalizedScalarInstructionKind::PackedFloatTernary {
                 operation: Tern::BitSelectF32x8,
@@ -768,20 +854,26 @@ pub(super) fn emit_f32x8(
                     &[selected_true, selected_false, output],
                     provenance(row),
                 )?;
-                memory(
-                    builder,
-                    row,
-                    result.place,
-                    byte_offset,
-                    32,
-                    SelectedMemoryAccessRole::WritePlace,
-                )?;
-                builder.emit(
-                    SelectedInstructionKind::PackedStore256 { byte_offset },
-                    store256,
-                    &[destination, output],
-                    provenance(row),
-                )?;
+                if let Some(destination) = destination {
+                    memory(
+                        builder,
+                        row,
+                        result.place,
+                        byte_offset,
+                        32,
+                        SelectedMemoryAccessRole::WritePlace,
+                    )?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedStore256 { byte_offset },
+                        store256,
+                        &[destination, output],
+                        provenance(row),
+                    )?;
+                } else {
+                    builder
+                        .transport
+                        .push_packed_vector(result.place, byte_offset, 32, output);
+                }
             }
             LegalizedScalarInstructionKind::PackedFloatTernary {
                 operation: Tern::FmaF32x8 | Tern::FmaF32x16,
@@ -801,25 +893,33 @@ pub(super) fn emit_f32x8(
                     &[vacc, va, vb, vout],
                     provenance(row),
                 )?;
-                memory(
-                    builder,
-                    row,
-                    result.place,
-                    byte_offset,
-                    32,
-                    SelectedMemoryAccessRole::WritePlace,
-                )?;
-                builder.emit(
-                    SelectedInstructionKind::PackedStore256 { byte_offset },
-                    store256,
-                    &[destination, vout],
-                    provenance(row),
-                )?;
+                if let Some(destination) = destination {
+                    memory(
+                        builder,
+                        row,
+                        result.place,
+                        byte_offset,
+                        32,
+                        SelectedMemoryAccessRole::WritePlace,
+                    )?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedStore256 { byte_offset },
+                        store256,
+                        &[destination, vout],
+                        provenance(row),
+                    )?;
+                } else {
+                    builder
+                        .transport
+                        .push_packed_vector(result.place, byte_offset, 32, vout);
+                }
             }
             _ => unreachable!(),
         }
     }
-    builder.transport.pointers.push((result.place, destination));
+    if let Some(destination) = destination {
+        builder.transport.pointers.push((result.place, destination));
+    }
     Ok(())
 }
 
@@ -840,7 +940,12 @@ fn emit_f32_chunks_128(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
     result: &terminal_psi::StructuralOperationResult,
-    input_ptrs: &[(VirtualRegisterId, semantic_vocabulary::PlaceId, u32, u32); 3],
+    input_ptrs: &[(
+        Option<VirtualRegisterId>,
+        semantic_vocabulary::PlaceId,
+        u32,
+        u32,
+    ); 3],
     destination: VirtualRegisterId,
     vector_bytes: u32,
 ) -> Result<(), SelectedInstructionError> {
@@ -858,8 +963,15 @@ fn emit_f32_chunks_128(
                      input_index: usize,
                      source_offset: u32|
      -> Result<VirtualRegisterId, SelectedInstructionError> {
-        let (pointer, place, base_offset, _) = input_ptrs[input_index];
+        let (pointer_opt, place, base_offset, _) = input_ptrs[input_index];
         let read_offset = base_offset.checked_add(source_offset).ok_or_else(invalid)?;
+        if pointer_opt.is_none() {
+            return builder
+                .transport
+                .packed_vector_chunk(place, read_offset, 16)
+                .ok_or_else(invalid);
+        }
+        let pointer = pointer_opt.ok_or_else(invalid)?;
         let half = push_typed_scratch(builder, load128, 1, vec_ty)?;
         memory(
             builder,
@@ -910,7 +1022,8 @@ fn emit_f32_chunks_128(
             operation: Un::SplatF32x8,
             ..
         } => {
-            let (ptr, place, base_off, _) = input_ptrs[0];
+            let (ptr_opt, place, base_off, _) = input_ptrs[0];
+            let ptr = ptr_opt.ok_or_else(invalid)?;
             let val = push_typed_scratch(builder, load32_gpr, 1, gpr_ty)?;
             memory(
                 builder,
@@ -943,7 +1056,8 @@ fn emit_f32_chunks_128(
             operation: Un::HsumF32x8,
             ..
         } => {
-            let (ptr, place, base_off, _) = input_ptrs[0];
+            let (ptr_opt, place, base_off, _) = input_ptrs[0];
+            let ptr = ptr_opt.ok_or_else(invalid)?;
             let mut lanes = [VirtualRegisterId(0); 8];
             for lane in 0u32..8 {
                 let off = lane * 4;
@@ -1217,9 +1331,14 @@ fn emit_f32_chunks_128(
 pub(super) fn emit_zmm_operation(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
-    inputs: &[(VirtualRegisterId, semantic_vocabulary::PlaceId, u32, u32)],
+    inputs: &[(
+        Option<VirtualRegisterId>,
+        semantic_vocabulary::PlaceId,
+        u32,
+        u32,
+    )],
     result: semantic_vocabulary::PlaceId,
-    destination: VirtualRegisterId,
+    destination: Option<VirtualRegisterId>,
     kind: SelectedInstructionKind,
     semantic: selected_instructions::MachineSemanticKind,
 ) -> Result<(), SelectedInstructionError> {
@@ -1235,22 +1354,30 @@ pub(super) fn emit_zmm_operation(
     );
     let mut operands = [VirtualRegisterId(0); 4];
     let mut operand_count = 0usize;
-    for &(pointer, place, byte_offset, byte_count) in inputs {
-        memory(
-            builder,
-            row,
-            place,
-            byte_offset,
-            byte_count,
-            SelectedMemoryAccessRole::ReadPlace,
-        )?;
-        let input = push_typed_scratch(builder, load_key, 1, vector_type)?;
-        builder.emit(
-            SelectedInstructionKind::PackedLoad512 { byte_offset: 0 },
-            load_key,
-            &[pointer, input],
-            provenance(row),
-        )?;
+    for &(pointer_opt, place, byte_offset, byte_count) in inputs {
+        let input = if let Some(pointer) = pointer_opt {
+            memory(
+                builder,
+                row,
+                place,
+                byte_offset,
+                byte_count,
+                SelectedMemoryAccessRole::ReadPlace,
+            )?;
+            let input = push_typed_scratch(builder, load_key, 1, vector_type)?;
+            builder.emit(
+                SelectedInstructionKind::PackedLoad512 { byte_offset: 0 },
+                load_key,
+                &[pointer, input],
+                provenance(row),
+            )?;
+            input
+        } else {
+            builder
+                .transport
+                .packed_vector_chunk(place, byte_offset, 64)
+                .ok_or_else(invalid)?
+        };
         operands[operand_count] = input;
         operand_count += 1;
     }
@@ -1278,21 +1405,25 @@ pub(super) fn emit_zmm_operation(
     operands[operand_count] = output;
     operand_count += 1;
     builder.emit(kind, key, &operands[..operand_count], provenance(row))?;
-    memory(
-        builder,
-        row,
-        result,
-        0,
-        64,
-        SelectedMemoryAccessRole::WritePlace,
-    )?;
-    builder.emit(
-        SelectedInstructionKind::PackedStore512 { byte_offset: 0 },
-        store_key,
-        &[destination, output],
-        provenance(row),
-    )?;
-    builder.transport.pointers.push((result, destination));
+    if let Some(destination) = destination {
+        memory(
+            builder,
+            row,
+            result,
+            0,
+            64,
+            SelectedMemoryAccessRole::WritePlace,
+        )?;
+        builder.emit(
+            SelectedInstructionKind::PackedStore512 { byte_offset: 0 },
+            store_key,
+            &[destination, output],
+            provenance(row),
+        )?;
+        builder.transport.pointers.push((result, destination));
+    } else {
+        builder.transport.push_packed_vector(result, 0, 64, output);
+    }
     Ok(())
 }
 

@@ -1,9 +1,12 @@
 // Tracks unused file-import advisories merged across Build and Product compilation stages.
 
 use crate::ParsedStageSources;
-use crate::driver::advisories::{AdvisoryKey, merge_sorted_advisories, upsert_sorted_ref};
+#[cfg(test)]
+use crate::driver::advisories::upsert_sorted_ref;
+use crate::driver::advisories::{AdvisoryKey, merge_sorted_advisories};
 use diagnostics::{Diagnostic, ResolvedSourceLocation};
 use source_provenance::DependencyScope;
+use std::path::Path;
 use std::sync::Arc;
 use syntax_trees::item::{Item, UseItem};
 
@@ -25,6 +28,7 @@ pub struct FileImportAdvisories(
 );
 
 impl FileImportAdvisories {
+    #[cfg(test)]
     fn upsert_import_ref(
         &mut self,
         path: &std::path::Path,
@@ -96,7 +100,9 @@ impl FileImportAdvisories {
         scope: DependencyScope,
         declaration_used: impl Fn(source_text::SourceSpan) -> bool,
     ) {
+        let mut incoming: Vec<(AdvisoryKey, ImportUsage)> = Vec::new();
         let syntax = stage.syntax.trees.as_ref();
+        let mut last_root_path: Option<(source_text::SourceId, Arc<Path>)> = None;
         for handle in syntax.root_item_handles() {
             let Item::Use(UseItem {
                 span,
@@ -123,13 +129,25 @@ impl FileImportAdvisories {
                         usage.declaration,
                     ))
                 });
-            self.upsert_import_ref(
-                &file.path,
-                span.span.start,
-                &file.source,
-                alias.as_str(syntax),
-                seen,
-            );
+            let shared_path = match &last_root_path {
+                Some((last_id, path)) if *last_id == span.source_id => Arc::clone(path),
+                _ => {
+                    let path: Arc<Path> = Arc::from(file.path.as_path());
+                    last_root_path = Some((span.source_id, Arc::clone(&path)));
+                    path
+                }
+            };
+            incoming.push((
+                AdvisoryKey {
+                    path: shared_path,
+                    byte_offset: span.span.start,
+                    source: Arc::clone(&file.source),
+                },
+                ImportUsage {
+                    alias: Arc::from(alias.as_str(syntax)),
+                    used: seen,
+                },
+            ));
         }
         for deferred in &stage.syntax.deferred {
             let Some(file) = stage.files.get(deferred.id) else {
@@ -138,7 +156,13 @@ impl FileImportAdvisories {
             if !stage.files.source_is_selected(deferred.id) || file.dependency_scope != scope {
                 continue;
             }
+            let mut shared_path: Option<Arc<Path>> = None;
             if let Some(summary) = deferred.unit.summary_or_compute() {
+                if summary.imports.is_empty() {
+                    continue;
+                }
+                let file_path: Arc<Path> = Arc::from(file.path.as_path());
+                incoming.reserve(summary.imports.len());
                 for import in &summary.imports {
                     let seen = import.qualifiers.iter().any(|usage| {
                         declaration_used(source_text::SourceSpan::new(
@@ -146,13 +170,17 @@ impl FileImportAdvisories {
                             usage.declaration,
                         ))
                     });
-                    self.upsert_import_ref(
-                        &file.path,
-                        import.span.start,
-                        &file.source,
-                        &import.target.alias,
-                        seen,
-                    );
+                    incoming.push((
+                        AdvisoryKey {
+                            path: Arc::clone(&file_path),
+                            byte_offset: import.span.start,
+                            source: Arc::clone(&file.source),
+                        },
+                        ImportUsage {
+                            alias: Arc::from(import.target.alias.as_str()),
+                            used: seen,
+                        },
+                    ));
                 }
             } else if let Ok(parsed) = deferred.unit.parsed_unit() {
                 let unit_syntax = &parsed.syntax;
@@ -176,13 +204,70 @@ impl FileImportAdvisories {
                                 usage.declaration,
                             ))
                         });
-                    self.upsert_import_ref(
-                        &file.path,
-                        span.span.start,
-                        &file.source,
-                        alias.as_str(unit_syntax),
-                        seen,
+                    let file_path = Arc::clone(
+                        shared_path.get_or_insert_with(|| Arc::from(file.path.as_path())),
                     );
+                    incoming.push((
+                        AdvisoryKey {
+                            path: file_path,
+                            byte_offset: span.span.start,
+                            source: Arc::clone(&file.source),
+                        },
+                        ImportUsage {
+                            alias: Arc::from(alias.as_str(unit_syntax)),
+                            used: seen,
+                        },
+                    ));
+                }
+            }
+        }
+        self.merge_unsorted_incoming(incoming);
+    }
+
+    fn merge_unsorted_incoming(&mut self, mut incoming: Vec<(AdvisoryKey, ImportUsage)>) {
+        if incoming.is_empty() {
+            return;
+        }
+        // Stable sort preserves the first-seen alias when identical keys recur.
+        if incoming.len() > 1 {
+            if !incoming.is_sorted_by(|left, right| left.0 <= right.0) {
+                incoming.sort_by(|left, right| left.0.cmp(&right.0));
+            }
+            let mut write_index = 0usize;
+            for read_index in 0..incoming.len() {
+                if write_index > 0 && incoming[write_index - 1].0 == incoming[read_index].0 {
+                    incoming[write_index - 1].1.used |= incoming[read_index].1.used;
+                } else {
+                    if write_index != read_index {
+                        incoming.swap(write_index, read_index);
+                    }
+                    if write_index > 0
+                        && !Arc::ptr_eq(
+                            &incoming[write_index - 1].0.path,
+                            &incoming[write_index].0.path,
+                        )
+                        && incoming[write_index - 1].0.path.as_os_str()
+                            == incoming[write_index].0.path.as_os_str()
+                    {
+                        incoming[write_index].0.path =
+                            Arc::clone(&incoming[write_index - 1].0.path);
+                    }
+                    write_index += 1;
+                }
+            }
+            incoming.truncate(write_index);
+        }
+        if self.0.is_empty() {
+            self.0 = incoming;
+        } else {
+            merge_sorted_advisories(&mut self.0, &incoming, |existing, row| {
+                existing.used |= row.used;
+            });
+            for index in 1..self.0.len() {
+                if !Arc::ptr_eq(&self.0[index - 1].0.path, &self.0[index].0.path)
+                    && self.0[index - 1].0.path.as_os_str() == self.0[index].0.path.as_os_str()
+                {
+                    self.0[index].0.path = Arc::clone(&self.0[index - 1].0.path);
                 }
             }
         }
@@ -402,5 +487,82 @@ mod tests {
         let warnings = advisories.warnings();
         assert_eq!(warnings.len(), 1, "only `unused` should warn: {warnings:?}");
         assert!(warnings[0].message.contains("unused file import `unused`"));
+    }
+
+    #[test]
+    fn merge_unsorted_incoming_preserves_order_first_alias_usage_and_path_sharing() {
+        let path_a = PathBuf::from("alpha.omg");
+        let path_b = PathBuf::from("beta.omg");
+        let src_a: Arc<str> = Arc::from("use x.omg as x;\nuse y.omg as y;");
+        let src_b: Arc<str> = Arc::from("use z.omg as z;");
+
+        let mut advisories = FileImportAdvisories::default();
+        advisories.merge_unsorted_incoming(vec![
+            (
+                AdvisoryKey::new(&path_b, 0, &src_b),
+                ImportUsage {
+                    alias: Arc::from("z"),
+                    used: false,
+                },
+            ),
+            (
+                AdvisoryKey::new(&path_a, 16, &src_a),
+                ImportUsage {
+                    alias: Arc::from("y"),
+                    used: true,
+                },
+            ),
+            (
+                AdvisoryKey::new(&path_a, 0, &src_a),
+                ImportUsage {
+                    alias: Arc::from("first_x"),
+                    used: false,
+                },
+            ),
+            (
+                AdvisoryKey::new(&path_a, 0, &src_a),
+                ImportUsage {
+                    alias: Arc::from("second_x"),
+                    used: true,
+                },
+            ),
+        ]);
+        assert_eq!(advisories.0.len(), 3);
+        assert_eq!(advisories.0[0].0.path.as_ref(), path_a.as_path());
+        assert_eq!(advisories.0[0].0.byte_offset, 0);
+        assert_eq!(advisories.0[0].1.alias.as_ref(), "first_x");
+        assert!(advisories.0[0].1.used);
+        assert_eq!(advisories.0[1].0.byte_offset, 16);
+        assert!(Arc::ptr_eq(
+            &advisories.0[0].0.path,
+            &advisories.0[1].0.path
+        ));
+        assert_eq!(advisories.0[2].0.path.as_ref(), path_b.as_path());
+        assert!(!advisories.0[2].1.used);
+
+        // Merge a second unsorted batch touching both existing and new offsets.
+        advisories.merge_unsorted_incoming(vec![
+            (
+                AdvisoryKey::new(&path_b, 0, &src_b),
+                ImportUsage {
+                    alias: Arc::from("late_z"),
+                    used: true,
+                },
+            ),
+            (
+                AdvisoryKey::new(&path_a, 32, &src_a),
+                ImportUsage {
+                    alias: Arc::from("w"),
+                    used: false,
+                },
+            ),
+        ]);
+        assert_eq!(advisories.0.len(), 4);
+        assert!(Arc::ptr_eq(
+            &advisories.0[0].0.path,
+            &advisories.0[2].0.path
+        ));
+        assert_eq!(advisories.0[3].1.alias.as_ref(), "z");
+        assert!(advisories.0[3].1.used);
     }
 }

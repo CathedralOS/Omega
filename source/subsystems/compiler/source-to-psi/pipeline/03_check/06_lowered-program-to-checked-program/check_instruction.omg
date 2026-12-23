@@ -133,7 +133,7 @@ machine successor_fits(
                 branches,
                 @dominators.positive,
                 @dominators.negative
-            ) || (inst.type_id == |lowered_types|::TYPE_U64 && |record_limits|::bounded_cursor(
+            ) || (|record_limits|::unsigned_cursor(inst.type_id) && |record_limits|::bounded_cursor(
                 program,
                 machine_idx,
                 |branch_bounds|::stable_local(program, base),
@@ -437,6 +437,7 @@ machine check_instruction(
                                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE, machine_idx, block_idx, inst_id, inst.arg_a),
                                 false -> {
                                     |borrow_checks|::check_write_against_active_loans(
+                                        program,
                                         inst.arg_a,
                                         false,
                                         0u64,
@@ -1447,7 +1448,7 @@ machine check_instruction(
         op == |lpir|::OP_FIELD_WRITE -> {
             |ssa|::check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, true, workspace, verdict);
             |ssa|::check_ssa_use(inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
-            |borrow_checks|::check_projected_write(inst, machine_idx, block_idx, inst_id, workspace, verdict);
+            |borrow_checks|::check_projected_write(program, inst, machine_idx, block_idx, inst_id, workspace, verdict);
             |field_restoration|::write(
                 block_idx,
                 program,
@@ -1497,7 +1498,7 @@ machine check_instruction(
                         verdict
                     );
                     match write {
-                        true -> |borrow_checks|::check_projected_write(inst, machine_idx, block_idx, inst_id, workspace, verdict),
+                        true -> |borrow_checks|::check_projected_write(program, inst, machine_idx, block_idx, inst_id, workspace, verdict),
                         false -> {}
                     };
                 }

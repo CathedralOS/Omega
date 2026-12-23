@@ -3386,6 +3386,7 @@ mod tests {
                     id: shared_slot,
                     byte_size: 8,
                     alignment: 8,
+                    reason: selected_instructions::StackSlotReason::for_test_slot(shared_slot),
                 }],
                 outgoing_arguments: Vec::new(),
                 calls: Vec::new(),

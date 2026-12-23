@@ -1101,33 +1101,45 @@ impl<'input> SideTableTyper<'input> {
                     }
                     return type_id;
                 }
-                let raw_args: Vec<u32> = self
-                    .typed
-                    .type_pool
-                    .arguments_slice(row.data_second, row.data_third)
-                    .to_vec();
+                let start = row.data_second as usize;
+                let count = row.data_third as usize;
                 let mut changed = false;
-                let mut expanded_args = Vec::with_capacity(raw_args.len());
-                for raw in raw_args {
-                    if let Some(arg_ty) = TypeId::new(raw) {
+                let mut expanded_args: Option<Vec<u32>> = None;
+                for offset in 0..count {
+                    let raw = self.typed.type_pool.arguments[start + offset];
+                    let next_raw = if let Some(arg_ty) = TypeId::new(raw) {
                         let next = self.expand_alias_instances_in_type(arg_ty, span, depth + 1);
                         if next != arg_ty {
                             changed = true;
                         }
-                        expanded_args.push(next.raw());
+                        next.raw()
                     } else {
-                        expanded_args.push(raw);
+                        raw
+                    };
+                    if let Some(args) = expanded_args.as_mut() {
+                        args.push(next_raw);
+                    } else if next_raw != raw {
+                        let mut args = Vec::with_capacity(count);
+                        args.extend_from_slice(
+                            &self.typed.type_pool.arguments[start..start + offset],
+                        );
+                        args.push(next_raw);
+                        expanded_args = Some(args);
                     }
                 }
                 if self.find_alias(owner).is_some() {
+                    if let Some(args) = expanded_args {
+                        return self
+                            .resolve_applied_alias_type(owner, &args, span)
+                            .unwrap_or(type_id);
+                    }
+                    let args = self.typed.type_pool.arguments[start..start + count].to_vec();
                     return self
-                        .resolve_applied_alias_type(owner, &expanded_args, span)
+                        .resolve_applied_alias_type(owner, &args, span)
                         .unwrap_or(type_id);
                 }
-                if changed {
-                    self.typed
-                        .type_pool
-                        .intern_generic_instance(owner, &expanded_args)
+                if changed && let Some(args) = expanded_args {
+                    self.typed.type_pool.intern_generic_instance(owner, &args)
                 } else {
                     type_id
                 }
@@ -1155,23 +1167,28 @@ impl<'input> SideTableTyper<'input> {
                 }
             }
             TypeKind::Tuple => {
-                let raw_elements: Vec<u32> = self
-                    .typed
-                    .type_pool
-                    .arguments_slice(row.data_first, row.data_second)
-                    .to_vec();
-                let mut changed = false;
-                let mut next_elements = Vec::with_capacity(raw_elements.len());
-                for raw in raw_elements {
+                let start = row.data_first as usize;
+                let count = row.data_second as usize;
+                let mut next_elements: Option<Vec<TypeId>> = None;
+                for offset in 0..count {
+                    let raw = self.typed.type_pool.arguments[start + offset];
                     let elem = TypeId::new(raw).unwrap_or(TypeId::UNIT);
                     let next = self.expand_alias_instances_in_type(elem, span, depth + 1);
-                    if next != elem {
-                        changed = true;
+                    if let Some(elements) = next_elements.as_mut() {
+                        elements.push(next);
+                    } else if next != elem {
+                        let mut elements = Vec::with_capacity(count);
+                        elements.extend(
+                            self.typed.type_pool.arguments[start..start + offset]
+                                .iter()
+                                .map(|&r| TypeId::new(r).unwrap_or(TypeId::UNIT)),
+                        );
+                        elements.push(next);
+                        next_elements = Some(elements);
                     }
-                    next_elements.push(next);
                 }
-                if changed {
-                    self.typed.type_pool.intern_tuple(&next_elements)
+                if let Some(elements) = next_elements {
+                    self.typed.type_pool.intern_tuple(&elements)
                 } else {
                     type_id
                 }
@@ -1195,13 +1212,47 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
+    #[inline]
     pub(super) fn substitute_and_expand_aliases(
         &mut self,
         type_id: TypeId,
         bindings: &[(u32, TypeId)],
         span: SourceSpan,
     ) -> TypeId {
-        let substituted = substitute_type(&mut self.typed.type_pool, type_id, bindings);
+        let substituted = if bindings.is_empty() {
+            type_id
+        } else {
+            substitute_type(&mut self.typed.type_pool, type_id, bindings)
+        };
+        if self.type_aliases.is_empty()
+            && self.boolean_family.is_none()
+            && self.typed.type_pool.kind(substituted) != Some(TypeKind::GenericInstance)
+        {
+            return substituted;
+        }
+        if matches!(
+            self.typed.type_pool.kind(substituted),
+            Some(
+                TypeKind::Unit
+                    | TypeKind::Bool
+                    | TypeKind::Never
+                    | TypeKind::Str
+                    | TypeKind::Int
+                    | TypeKind::Float
+                    | TypeKind::UntypedInt
+                    | TypeKind::UntypedFloat
+                    | TypeKind::Data
+                    | TypeKind::GenericParam
+                    | TypeKind::Array
+                    | TypeKind::Machine
+                    | TypeKind::MathematicalSort
+                    | TypeKind::MathematicalInteger
+                    | TypeKind::PolicyInteger
+                    | TypeKind::ConstInteger
+            )
+        ) {
+            return substituted;
+        }
         self.expand_alias_instances_in_type(substituted, span, 0)
     }
 

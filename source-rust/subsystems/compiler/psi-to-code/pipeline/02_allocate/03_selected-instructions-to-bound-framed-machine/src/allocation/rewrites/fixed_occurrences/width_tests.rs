@@ -828,6 +828,7 @@ fn hosted_body_and_terminator_settlements_survive_fixed_occurrence_before_copies
                 id: write_slot,
                 byte_size: 4,
                 alignment: 4,
+                reason: selected_instructions::StackSlotReason::for_test_slot(write_slot),
             }],
             outgoing_arguments: vec![],
             calls: vec![],

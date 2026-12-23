@@ -54,8 +54,8 @@ public machine parse_trait(
     clauses: @mutable |declarations|::ClausePage,
     parameters: @mutable |declarations|::ParameterPage,
     tables: @mutable |trees|::SyntaxTreeTables,
-    ref_stack: @mutable |refs|::Stack,
     seq_stack: @mutable |body|::SequenceStack,
+    mitem_stack: @mutable |machine_items|::Stack,
     pending: @mutable |qualifiers|::Pending,
     signatures: @mutable |declarations|::MachinePage
 ) -> TraitResult
@@ -64,7 +64,7 @@ public machine parse_trait(
         |input|::IdentifierResult::Refused { refusal } -> TraitResult::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
             let before: |qualifiers|::Start = |qualifiers|::begin_declaration(tables);
-            transition trait_header(source, stream, rest, generation, tables, ref_stack) {
+            transition trait_header(source, stream, rest, generation, tables, @mutable seq_stack.parser) {
                 TraitHeader::Incomplete -> TraitResult::Incomplete,
                 TraitHeader::Refused { error } -> TraitResult::Refused { error: error },
                 TraitHeader::Parsed { binders, parents, refines, after_header } -> {
@@ -129,8 +129,8 @@ public machine parse_trait(
                                         clauses,
                                         parameters,
                                         tables,
-                                        ref_stack,
                                         seq_stack,
+                                        mitem_stack,
                                         pending,
                                         signatures,
                                         first,
@@ -247,8 +247,8 @@ machine trait_body(
     clauses: @mutable |declarations|::ClausePage,
     parameters: @mutable |declarations|::ParameterPage,
     tables: @mutable |trees|::SyntaxTreeTables,
-    ref_stack: @mutable |refs|::Stack,
     seq_stack: @mutable |body|::SequenceStack,
+    mitem_stack: @mutable |machine_items|::Stack,
     pending: @mutable |qualifiers|::Pending,
     signatures: @mutable |declarations|::MachinePage,
     first: u32,
@@ -308,7 +308,8 @@ machine trait_body(
         (index as u64) >= signatures.items.length || index == 4294967295u32 -> TraitResult::Incomplete,
         _ -> {
             let result: |machine_items|::Result = match initial.refines.arena_index != 0 {
-                true -> |refinements|::parse(source, stream, next, initial.refines, generation, members, used, clauses, tables, ref_stack, pending),
+                true ->
+                    |refinements|::parse(source, stream, next, initial.refines, generation, members, used, clauses, tables, @mutable seq_stack.parser, pending),
                 false ->
                     |machine_items|::parse(
                         source,
@@ -324,8 +325,8 @@ machine trait_body(
                         clauses,
                         parameters,
                         tables,
-                        ref_stack,
                         seq_stack,
+                        mitem_stack,
                         pending
                     )
             };
@@ -344,8 +345,8 @@ machine trait_body(
                         clauses,
                         parameters,
                         tables,
-                        ref_stack,
                         seq_stack,
+                        mitem_stack,
                         pending,
                         signatures,
                         first,

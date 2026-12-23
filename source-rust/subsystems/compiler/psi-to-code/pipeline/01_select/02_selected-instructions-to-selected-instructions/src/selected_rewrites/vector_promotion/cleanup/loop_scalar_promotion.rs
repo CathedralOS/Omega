@@ -385,7 +385,7 @@ pub(super) fn promote_loop_scalar_fields(
         let mut accesses_by_inst: StampMap<Vec<(PlaceId, SelectedMemoryAccessRole)>> =
             StampMap::new();
         for access in &function.memory_accesses {
-            if super::external_coalescing::is_obligation_memory_role(&access.role) {
+            if super::super::is_obligation_memory_role(&access.role) {
                 obligation_mem_insts.insert(access.instruction.0);
             }
             accesses_by_inst
@@ -467,7 +467,7 @@ pub(super) fn promote_loop_scalar_fields(
                     break;
                 }
                 for inst in &function.blocks[block_idx].instructions {
-                    if block_promotion::is_call_like_inst(&inst.kind)
+                    if is_call_like_inst(&inst.kind)
                         || inst.kind.memory_effect()
                             == selected_instructions::MemoryEffect::CallOrBarrier
                     {

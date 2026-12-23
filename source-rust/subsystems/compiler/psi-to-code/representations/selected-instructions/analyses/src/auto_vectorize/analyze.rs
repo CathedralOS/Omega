@@ -634,7 +634,13 @@ pub(super) fn analyze_loop_at_header(
                 if edge.block == header.id
                     && (block.id == header.id
                         || entry.replace(block).is_some()
-                        || !edge.bindings.is_empty()
+                        || edge.bindings.iter().any(|binding| match binding.transport {
+                            selected_instructions::SelectedValueTransport::Unused => false,
+                            selected_instructions::SelectedValueTransport::Registers {
+                                parameter,
+                                ..
+                            } => parameter != iv,
+                        })
                         || !edge.structural_bindings.is_empty()
                         || edge.structural_case.is_some())
                 {
@@ -923,6 +929,10 @@ pub(super) fn analyze_loop_at_header(
                             // A fixed count register (CL on x86) can require a copy.
                             // Preserve both the width and the original invariant.
                             masked_count = Some((dst, source));
+                        } else if let Some((result, node, shift)) = shifted_word
+                            && src == result
+                        {
+                            shifted_word = Some((dst, node, shift));
                         } else if let Some(&node) = dag_of.get(&src) {
                             dag_of.insert(dst, node);
                         } else if let Some(&entry) = desc_loads.get(&src) {
@@ -1369,6 +1379,13 @@ pub(super) fn analyze_loop_at_header(
                             uniform.insert(output.virtual_register, source);
                             continue;
                         }
+                        if let Some((result, shifted_node, shift)) = shifted_word
+                            && input.virtual_register == result
+                            && preserved >= 16
+                        {
+                            shifted_word = Some((output.virtual_register, shifted_node, shift));
+                            continue;
+                        }
                         let mut node = *dag_of.get(&input.virtual_register)?;
                         if preserved < inferred_elem_size? * 8 {
                             if widening.is_some() {
@@ -1426,6 +1443,18 @@ pub(super) fn analyze_loop_at_header(
                                 ValueExtension::Unknown
                             };
                             value_ext.insert(output.virtual_register, ext);
+                        }
+                    }
+                    SelectedInstructionKind::BitwiseAndI64Mask { width }
+                        if inst.operands.len() == 2
+                            && width >= 16
+                            && shifted_word.is_some_and(|(result, _, _)| {
+                                result == inst.operands[0].virtual_register
+                            }) =>
+                    {
+                        if let Some((_, shifted_node, shift)) = shifted_word {
+                            shifted_word =
+                                Some((inst.operands[1].virtual_register, shifted_node, shift));
                         }
                     }
                     SelectedInstructionKind::BitwiseAndI64Mask { width }

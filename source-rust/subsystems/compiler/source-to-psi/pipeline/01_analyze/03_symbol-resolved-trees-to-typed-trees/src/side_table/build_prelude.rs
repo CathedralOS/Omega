@@ -153,7 +153,7 @@ pub struct BuildTypeDeclarations {
     boolean_family: Option<SymbolId>,
     positive_widths: FlatFnvMap<u32, u32>,
     conformance_owners: Vec<u32>,
-    attached_methods: Vec<AttachedMethodEntry>,
+    attached_methods: AttachedMethods,
     trait_schemas: Vec<TraitSchemaEntry>,
     trait_schema_by_symbol: FlatFnvMap<u32, usize>,
     conformance_keys: Vec<ConformanceKeyEntry>,

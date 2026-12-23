@@ -142,11 +142,8 @@ machine guarded(
     strict: bool8
 ) -> bool8 {
     mutable search: Search = Search { .. };
-    let start: Step = Step { read: Read { id: left, length: left_length }, strict: false };
-    let goal: Step = Step {
-        read: Read { id: right, length: right_length },
-        strict: strict
-    };
+    let start: Step = Step { read: argument(program, left, left_length), strict: false };
+    let goal: Step = Step { read: argument(program, right, right_length), strict: strict };
     left != 0 && right != 0 && follow(program, branches, history, path, start, goal, @mutable search, 0)
 }
 
@@ -217,6 +214,19 @@ machine extend(
     }
 }
 
+// A length may arrive either as the collection for a length
+// contract, or as a scalar read in a comparison or arithmetic step.
+machine argument(
+    program: @|ir|::LoweredProgram,
+    id: u32,
+    length: bool8
+) -> Read {
+    match length {
+        true -> Read { id: id, length: true },
+        false -> read(program, id)
+    }
+}
+
 machine read(
     program: @|ir|::LoweredProgram,
     id: u32
@@ -238,22 +248,7 @@ machine same(
     transition {
         value.length != actual.length || value.id == 0 || actual.id == 0 -> false,
         value.id == actual.id -> true,
-        !value.length && |projections|::same_index(program, value.id, actual.id) -> true,
-        _ -> {
-            // A call can change the elements of a slice without changing
-            // the length carried by the parameter.
-            let owner: u32 = match value.length {
-                true -> |branches|::stable_collection_local(program, @program.types, value.id),
-                false -> 0
-            };
-            (owner != 0 && owner == |branches|::stable_collection_local(program, @program.types, actual.id)) || |projections|::same_path(
-                program,
-                history,
-                value.id,
-                actual.id,
-                0,
-                program.insts.length
-            )
-        }
+        value.length -> |projections|::same_collection(program, history, value.id, actual.id),
+        _ -> |projections|::same_index(program, value.id, actual.id) || |projections|::same_path(program, history, value.id, actual.id, 0, program.insts.length)
     }
 }

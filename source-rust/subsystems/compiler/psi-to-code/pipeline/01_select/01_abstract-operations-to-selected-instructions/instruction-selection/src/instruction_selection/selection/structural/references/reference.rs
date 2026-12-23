@@ -39,6 +39,25 @@ pub(crate) fn establish(
     {
         return Err(invalid());
     }
+    if address.pointer_slots.is_empty()
+        && address.indices.is_empty()
+        && address.byte_offset == 0
+        && address.storage.is_none()
+        && !address.load_pointer
+        && !address.load_codec
+        && address.codec.is_none()
+        && builder.transport.vector_ssa.spec(result.place).is_some()
+        && builder
+            .transport
+            .forward_packed_vectors(address.place, result.place)
+    {
+        builder.pending_provenance.operations.push(row.operation);
+        builder
+            .pending_provenance
+            .work
+            .extend(row.work.iter().cloned());
+        return Ok(());
+    }
     let (input, slots) = if address.pointer_slots.is_empty() {
         (
             place_pointer(builder, row, address.place, 0)?,

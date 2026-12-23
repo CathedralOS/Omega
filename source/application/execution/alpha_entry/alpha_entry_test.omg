@@ -3,6 +3,9 @@
 // multi-file same-package, and cross-package demand-driven compilation.
 
 use {compiler_alpha}/alpha.omg as compiler;
+use {build_input_trees}/staged_output_tree.omg as tree;
+use {compiler_build_inputs_anonymous_owner}/anonymous_owner.omg as content;
+use {wire}/hashes/digest_encoder.omg as de;
 use alpha_entry.omg as entry;
 use suppliers.omg;
 use installed_core.omg as installed;
@@ -216,10 +219,10 @@ machine put_named_workspace_identity(
             let digest_start: u64 = after_lin_len + 1u64;
             let after_lin_digest: u64 = put_zeroes_checked(buffer, digest_start, 32u64);
             let after_lineage: u64 = put_len_bytes(buffer, after_lin_digest, package_name);
-            let after_rev: u64 = put_len_bytes(buffer, after_lineage, "rev1");
-            let after_tree: u64 = put_len_bytes(buffer, after_rev, "tree1");
-            let after_content: u64 = put_len_bytes(buffer, after_tree, "content1");
-            put_len_bytes(buffer, after_content, "extra1")
+            let after_rev: u64 = put_len_bytes(buffer, after_lineage, "");
+            let after_tree: u64 = put_len_bytes(buffer, after_rev, "");
+            let after_content: u64 = put_len_bytes(buffer, after_tree, "0123456789abcdef0123456789abcdef");
+            put_len_bytes(buffer, after_content, "")
         }
     }
 }
@@ -479,6 +482,26 @@ machine contains_byte(
     }
 }
 
+// Build the expected owner directly from the fixture files and dependency
+// edges. The request decoder chooses their spans independently. Core revisions
+// follow the installed toolchain so a library update cannot stale this test.
+machine check_expected_owner(
+    actual: @[u8; 32],
+    pool: @[u8],
+    files: @[|tree|::TreeEntryRef],
+    edges: @[|content|::ResolvedDependencyEdgeRow]
+)
+    crashes? Trap {
+    mutable revisions: [[u8; 32]; 2];
+    mutable count: u64 = 0;
+    require_ok(|content|::retain_revision_in_slice(@mutable revisions[..], @mutable count, |installed|::snapshot()));
+    require_ok(|content|::retain_revision_in_slice(@mutable revisions[..], @mutable count, |installed|::default_build()));
+    require_ok(count == 2);
+    mutable encoder: |de|::DomainDigestEncoder;
+    let expected: |content|::OwnerDigestResult = |content|::derive_anonymous_content_owner(@mutable encoder, pool, files, edges, @revisions[..]);
+    require_ok(expected.status == |content|::ANON_OWNER_OK && |entry|::equal_bytes(@actual[..], @expected.digest[..]));
+}
+
 machine check_framing_and_single_file(
     workspace: @mutable |entry|::AlphaCompileWorkspace,
     response: @mutable [u8],
@@ -533,6 +556,10 @@ machine check_framing_and_single_file(
     require_ok(compiled.encoded && compiled.exit_code == |entry|::ALPHA_EXIT_COMPLETE && compiled.response_length > 31u64 && compiled.response_length <= |entry|::ALPHA_RESPONSE_CAPACITY);
     require_ok(response[0u64] == 1u8 && response[20u64] == 19u8 && response[21u64] == 31u8 && response[29u64] == 0u8 && response[30u64] == 0u8);
     require_ok(response[compiled.response_length - 1u64] == 20u8 && contains_byte(@response[31u64..compiled.response_length], 42u8, 0u64));
+
+    let expected_files: [|tree|::TreeEntryRef; 1] = [|tree|::TreeEntryRef { path_start: 0, path_len: 8, kind: |tree|::ENTRY_FILE, executable: false, payload_start: 8, payload_len: 27 }];
+    let expected_edges: [|content|::ResolvedDependencyEdgeRow; 0] = [];
+    check_expected_owner(@workspace.builds.owners[0].key, "main.omgmachine main() -> u8 { 42 }", @expected_files[..], @expected_edges[..]);
 
     // A changed commitment must prevent even a well-formed subject from compiling.
     require_ok(valid_length > 32 && valid_length <= request_buffer.length);
@@ -972,6 +999,116 @@ machine check_cross_package_and_refusals(
     require_ok(xp_out.encoded && xp_out.exit_code == |entry|::ALPHA_EXIT_COMPLETE && xp_out.response_length > 31u64);
     require_ok(response[0u64] == 1u8 && response[20u64] == 19u8 && response[xp_out.response_length - 1u64] == 20u8);
 
+    // Both scopes contribute edges even though the supplier key is shared.
+    let workspace_key: [u8; 32] = [
+        55,
+        233,
+        9,
+        154,
+        215,
+        245,
+        175,
+        240,
+        12,
+        41,
+        141,
+        207,
+        70,
+        38,
+        168,
+        92,
+        35,
+        226,
+        238,
+        222,
+        199,
+        106,
+        66,
+        124,
+        71,
+        173,
+        19,
+        39,
+        100,
+        69,
+        128,
+        239
+    ];
+    require_ok(|entry|::equal_bytes(@workspace.builds.owners[0].key[..], @workspace_key[..]));
+    let expected_files: [|tree|::TreeEntryRef; 2] = [
+        |tree|::TreeEntryRef {
+            path_start: 0,
+            path_len: 10,
+            kind: |tree|::ENTRY_FILE,
+            executable: false,
+            payload_start: 10,
+            payload_len: 72
+        },
+        |tree|::TreeEntryRef {
+            path_start: 82,
+            path_len: 8,
+            kind: |tree|::ENTRY_FILE,
+            executable: false,
+            payload_start: 90,
+            payload_len: 67
+        }
+    ];
+    let resolution_key: [u8; 32] = [
+        177,
+        161,
+        241,
+        25,
+        154,
+        85,
+        119,
+        120,
+        209,
+        85,
+        113,
+        231,
+        42,
+        155,
+        60,
+        172,
+        65,
+        177,
+        49,
+        219,
+        46,
+        21,
+        142,
+        36,
+        36,
+        242,
+        199,
+        227,
+        179,
+        34,
+        186,
+        179
+    ];
+    let expected_edges: [|content|::ResolvedDependencyEdgeRow; 2] = [
+        |content|::ResolvedDependencyEdgeRow {
+            purpose: |content|::DEP_PURPOSE_PRODUCT,
+            alias_start: 157,
+            alias_len: 3,
+            owner_digest: workspace_key,
+            resolution_digest: resolution_key
+        },
+        |content|::ResolvedDependencyEdgeRow {
+            purpose: |content|::DEP_PURPOSE_BUILD,
+            alias_start: 157,
+            alias_len: 3,
+            owner_digest: workspace_key,
+            resolution_digest: resolution_key
+        }
+    ];
+    check_expected_owner(
+        @workspace.builds.owners[1].key,
+        "helper.omguse {pkg}/sub/mod.omg; machine add_ten() -> u8 { |mod|::base() +% 10u8 }main.omguse helper.omg; machine main() -> u8 { |helper|::add_ten() +% 2u8 }pkg",
+        @expected_files[..],
+        @expected_edges[..]
+    );
     let supplier: |compiler|::Supplier = |compiler|::supplier(workspace.builds.build_edges[0u64]);
     require_ok(supplier.requester_package == 1u32 && supplier.target_package == 0u32);
     require_ok(|compiler|::precedes(workspace.builds.product_edges[0u64], workspace.builds.build_edges[0u64]));

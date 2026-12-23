@@ -32,9 +32,24 @@ pub struct TargetOperationPlan {
     pub borrowed_storage_layouts: runtime_abi::NativeBorrowedStorageLayouts, // Native storage geometry of borrowed boundary inputs and owned roots reached by foreign calls.
     pub publication: target_vocabulary::NativePublicationFacts,
     pub proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
+    pub place_facts: Vec<(MachineId, Vec<operation_operands::place_facts::PlaceFact>)>,
+    pub inlined_origins: Vec<(
+        MachineId,
+        operation_operands::place_facts::InlinedProvenanceOrigins,
+    )>,
 }
 
 impl TargetOperationPlan {
+    pub fn inlined_origins_for(
+        &self,
+        machine: MachineId,
+    ) -> Option<&operation_operands::place_facts::InlinedProvenanceOrigins> {
+        self.inlined_origins
+            .binary_search_by_key(&machine, |(id, _)| *id)
+            .ok()
+            .map(|index| &self.inlined_origins[index].1)
+    }
+
     pub fn function(&self, machine: MachineId) -> Option<&TargetFunction> {
         // MachineIds are 1-based and dense in the common case, so probe `machine - 1` first
         // before falling back to binary search (when sorted) or a linear scan.

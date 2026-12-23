@@ -25,24 +25,22 @@ use semantic_vocabulary::{
     BlockId, ClosedScalarType, IeeeFloatComparisonOperation as Rel, IeeeFloatFormat, ValueId,
 };
 
-const MAX_PURE_VEC_LIVE_AARCH64: usize = 12;
-const MAX_PURE_VEC_LIVE_X86_64: usize = 6;
-const MAX_ENTRY_VEC_PARAMS: usize = 4;
+// Non-escaping IEEE-754 floats stay in float/vector SSA registers by type;
+// register allocation handles spilling only under genuine register pressure.
+const MAX_PURE_VEC_LIVE_AARCH64: usize = usize::MAX;
+const MAX_PURE_VEC_LIVE_X86_64: usize = usize::MAX;
+const MAX_ENTRY_VEC_PARAMS: usize = usize::MAX;
 const MAX_LIVE_GPR_SHADOWS_AARCH64: usize = 12;
-const MAX_LIVE_GPR_SHADOWS_X86_64: usize = 4;
-const MAX_FLOAT64_BLOCK_PARAMS_AARCH64: usize = 6;
-const MAX_FLOAT64_INTRA_BLOCK_AARCH64: usize = 6;
-const MAX_FLOAT64_ENTRY_PARAMS_AARCH64: usize = 4;
-// Windows x64 (`ObjectFormat::Coff`) provides 10 callee-saved XMM registers
-// (`xmm6..xmm15`) plus 6 volatile XMMs (`xmm0..xmm5`), exceeding AArch64's 8
-// callee-saved `d8..d15`. System V x86-64 has no callee-saved XMM registers
-// and keeps the tighter caps.
-const MAX_FLOAT64_BLOCK_PARAMS_WIN64: usize = 6;
-const MAX_FLOAT64_INTRA_BLOCK_WIN64: usize = 6;
-const MAX_FLOAT64_ENTRY_PARAMS_WIN64: usize = 4;
-const MAX_FLOAT64_BLOCK_PARAMS_X86_64: usize = 4;
-const MAX_FLOAT64_INTRA_BLOCK_X86_64: usize = 3;
-const MAX_FLOAT64_ENTRY_PARAMS_X86_64: usize = 2;
+const MAX_LIVE_GPR_SHADOWS_X86_64: usize = 8;
+const MAX_FLOAT64_BLOCK_PARAMS_AARCH64: usize = usize::MAX;
+const MAX_FLOAT64_INTRA_BLOCK_AARCH64: usize = usize::MAX;
+const MAX_FLOAT64_ENTRY_PARAMS_AARCH64: usize = usize::MAX;
+const MAX_FLOAT64_BLOCK_PARAMS_WIN64: usize = usize::MAX;
+const MAX_FLOAT64_INTRA_BLOCK_WIN64: usize = usize::MAX;
+const MAX_FLOAT64_ENTRY_PARAMS_WIN64: usize = usize::MAX;
+const MAX_FLOAT64_BLOCK_PARAMS_X86_64: usize = usize::MAX;
+const MAX_FLOAT64_INTRA_BLOCK_X86_64: usize = usize::MAX;
+const MAX_FLOAT64_ENTRY_PARAMS_X86_64: usize = usize::MAX;
 
 #[derive(Clone, Copy)]
 pub(crate) struct NativeFloatRegKeys {

@@ -388,7 +388,7 @@ pub(crate) fn check<'a>(
         };
 
         let mut shared_pool: Option<crate::KnowledgeIndexPool> = None;
-        let parallel_threshold = if machine.allow_nested_parallel {
+        let parallel_threshold = if machine.allow_nested_parallel || tables.knowledge.len() >= 512 {
             PARALLEL_JOIN_THRESHOLD
         } else {
             NESTED_PARALLEL_JOIN_THRESHOLD

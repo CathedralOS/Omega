@@ -12,8 +12,8 @@ use selected_instructions::{
 };
 use semantic_vocabulary::{IntegerValue, ScalarType};
 
-use super::block_promotion::is_call_like_inst;
 use super::cleanup::{collect_settled_blocks, merge_provenance_into};
+use super::is_call_like_inst;
 use super::strength_reduce::spill_register_of_memory_access;
 
 const MAX_MAT_CSE_DISTANCE: usize = 32; // Bounded to avoid extending constant live ranges into register pressure spikes.
@@ -871,6 +871,11 @@ mod tests {
                         },
                         byte_size: 8,
                         alignment: 8,
+                        reason: selected_instructions::StackSlotReason::for_test_slot(
+                            LocalStorageSlotId::Spill {
+                                register: VirtualRegisterId(1),
+                            },
+                        ),
                     }]
                 } else {
                     vec![]

@@ -55,8 +55,7 @@ data Rank [copy] {
     upper_local: u32;
     upper_parameter: u64;
     upper_carrier: u32;
-    upper_field_symbol: u32;
-    upper_field: u32;
+    upper_path: |ir|::FieldPath;
     upper_is_length: bool8;
     bounded_distance: bool8;
     fixed_limit: u64;
@@ -65,62 +64,30 @@ data Rank [copy] {
     offset: u64;
 }
 
-// Resolve the declaration on this immutable parameter to the one-based
-// field used by entry guards and branch comparisons. Exact subtraction
-// needs the bound on entry. A clamped distance is defined on either side.
+// An exact distance needs the same bound at entry. A clamped
+// distance is defined even if the cursor has crossed its endpoint.
 machine projected_field(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     owner: u32,
     progress: |ir|::RankingComponent,
-    record_type: u32
-) -> u32 {
-    transition progress.rank_upper_field_symbol == 0 {
-        true -> 0,
-        false ->
-            match |ir|::record_for(program, |types|::type_data_a(@facts.pool, record_type)) {
-                |ir|::SourceRecord::Fields { first, count } -> find(program, facts, owner, progress, first, count),
-                _ -> 0
-            }
-    }
-
-    machine find(
-        program: @|ir|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        owner: u32,
-        progress: |ir|::RankingComponent,
-        first: u32,
-        field: u32
-    ) -> u32
-        terminates by field {
-        let end: u64 = (first as u64) + (field as u64);
-        transition {
-            field == 0 || end == 0 || end > program.field_count || end > program.fields.length -> 0,
-            program.fields[end - 1].symbol != progress.rank_upper_field_symbol -> find(program, facts, owner, progress, first, field - 1),
-            !|record_limits|::u64_field(program, facts, progress.rank_upper_local, field) -> 0,
-            progress.bounded_distance -> field,
-            _ -> {
-                let branches: [|branch_bounds|::Branch; 0] = [];
-                let empty: |branch_bounds|::BlockSet = |branch_bounds|::BlockSet { .. };
-                match |record_limits|::bounded_cursor(
-                        program,
-                        owner,
-                        progress.rank_local,
-                        |record_limits|::CursorLimit::Field {
-                            record: progress.rank_upper_local,
-                            field: field,
-                            strict: false
-                        },
-                        @branches[..],
-                        @empty,
-                        @empty
-                    ) {
-                    true -> field,
-                    false -> 0
-                }
-            }
-        }
-    }
+    carrier: u32
+) -> bool8 {
+    let branches: [|branch_bounds|::Branch; 0] = [];
+    let empty: |branch_bounds|::BlockSet = |branch_bounds|::BlockSet { .. };
+    |record_limits|::valid_field(program, facts, progress.rank_upper_local, progress.rank_upper_path, carrier) && (progress.bounded_distance || |record_limits|::bounded_cursor(
+        program,
+        owner,
+        progress.rank_local,
+        |record_limits|::CursorLimit::Field {
+            record: progress.rank_upper_local,
+            path: progress.rank_upper_path,
+            strict: false
+        },
+        @branches[..],
+        @empty,
+        @empty
+    ))
 }
 
 // An exact literal distance must be defined on entry, even if the
@@ -176,7 +143,7 @@ machine rank(
     let start: u64 = owner.param_start as u64;
     transition {
         id <= start || id > program.locals.length || id > program.local_count as u64 || id - start > owner.param_count as u64 -> Rank { .. },
-        prog.rank_upper_field_symbol != 0 && (prog.rank_upper_local == 0 || prog.rank_upper_is_length || prog.fixed_limit != 0 || prog.rank_scale != 1 || prog.rank_offset != 0) ->
+        prog.rank_upper_path.field != 0 && (prog.rank_upper_local == 0 || prog.rank_upper_is_length || prog.fixed_limit != 0 || prog.rank_scale != 1 || prog.rank_offset != 0) ->
             Rank { .. },
         _ -> {
             let local: |ir|::LoweredLocal = program.locals[id - 1];
@@ -207,9 +174,9 @@ machine rank(
                             let upper_ty: u32 = upper_loc.type_id;
                             let upper_is_ref: bool8 = |types|::type_kind(@facts.pool, upper_ty) == |types|::TY_KIND_REFERENCE;
                             let upper_kind: u8 = |types|::type_kind(@facts.pool, |types|::reference_carrier(@facts.pool, upper_ty));
-                            let field: u32 = projected_field(program, facts, (slot + 1) as u32, prog, upper_ty);
+                            let field: u32 = prog.rank_upper_path.field;
                             let upper_ok: bool8 = upper_loc.is_param && match {
-                                prog.rank_upper_field_symbol != 0 -> ty == |types|::TYPE_U64 && field != 0,
+                                field != 0 -> projected_field(program, facts, (slot + 1) as u32, prog, ty),
                                 prog.rank_upper_is_length ->
                                     (!upper_loc.is_mutable || upper_is_ref) && (upper_kind == |types|::TY_KIND_SLICE || upper_kind == |types|::TY_KIND_ARRAY),
                                 _ -> !upper_loc.is_mutable && upper_ty == ty
@@ -224,8 +191,7 @@ machine rank(
                                         upper_local: upper_id as u32,
                                         upper_parameter: (upper_id - 1) - start,
                                         upper_carrier: upper_ty,
-                                        upper_field_symbol: prog.rank_upper_field_symbol,
-                                        upper_field: field,
+                                        upper_path: prog.rank_upper_path,
                                         upper_is_length: prog.rank_upper_is_length,
                                         bounded_distance: prog.bounded_distance,
                                         fixed_limit: 0,
@@ -506,7 +472,7 @@ machine compare_affine_difference(
     let upper_arg: u64 = (call.arg_b as u64) +| target.upper_parameter;
     let fixed: bool8 = source.fixed_limit != 0;
     transition {
-        source.upper_field_symbol != target.upper_field_symbol || (source.upper_field_symbol != 0 && source.upper_carrier != target.upper_carrier) ->
+        !|record_limits|::same_path(program, source.upper_path, target.upper_path, program.field_prefix_count as u64) || (source.upper_path.field != 0 && source.upper_carrier != target.upper_carrier) ->
             Comparison::Unknown,
         source.bounded_distance != target.bounded_distance || source.fixed_limit != target.fixed_limit || source.scale == 0 || source.scale != target.scale || source.upper_is_length != target.upper_is_length || source.carrier != target.carrier || target.parameter >= call.imm_u64 || cursor_arg >= program.args.length || cursor_arg >= program.arg_count as u64 ->
             Comparison::Unknown,
@@ -795,7 +761,7 @@ machine rank_at_call(
             && slot < workspace.dominators.length {
         true -> {
             let guard: |check_workspace|::Dominators = workspace.dominators[slot];
-            source.positive_distance = match source.upper_field != 0 {
+            source.positive_distance = match source.upper_path.field != 0 {
                 true ->
                     |record_limits|::bounded_cursor(
                         program,
@@ -803,7 +769,7 @@ machine rank_at_call(
                         source.local,
                         |record_limits|::CursorLimit::Field {
                             record: source.upper_local,
-                            field: source.upper_field,
+                            path: source.upper_path,
                             strict: true
                         },
                         @workspace.branches[..],
@@ -1653,7 +1619,7 @@ public machine check(
             remaining == 0 || remaining > program.rank_components.length -> false,
             _ -> {
                 let part: |ir|::RankingComponent = component(program, slot, remaining - 1);
-                transition (part.rank_upper_field_symbol != 0 || (part.fixed_limit != 0 && !part.bounded_distance)) && rank(program, facts, slot, remaining - 1).local == 0 {
+                transition (part.rank_upper_path.field != 0 || (part.fixed_limit != 0 && !part.bounded_distance)) && rank(program, facts, slot, remaining - 1).local == 0 {
                     true -> true,
                     false -> undefined_difference(program, facts, slot, remaining - 1)
                 }
@@ -1860,8 +1826,8 @@ machine refine_inherited_scc_ranks(
                                         let src_rank: Rank = ranks[caller_slot];
                                         let dst_rank: Rank = ranks[callee_slot];
                                         // Forwarding the cursor alone drops the endpoint.
-                                        match src_rank.local != 0u32 && !src_rank.length && src_rank.upper_field_symbol == 0 && src_rank.fixed_limit == 0
-                                                && dst_rank.local == 0u32 && program.progress[callee_slot].rank_count <= 1 && component(program, callee_slot, 0).rank_upper_field_symbol == 0
+                                        match src_rank.local != 0u32 && !src_rank.length && src_rank.upper_path.field == 0 && src_rank.fixed_limit == 0
+                                                && dst_rank.local == 0u32 && program.progress[callee_slot].rank_count <= 1 && component(program, callee_slot, 0).rank_upper_path.field == 0
                                                 && component(program, callee_slot, 0).fixed_limit == 0 && graph.component[caller_slot] != 0u64
                                                 && graph.component[caller_slot] == graph.component[callee_slot] {
                                             false -> changed,

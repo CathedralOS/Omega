@@ -1573,6 +1573,11 @@ mod tests {
                 },
                 byte_size: 8,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::for_test_slot(
+                    LocalStorageSlotId::Spill {
+                        register: VirtualRegisterId(1),
+                    },
+                ),
             }],
             vec![SelectedMemoryAccess {
                 instruction: SelectedInstructionId(5),

@@ -230,6 +230,8 @@ fn forward_fixed_views_inner(
                     SelectedInstructionKind::CopyI64
                         | SelectedInstructionKind::CopyFloat64
                         | SelectedInstructionKind::PackedCopy128Reg
+                        | SelectedInstructionKind::PackedCopy256Reg
+                        | SelectedInstructionKind::PackedCopy512Reg
                 )
             })
     });
@@ -500,6 +502,8 @@ fn forward_fixed_views_inner(
                 SelectedInstructionKind::CopyI64
                     | SelectedInstructionKind::CopyFloat64
                     | SelectedInstructionKind::PackedCopy128Reg
+                    | SelectedInstructionKind::PackedCopy256Reg
+                    | SelectedInstructionKind::PackedCopy512Reg
             ) && inst.operands.len() == 2
                 && inst.operands[0].access == RegisterOperandAccess::Use
                 && inst.operands[1].access == RegisterOperandAccess::Def

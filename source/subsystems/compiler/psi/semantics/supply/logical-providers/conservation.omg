@@ -1,3 +1,5 @@
+use {psi_interfaces_provider_contracts}/providers.omg as contracts;
+use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg as forwarding;
 // Port of `source-rust/subsystems/compiler/psi/semantics/src/supply/provider_candidates/conservation.rs`.
 
 public const CONS_OK: u8 = 0u8;
@@ -13,21 +15,12 @@ public data ParamSlot [copy] {
     place_id: u32;
     type_id: u32;
     position: u32;
-}
-
-public data RefinementPair [copy] {
-    boundary_index: u32;
-    candidate_index: u32;
+    owned: bool8;
 }
 
 public data FormalMapping [copy] {
     formal_place: u32;
     actual_place: u32;
-}
-
-public data ConservationClause [copy] {
-    left_place: u32;
-    right_place: u32;
 }
 
 public data FormalMapResult [copy] {
@@ -38,7 +31,7 @@ public data FormalMapResult [copy] {
 machine validate_param_mappings_step(
     boundary_params: @[ParamSlot],
     body_params: @[ParamSlot],
-    refinements: @[RefinementPair],
+    refinements: @[|contracts|::ProviderParameterRefinement],
     idx: u64,
     len: u64
 ) -> u8
@@ -50,7 +43,7 @@ machine validate_param_mappings_step(
     transition idx == len {
         true -> CONS_OK,
         false -> {
-            let r: RefinementPair = refinements[idx];
+            let r: |contracts|::ProviderParameterRefinement = refinements[idx];
             transition (r.boundary_index as u64) != idx || (r.candidate_index as u64) != idx {
                 true -> CONS_PARAM_PERMUTED,
                 false -> {
@@ -320,7 +313,7 @@ machine sort_mappings_nlogn(
 public machine build_formal_places(
     boundary_params: @[ParamSlot],
     body_params: @[ParamSlot],
-    refinements: @[RefinementPair],
+    refinements: @[|contracts|::ProviderParameterRefinement],
     param_count: u64,
     boundary_result_place: u32,
     boundary_result_type: u32,
@@ -438,70 +431,202 @@ machine bsearch_mapping_step(
     }
 }
 
-machine ensures_contains_step(
-    ensures: @[ConservationClause],
-    idx: u64,
+machine matches_side(
+    required: |forwarding|::ContentLawSide,
+    offered: |forwarding|::ContentLawSide,
+    mapped: u32
+) -> bool8 {
+    required.is_projection && offered.is_projection && required.projection == offered.projection && offered.root_place == (mapped as u64) && required.version == offered.version
+        && required.path_tag == offered.path_tag && required.has_case_step == offered.has_case_step
+}
+
+machine promised(
+    required: |forwarding|::ContentLaw,
     left: u32,
-    right: u32
+    right: u32,
+    clauses: @[|forwarding|::ContentLaw],
+    index: u64
 ) -> bool8
-    requires idx <=
-    ensures.length
-    terminates by
-    ensures.length - idx {
-    transition idx == ensures.length {
-        true -> false,
-        false -> {
-            let e: ConservationClause = ensures [idx];
-            transition e.left_place == left && e.right_place == right {
+    requires index <= clauses.length
+    terminates by clauses.length - index {
+    transition index < clauses.length {
+        false -> false,
+        true -> {
+            let offer: |forwarding|::ContentLaw = clauses[index];
+            match offer.algebra == required.algebra && matches_side(required.left, offer.left, left) && matches_side(required.right, offer.right, right) {
                 true -> true,
-                false -> ensures_contains_step(ensures, idx + 1u64, left, right)
+                false -> promised(required, left, right, clauses, index + 1u64)
             }
         }
     }
 }
 
-machine verify_guarantees_step(
-    guarantees: @[ConservationClause],
-    idx: u64,
-    len: u64,
-    mappings: @[FormalMapping],
-    map_len: u64,
-    ensures: @[ConservationClause]
-) -> u8
-    requires idx <= len
-    requires len <= guarantees.length
-    requires map_len <= mappings.length
-    terminates by len - idx {
-    transition idx == len {
-        true -> CONS_OK,
-        false -> {
-            let g: ConservationClause = guarantees[idx];
-            let l: PlaceLookup = bsearch_mapping_step(mappings, 0u64, map_len, g.left_place);
-            let r: PlaceLookup = bsearch_mapping_step(mappings, 0u64, map_len, g.right_place);
-            transition l.found && r.found && ensures_contains_step(ensures, 0u64, l.actual_place, r.actual_place) {
-                false -> CONS_MISSING_ENSURE,
-                true -> verify_guarantees_step(guarantees, idx + 1u64, len, mappings, map_len, ensures)
-            }
-        }
-    }
-}
-
-// Mirrors `match_declared_guarantees`.
 public machine match_declared_guarantees(
-    guarantees: @[ConservationClause],
-    guarantees_len: u64,
+    guarantees: @[|forwarding|::ContentLaw],
     mappings: @[FormalMapping],
-    map_len: u64,
-    ensures: @[ConservationClause]
+    clauses: @[|forwarding|::ContentLaw]
+) -> u8 {
+    transition {
+        guarantees.length == 0 -> CONS_NO_GUARANTEES,
+        !mappings_strictly_sorted(mappings, mappings.length) -> CONS_MISSING_ENSURE,
+        _ -> verify(guarantees, mappings, clauses, 0)
+    }
+
+    machine verify(
+        guarantees: @[|forwarding|::ContentLaw],
+        mappings: @[FormalMapping],
+        clauses: @[|forwarding|::ContentLaw],
+        index: u64
+    ) -> u8
+        requires index <= guarantees.length
+        terminates by guarantees.length - index {
+        transition index < guarantees.length {
+            false -> CONS_OK,
+            true -> {
+                let required: |forwarding|::ContentLaw = guarantees[index];
+                match required.left.root_place <= 4294967295u64 && required.right.root_place <= 4294967295u64 {
+                    false -> CONS_MISSING_ENSURE,
+                    true -> {
+                        let left: PlaceLookup = bsearch_mapping_step(mappings, 0, mappings.length, required.left.root_place as u32);
+                        let right: PlaceLookup = bsearch_mapping_step(mappings, 0, mappings.length, required.right.root_place as u32);
+                        match left.found && right.found && promised(required, left.actual_place, right.actual_place, clauses, 0) {
+                            false -> CONS_MISSING_ENSURE,
+                            true -> verify(guarantees, mappings, clauses, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The contract and body refer to the same module stores. Slices are checked
+// before building the substitution or inspecting the provider's returns.
+public data Range [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data ContentContract [copy] {
+    parameters: Range;
+    laws: Range;
+    has_structural_result: bool8;
+    result_place: u32;
+    result_type: u32;
+}
+
+public data ContentBody [copy] {
+    contract: ContentContract;
+    claims: Range;
+    operations: Range;
+    returns: Range;
+}
+
+public const CONS_INVALID_RANGE: u8 = 8u8;
+public const CONS_UNPROVED_RETURN: u8 = 9u8;
+
+machine owned_input(
+    parameters: @[ParamSlot],
+    place: u64,
+    cursor: u64
+) -> bool8
+    requires cursor <= parameters.length
+    terminates by parameters.length - cursor {
+    transition {
+        cursor >= parameters.length -> false,
+        (parameters[cursor].place_id as u64) == place -> parameters[cursor].owned,
+        _ -> owned_input(parameters, place, cursor + 1)
+    }
+}
+
+machine checked_returns(
+    parameters: @[ParamSlot],
+    result_place: u32,
+    laws: @[|forwarding|::ContentLaw],
+    claims: @[|forwarding|::EntryClaimRow],
+    operations: @[|forwarding|::ForwardingOp],
+    returns: @[|forwarding|::ForwardingBlockTerm],
+    index: u64
 ) -> u8
-    requires guarantees_len <= guarantees.length
-    requires map_len <= mappings.length {
-    transition guarantees_len == 0u64 {
-        true -> CONS_NO_GUARANTEES,
-        false -> {
-            transition mappings_strictly_sorted(mappings, map_len) {
-                false -> CONS_MISSING_ENSURE,
-                true -> verify_guarantees_step(guarantees, 0u64, guarantees_len, mappings, map_len, ensures)
+    requires index <= laws.length
+    terminates by laws.length - index {
+    transition index < laws.length {
+        false -> CONS_OK,
+        true -> {
+            let law: |forwarding|::ContentLaw = laws[index];
+            let subjects: |forwarding|::ForwardingSubjects = |forwarding|::projection_subjects(law);
+            let owned: bool8 = subjects.ok && owned_input(parameters, subjects.entry_place, 0);
+            let proof: |forwarding|::ForwardingOutcome = |forwarding|::check_forwarding_body(law, result_place as u64, owned, claims, operations, returns);
+            match proof.ok {
+                false -> CONS_UNPROVED_RETURN,
+                true -> checked_returns(parameters, result_place, laws, claims, operations, returns, index + 1)
+            }
+        }
+    }
+}
+
+public machine verify(
+    boundary: ContentContract,
+    body: ContentBody,
+    refinement: |contracts|::ProviderRefinement,
+    parameters: @[ParamSlot],
+    positions: @[|contracts|::ProviderParameterRefinement],
+    laws: @[|forwarding|::ContentLaw],
+    claims: @[|forwarding|::EntryClaimRow],
+    operations: @[|forwarding|::ForwardingOp],
+    returns: @[|forwarding|::ForwardingBlockTerm],
+    scratch: @mutable [FormalMapping]
+) -> u8 {
+    let actual: ContentContract = body.contract;
+    let start: u64 = refinement.positional_params_start;
+    let count: u64 = refinement.positional_params_len;
+    transition {
+        boundary.laws.start > boundary.laws.end || boundary.laws.end > laws.length -> CONS_INVALID_RANGE,
+        boundary.laws.start == boundary.laws.end -> CONS_OK,
+        actual.laws.start > actual.laws.end || actual.laws.end > laws.length -> CONS_INVALID_RANGE,
+        boundary.parameters.start > boundary.parameters.end || boundary.parameters.end > parameters.length -> CONS_INVALID_RANGE,
+        actual.parameters.start > actual.parameters.end || actual.parameters.end > parameters.length -> CONS_INVALID_RANGE,
+        body.claims.start > body.claims.end || body.claims.end > claims.length -> CONS_INVALID_RANGE,
+        body.operations.start > body.operations.end || body.operations.end > operations.length -> CONS_INVALID_RANGE,
+        body.returns.start > body.returns.end || body.returns.end > returns.length -> CONS_INVALID_RANGE,
+        start > positions.length || count > positions.length - start -> CONS_INVALID_RANGE,
+        !boundary.has_structural_result || !actual.has_structural_result -> CONS_RESULT_MISMATCH,
+        _ -> {
+            let inputs: @[ParamSlot] = @parameters[boundary.parameters.start..boundary.parameters.end];
+            let formals: @[ParamSlot] = @parameters[actual.parameters.start..actual.parameters.end];
+            let pairs: @[|contracts|::ProviderParameterRefinement] = @positions[start..start + count];
+            match inputs.length == count && formals.length == count && pairs.length == count {
+                false -> CONS_PARAM_COUNT_MISMATCH,
+                true -> {
+                    let map: FormalMapResult = build_formal_places(
+                        inputs,
+                        formals,
+                        pairs,
+                        count,
+                        boundary.result_place,
+                        boundary.result_type,
+                        actual.result_place,
+                        actual.result_type,
+                        scratch
+                    );
+                    let obligations: @[|forwarding|::ContentLaw] = @laws[boundary.laws.start..boundary.laws.end];
+                    let promises: @[|forwarding|::ContentLaw] = @laws[actual.laws.start..actual.laws.end];
+                    match {
+                        map.status != CONS_OK -> map.status,
+                        map.count > scratch.length -> CONS_INVALID_RANGE,
+                        match_declared_guarantees(obligations, @scratch[..map.count], promises) != CONS_OK -> CONS_MISSING_ENSURE,
+                        _ ->
+                            checked_returns(
+                                formals,
+                                actual.result_place,
+                                promises,
+                                @claims[body.claims.start..body.claims.end],
+                                @operations[body.operations.start..body.operations.end],
+                                @returns[body.returns.start..body.returns.end],
+                                0
+                            )
+                    }
+                }
             }
         }
     }

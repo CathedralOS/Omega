@@ -199,6 +199,12 @@ pub(crate) fn admit_abstract_body(
             lowering_facts.module(),
         )?;
     }
+    crate::abstract_inlining::inline_acyclic_calls(
+        &mut plan,
+        &mut unit,
+        &lowering_facts,
+        selections,
+    )?;
     if !selections.contains(optimization_core::Optimization::SelectedPackedVectorPromotion) {
         plan.structural_types = plan
             .structural_types

@@ -540,8 +540,17 @@ pub(super) fn compilation_inputs_digest(
     Ok(hasher.finish())
 }
 
+pub(super) fn has_retained_records() -> bool {
+    RETAINED_BUNDLED_RECORDS.get().is_some_and(|table| {
+        table
+            .lock()
+            .is_ok_and(|entries| !entries.entries.is_empty())
+    })
+}
+
 pub(super) fn load_record(key: [u8; 32]) -> Option<Arc<BundledStoreRecord>> {
-    let entries = retained_records().lock().ok()?;
+    let table = RETAINED_BUNDLED_RECORDS.get()?;
+    let entries = table.lock().ok()?;
     entries.get(&key).map(Arc::clone)
 }
 

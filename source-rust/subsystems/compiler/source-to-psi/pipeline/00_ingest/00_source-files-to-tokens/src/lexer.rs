@@ -43,8 +43,10 @@ mod simd_compact;
 mod simd_neon_pass2;
 
 pub use bitmask_index::{
-    BitmaskTokenCursor, BitmaskTokenIndex, BitmaskTokenScratch, ParallelBitmaskScratch,
-    index_unit_bitmask_reusing, index_units_bitmask_parallel, index_units_bitmask_parallel_reusing,
+    BitmaskTokenCursor, BitmaskTokenIndex, BitmaskTokenScratch, NonTriviaBitmaskIndex,
+    NonTriviaBitmaskScratch, ParallelBitmaskScratch, index_unit_bitmask_reusing,
+    index_unit_non_trivia_bitmask_reusing, index_units_bitmask_parallel,
+    index_units_bitmask_parallel_reusing,
 };
 pub use pull_cursor::{LOOKAHEAD_RING_CAPACITY, PullToken, PullTokenCursor};
 pub use simd_compact::{
@@ -212,6 +214,90 @@ fn classify_special_wide_token(
         );
     }
     classify_multi_punct_or_comment_compact(source, bytes, start, end, end - start)
+}
+
+/// Materializes a trivia-free [`TokenStream`] containing only the non-trivia tokens marked in
+/// `index`, writing exact exclusive token ends into `ends`, reusing `scratch` and `ends`.
+pub fn materialize_non_trivia_stream_with_ends_reusing<'source>(
+    index: &NonTriviaBitmaskIndex<'source>,
+    scratch: &mut TokenScratch,
+    ends: &mut Vec<u32>,
+) -> TokenStream<'source> {
+    let source = index.source();
+    let non_trivia_count = index.non_trivia_len();
+    let mut tokens = TokenStream::with_scratch(source, non_trivia_count, scratch);
+    ends.clear();
+    if non_trivia_count == 0 {
+        tokens.build_with(|_kinds, starts, _decoded_entries, _decoded_bytes| {
+            starts.push(source.len() as u32);
+        });
+        return tokens;
+    }
+    let bytes = source.as_bytes();
+    let starts_masks = index.starts_masks();
+    let non_trivia_masks = index.non_trivia_masks();
+    tokens.build_with(|kinds, starts, decoded_entries, decoded_bytes| {
+        let fast_count = simd::compact_and_fill_non_trivia_with_ends(
+            bytes,
+            starts_masks,
+            non_trivia_masks,
+            non_trivia_count,
+            starts,
+            ends,
+            kinds,
+            &FAST_TOKEN_KIND_128,
+            &WIDE_FAST_KIND_128,
+            &FIRST_PREFIX_MASK_128,
+            &SECOND_PREFIX_MASK_128,
+            simd::FastSimdKinds {
+                identifier: CompactTokenKind::IDENTIFIER,
+                dec_int_suffix: COMPACT_DEC_INT_SUFFIX,
+                arrow: CompactTokenKind::encode_punctuation(PunctuationKind::Arrow),
+                dot_dot: CompactTokenKind::encode_punctuation(PunctuationKind::DotDot),
+                less_equal: CompactTokenKind::encode_punctuation(PunctuationKind::LessEqual),
+                comment_line: CompactTokenKind::COMMENT_LINE,
+            },
+            |word, start, width, base| resolve_fast_kind_from_word(bytes, start, word, width, base),
+            |token_index, start, end, first| {
+                classify_special_wide_token(
+                    source,
+                    bytes,
+                    token_index,
+                    start,
+                    end,
+                    first,
+                    decoded_entries,
+                    decoded_bytes,
+                )
+            },
+        );
+        for token_index in fast_count..non_trivia_count {
+            let start = starts[token_index] as usize;
+            let end = ends[token_index] as usize;
+            let width = end - start;
+            let first = bytes[start];
+            let code = if width == 1 {
+                FAST_TOKEN_KIND_U8[first as usize]
+            } else if SPECIAL_WIDE_FIRST[first as usize] != 0 {
+                classify_special_wide_token(
+                    source,
+                    bytes,
+                    token_index,
+                    start,
+                    end,
+                    first,
+                    decoded_entries,
+                    decoded_bytes,
+                )
+            } else if first >= b'A' && first != b'|' {
+                classify_ident_or_keyword_compact(bytes, start, width)
+            } else {
+                classify_multi_punct_or_comment_compact(source, bytes, start, end, width)
+            };
+            kinds.push(code);
+        }
+    });
+    tokens
 }
 
 /// Scans one admitted source into a 5-byte/token SoA [`TokenStream`], reusing `scratch`.
@@ -1017,6 +1103,75 @@ mod tests {
                         );
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn non_trivia_bitmask_and_materialized_stream_match_scalar_oracle() {
+        let mut nt_scratch = NonTriviaBitmaskScratch::default();
+        let mut stream_scratch = TokenScratch::default();
+        let mut scalar_scratch = TokenScratch::default();
+        let mut ends_buf = Vec::new();
+        let cases = [
+            "use process_list/platforms/darwin/bindings.omg as darwin_process_list;\n",
+            "a / b; a /= b; a /% b; a /| b; a /! b; // comment\n/* block */ x + 1\n",
+            "data P { x: i32; } machine m(a: i32) -> i32 { \"str\\n\" + 42u64 }\n",
+            "a >> b; a > > b; a +% b; a + % b; |alias|::Item; | alias |::Item;\n",
+            "0.5; 1.0; 1e+2; 1_. ; foo_0.bar; a:::b; a..=b; a<<%b;\n",
+        ];
+        for pad in 0usize..66 {
+            let prefix = " ".repeat(pad);
+            for case in cases {
+                let input = format!("{prefix}{case}");
+                let index = index_unit_non_trivia_bitmask_reusing(&input, &mut nt_scratch)
+                    .expect("valid input");
+                let nt_stream = materialize_non_trivia_stream_with_ends_reusing(
+                    &index,
+                    &mut stream_scratch,
+                    &mut ends_buf,
+                );
+                let sc_stream =
+                    lex_unit_scalar_oracle(&input, &mut scalar_scratch).expect("scalar valid");
+                let expected: Vec<_> = sc_stream
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, token)| !token.kind.is_trivia())
+                    .map(|(idx, token)| {
+                        (
+                            token.kind,
+                            token.span,
+                            sc_stream.literal_slice(idx).map(<[u8]>::to_vec),
+                        )
+                    })
+                    .collect();
+                assert_eq!(
+                    nt_stream.len(),
+                    expected.len(),
+                    "non-trivia len mismatch pad={pad} case={case:?}"
+                );
+                for (i, (exp_kind, exp_span, exp_lit)) in expected.iter().enumerate() {
+                    let start = nt_stream.starts()[i] as usize;
+                    let end = ends_buf[i] as usize;
+                    assert_eq!(
+                        nt_stream.kind(i),
+                        *exp_kind,
+                        "kind mismatch pad={pad} tok={i} case={case:?}"
+                    );
+                    assert_eq!(
+                        Span::new(start, end),
+                        *exp_span,
+                        "span mismatch pad={pad} tok={i} case={case:?}"
+                    );
+                    assert_eq!(
+                        nt_stream.literal_slice(i).map(<[u8]>::to_vec),
+                        *exp_lit,
+                        "literal mismatch pad={pad} tok={i} case={case:?}"
+                    );
+                }
+                nt_stream.recycle(&mut stream_scratch);
+                sc_stream.recycle(&mut scalar_scratch);
+                index.recycle(&mut nt_scratch);
             }
         }
     }

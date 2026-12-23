@@ -284,14 +284,12 @@ public machine machines_math_parse_machine_prefix(
     used: u32
 ) -> |machines|::MachineResult
     crashes? Trap {
-    mutable stack: |refs|::Stack;
     mutable seq_stack: |body|::SequenceStack;
-    |machines|::parse_machine_prefix(
+    |machines|::parse_machine_prefix_reusing(
         source,
         page,
         parameters,
         table,
-        @mutable stack,
         @mutable seq_stack,
         stream,
         cursor,

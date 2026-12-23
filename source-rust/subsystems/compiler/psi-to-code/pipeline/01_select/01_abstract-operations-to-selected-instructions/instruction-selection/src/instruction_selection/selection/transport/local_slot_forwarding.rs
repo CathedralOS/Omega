@@ -3420,6 +3420,7 @@ mod tests {
                 id: slot,
                 byte_size: 16,
                 alignment: 4,
+                reason: selected_instructions::StackSlotReason::for_test_slot(slot),
             });
         cleanup(&mut func);
 
@@ -3455,6 +3456,7 @@ mod tests {
                         id,
                         byte_size,
                         alignment,
+                        reason: selected_instructions::StackSlotReason::for_test_slot(id),
                     });
             };
         let zero_init_prefix = || {
@@ -3656,11 +3658,13 @@ mod tests {
             id: slot,
             byte_size: 320,
             alignment: 8,
+            reason: selected_instructions::StackSlotReason::for_test_slot(slot),
         });
         slots.push(selected_instructions::SelectedLocalStorageSlot {
             id: src_slot,
             byte_size: 320,
             alignment: 8,
+            reason: selected_instructions::StackSlotReason::for_test_slot(src_slot),
         });
         cleanup(&mut func);
         assert!(
@@ -3852,6 +3856,7 @@ mod tests {
                 id: slot,
                 byte_size: 8,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::for_test_slot(slot),
             });
         contracts
             .normalized_foreign_calls
@@ -4037,6 +4042,7 @@ mod tests {
                 id: structural_slot,
                 byte_size: 8,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::for_test_slot(structural_slot),
             });
         contracts
             .local_storage_slots
@@ -4044,6 +4050,7 @@ mod tests {
                 id: boundary_slot,
                 byte_size: 8,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::for_test_slot(boundary_slot),
             });
         contracts
             .normalized_foreign_calls
@@ -4173,6 +4180,7 @@ mod tests {
                 id: slot,
                 byte_size: 8,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::for_test_slot(slot),
             });
 
         assert!(
@@ -4288,6 +4296,7 @@ mod tests {
                     id: slot,
                     byte_size: 8,
                     alignment: 8,
+                    reason: selected_instructions::StackSlotReason::for_test_slot(slot),
                 });
             func
         };
@@ -4400,6 +4409,7 @@ mod tests {
                 id: slot,
                 byte_size: 8,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::for_test_slot(slot),
             });
         let mut cfg = None;
         assert!(

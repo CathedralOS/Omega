@@ -4,9 +4,32 @@ use cfg.omg;
 use chunk_liveness.omg as flow;
 use vectors/vec256-promotion/vec256_promotion.omg as vp;
 
-public data EdgeRead [copy] {
+public data SlotAccess [copy] {
     block: u64;
     slot: u32;
+}
+
+public machine word_stride(
+    count: u64
+) -> u64 {
+    count / 64 + match count % 64 == 0 {
+        true -> 0u64,
+        false -> 1u64
+    }
+}
+
+public machine valid_shape(
+    blocks: u64,
+    stride: u64,
+    words: u64
+) -> bool8 {
+    (stride == 0 || blocks <= 18446744073709551615u64 / stride) && words == blocks *% stride
+}
+
+public machine chunk_bit(
+    i: u64
+) -> u64 {
+    1u64 << ((i % 64) as u32)
 }
 
 public machine compute(
@@ -18,19 +41,15 @@ public machine compute(
     spans: @[|vp|::BlockSpan],
     instructions: @[|vp|::InstOp],
     chunks: @[|vp|::ChunkDesc],
-    reads: @[EdgeRead],
+    reads: @[SlotAccess],
     written: @mutable [u32],
     words: @mutable [|flow|::ChunkWord],
     pending: @mutable [|flow|::Pending]
 ) -> bool8 {
-    let stride: u64 = chunks.length / 64 + match chunks.length % 64 == 0 {
-        true -> 0u64,
-        false -> 1u64
-    };
+    let stride: u64 = word_stride(chunks.length);
     let valid: bool8 = match {
         !analysis.valid || spans.length != blocks.length || written.length < chunks.length -> false,
-        stride > 0 && blocks.length > 18446744073709551615u64 / stride -> false,
-        words.length != blocks.length *% stride || !ordered(chunks, 0) -> false,
+        !valid_shape(blocks.length, stride, words.length) || !ordered(chunks, 0) -> false,
         _ -> {
             reset(words, 0, 0);
             summarize(spans, instructions, chunks, stride, written, words, 0) && mark_reads(reads, blocks.length, chunks, stride, words, 0)
@@ -61,7 +80,7 @@ machine reset(
     }
 }
 
-machine ordered(
+public machine ordered(
     chunks: @[|vp|::ChunkDesc],
     i: u64
 ) -> bool8
@@ -83,7 +102,7 @@ machine ordered(
 
 // Chunks are canonical (slot, offset) pairs. Find the first chunk for
 // a slot once per access and only visit that slot's run.
-machine lower_bound(
+public machine lower_bound(
     chunks: @[|vp|::ChunkDesc],
     slot: u32,
     lo: u64,
@@ -105,7 +124,7 @@ machine lower_bound(
 }
 
 machine mark_reads(
-    reads: @[EdgeRead],
+    reads: @[SlotAccess],
     block_count: u64,
     chunks: @[|vp|::ChunkDesc],
     stride: u64,
@@ -117,7 +136,7 @@ machine mark_reads(
     transition i < reads.length {
         false -> true,
         true -> {
-            let read: EdgeRead = reads[i];
+            let read: SlotAccess = reads[i];
             let first: u64 = lower_bound(chunks, read.slot, 0, chunks.length);
             match read.block < block_count && mark_slot(chunks, first, read.slot, read.block *% stride, words) {
                 false -> false,
@@ -140,7 +159,7 @@ machine mark_reads(
             i == chunks.length || chunks[i].slot_id != slot -> true,
             index >= words.length -> false,
             _ -> {
-                words[index].edge_reads = words[index].edge_reads | (1u64 << ((i % 64) as u32));
+                words[index].edge_reads = words[index].edge_reads | (chunk_bit(i));
                 mark_slot(chunks, i + 1, slot, base, words)
             }
         }
@@ -207,12 +226,10 @@ machine scan(
         false -> true,
         true -> {
             let op: |vp|::InstOp = ops[i];
-            let load: bool8 = op.kind == |vp|::OP_LOAD64 || op.kind == |vp|::OP_PACKED_LOAD256 || op.kind == |vp|::OP_PACKED_LOAD128;
-            let store: bool8 = op.kind == |vp|::OP_STORE64 || op.kind == |vp|::OP_PACKED_STORE256 || op.kind == |vp|::OP_PACKED_STORE128;
-            // Escape analysis already handled virtual register uses.
-            // Escaped slots were excluded before these chunks were formed.
+            let load: bool8 = |vp|::is_load(op.kind);
+            let store: bool8 = |vp|::is_store(op.kind) || op.kind == |vp|::OP_SCALAR_CLOBBER;
             let ok: bool8 = match {
-                op.kind > |vp|::OP_PACKED_STORE128 -> false,
+                op.kind > |vp|::OP_PACKED_STORE128 || !|vp|::valid_width(op) -> false,
                 !load && !store -> true,
                 _ -> apply_access(op, store, chunks, written, words, base, lower_bound(chunks, op.slot_id, 0, chunks.length))
             };
@@ -241,7 +258,7 @@ machine apply_access(
         index >= words.length -> false,
         _ -> {
             let mask: u32 = |vp|::overlap_mask_32(chunks[i].chunk_offset, op.offset, op.access_bytes);
-            let bit: u64 = 1u64 << ((i % 64) as u32);
+            let bit: u64 = chunk_bit(i);
             match store {
                 true -> {
                     written[i] = written[i] | mask;

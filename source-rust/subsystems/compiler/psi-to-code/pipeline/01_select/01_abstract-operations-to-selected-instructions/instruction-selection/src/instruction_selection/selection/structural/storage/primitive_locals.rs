@@ -126,6 +126,138 @@ pub(crate) fn read(
         )?;
         return Ok(output);
     }
+    if !observes_descriptor_home
+        && pointer_slots.is_empty()
+        && (matches!(
+            &row.kind,
+            LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. }
+        ) || matches!(
+            &row.kind,
+            LegalizedScalarInstructionKind::PrimitiveScalarRead { indices, .. } if indices.is_empty()
+        ))
+        && let Some(spec) = builder.transport.vector_ssa.spec(place)
+    {
+        let chunk_offset = (byte_offset / spec.chunk_bytes) * spec.chunk_bytes;
+        let offset_in_chunk = byte_offset % spec.chunk_bytes;
+        if let Some(chunk_reg) =
+            builder
+                .transport
+                .packed_vector_chunk(place, chunk_offset, spec.chunk_bytes)
+        {
+            let shape = calling_conventions::terminal_layout::register_storage_shape(
+                definition.scalar_type,
+            )
+            .ok_or_else(invalid)?;
+            if spec.chunk_bytes == 16
+                && shape.byte_size == 8
+                && matches!(
+                    definition.scalar_type.as_checking(),
+                    semantic_vocabulary::ScalarType::Integer(_)
+                )
+            {
+                let direct = match offset_in_chunk {
+                    0 => builder
+                        .constraints
+                        .packed_to_gpr64
+                        .map(|key| (SelectedInstructionKind::PackedToGpr64, key)),
+                    8 => builder
+                        .constraints
+                        .packed_high_to_gpr64
+                        .map(|key| (SelectedInstructionKind::PackedHighToGpr64, key)),
+                    _ => None,
+                };
+                if let Some((extract_kind, extract_key)) = direct {
+                    let output = builder.register(
+                        definition.value,
+                        definition.definition_site,
+                        definition.scalar_type,
+                    )?;
+                    builder.emit(
+                        extract_kind,
+                        extract_key,
+                        &[chunk_reg, output],
+                        operation_provenance(row, vec![definition.value]),
+                    )?;
+                    return normalize_storage_load(builder, definition, output);
+                }
+            }
+            let slot = selected_instructions::LocalStorageSlotId::Boundary {
+                operation: row.operation,
+            };
+            let alignment = u16::try_from(spec.chunk_bytes).map_err(|_| invalid())?;
+            builder
+                .transport
+                .local_slots
+                .push(selected_instructions::SelectedLocalStorageSlot {
+                    id: slot,
+                    byte_size: spec.chunk_bytes,
+                    alignment,
+                    reason: selected_instructions::StackSlotReason::BoundaryStaging(row.operation),
+                });
+            let slot_ptr = super::super::transport_register(builder, place, 0)?;
+            builder.emit_frame_address(
+                selected_instructions::FrameStorageSlotId::Local(slot),
+                slot_ptr,
+                operation_provenance(row, Vec::new()),
+            )?;
+            let (store_kind, store_key) = match spec.chunk_bytes {
+                16 => (
+                    SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                    builder.constraints.packed_store_128.ok_or_else(invalid)?,
+                ),
+                32 => (
+                    SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+                    builder.constraints.packed_store_256.ok_or_else(invalid)?,
+                ),
+                64 => (
+                    SelectedInstructionKind::PackedStore512 { byte_offset: 0 },
+                    builder.constraints.packed_store_512.ok_or_else(invalid)?,
+                ),
+                _ => return Err(invalid()),
+            };
+            super::super::memory_at_origin(
+                builder,
+                selected_instructions::SelectedMemoryAccessOrigin::Operation(row.operation),
+                place,
+                chunk_offset,
+                spec.chunk_bytes,
+                selected_instructions::SelectedMemoryAccessRole::WriteLocal { slot },
+            )?;
+            builder.emit(
+                store_kind,
+                store_key,
+                &[slot_ptr, chunk_reg],
+                operation_provenance(row, Vec::new()),
+            )?;
+            let output = builder.register(
+                definition.value,
+                definition.definition_site,
+                definition.scalar_type,
+            )?;
+            let (load_kind, load_key) =
+                crate::instruction_selection::selection::scalar_call_abi::load_transfer(
+                    builder.constraints,
+                    shape.byte_size,
+                    offset_in_chunk,
+                )
+                .ok_or_else(invalid)?;
+            super::super::memory_at_origin(
+                builder,
+                selected_instructions::SelectedMemoryAccessOrigin::Operation(row.operation),
+                place,
+                byte_offset,
+                shape.byte_size,
+                selected_instructions::SelectedMemoryAccessRole::ReadLocal { slot },
+            )?;
+            builder.emit(
+                load_kind,
+                load_key.ok_or_else(invalid)?,
+                &[slot_ptr, output],
+                operation_provenance(row, vec![definition.value]),
+            )?;
+            return normalize_storage_load(builder, definition, output);
+        }
+    }
     let (pointer, pointer_slots) = if observes_descriptor_home {
         (
             Some(super::super::place_pointer(builder, row, place, 0)?),

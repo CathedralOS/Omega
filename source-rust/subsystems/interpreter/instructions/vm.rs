@@ -144,7 +144,7 @@ pub(crate) enum CompiledOp {
     FastBorrowedCall {
         callee_idx: usize,
         scalar_args: Box<[usize]>,
-        structural_args: Box<[(PlaceId, StructuralTypeId, BorrowedParamKind)]>,
+        structural_args: Box<[FastStructuralArg]>,
         dst: FastCallDestination,
     },
     /// Direct construction of a plain scalar-only record with no structural
@@ -163,6 +163,7 @@ pub(crate) enum CompiledOp {
         field: Option<terminal_psi::TerminalIdentityIndex>,
         result_place: PlaceId,
         result_type: StructuralTypeId,
+        result_qualifications: Box<[semantic_vocabulary::StructuralDomainId]>,
         is_affine: bool,
         kind: FastDescriptorKind,
     },
@@ -415,11 +416,29 @@ impl FastArrayTable {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BorrowedParamKind {
     Plain,
+    MutablePlain,
     SharedByteSequence,
     SharedElementView,
     OwnedPlain { is_affine: bool },
     OwnedByteSequence { is_affine: bool },
     OwnedElementView { is_affine: bool },
+}
+
+#[derive(Debug)]
+pub(crate) struct FastStructuralArg {
+    pub(crate) place: PlaceId,
+    pub(crate) expected_type: StructuralTypeId,
+    pub(crate) required_qualifications: Box<[semantic_vocabulary::StructuralDomainId]>,
+    pub(crate) kind: BorrowedParamKind,
+}
+
+#[derive(Debug)]
+pub(crate) struct FastEdgeRebind {
+    pub(crate) arg_place: PlaceId,
+    pub(crate) param_place: PlaceId,
+    pub(crate) expected_type: StructuralTypeId,
+    pub(crate) required_qualifications: Box<[semantic_vocabulary::StructuralDomainId]>,
+    pub(crate) kind: BorrowedParamKind,
 }
 
 impl BorrowedParamKind {
@@ -475,7 +494,7 @@ pub(crate) struct FastEdge {
     pub(crate) has_self_rebind: bool,
     /// Borrowed structural block parameters that rebind directly from a live
     /// borrowed structural place.
-    pub(crate) rebind_places: Box<[(PlaceId, PlaceId, StructuralTypeId, BorrowedParamKind)]>,
+    pub(crate) rebind_places: Box<[FastEdgeRebind]>,
     /// Sorted structural places defined in `target_id` or in non-dominating
     /// blocks that must be retired if live when entering `target_id`.
     pub(crate) retire_places: Box<[PlaceId]>,
@@ -510,6 +529,7 @@ pub(crate) enum CompiledTerminator {
     FastReturnStructural {
         source: PlaceId,
         expected_type: StructuralTypeId,
+        expected_qualifications: Box<[semantic_vocabulary::StructuralDomainId]>,
         multiplicity: StructuralMultiplicity,
         has_primitive_locals: bool,
         cleanup_actions: Box<[FastCleanupAction]>,
@@ -573,7 +593,7 @@ fn classify_fast_parameter(
     >,
     program: &AdmittedTerminalProgram<'_>,
 ) -> Option<BorrowedParamKind> {
-    if !parameter.qualifications.is_empty() || !parameter.projected_qualifications.is_empty() {
+    if !parameter.projected_qualifications.is_empty() {
         return None;
     }
     let declaration = types.get(&parameter.structural_type)?;
@@ -642,11 +662,15 @@ fn classify_fast_parameter(
         | StructuralTypeShape::TargetSum { .. }
         | StructuralTypeShape::Reference { .. }
         | StructuralTypeShape::AtomicCell(_)
-        | StructuralTypeShape::TypeParameter => matches!(
-            parameter.access,
-            StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
-        )
-        .then_some(BorrowedParamKind::Plain),
+        | StructuralTypeShape::TypeParameter => match parameter.access {
+            StructuralAccess::SharedBorrow => Some(BorrowedParamKind::Plain),
+            StructuralAccess::MutableBorrow if parameter.qualifications.is_empty() => {
+                Some(BorrowedParamKind::MutablePlain)
+            }
+            StructuralAccess::MutableBorrow
+            | StructuralAccess::Owned
+            | StructuralAccess::WriteOnlyBorrow => None,
+        },
     }
 }
 
@@ -821,7 +845,6 @@ impl CompiledProgram {
                 }
                 TerminalMachineResult::Structural(signature) => {
                     signature.multiplicity != StructuralMultiplicity::Linear
-                        && signature.qualifications.is_empty()
                         && signature.projected_qualifications.is_empty()
                         && signature.reference_sources.is_empty()
                         && program_structural_type_is_claim_free(
@@ -1627,7 +1650,6 @@ fn compile_op(
                     result.multiplicity,
                     StructuralMultiplicity::Unrestricted | StructuralMultiplicity::Affine
                 )
-                && result.qualifications.is_empty()
                 && result.projected_qualifications.is_empty()
                 && result.qualification_establishments.is_empty()
                 && result.claims.is_empty()
@@ -1649,8 +1671,9 @@ fn compile_op(
                         }
                     }
                     [StructuralPathSegment::Field(field_id)] => {
-                        if record_field_structural_type(types, expected_source_type, *field_id)
-                            == Some(result.structural_type)
+                        if result.qualifications.is_empty()
+                            && record_field_structural_type(types, expected_source_type, *field_id)
+                                == Some(result.structural_type)
                         {
                             Some(Some(*field_id))
                         } else {
@@ -1687,11 +1710,14 @@ fn compile_op(
                             field: parent_field,
                             result_place: result.place,
                             result_type: result.structural_type,
+                            result_qualifications: result.qualifications.clone().into_boxed_slice(),
                             is_affine: result.multiplicity == StructuralMultiplicity::Affine,
                             kind,
                         };
                     }
-                    if let Some(fields) = plain_scalar_record_fields(types, result.structural_type)
+                    if result.qualifications.is_empty()
+                        && let Some(fields) =
+                            plain_scalar_record_fields(types, result.structural_type)
                     {
                         return CompiledOp::FastCopyScalarRecord {
                             source: *source,
@@ -2367,7 +2393,7 @@ fn compile_fast_borrowed_call(
         ) if res.structural_type == expected.structural_type
             && res.multiplicity == expected.multiplicity
             && res.multiplicity != StructuralMultiplicity::Linear
-            && res.qualifications.is_empty()
+            && res.qualifications == expected.qualifications
             && res.projected_qualifications.is_empty()
             && res.qualification_establishments.is_empty()
             && res.claims.is_empty() =>
@@ -2397,22 +2423,25 @@ fn compile_fast_borrowed_call(
         if kind.is_affine_owned()
             && structural_args
                 .iter()
-                .any(|&(prev_place, _, _)| prev_place == arg.place)
+                .any(|prev: &FastStructuralArg| prev.place == arg.place)
         {
             return None;
         }
-        structural_args.push((arg.place, param.structural_type, kind));
+        structural_args.push(FastStructuralArg {
+            place: arg.place,
+            expected_type: param.structural_type,
+            required_qualifications: param.qualifications.clone().into_boxed_slice(),
+            kind,
+        });
     }
     // Reject calls where an affine owned source is also passed to another parameter.
     if structural_args.len() > 1 {
-        for (index, &(place, _, kind)) in structural_args.iter().enumerate() {
-            if kind.is_affine_owned()
+        for (index, arg) in structural_args.iter().enumerate() {
+            if arg.kind.is_affine_owned()
                 && structural_args
                     .iter()
                     .enumerate()
-                    .any(|(other_index, &(other_place, _, _))| {
-                        other_index != index && other_place == place
-                    })
+                    .any(|(other_index, other)| other_index != index && other.place == arg.place)
             {
                 return None;
             }
@@ -2653,16 +2682,22 @@ fn compile_fast_edge(
         {
             return None;
         }
-        rebind_places.push((arg.place, param.place, param.structural_type, kind));
+        rebind_places.push(FastEdgeRebind {
+            arg_place: arg.place,
+            param_place: param.place,
+            expected_type: param.structural_type,
+            required_qualifications: param.qualifications.clone().into_boxed_slice(),
+            kind,
+        });
     }
     if rebind_places.len() > 1 {
-        for (index, &(arg_place, _, _, kind)) in rebind_places.iter().enumerate() {
-            if kind.is_affine_owned()
+        for (index, rebind) in rebind_places.iter().enumerate() {
+            if rebind.kind.is_affine_owned()
                 && rebind_places
                     .iter()
                     .enumerate()
-                    .any(|(other_index, &(other_arg, _, _, _))| {
-                        other_index != index && other_arg == arg_place
+                    .any(|(other_index, other)| {
+                        other_index != index && other.arg_place == rebind.arg_place
                     })
             {
                 return None;
@@ -2824,7 +2859,6 @@ fn compile_terminator(
                 && return_type_is_claim_free
                 && let TerminalMachineResult::Structural(signature) = &machine.result
                 && signature.multiplicity != StructuralMultiplicity::Linear
-                && signature.qualifications.is_empty()
                 && signature.projected_qualifications.is_empty()
                 && signature.reference_sources.is_empty()
                 && types.get(&signature.structural_type).is_some_and(|decl| {
@@ -2839,6 +2873,7 @@ fn compile_terminator(
                 return CompiledTerminator::FastReturnStructural {
                     source: *source,
                     expected_type: signature.structural_type,
+                    expected_qualifications: signature.qualifications.clone().into_boxed_slice(),
                     multiplicity: signature.multiplicity,
                     has_primitive_locals,
                     cleanup_actions: fast_cleanups,
@@ -2911,14 +2946,28 @@ impl TerminalExecution<'_> {
         &self,
         place: PlaceId,
         expected_type: StructuralTypeId,
+        required_qualifications: &[semantic_vocabulary::StructuralDomainId],
         kind: BorrowedParamKind,
     ) -> Option<FastBorrowedValue> {
         let value = self.structural_values.get(&place)?;
         if value.structural_type != expected_type
-            || !value.qualifications.is_empty()
             || !value.projected_qualifications.is_empty()
             || self.aggregate_argument_backings.contains_key(&place)
             || self.scalar_array_values.backing(&place).is_some()
+        {
+            return None;
+        }
+        if kind == BorrowedParamKind::MutablePlain {
+            if !value.qualifications.is_empty() {
+                return None;
+            }
+        } else if value
+            .qualifications
+            .windows(2)
+            .any(|pair| pair[0] >= pair[1])
+            || required_qualifications
+                .iter()
+                .any(|domain| !value.qualifications.contains(domain))
         {
             return None;
         }
@@ -2943,7 +2992,9 @@ impl TerminalExecution<'_> {
             }
         }
         match kind {
-            BorrowedParamKind::Plain | BorrowedParamKind::OwnedPlain { .. } => {
+            BorrowedParamKind::Plain
+            | BorrowedParamKind::MutablePlain
+            | BorrowedParamKind::OwnedPlain { .. } => {
                 if self.element_view_values.contains_key(&place)
                     || self.byte_sequence_values.contains_key(&place)
                 {
@@ -3413,14 +3464,16 @@ impl TerminalExecution<'_> {
                 let mut overflow_structural = Vec::new();
                 let mut structural_cells = 0usize;
                 if structural_args.len() <= 4 {
-                    for (slot_out, &(arg_place, expected_ty, kind)) in inline_structural
-                        [..structural_args.len()]
+                    for (slot_out, arg) in inline_structural[..structural_args.len()]
                         .iter_mut()
                         .zip(structural_args.iter())
                     {
-                        let Some(binding) =
-                            self.fast_borrowed_binding(arg_place, expected_ty, kind)
-                        else {
+                        let Some(binding) = self.fast_borrowed_binding(
+                            arg.place,
+                            arg.expected_type,
+                            &arg.required_qualifications,
+                            arg.kind,
+                        ) else {
                             return Ok(None);
                         };
                         structural_cells += binding.cell_count();
@@ -3428,10 +3481,13 @@ impl TerminalExecution<'_> {
                     }
                 } else {
                     overflow_structural.reserve(structural_args.len());
-                    for &(arg_place, expected_ty, kind) in structural_args.iter() {
-                        let Some(binding) =
-                            self.fast_borrowed_binding(arg_place, expected_ty, kind)
-                        else {
+                    for arg in structural_args.iter() {
+                        let Some(binding) = self.fast_borrowed_binding(
+                            arg.place,
+                            arg.expected_type,
+                            &arg.required_qualifications,
+                            arg.kind,
+                        ) else {
                             return Ok(None);
                         };
                         structural_cells += binding.cell_count();
@@ -3495,11 +3551,11 @@ impl TerminalExecution<'_> {
                     }
                 };
                 if self.may_have_descriptor_cells()
-                    && structural_args.iter().any(|&(arg_place, _, kind)| {
-                        kind.is_affine_owned()
+                    && structural_args.iter().any(|arg| {
+                        arg.kind.is_affine_owned()
                             && self
                                 .structural_values
-                                .get(&arg_place)
+                                .get(&arg.place)
                                 .is_some_and(|val| self.needs_descriptor_retirement(val))
                     })
                 {
@@ -3510,24 +3566,25 @@ impl TerminalExecution<'_> {
                 let mut budget =
                     self.reserve_cell_budget(1 + scalar_args.len() + structural_cells)?;
                 // Retire affine owned sources from the caller before suspending.
-                for &(arg_place, _, kind) in structural_args.iter() {
-                    if kind.is_affine_owned() {
-                        self.structural_values.remove(&arg_place);
+                for arg in structural_args.iter() {
+                    if arg.kind.is_affine_owned() {
+                        self.structural_values.remove(&arg.place);
                         let range = crate::engine::custody::frontier_place_range(
                             &self.live_affine_frontier,
-                            arg_place,
+                            arg.place,
                         );
                         if range.len() == 1 {
                             self.live_affine_frontier.remove_range(range);
                         }
-                        match kind {
+                        match arg.kind {
                             BorrowedParamKind::OwnedByteSequence { .. } => {
-                                self.byte_sequence_values.remove(&arg_place);
+                                self.byte_sequence_values.remove(&arg.place);
                             }
                             BorrowedParamKind::OwnedElementView { .. } => {
-                                self.element_view_values.remove(&arg_place);
+                                self.element_view_values.remove(&arg.place);
                             }
                             BorrowedParamKind::Plain
+                            | BorrowedParamKind::MutablePlain
                             | BorrowedParamKind::SharedByteSequence
                             | BorrowedParamKind::SharedElementView
                             | BorrowedParamKind::OwnedPlain { .. } => {}
@@ -3681,6 +3738,7 @@ impl TerminalExecution<'_> {
                 field,
                 result_place,
                 result_type,
+                result_qualifications,
                 is_affine,
                 kind,
             } => {
@@ -3696,8 +3754,13 @@ impl TerminalExecution<'_> {
                 let Some(source_val) = self.structural_values.get(source) else {
                     return Ok(None);
                 };
+                let qualifications_match = if field.is_none() {
+                    source_val.qualifications.as_slice() == result_qualifications.as_ref()
+                } else {
+                    source_val.qualifications.is_empty() && result_qualifications.is_empty()
+                };
                 if source_val.structural_type != *expected_source_type
-                    || !source_val.qualifications.is_empty()
+                    || !qualifications_match
                     || !source_val.projected_qualifications.is_empty()
                     || !source_val.path.is_empty()
                 {
@@ -3738,8 +3801,11 @@ impl TerminalExecution<'_> {
                         };
                         let mut budget = self.reserve_cell_budget(2)?;
                         let identity = self.local_structural_identities.allocate()?;
-                        let copied =
-                            TerminalStructuralValue::minted(identity, *result_type, Vec::new());
+                        let copied = TerminalStructuralValue::minted(
+                            identity,
+                            *result_type,
+                            result_qualifications.to_vec(),
+                        );
                         self.byte_sequence_values.insert_funded(
                             *result_place,
                             crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
@@ -3780,8 +3846,11 @@ impl TerminalExecution<'_> {
                         };
                         let mut budget = self.reserve_cell_budget(2)?;
                         let identity = self.local_structural_identities.allocate()?;
-                        let copied =
-                            TerminalStructuralValue::minted(identity, *result_type, Vec::new());
+                        let copied = TerminalStructuralValue::minted(
+                            identity,
+                            *result_type,
+                            result_qualifications.to_vec(),
+                        );
                         self.element_view_values.insert_funded(
                             *result_place,
                             copied_view.with_descriptor_home(copied.clone()),
@@ -5037,37 +5106,39 @@ impl TerminalExecution<'_> {
                         && !edge.cleanup_actions.iter().any(|action| {
                             matches!(action, FastCleanupAction::DiscardRoot(p) if *p == entry.place)
                         })
-                        && !edge.rebind_places.iter().any(|&(arg_place, _, _, kind)| {
-                            kind.is_affine_owned() && arg_place == entry.place
+                        && !edge.rebind_places.iter().any(|rebind| {
+                            rebind.kind.is_affine_owned() && rebind.arg_place == entry.place
                         })
                 })
             {
                 return Ok(None);
             }
-            for &(arg_place, param_place, _, kind) in edge.rebind_places.iter() {
-                let param_is_retired_by_move = kind.is_affine_owned() && arg_place == param_place;
+            for rebind in edge.rebind_places.iter() {
+                let param_is_retired_by_move =
+                    rebind.kind.is_affine_owned() && rebind.arg_place == rebind.param_place;
                 let param_is_cleaned = edge.cleanup_actions.iter().any(|action| {
-                    matches!(action, FastCleanupAction::DiscardRoot(p) if *p == param_place)
+                    matches!(action, FastCleanupAction::DiscardRoot(p) if *p == rebind.param_place)
                 });
                 if !param_is_retired_by_move
                     && !param_is_cleaned
                     && !crate::engine::custody::frontier_place_range(
                         &self.live_affine_frontier,
-                        param_place,
+                        rebind.param_place,
                     )
                     .is_empty()
                 {
                     return Ok(None);
                 }
-                match kind {
+                match rebind.kind {
                     BorrowedParamKind::Plain
+                    | BorrowedParamKind::MutablePlain
                     | BorrowedParamKind::OwnedPlain { .. }
                     | BorrowedParamKind::OwnedByteSequence { .. }
                     | BorrowedParamKind::OwnedElementView { .. } => {}
                     BorrowedParamKind::SharedByteSequence => {
                         if !crate::engine::custody::frontier_place_range(
                             &self.live_affine_frontier,
-                            arg_place,
+                            rebind.arg_place,
                         )
                         .is_empty()
                         {
@@ -5077,7 +5148,7 @@ impl TerminalExecution<'_> {
                     BorrowedParamKind::SharedElementView => {
                         let range = crate::engine::custody::frontier_place_range(
                             &self.live_affine_frontier,
-                            arg_place,
+                            rebind.arg_place,
                         );
                         if self.live_affine_frontier.as_slice()[range]
                             .last()
@@ -5099,8 +5170,8 @@ impl TerminalExecution<'_> {
             {
                 return Ok(None);
             }
-            if edge.rebind_places.iter().any(|&(_, param_place, _, _)| {
-                crate::engine::custody::place_is_claimed(&self.live_claims, param_place)
+            if edge.rebind_places.iter().any(|rebind| {
+                crate::engine::custody::place_is_claimed(&self.live_claims, rebind.param_place)
             }) {
                 return Ok(None);
             }
@@ -5123,20 +5194,18 @@ impl TerminalExecution<'_> {
         }
         if !edge.rebind_places.is_empty()
             && ((self.may_have_descriptor_cells()
-                && edge
-                    .rebind_places
-                    .iter()
-                    .any(|&(arg_place, param_place, _, _)| {
-                        arg_place != param_place
-                            && self
-                                .structural_values
-                                .get(&param_place)
-                                .is_some_and(|val| self.needs_descriptor_retirement(val))
-                    }))
+                && edge.rebind_places.iter().any(|rebind| {
+                    rebind.arg_place != rebind.param_place
+                        && self
+                            .structural_values
+                            .get(&rebind.param_place)
+                            .is_some_and(|val| self.needs_descriptor_retirement(val))
+                }))
                 || (!self.scalar_array_values.is_empty()
-                    && edge.rebind_places.iter().any(|&(_, param_place, _, _)| {
-                        self.scalar_array_values.contains_key(&param_place)
-                    })))
+                    && edge
+                        .rebind_places
+                        .iter()
+                        .any(|rebind| self.scalar_array_values.contains_key(&rebind.param_place))))
         {
             return Ok(None);
         }
@@ -5163,38 +5232,67 @@ impl TerminalExecution<'_> {
         let has_affine_owned_move = edge
             .rebind_places
             .iter()
-            .any(|&(_, _, _, kind)| kind.is_affine_owned());
+            .any(|rebind| rebind.kind.is_affine_owned());
         let mut rebind_cells = 0usize;
         if edge.rebind_places.len() == 1 {
-            let (arg_place, param_place, expected_ty, kind) = edge.rebind_places[0];
-            let Some(binding) = self.fast_borrowed_binding(arg_place, expected_ty, kind) else {
+            let rebind = &edge.rebind_places[0];
+            let Some(binding) = self.fast_borrowed_binding(
+                rebind.arg_place,
+                rebind.expected_type,
+                &rebind.required_qualifications,
+                rebind.kind,
+            ) else {
                 return Ok(None);
             };
-            if arg_place != param_place || needs_retire || has_cleanups {
+            if rebind.arg_place != rebind.param_place || needs_retire || has_cleanups {
                 rebind_cells = binding.cell_count();
-                single_rebind = Some((param_place, expected_ty, kind, binding));
+                single_rebind = Some((
+                    rebind.param_place,
+                    rebind.expected_type,
+                    rebind.kind,
+                    binding,
+                ));
             }
         } else if edge.rebind_places.len() <= 4 && !edge.rebind_places.is_empty() {
-            for (slot_out, &(arg_place, param_place, expected_ty, kind)) in inline_rebinds
-                [..edge.rebind_places.len()]
+            for (slot_out, rebind) in inline_rebinds[..edge.rebind_places.len()]
                 .iter_mut()
                 .zip(edge.rebind_places.iter())
             {
-                let Some(binding) = self.fast_borrowed_binding(arg_place, expected_ty, kind) else {
+                let Some(binding) = self.fast_borrowed_binding(
+                    rebind.arg_place,
+                    rebind.expected_type,
+                    &rebind.required_qualifications,
+                    rebind.kind,
+                ) else {
                     return Ok(None);
                 };
                 rebind_cells += binding.cell_count();
-                *slot_out = Some((param_place, expected_ty, kind, binding));
+                *slot_out = Some((
+                    rebind.param_place,
+                    rebind.expected_type,
+                    rebind.kind,
+                    binding,
+                ));
             }
             inline_rebind_count = edge.rebind_places.len();
         } else if !edge.rebind_places.is_empty() {
             multi_rebind.reserve(edge.rebind_places.len());
-            for &(arg_place, param_place, expected_ty, kind) in edge.rebind_places.iter() {
-                let Some(binding) = self.fast_borrowed_binding(arg_place, expected_ty, kind) else {
+            for rebind in edge.rebind_places.iter() {
+                let Some(binding) = self.fast_borrowed_binding(
+                    rebind.arg_place,
+                    rebind.expected_type,
+                    &rebind.required_qualifications,
+                    rebind.kind,
+                ) else {
                     return Ok(None);
                 };
                 rebind_cells += binding.cell_count();
-                multi_rebind.push((param_place, expected_ty, kind, binding));
+                multi_rebind.push((
+                    rebind.param_place,
+                    rebind.expected_type,
+                    rebind.kind,
+                    binding,
+                ));
             }
         }
         let scalar_cells = if self.account.is_some() {
@@ -5319,29 +5417,30 @@ impl TerminalExecution<'_> {
         }
         self.commit_fast_cleanups(&edge.cleanup_actions);
         if has_affine_owned_move {
-            for &(arg_place, param_place, _, kind) in edge.rebind_places.iter() {
-                if kind.is_affine_owned()
+            for rebind in edge.rebind_places.iter() {
+                if rebind.kind.is_affine_owned()
                     && (edge.rebind_places.len() > 1
-                        || arg_place != param_place
+                        || rebind.arg_place != rebind.param_place
                         || needs_retire
                         || has_cleanups)
                 {
-                    self.structural_values.remove(&arg_place);
+                    self.structural_values.remove(&rebind.arg_place);
                     let range = crate::engine::custody::frontier_place_range(
                         &self.live_affine_frontier,
-                        arg_place,
+                        rebind.arg_place,
                     );
                     if range.len() == 1 {
                         self.live_affine_frontier.remove_range(range);
                     }
-                    match kind {
+                    match rebind.kind {
                         BorrowedParamKind::OwnedByteSequence { .. } => {
-                            self.byte_sequence_values.remove(&arg_place);
+                            self.byte_sequence_values.remove(&rebind.arg_place);
                         }
                         BorrowedParamKind::OwnedElementView { .. } => {
-                            self.element_view_values.remove(&arg_place);
+                            self.element_view_values.remove(&rebind.arg_place);
                         }
                         BorrowedParamKind::Plain
+                        | BorrowedParamKind::MutablePlain
                         | BorrowedParamKind::SharedByteSequence
                         | BorrowedParamKind::SharedElementView
                         | BorrowedParamKind::OwnedPlain { .. } => {}
@@ -5529,6 +5628,7 @@ impl TerminalExecution<'_> {
         &mut self,
         source: PlaceId,
         expected_type: StructuralTypeId,
+        expected_qualifications: &[semantic_vocabulary::StructuralDomainId],
         multiplicity: StructuralMultiplicity,
         has_primitive_locals: bool,
         cleanup_actions: &[FastCleanupAction],
@@ -5561,9 +5661,11 @@ impl TerminalExecution<'_> {
             return Ok(None);
         };
         if value.structural_type != expected_type
-            || !value.qualifications.is_empty()
             || !value.projected_qualifications.is_empty()
             || !value.path.is_empty()
+            || expected_qualifications
+                .iter()
+                .any(|domain| !value.qualifications.contains(domain))
         {
             return Ok(None);
         }
@@ -5628,7 +5730,7 @@ impl TerminalExecution<'_> {
             } if expected_reference_backings.all_items().is_empty()
                 && result.structural_type == expected_type
                 && result.multiplicity == multiplicity
-                && result.qualifications.is_empty()
+                && result.qualifications.as_slice() == expected_qualifications
                 && result.projected_qualifications.is_empty()
                 && result.claims.is_empty()
                 && preserved_projected_qualifications.is_empty()

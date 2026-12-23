@@ -258,21 +258,6 @@ pub(super) fn matching_length(
     observed_length(instruction, elements)
 }
 
-/// Return the canonical first legal observation of an immutable borrowed
-/// parameter's length in `function`.
-pub(super) fn canonical_parameter_length(
-    module: &TerminalModule,
-    function: &LegalizedScalarFunction,
-    place: PlaceId,
-) -> Option<ValueId> {
-    let contract = function.structural.as_ref()?;
-    let shape = fixed_shape(module, contract, place)?;
-    function.instructions().find_map(|row| {
-        let (source, value) = matching_length(shape, row)?;
-        (source == place).then_some(value)
-    })
-}
-
 /// The only extra identities here are immutable length words that were
 /// actually hoisted. Use the first legal observation of each word as its
 /// name in the audit. The entry load itself dominates every use.

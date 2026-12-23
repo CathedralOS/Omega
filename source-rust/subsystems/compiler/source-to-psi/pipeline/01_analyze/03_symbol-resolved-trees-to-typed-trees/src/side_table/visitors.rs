@@ -12,6 +12,17 @@ impl SideTableTyper<'_> {
         else {
             return;
         };
+        let arguments = if call.machine_arguments.is_empty() {
+            let Some(application) = application.as_deref() else {
+                return;
+            };
+            &application.arguments[..]
+        } else {
+            &call.machine_arguments[..]
+        };
+        let Some(subject) = arguments.first() else {
+            return;
+        };
         let Some(primitive) = self
             .resolved
             .expression_symbol(self.dense_index, call.callee)
@@ -24,16 +35,6 @@ impl SideTableTyper<'_> {
             "visit_active_fields" | "visit_active_fields_mut" => true,
             "visit_runtime_fields" | "visit_runtime_fields_mut" | "inspect_record_fields" => false,
             _ => return,
-        };
-        let arguments = if call.machine_arguments.is_empty() {
-            application
-                .as_deref()
-                .map_or(&[][..], |application| &application.arguments[..])
-        } else {
-            &call.machine_arguments[..]
-        };
-        let Some(subject) = arguments.first() else {
-            return;
         };
         let field_position = if active { 2 } else { 1 };
         let Some(expression_slot) = self.dense_index.expression_slot(handle) else {

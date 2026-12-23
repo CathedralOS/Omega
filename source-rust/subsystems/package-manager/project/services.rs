@@ -384,7 +384,8 @@ impl SourceHost<'_, '_> {
         } else {
             None
         };
-        if let Some(key) = maybe_store_key
+        if super::bundled_store::has_retained_records()
+            && let Some(key) = maybe_store_key
             && let Some(index) =
                 super::bundled_store::restore_bundled_into_host(self, child, purpose, key, backing)?
         {
@@ -430,10 +431,13 @@ impl SourceHost<'_, '_> {
             .required_dependency_source_instances()
             .into_iter()
             .all(|(dep_id, _)| {
-                self.settled.iter().any(|candidate| {
-                    candidate.declaration.identity() == dep_id
-                        && candidate.bundled_store_key.is_some()
-                })
+                super::search_sorted_by(&self.settled_by_identity, |(id, _)| id.cmp(&dep_id))
+                    .ok()
+                    .is_some_and(|slot| {
+                        self.settled[self.settled_by_identity[slot].1]
+                            .bundled_store_key
+                            .is_some()
+                    })
             });
         if let Some(key) = maybe_store_key
             && declared.backings_are_empty()

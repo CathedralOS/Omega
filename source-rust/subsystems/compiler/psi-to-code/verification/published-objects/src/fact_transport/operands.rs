@@ -272,9 +272,13 @@ pub(super) fn canonical_forwarded_value(
 
 pub(super) fn equivalent_definitions(
     definitions: &OperandDefinitions,
+    integer_constants: &[(MachineId, ValueId, i128)],
     expected: &ExactOperationTokenRecord,
     actual: &ExactOperationTokenRecord,
 ) -> bool {
+    let lookup_constant = |value: ValueId| -> Option<i128> {
+        super::legalized_tokens::lookup_integer_constant(integer_constants, expected.machine, value)
+    };
     let lookup = |value| {
         let definitions = &definitions.arithmetic;
         let key = (expected.machine, value);
@@ -289,7 +293,7 @@ pub(super) fn equivalent_definitions(
         }
         Some(entry)
     };
-    let same = |left, right| {
+    let same_leaf = |left, right| {
         if left == right
             || definitions
                 .forwarded
@@ -300,17 +304,46 @@ pub(super) fn equivalent_definitions(
         }
         let left_root = canonical_forwarded_value(definitions, expected.machine, left);
         let right_root = canonical_forwarded_value(definitions, expected.machine, right);
-        if left_root != left && right_root != right && left_root == right_root {
+        if left_root == right
+            || (left_root != left && right_root != right && left_root == right_root)
+        {
+            return true;
+        }
+        if let (Some(left_const), Some(right_const)) =
+            (lookup_constant(left), lookup_constant(right))
+            && left_const == right_const
+        {
+            return true;
+        }
+        false
+    };
+    let same = |left, right| {
+        if same_leaf(left, right) {
             return true;
         }
         let (Some(a), Some(b)) = (lookup(left), lookup(right)) else {
             return false;
         };
-        a.scalar_type == b.scalar_type
-            && a.token.operator == b.token.operator
-            && a.token.accepted_fact != b.token.accepted_fact
-            && a.token.left_value == b.token.left_value
-            && a.token.right_value == b.token.right_value
+        if a.scalar_type != b.scalar_type
+            || a.token.operator != b.token.operator
+            || a.token.accepted_fact == b.token.accepted_fact
+        {
+            return false;
+        }
+        match (
+            a.token.left_value,
+            a.token.right_value,
+            b.token.left_value,
+            b.token.right_value,
+        ) {
+            (Some(al), Some(ar), Some(bl), Some(br)) => {
+                (same_leaf(al, bl) && same_leaf(ar, br))
+                    || (a.token.operator.is_commutative() && same_leaf(al, br) && same_leaf(ar, bl))
+            }
+            (Some(al), None, Some(bl), None) => same_leaf(al, bl),
+            (None, None, None, None) => true,
+            _ => false,
+        }
     };
     match (
         expected.left_value,

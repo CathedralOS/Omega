@@ -619,6 +619,43 @@ machine permits_facade_geometry_and_test_support(
     }
 }
 
+// Terminal provider admission checks the candidate against its own artifact.
+// Only component admission observes token waits. Conservation is independent
+// of installation, component state and synchronization.
+machine reads_provider_contract(
+    consumer: @[u8],
+    input: @[u8],
+    tail: @[u8],
+    has_imported: bool8,
+    imported: @[u8]
+) -> bool8
+    reaches none {
+    let selections: bool8 = |byte_buffers|::slice_equal(consumer, "psi/execution-inputs/providers");
+    let component: bool8 = selections && (!has_imported || |byte_buffers|::slice_equal(tail, "/bindings/component.omg") || |byte_buffers|::slice_equal(
+        tail,
+        "/providers_test.omg"
+    ));
+    let admission: bool8 = component || (selections && |byte_buffers|::slice_equal(tail, "/providers.omg"));
+    let conservation: bool8 = |byte_buffers|::slice_equal(consumer, "psi/semantics/supply/logical-providers") && (!has_imported || |byte_buffers|::slice_equal(
+        tail,
+        "/conservation.omg"
+    ) || |byte_buffers|::slice_equal(tail, "/logical_providers_test.omg"));
+    transition {
+        |byte_buffers|::slice_equal(input, "psi/interfaces/provider-contracts") ->
+            (admission || conservation) && reads_one(has_imported, imported, "providers.omg"),
+        |byte_buffers|::slice_equal(input, "psi/semantics/structural/content_transformations/forwarding-and-shape") ->
+            (admission || conservation) && reads_one(has_imported, imported, "content_forwarding.omg"),
+        |byte_buffers|::slice_equal(input, "psi/semantics/supply/logical-providers") -> admission && reads_one(has_imported, imported, "conservation.omg"),
+        |byte_buffers|::slice_equal(input, "psi/semantics/storage/synchronization/model") -> component && reads_one(has_imported, imported, "token_wait.omg"),
+        |byte_buffers|::slice_equal(input, "psi/semantics/storage/synchronization/linear") ->
+            component && (reads_one(has_imported, imported, "linear.omg") || (|byte_buffers|::slice_equal(tail, "/providers_test.omg") && |byte_buffers|::slice_equal(
+                imported,
+                "verdict.omg"
+            ))),
+        _ -> false
+    }
+}
+
 // Native admission and structural queries use the same PSI view contracts
 // as terminal-semantics. Keep the allowed files and modules explicit.
 machine reads_view_contract(
@@ -669,26 +706,28 @@ machine permits_compiler_pair_part_one(
         consumer,
         "source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/loans"
     ) && (!has_imported || |byte_buffers|::slice_equal(tail, "/loans_verification.omg") || |byte_buffers|::slice_equal(tail, "/loans_verification_test.omg"));
-    reads_view_contract(consumer, input, tail, has_imported, imported) || (verifies_loans && ((|byte_buffers|::slice_equal(
-        input,
-        "psi/types/structural/queries"
-    ) && reads_two(has_imported, imported, "fields.omg", "queries.omg")) || (|byte_buffers|::slice_equal(input, "psi/semantics/supply/module-analyses")
-        && reads_two(has_imported, imported, "machine_slots.omg", "module_analyses.omg")))) || permits_facade_installed_entry(
-        consumer,
-        input,
+    reads_provider_contract(consumer, input, tail, has_imported, imported) || reads_view_contract(consumer, input, tail, has_imported, imported)
+        || (verifies_loans && ((|byte_buffers|::slice_equal(input, "psi/types/structural/queries") && reads_two(
         has_imported,
-        imported
-    ) || (|byte_buffers|::slice_equal(consumer, "facade") && |byte_buffers|::slice_equal(input, "source-to-psi") && (reads_from(
+        imported,
+        "fields.omg",
+        "queries.omg"
+    )) || (|byte_buffers|::slice_equal(input, "psi/semantics/supply/module-analyses") && reads_two(
+        has_imported,
+        imported,
+        "machine_slots.omg",
+        "module_analyses.omg"
+    )))) || permits_facade_installed_entry(consumer, input, has_imported, imported) || (|byte_buffers|::slice_equal(consumer, "facade") && |byte_buffers|::slice_equal(
+        input,
+        "source-to-psi"
+    ) && (reads_from(owner, file, has_imported, imported, "/rewrite.omg", "source_to_psi_envelope.omg") || reads_from(
         owner,
         file,
         has_imported,
         imported,
         "/rewrite.omg",
-        "source_to_psi_envelope.omg"
-    ) || reads_from(owner, file, has_imported, imported, "/rewrite.omg", "driver/source_batch/rewrite/analysis.omg"))) || (|byte_buffers|::slice_equal(
-        consumer,
-        "source-to-psi"
-    ) && |byte_buffers|::slice_equal(input, "psi/identities/applications") && (reads_from(
+        "driver/source_batch/rewrite/analysis.omg"
+    ))) || (|byte_buffers|::slice_equal(consumer, "source-to-psi") && |byte_buffers|::slice_equal(input, "psi/identities/applications") && (reads_from(
         owner,
         file,
         has_imported,

@@ -1774,21 +1774,18 @@ pub(crate) fn emit(
         if shape.byte_size != expected_bytes {
             return Err(invalid());
         }
-        if argument.path.is_empty()
-            && let Some((_, vreg, vbytes)) = builder
-                .transport
-                .packed_vectors
-                .iter()
-                .copied()
-                .find(|(place, _, _)| *place == argument.place)
+        let projected = leaf_copy::project_operand(source, row, builder, argument, &[])?;
+        if projected.pointer.is_none()
+            && projected.indices.is_empty()
+            && let Some(vreg) = builder.transport.packed_vector_chunk(
+                argument.place,
+                projected.byte_offset,
+                expected_bytes,
+            )
         {
-            if vbytes != expected_bytes {
-                return Err(invalid());
-            }
             inputs.push(PackedInput::Vector(vreg));
             continue;
         }
-        let projected = leaf_copy::project_operand(source, row, builder, argument, &[])?;
         let pointer = projected.pointer.ok_or_else(invalid)?;
         let address = if projected.byte_offset == 0 {
             pointer
@@ -1844,7 +1841,14 @@ pub(crate) fn emit(
             PackedInput::Memory { bytes: 4, .. } => packed_load_32_zero_extend.is_some(),
             PackedInput::Memory { .. } => false,
         });
-        let returns_in_gprs = can_load_all
+        let vector_ssa_owned = result_shape.byte_size == 16
+            && builder
+                .transport
+                .vector_ssa
+                .spec(result.place)
+                .is_some_and(|spec| spec.total_bytes == 16 && spec.chunk_bytes == 16);
+        let returns_in_gprs = !vector_ssa_owned
+            && can_load_all
             && packed_to_gpr64.is_some()
             && (result_shape.byte_size != 16 || packed_high_to_gpr64.is_some())
             && builder
@@ -1856,34 +1860,36 @@ pub(crate) fn emit(
                     result.place,
                     result_shape.byte_size,
                 );
-        let local_vector_only = !returns_in_gprs
-            && can_load_all
-            && result_shape.byte_size == 16
-            && result.claims.is_empty()
-            && result.qualification_establishments.is_empty()
-            && packed_load_128.is_some()
-            && packed_load_64_zero_extend.is_some()
-            && packed_load_32_zero_extend.is_some()
-            && packed_store_128.is_some()
-            && packed_store_64.is_some()
-            && packed_store_32.is_some()
-            && builder
-                .transport
-                .place_aliasing
-                .packed_result_is_local_vector_only(
-                    source,
-                    row.operation,
-                    result.place,
-                    |inst, target| {
-                        packed_consumer_admits_vector(
-                            inst,
-                            target,
-                            result_shape.byte_size,
-                            builder.constraints,
-                            target_env,
-                        )
-                    },
-                );
+        let local_vector_only = vector_ssa_owned
+            || (!returns_in_gprs
+                && can_load_all
+                && result_shape.byte_size == 16
+                && result.claims.is_empty()
+                && result.qualification_establishments.is_empty()
+                && packed_load_128.is_some()
+                && packed_load_64_zero_extend.is_some()
+                && packed_load_32_zero_extend.is_some()
+                && packed_store_128.is_some()
+                && packed_store_64.is_some()
+                && packed_store_32.is_some()
+                && builder
+                    .transport
+                    .place_aliasing
+                    .packed_result_is_local_vector_only(
+                        source,
+                        row.operation,
+                        result.place,
+                        |inst, target| {
+                            packed_consumer_admits_vector(
+                                source,
+                                inst,
+                                target,
+                                result_shape.byte_size,
+                                builder.constraints,
+                                target_env,
+                            )
+                        },
+                    ));
         let store_key = match result_shape.byte_size {
             16 => packed_store_128,
             8 => packed_store_64,
@@ -2139,8 +2145,7 @@ pub(crate) fn emit(
             if local_vector_only {
                 builder
                     .transport
-                    .packed_vectors
-                    .push((result.place, vout, result_shape.byte_size));
+                    .push_packed_vector(result.place, 0, result_shape.byte_size, vout);
                 return Ok(());
             }
             let slot = builder.transport.push_structural_local_slot(
