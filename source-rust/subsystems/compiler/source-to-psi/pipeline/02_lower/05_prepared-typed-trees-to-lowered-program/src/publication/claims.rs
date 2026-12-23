@@ -360,7 +360,6 @@ pub(crate) fn publish(
     // Complete every public header before deriving call rows. The body and a
     // selected requirement can expose different contracts; neither borrows the
     // other's private promises. Boundary custody is separately authenticated.
-    let parallel_headers = parallel && module.machines.len() >= 32;
     let headers = module
         .execution
         .declaration_contracts
@@ -410,18 +409,9 @@ pub(crate) fn publish(
             obligation: None,
         })
     };
-    if parallel_headers {
-        use worker_budget::prelude::*;
-        let work: Vec<_> = headers.collect();
-        let results: Vec<_> = work.into_par_iter().map(publish_header).collect();
-        // Report failures in declaration order regardless of worker completion.
-        for result in results {
-            result?;
-        }
-    } else {
-        for header in headers {
-            publish_header(header)?;
-        }
+    let _ = parallel;
+    for header in headers {
+        publish_header(header)?;
     }
     terminal_semantics::plain_affine::publish_callable_claims(
         &mut module.execution.callables.contracts,
@@ -445,38 +435,20 @@ pub(crate) fn publish(
                         )
                 })
                 .collect();
-            if parallel && module.machines.len() >= 32 {
-                use worker_budget::prelude::*;
-                module
-                    .machines
-                    .par_iter()
-                    .map(|machine| {
-                        machine_needs_claim_walk(
-                            machine,
-                            flags,
-                            any_claim_type,
-                            has_stable_accessors,
-                            ordinals,
-                            &callee_has_claims,
-                        )
-                    })
-                    .collect()
-            } else {
-                module
-                    .machines
-                    .iter()
-                    .map(|machine| {
-                        machine_needs_claim_walk(
-                            machine,
-                            flags,
-                            any_claim_type,
-                            has_stable_accessors,
-                            ordinals,
-                            &callee_has_claims,
-                        )
-                    })
-                    .collect()
-            }
+            module
+                .machines
+                .iter()
+                .map(|machine| {
+                    machine_needs_claim_walk(
+                        machine,
+                        flags,
+                        any_claim_type,
+                        has_stable_accessors,
+                        ordinals,
+                        &callee_has_claims,
+                    )
+                })
+                .collect()
         }
         _ => vec![true; module.machines.len()],
     };
@@ -504,12 +476,7 @@ pub(crate) fn publish(
                 dirty,
             );
             let plan = |&slot: &usize| walks.affine(module.machines[slot].id)?.plan_claims();
-            let out = if parallel && active.len() >= 2 {
-                use worker_budget::prelude::*;
-                active.par_iter().with_max_len(1).map(plan).collect()
-            } else {
-                active.iter().map(plan).collect()
-            };
+            let out: Vec<_> = active.iter().map(plan).collect();
             (out, walks.into_reusable())
         };
         carried_out = returned_carried;
@@ -739,9 +706,7 @@ mod tests {
         };
         let mut sequential = module.clone();
         run(&mut sequential, false);
-        worker_budget::ExecutionBudget::with_workers(2)
-            .unwrap()
-            .run(|| run(&mut module, true));
+        run(&mut module, true);
         assert_eq!(module, sequential);
         for machine in &module.machines {
             let transfers = machine.blocks[0].operations[0].kind.claim_transfers();

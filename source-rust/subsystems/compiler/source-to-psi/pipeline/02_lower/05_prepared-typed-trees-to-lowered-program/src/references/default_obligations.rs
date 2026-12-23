@@ -81,39 +81,21 @@ pub(crate) fn install(
     .with_nominal_calls(nominal_calls);
     let type_index = analyses.types();
     let is_finished = |slot: usize| finished_slots.get(slot).copied().unwrap_or(false);
-    let defaults = if parallel && module.machines.len() >= 2 {
-        use worker_budget::prelude::*;
-        module
-            .machines
-            .par_iter()
-            .enumerate()
-            .with_max_len(1)
-            .map(|(slot, machine)| {
-                if is_finished(slot) {
-                    return Ok(None);
-                }
-                let required = build_defaults(module, machine, type_index)?;
-                let needs_borrowed = required.needs_borrowed_storage();
-                let has_borrowed_read = required.has_borrowed_read_source();
-                Ok(Some((required, needs_borrowed, has_borrowed_read)))
-            })
-            .collect::<Checked<Vec<_>>>()?
-    } else {
-        module
-            .machines
-            .iter()
-            .enumerate()
-            .map(|(slot, machine)| {
-                if is_finished(slot) {
-                    return Ok(None);
-                }
-                let required = build_defaults(module, machine, type_index)?;
-                let needs_borrowed = required.needs_borrowed_storage();
-                let has_borrowed_read = required.has_borrowed_read_source();
-                Ok(Some((required, needs_borrowed, has_borrowed_read)))
-            })
-            .collect::<Checked<Vec<_>>>()?
-    };
+    let _ = parallel;
+    let defaults = module
+        .machines
+        .iter()
+        .enumerate()
+        .map(|(slot, machine)| {
+            if is_finished(slot) {
+                return Ok(None);
+            }
+            let required = build_defaults(module, machine, type_index)?;
+            let needs_borrowed = required.needs_borrowed_storage();
+            let has_borrowed_read = required.has_borrowed_read_source();
+            Ok(Some((required, needs_borrowed, has_borrowed_read)))
+        })
+        .collect::<Checked<Vec<_>>>()?;
     let roots: Vec<MachineId> = module
         .machines
         .iter()
@@ -283,74 +265,8 @@ pub(crate) fn install(
             }
             Ok(remapped_origins)
         };
-    let aligned = module.machines.len() == tables.machines.len()
-        && module.machines.len() == sources.len()
-        && module
-            .machines
-            .iter()
-            .zip(tables.machines.keys().zip(sources.keys()))
-            .all(|(machine, (table_id, source_id))| {
-                machine.id == table_id && machine.id == source_id
-            });
     let mut data_requires_origins = Vec::new();
-    if parallel && aligned && module.machines.len() >= 2 {
-        use worker_budget::prelude::*;
-        let work: Vec<_> = module
-            .machines
-            .iter()
-            .zip(defaults)
-            .zip(
-                tables
-                    .machines
-                    .iter_mut()
-                    .map(|(_, tables)| tables)
-                    .zip(sources.iter_mut().map(|(_, source)| source)),
-            )
-            .collect();
-        let results: Vec<
-            Checked<(
-                MachineId,
-                Option<Vec<(semantic_vocabulary::OperationId, u32, u32)>>,
-            )>,
-        > = work
-            .into_par_iter()
-            .with_max_len(1)
-            .map_init(
-                || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
-                |references, ((machine, entry), (machine_tables, source))| {
-                    let Some((required, _, has_borrowed_read)) = entry else {
-                        return Ok((machine.id, None));
-                    };
-                    install_machine(
-                        machine,
-                        required,
-                        has_borrowed_read,
-                        machine_tables,
-                        source,
-                        references,
-                    )
-                    .map(|origins| (machine.id, Some(origins)))
-                },
-            )
-            .collect();
-        for result in results {
-            let (machine_id, origins) = result?;
-            match origins {
-                Some(origins) => {
-                    for (operation_id, clause, authored) in origins {
-                        data_requires_origins.push((machine_id, operation_id, clause, authored));
-                    }
-                }
-                None => {
-                    for &(owner, operation_id, clause, authored) in spliced_origins {
-                        if owner == machine_id {
-                            data_requires_origins.push((owner, operation_id, clause, authored));
-                        }
-                    }
-                }
-            }
-        }
-    } else {
+    {
         let mut references = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
         for (machine, entry) in module.machines.iter().zip(defaults) {
             let Some((required, _, has_borrowed_read)) = entry else {

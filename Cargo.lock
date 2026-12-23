@@ -1665,7 +1665,6 @@ dependencies = [
  "terminal-semantics",
  "typed-trees",
  "wire",
- "worker-budget",
 ]
 
 [[package]]

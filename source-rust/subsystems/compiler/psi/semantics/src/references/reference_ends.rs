@@ -743,10 +743,12 @@ fn candidates_with(
             }
         }
     }
-    let fresh_analysis = || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
+    let mut analysis = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
+    let mut callee_may_store = vec![0u8; n + 1];
     let compute_machine = |slot: usize,
                            machine: &terminal_psi::TerminalMachine,
-                           analysis: &mut DescriptorAnalysis<'_>|
+                           analysis: &mut DescriptorAnalysis<'_>,
+                           callee_may_store: &mut [u8]|
      -> Result<Candidates, Error> {
         let prepared = graph.machine(machine.id).ok_or_else(|| Error {
             machine: machine.id,
@@ -762,9 +764,16 @@ fn candidates_with(
         if has_caller[slot] {
             analysis.publish_summary(machine.id);
         }
-        machine_candidates(module, type_index, machine, prepared, &flow, analysis)
+        machine_candidates(
+            module,
+            type_index,
+            machine,
+            prepared,
+            &flow,
+            analysis,
+            callee_may_store,
+        )
     };
-    let mut analysis = fresh_analysis();
     let per_machine: Vec<Result<Candidates, Error>> = module
         .machines
         .iter()
@@ -774,7 +783,7 @@ fn candidates_with(
             if !active {
                 Ok(Candidates::new())
             } else {
-                let res = compute_machine(slot, machine, &mut analysis);
+                let res = compute_machine(slot, machine, &mut analysis, &mut callee_may_store);
                 analysis.release_storage_snapshots();
                 analysis.clear_prepared_flows();
                 res
@@ -1473,6 +1482,7 @@ fn machine_candidates(
     prepared: &crate::descriptor_results::DescriptorMachine,
     flow: &FlatIdMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
     analysis: &mut DescriptorAnalysis<'_>,
+    callee_may_store: &mut [u8],
 ) -> Result<Candidates, Error> {
     validate_call_owners(type_index, machine, prepared)
         .map_err(|detail| Error::local(machine.id, None, detail))?;
@@ -1635,18 +1645,20 @@ fn machine_candidates(
             if operation.declared_invocation().is_some()
                 || operation.kind.callable_invocation().is_some()
             {
+                let call_index = crate::references::reference_completion::CallLifetimeIndex {
+                    predecessors: &predecessors,
+                    cutoff: Some(&cutoff),
+                    at: birth,
+                    include_surviving: true,
+                };
                 let retained =
-                    crate::references::reference_completion::reference_call_lifetimes_indexed(
+                    crate::references::reference_completion::reference_call_lifetimes_indexed_with_flags(
                         module,
                         machine,
                         operation,
                         analysis,
-                        crate::references::reference_completion::CallLifetimeIndex {
-                            predecessors: &predecessors,
-                            cutoff: Some(&cutoff),
-                            at: birth,
-                            include_surviving: true,
-                        },
+                        call_index,
+                        callee_may_store,
                     )
                     .map_err(|error| Error::from_graph(module, error))?;
                 if !retained.is_empty() {
@@ -1970,56 +1982,85 @@ fn machine_candidates(
         // Find the loans that supplied each input at birth, before edge
         // cleanup can retire their descriptor homes.
         let mut lenders = vec![Vec::new(); lifetimes.len()];
+        let mut any_lender = false;
         for (index, parent) in lifetimes.iter().enumerate() {
-            for (at, authorities) in &parent.authorized {
-                let Some(idx) = lookup_retained_idx(*at) else {
-                    continue;
-                };
-                for (input, child) in indexed_retained[idx].2 {
-                    if authorities.contains(input) {
-                        lenders[*child].push(index);
+            if parent.authorized.len() <= indexed_retained.len() {
+                for (at, authorities) in &parent.authorized {
+                    let Some(idx) = lookup_retained_idx(*at) else {
+                        continue;
+                    };
+                    for (input, child) in indexed_retained[idx].2 {
+                        if authorities.contains(input) {
+                            lenders[*child].push(index);
+                            any_lender = true;
+                        }
+                    }
+                }
+            } else {
+                for &(at, _, inputs) in &indexed_retained {
+                    let Some(authorities) = parent.authorized.get(&at) else {
+                        continue;
+                    };
+                    for (input, child) in inputs {
+                        if authorities.contains(input) {
+                            lenders[*child].push(index);
+                            any_lender = true;
+                        }
                     }
                 }
             }
         }
-        let mut descendants = vec![Vec::new(); lifetimes.len()];
-        let mut visited = vec![usize::MAX; lifetimes.len()];
-        let mut pending = Vec::new();
-        for (child, loan) in lifetimes.iter().enumerate() {
-            visited[child] = child;
-            pending.extend_from_slice(&lenders[child]);
-            while let Some(index) = pending.pop() {
-                if std::mem::replace(&mut visited[index], child) == child {
+        let mut any_descendant = false;
+        let mut descendants = if any_lender {
+            vec![Vec::new(); lifetimes.len()]
+        } else {
+            Vec::new()
+        };
+        if any_lender {
+            let mut visited = vec![usize::MAX; lifetimes.len()];
+            let mut pending = Vec::new();
+            for (child, loan) in lifetimes.iter().enumerate() {
+                if lenders[child].is_empty() {
                     continue;
                 }
-                let parent = &lifetimes[index];
-                let missing_home = record_parent_homes(
-                    &predecessors,
-                    loan,
-                    ParentHomes::FlatMap(&parent.authorized),
-                    Some(ParentHomes::FlatMap(&parent.surviving)),
-                    &mut dependencies,
-                    &mut live,
-                );
-                // A child may survive the intermediate descriptor. Where
-                // that descriptor no longer has a home, there is no slot to
-                // carry the ordering edge. Follow its original lenders.
-                if missing_home {
-                    descendants[index].push(child);
-                    pending.extend_from_slice(&lenders[index]);
+                visited[child] = child;
+                pending.extend_from_slice(&lenders[child]);
+                while let Some(index) = pending.pop() {
+                    if std::mem::replace(&mut visited[index], child) == child {
+                        continue;
+                    }
+                    let parent = &lifetimes[index];
+                    let missing_home = record_parent_homes(
+                        &predecessors,
+                        loan,
+                        ParentHomes::FlatMap(&parent.authorized),
+                        Some(ParentHomes::FlatMap(&parent.surviving)),
+                        &mut dependencies,
+                        &mut live,
+                    );
+                    // A child may survive the intermediate descriptor. Where
+                    // that descriptor no longer has a home, there is no slot to
+                    // carry the ordering edge. Follow its original lenders.
+                    if missing_home {
+                        descendants[index].push(child);
+                        any_descendant = true;
+                        pending.extend_from_slice(&lenders[index]);
+                    }
                 }
             }
         }
         // Owned inputs represented by compact or symmetric lifetimes are
         // leaves of this ancestry walk. Match descendants at the same birth
         // and exact path as the intermediate loan.
-        for (_, inputs) in &mut retained_inputs {
-            for index in 0..inputs.len() {
-                let (input, child) = &inputs[index];
-                if !descendants[*child].is_empty() {
-                    let input = input.clone();
-                    for &descendant in &descendants[*child] {
-                        inputs.push((input.clone(), descendant));
+        if any_descendant {
+            for (_, inputs) in &mut retained_inputs {
+                for index in 0..inputs.len() {
+                    let (input, child) = &inputs[index];
+                    if !descendants[*child].is_empty() {
+                        let input = input.clone();
+                        for &descendant in &descendants[*child] {
+                            inputs.push((input.clone(), descendant));
+                        }
                     }
                 }
             }
