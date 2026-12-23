@@ -1,6 +1,7 @@
-// Pure-safe FIPS 180-4 SHA-256 streaming hasher for externally mandated
-// commitments (Mach-O `LC_CODE_SIGNATURE`, Git SHA-256 objects, bundled store
-// keys).
+// FIPS 180-4 SHA-256 streaming hasher for externally mandated commitments
+// (Mach-O `LC_CODE_SIGNATURE`, Git SHA-256 objects, bundled store keys).
+// Uses runtime-dispatched hardware SHA-256 kernels (AArch64 `sha2` and x86-64
+// `sha` + `sse4.1` + `ssse3`) with a pure-safe scalar fallback.
 
 const INITIAL_CHAINING_STATE: [u32; 8] = [
     0x6a09_e667,
@@ -136,9 +137,7 @@ impl Sha256 {
         }
 
         let (complete_blocks, trailing_bytes) = remaining_input.as_chunks::<64>();
-        for complete_block in complete_blocks {
-            compress_block(&mut self.state, complete_block);
-        }
+        compress_blocks(&mut self.state, complete_blocks);
 
         if !trailing_bytes.is_empty() {
             self.buffer[..trailing_bytes.len()].copy_from_slice(trailing_bytes);
@@ -179,7 +178,34 @@ impl Sha256 {
 }
 
 #[inline]
+fn compress_blocks(chaining_state: &mut [u32; 8], blocks: &[[u8; 64]]) {
+    if blocks.is_empty() {
+        return;
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        if simd::try_compress_blocks_aarch64(chaining_state, blocks) {
+            return;
+        }
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        if simd::try_compress_blocks_x86_64(chaining_state, blocks) {
+            return;
+        }
+    }
+    for block in blocks {
+        compress_block_scalar(chaining_state, block);
+    }
+}
+
+#[inline]
 fn compress_block(chaining_state: &mut [u32; 8], block: &[u8; 64]) {
+    compress_blocks(chaining_state, std::slice::from_ref(block));
+}
+
+#[inline]
+fn compress_block_scalar(chaining_state: &mut [u32; 8], block: &[u8; 64]) {
     // 16-word rolling message schedule: keeps the working schedule in 64 bytes
     // instead of 256 bytes and fuses schedule expansion into rounds 16..64.
     let mut schedule = [0u32; 16];
@@ -263,4 +289,316 @@ fn compress_block(chaining_state: &mut [u32; 8], block: &[u8; 64]) {
     chaining_state[5] = chaining_state[5].wrapping_add(f);
     chaining_state[6] = chaining_state[6].wrapping_add(g);
     chaining_state[7] = chaining_state[7].wrapping_add(h);
+}
+
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[allow(unsafe_code)]
+mod simd {
+    use super::ROUND_CONSTANTS;
+
+    #[cfg(target_arch = "aarch64")]
+    pub(super) fn try_compress_blocks_aarch64(
+        chaining_state: &mut [u32; 8],
+        blocks: &[[u8; 64]],
+    ) -> bool {
+        if std::arch::is_aarch64_feature_detected!("sha2") {
+            // SAFETY: runtime feature check confirmed ARMv8 Crypto SHA-2 support.
+            unsafe { compress_blocks_aarch64_sha2(chaining_state, blocks) };
+            return true;
+        }
+        false
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[target_feature(enable = "sha2")]
+    unsafe fn compress_blocks_aarch64_sha2(chaining_state: &mut [u32; 8], blocks: &[[u8; 64]]) {
+        use core::arch::aarch64::{
+            uint32x4_t, vaddq_u32, vld1q_u8, vld1q_u32, vreinterpretq_u32_u8, vrev32q_u8,
+            vsha256h2q_u32, vsha256hq_u32, vsha256su0q_u32, vsha256su1q_u32, vst1q_u32,
+        };
+        unsafe {
+            let mut state_abcd = vld1q_u32(chaining_state.as_ptr());
+            let mut state_efgh = vld1q_u32(chaining_state.as_ptr().add(4));
+
+            macro_rules! load_be_word4 {
+                ($ptr:expr) => {
+                    vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8($ptr)))
+                };
+            }
+
+            macro_rules! round4 {
+                ($word:expr, $const_offset:expr) => {{
+                    let constants = vld1q_u32(ROUND_CONSTANTS.as_ptr().add($const_offset));
+                    let added = vaddq_u32($word, constants);
+                    let prev_abcd = state_abcd;
+                    state_abcd = vsha256hq_u32(state_abcd, state_efgh, added);
+                    state_efgh = vsha256h2q_u32(state_efgh, prev_abcd, added);
+                }};
+            }
+
+            macro_rules! schedule {
+                ($target:expr, $prev1:expr, $prev2:expr, $prev3:expr) => {{
+                    $target = vsha256su0q_u32($target, $prev1);
+                    $target = vsha256su1q_u32($target, $prev2, $prev3);
+                }};
+            }
+
+            for block in blocks {
+                let ptr = block.as_ptr();
+                let mut w0: uint32x4_t = load_be_word4!(ptr);
+                let mut w1: uint32x4_t = load_be_word4!(ptr.add(16));
+                let mut w2: uint32x4_t = load_be_word4!(ptr.add(32));
+                let mut w3: uint32x4_t = load_be_word4!(ptr.add(48));
+
+                let saved_abcd = state_abcd;
+                let saved_efgh = state_efgh;
+
+                round4!(w0, 0);
+                round4!(w1, 4);
+                round4!(w2, 8);
+                round4!(w3, 12);
+
+                schedule!(w0, w1, w2, w3);
+                round4!(w0, 16);
+                schedule!(w1, w2, w3, w0);
+                round4!(w1, 20);
+                schedule!(w2, w3, w0, w1);
+                round4!(w2, 24);
+                schedule!(w3, w0, w1, w2);
+                round4!(w3, 28);
+
+                schedule!(w0, w1, w2, w3);
+                round4!(w0, 32);
+                schedule!(w1, w2, w3, w0);
+                round4!(w1, 36);
+                schedule!(w2, w3, w0, w1);
+                round4!(w2, 40);
+                schedule!(w3, w0, w1, w2);
+                round4!(w3, 44);
+
+                schedule!(w0, w1, w2, w3);
+                round4!(w0, 48);
+                schedule!(w1, w2, w3, w0);
+                round4!(w1, 52);
+                schedule!(w2, w3, w0, w1);
+                round4!(w2, 56);
+                schedule!(w3, w0, w1, w2);
+                round4!(w3, 60);
+
+                state_abcd = vaddq_u32(state_abcd, saved_abcd);
+                state_efgh = vaddq_u32(state_efgh, saved_efgh);
+            }
+
+            vst1q_u32(chaining_state.as_mut_ptr(), state_abcd);
+            vst1q_u32(chaining_state.as_mut_ptr().add(4), state_efgh);
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    pub(super) fn try_compress_blocks_x86_64(
+        chaining_state: &mut [u32; 8],
+        blocks: &[[u8; 64]],
+    ) -> bool {
+        if std::is_x86_feature_detected!("sha")
+            && std::is_x86_feature_detected!("sse4.1")
+            && std::is_x86_feature_detected!("ssse3")
+        {
+            // SAFETY: runtime feature check confirmed SHA-NI, SSE4.1, and SSSE3 support.
+            unsafe { compress_blocks_x86_64_sha(chaining_state, blocks) };
+            return true;
+        }
+        false
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "sha,sse4.1,ssse3")]
+    unsafe fn compress_blocks_x86_64_sha(chaining_state: &mut [u32; 8], blocks: &[[u8; 64]]) {
+        use core::arch::x86_64::{
+            _mm_add_epi32, _mm_alignr_epi8, _mm_blend_epi16, _mm_loadu_si128, _mm_set_epi64x,
+            _mm_sha256msg1_epu32, _mm_sha256msg2_epu32, _mm_sha256rnds2_epu32, _mm_shuffle_epi8,
+            _mm_shuffle_epi32, _mm_storeu_si128,
+        };
+        unsafe {
+            let bswap_mask = _mm_set_epi64x(
+                0x0c0d_0e0f_0809_0a0b_u64 as i64,
+                0x0405_0607_0001_0203_u64 as i64,
+            );
+            let tmp = _mm_loadu_si128(chaining_state.as_ptr().cast());
+            let mut state1 = _mm_loadu_si128(chaining_state.as_ptr().add(4).cast());
+            let tmp = _mm_shuffle_epi32::<0xB1>(tmp);
+            state1 = _mm_shuffle_epi32::<0x1B>(state1);
+            let mut state0 = _mm_alignr_epi8::<8>(tmp, state1);
+            state1 = _mm_blend_epi16::<0xF0>(state1, tmp);
+
+            macro_rules! round4 {
+                ($word:expr, $const_offset:expr) => {{
+                    let constants =
+                        _mm_loadu_si128(ROUND_CONSTANTS.as_ptr().add($const_offset).cast());
+                    let msg = _mm_add_epi32($word, constants);
+                    state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+                    let msg_hi = _mm_shuffle_epi32::<0x0E>(msg);
+                    state0 = _mm_sha256rnds2_epu32(state0, state1, msg_hi);
+                }};
+            }
+
+            macro_rules! msg_schedule {
+                ($target:expr, $prev1:expr, $prev2:expr, $prev3:expr) => {{
+                    $target = _mm_sha256msg1_epu32($target, $prev1);
+                    let shifted = _mm_alignr_epi8::<4>($prev3, $prev2);
+                    $target = _mm_add_epi32($target, shifted);
+                    $target = _mm_sha256msg2_epu32($target, $prev3);
+                }};
+            }
+
+            for block in blocks {
+                let ptr = block.as_ptr();
+                let saved0 = state0;
+                let saved1 = state1;
+
+                let mut msg0 = _mm_shuffle_epi8(_mm_loadu_si128(ptr.cast()), bswap_mask);
+                let mut msg1 = _mm_shuffle_epi8(_mm_loadu_si128(ptr.add(16).cast()), bswap_mask);
+                let mut msg2 = _mm_shuffle_epi8(_mm_loadu_si128(ptr.add(32).cast()), bswap_mask);
+                let mut msg3 = _mm_shuffle_epi8(_mm_loadu_si128(ptr.add(48).cast()), bswap_mask);
+
+                round4!(msg0, 0);
+                round4!(msg1, 4);
+                round4!(msg2, 8);
+                round4!(msg3, 12);
+
+                msg_schedule!(msg0, msg1, msg2, msg3);
+                round4!(msg0, 16);
+                msg_schedule!(msg1, msg2, msg3, msg0);
+                round4!(msg1, 20);
+                msg_schedule!(msg2, msg3, msg0, msg1);
+                round4!(msg2, 24);
+                msg_schedule!(msg3, msg0, msg1, msg2);
+                round4!(msg3, 28);
+
+                msg_schedule!(msg0, msg1, msg2, msg3);
+                round4!(msg0, 32);
+                msg_schedule!(msg1, msg2, msg3, msg0);
+                round4!(msg1, 36);
+                msg_schedule!(msg2, msg3, msg0, msg1);
+                round4!(msg2, 40);
+                msg_schedule!(msg3, msg0, msg1, msg2);
+                round4!(msg3, 44);
+
+                msg_schedule!(msg0, msg1, msg2, msg3);
+                round4!(msg0, 48);
+                msg_schedule!(msg1, msg2, msg3, msg0);
+                round4!(msg1, 52);
+                msg_schedule!(msg2, msg3, msg0, msg1);
+                round4!(msg2, 56);
+                msg_schedule!(msg3, msg0, msg1, msg2);
+                round4!(msg3, 60);
+
+                state0 = _mm_add_epi32(state0, saved0);
+                state1 = _mm_add_epi32(state1, saved1);
+            }
+
+            let out_tmp = _mm_shuffle_epi32::<0x1B>(state0);
+            state1 = _mm_shuffle_epi32::<0xB1>(state1);
+            let out0 = _mm_blend_epi16::<0xF0>(out_tmp, state1);
+            let out1 = _mm_alignr_epi8::<8>(state1, out_tmp);
+            _mm_storeu_si128(chaining_state.as_mut_ptr().cast(), out0);
+            _mm_storeu_si128(chaining_state.as_mut_ptr().add(4).cast(), out1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scalar_digest(data: &[u8]) -> [u8; 32] {
+        let mut state = INITIAL_CHAINING_STATE;
+        let (blocks, remainder) = data.as_chunks::<64>();
+        for block in blocks {
+            compress_block_scalar(&mut state, block);
+        }
+        let bit_len = (data.len() as u64).wrapping_mul(8);
+        let mut tail = [0u8; 64];
+        tail[..remainder.len()].copy_from_slice(remainder);
+        tail[remainder.len()] = 0x80;
+        let mut len = remainder.len() + 1;
+        if len > 56 {
+            compress_block_scalar(&mut state, &tail);
+            tail.fill(0);
+            len = 0;
+        }
+        let _ = len;
+        tail[56..64].copy_from_slice(&bit_len.to_be_bytes());
+        compress_block_scalar(&mut state, &tail);
+        let mut out = [0u8; 32];
+        for (dst, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(state) {
+            *dst = word.to_be_bytes();
+        }
+        out
+    }
+
+    #[test]
+    fn hardware_sha256_matches_scalar_across_lengths_and_streaming() {
+        let lengths = [
+            0usize, 1, 3, 55, 56, 57, 63, 64, 65, 119, 120, 127, 128, 129, 255, 256, 512, 1024,
+            4095, 4096, 16384, 65536, 1_048_576,
+        ];
+        for len in lengths {
+            let payload: Vec<u8> = (0..len)
+                .map(|index| ((index.wrapping_mul(131).wrapping_add(17)) & 0xff) as u8)
+                .collect();
+            let expected = scalar_digest(&payload);
+            assert_eq!(
+                Sha256::digest(&payload),
+                expected,
+                "one-shot mismatch at length {len}"
+            );
+            if len <= 4096 {
+                let mut stream = Sha256::new();
+                for chunk in payload.chunks(37) {
+                    stream.update(chunk);
+                }
+                assert_eq!(
+                    stream.finalize(),
+                    expected,
+                    "streaming mismatch at length {len}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "throughput microbenchmark run explicitly"]
+    fn bench_sha256_single_core_throughput() {
+        let payload: Vec<u8> = (0usize..(16 * 1024 * 1024))
+            .map(|index| ((index.wrapping_mul(31).wrapping_add(7)) & 0xff) as u8)
+            .collect();
+        // Warm up
+        std::hint::black_box(Sha256::digest(&payload[..65536]));
+        let iters = 8;
+        let t_hw = std::time::Instant::now();
+        let mut sink = [0u8; 32];
+        for _ in 0..iters {
+            sink = Sha256::digest(&payload);
+            std::hint::black_box(sink);
+        }
+        let hw_elapsed = t_hw.elapsed().as_secs_f64();
+        let t_sc = std::time::Instant::now();
+        let mut sc_sink = [0u8; 32];
+        for _ in 0..iters {
+            sc_sink = scalar_digest(&payload);
+            std::hint::black_box(sc_sink);
+        }
+        let sc_elapsed = t_sc.elapsed().as_secs_f64();
+        assert_eq!(sink, sc_sink);
+        let bytes = (payload.len() * iters) as f64;
+        let gib = 1024.0 * 1024.0 * 1024.0;
+        eprintln!(
+            "SHA256_BENCH hw={:.3} GiB/s ({:.1} ms) scalar={:.3} GiB/s ({:.1} ms) speedup={:.2}x",
+            (bytes / gib) / hw_elapsed,
+            hw_elapsed * 1000.0,
+            (bytes / gib) / sc_elapsed,
+            sc_elapsed * 1000.0,
+            sc_elapsed / hw_elapsed
+        );
+    }
 }

@@ -1,6 +1,6 @@
 // We share the low-level byte framing, bounded decoding, hashing, and macro
 // helpers used across compiler artifact formats (`#![deny(unsafe_code)]`, with
-// `unsafe` allowed strictly inside `crypto::blake3::simd`).
+// `unsafe` allowed strictly inside `crypto::{blake3,sha256}::simd`).
 // `cursor::Cursor` reads little-endian fields from a borrowed slice and
 // advances only after all bytes of a fixed-width read are present. For counted
 // sequences, `Cursor::counted` divides the remaining byte count by the minimum
