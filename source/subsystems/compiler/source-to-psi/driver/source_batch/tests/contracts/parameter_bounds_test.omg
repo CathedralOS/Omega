@@ -681,6 +681,62 @@ public machine test_returned_window_order()
     );
 }
 
+public machine test_projected_result_intervals()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data R [copy] { x: u64; n: u64; } machine read(s: @[u8]) -> R ensures result.n <= s.length { R { x: 9, n: s.length } } machine take(n: u64) requires n <= 4 {} machine run() { mutable bytes: [u8; 4]; let v: R = read(@bytes[..]); take(v.n); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } machine read(s: @[u8]) -> R ensures result.n <= s.length { R { x: 9, n: s.length } } machine take(n: u64) requires n <= 4 {} machine run() { mutable bytes: [u8; 5]; let v: R = read(@bytes[..]); take(v.n); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } machine read(s: @[u8]) -> R ensures result.n <= s.length { R { x: 9, n: s.length } } machine take(n: u64) requires n <= 4 {} machine run() { mutable bytes: [u8; 4]; let v: R = read(@bytes[..]); take(v.x); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } machine read(s: @[u8]) -> R ensures result.n <= s.length { R { x: 9, n: s.length } } machine take(n: u64) requires n <= 4 {} machine run() { mutable bytes: [u8; 4]; mutable b: [u8; 5]; let v: R = read(@bytes[..]); let second: R = read(@b[..]); take(second.n); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } machine read(k: u64) -> R ensures result.n <= k { R { x: 9, n: k } } machine take(n: u64) requires n <= 4 {} machine run() { let v: R = read(4); take(v.n); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } machine read(k: u64) -> R ensures result.n <= k { R { x: 9, n: k } } machine take(n: u64) requires n <= 4 {} machine run() { let v: R = read(5); take(v.n); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } machine read() -> R ensures result.n <= 4 { R { x: 9, n: 4 } } machine take(n: u64) requires n <= 4 {} machine run() { let v: R = read(); take(v.n); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } machine read() -> R ensures result.n <= 5 { R { x: 9, n: 5 } } machine take(n: u64) requires n <= 4 {} machine run() { let v: R = read(); take(v.n); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } machine read() -> R ensures result.n < 5 { R { x: 9, n: 4 } } machine take(n: u64) requires n <= 4 {} machine run() { let v: R = read(); take(v.n); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } machine read() -> R ensures result.n < 6 { R { x: 9, n: 5 } } machine take(n: u64) requires n <= 4 {} machine run() { let v: R = read(); take(v.n); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+}
+
 public machine test_record_field_as_scalar_argument()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
