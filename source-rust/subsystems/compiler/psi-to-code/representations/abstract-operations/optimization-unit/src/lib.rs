@@ -70,9 +70,9 @@ pub use construction::{
 pub(crate) use dominance::DominatorSets;
 pub(crate) use graph::ValueUse;
 pub use graph::{
-    EffectLink, OptimizationBlock, OptimizationEdge, OptimizationFact, OptimizationNode,
-    OwnershipEvent, PsiOptimizationFunction, PsiProvenance, ValueDefinition, ValueDefinitionSite,
-    WorkSettlement,
+    EffectLink, InlineList, OptimizationBlock, OptimizationEdge, OptimizationFact,
+    OptimizationNode, OwnershipEvent, PsiOptimizationFunction, PsiProvenance, ValueDefinition,
+    ValueDefinitionSite, WorkSettlement,
 };
 pub(crate) use identity::recompute_psi_optimization_unit_identity;
 pub(crate) use proof::RuntimeEvidenceCatalog;

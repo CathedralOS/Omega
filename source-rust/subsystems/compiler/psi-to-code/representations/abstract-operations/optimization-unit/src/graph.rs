@@ -12,6 +12,171 @@ pub use operation_evidence::provenance::{
 };
 use semantic_vocabulary::StructuralPlaceKind;
 
+/// Zero-allocation inline sequence for the dominant 0-or-1-element node/edge metadata case.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum InlineList<T> {
+    #[default]
+    Empty,
+    One(T),
+    Many(Box<[T]>),
+}
+
+impl<T> InlineList<T> {
+    pub const fn new() -> Self {
+        Self::Empty
+    }
+
+    pub fn as_slice(&self) -> &[T] {
+        match self {
+            Self::Empty => &[],
+            Self::One(item) => std::slice::from_ref(item),
+            Self::Many(items) => items,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Self::Empty)
+    }
+
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Empty => 0,
+            Self::One(_) => 1,
+            Self::Many(items) => items.len(),
+        }
+    }
+
+    pub fn first(&self) -> Option<&T> {
+        match self {
+            Self::Empty => None,
+            Self::One(item) => Some(item),
+            Self::Many(items) => items.first(),
+        }
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, T> {
+        self.as_slice().iter()
+    }
+
+    pub fn push(&mut self, value: T) {
+        let previous = std::mem::replace(self, Self::Empty);
+        *self = match previous {
+            Self::Empty => Self::One(value),
+            Self::One(first) => Self::Many(Box::new([first, value])),
+            Self::Many(items) => {
+                let mut grown = Vec::with_capacity(items.len() + 1);
+                grown.extend(items);
+                grown.push(value);
+                Self::Many(grown.into_boxed_slice())
+            }
+        };
+    }
+
+    pub fn map_ref<U>(&self, mut map: impl FnMut(&T) -> U) -> InlineList<U> {
+        match self {
+            Self::Empty => InlineList::Empty,
+            Self::One(item) => InlineList::One(map(item)),
+            Self::Many(items) => InlineList::Many(items.iter().map(map).collect()),
+        }
+    }
+
+    pub fn from_vec(mut items: Vec<T>) -> Self {
+        match items.len() {
+            0 => Self::Empty,
+            1 => Self::One(items.pop().expect("single item")),
+            _ => Self::Many(items.into_boxed_slice()),
+        }
+    }
+
+    pub fn from_slice_cloned(items: &[T]) -> Self
+    where
+        T: Clone,
+    {
+        match items {
+            [] => Self::Empty,
+            [single] => Self::One(single.clone()),
+            many => Self::Many(many.into()),
+        }
+    }
+
+    pub fn from_option(item: Option<T>) -> Self {
+        match item {
+            None => Self::Empty,
+            Some(value) => Self::One(value),
+        }
+    }
+}
+
+impl<T> std::ops::Deref for InlineList<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &Self::Target {
+        self.as_slice()
+    }
+}
+
+impl<T> AsRef<[T]> for InlineList<T> {
+    fn as_ref(&self) -> &[T] {
+        self.as_slice()
+    }
+}
+
+impl<T> From<Vec<T>> for InlineList<T> {
+    fn from(items: Vec<T>) -> Self {
+        Self::from_vec(items)
+    }
+}
+
+impl<T> FromIterator<T> for InlineList<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        let mut iter = iter.into_iter();
+        let Some(first) = iter.next() else {
+            return Self::Empty;
+        };
+        let Some(second) = iter.next() else {
+            return Self::One(first);
+        };
+        let mut items = Vec::with_capacity(2 + iter.size_hint().0);
+        items.push(first);
+        items.push(second);
+        items.extend(iter);
+        Self::Many(items.into_boxed_slice())
+    }
+}
+
+impl<'a, T> IntoIterator for &'a InlineList<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_slice().iter()
+    }
+}
+
+impl<T: PartialEq> PartialEq<Vec<T>> for InlineList<T> {
+    fn eq(&self, other: &Vec<T>) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl<T: PartialEq> PartialEq<InlineList<T>> for Vec<T> {
+    fn eq(&self, other: &InlineList<T>) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl<T: PartialEq> PartialEq<[T]> for InlineList<T> {
+    fn eq(&self, other: &[T]) -> bool {
+        self.as_slice() == other
+    }
+}
+
+impl<T: PartialEq> PartialEq<&[T]> for InlineList<T> {
+    fn eq(&self, other: &&[T]) -> bool {
+        self.as_slice() == *other
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ValueUse {
     pub value: ValueId,
@@ -26,8 +191,8 @@ pub struct OptimizationEdge {
     pub bindings: Vec<ValueBinding>,
     pub structural_bindings: Vec<abstract_operations::AbstractStructuralBinding>,
     pub cleanup_actions: Vec<TerminalAffineCleanupAction>,
-    pub provenance: Vec<PsiProvenance>,
-    pub work: Vec<WorkSettlement>,
+    pub provenance: InlineList<PsiProvenance>,
+    pub work: InlineList<WorkSettlement>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,13 +216,13 @@ pub enum OptimizationFact {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OptimizationNode {
     pub operation: AbstractOperation,
-    pub provenance: Vec<PsiProvenance>,
-    pub work: Vec<WorkSettlement>,
+    pub provenance: InlineList<PsiProvenance>,
+    pub work: InlineList<WorkSettlement>,
     pub effect: EffectLink,
-    pub definitions: Vec<ValueDefinition>,
-    pub uses: Vec<ValueUse>,
-    pub successors: Vec<OptimizationEdge>,
-    pub ownership: Vec<OwnershipEvent>,
+    pub definitions: InlineList<ValueDefinition>,
+    pub uses: InlineList<ValueUse>,
+    pub successors: Box<[OptimizationEdge]>,
+    pub ownership: InlineList<OwnershipEvent>,
 }
 
 macro_rules! structural_parameter_accessor {
@@ -110,15 +275,15 @@ structural_parameter_accessor!(OptimizationBlock);
 
 impl OptimizationBlock {
     pub fn definitions(&self) -> impl Iterator<Item = &ValueDefinition> + '_ {
-        self.nodes.iter().flat_map(|node| &node.definitions)
+        self.nodes.iter().flat_map(|node| node.definitions.iter())
     }
 
     pub fn uses(&self) -> impl Iterator<Item = &ValueUse> + '_ {
-        self.nodes.iter().flat_map(|node| &node.uses)
+        self.nodes.iter().flat_map(|node| node.uses.iter())
     }
 
     pub fn successors(&self) -> impl Iterator<Item = &OptimizationEdge> + '_ {
-        self.nodes.iter().flat_map(|node| &node.successors)
+        self.nodes.iter().flat_map(|node| node.successors.iter())
     }
 }
 

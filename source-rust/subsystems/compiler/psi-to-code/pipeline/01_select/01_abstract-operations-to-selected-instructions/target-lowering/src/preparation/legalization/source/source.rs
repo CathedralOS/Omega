@@ -232,6 +232,12 @@ fn project_function_taking(
                 continue;
             }
             let stolen_result = result_transfer::steal_result_vectors(&mut row.kind);
+            let stolen_metadata = row.source.as_mut().map(|source| {
+                (
+                    std::mem::take(&mut source.metadata.work),
+                    std::mem::take(&mut source.metadata.ownership),
+                )
+            });
             let mut projected = scalar_graph::instruction::project(
                 function.machine,
                 obligation_facts,
@@ -246,6 +252,10 @@ fn project_function_taking(
                     row.source.as_ref().map(|source| source.operation),
                 )
             })?;
+            if let Some((work, ownership)) = stolen_metadata {
+                projected.work = work;
+                projected.ownership = ownership;
+            }
             if let Some(stolen) = stolen_result {
                 result_transfer::restore_result_vectors(&mut projected.kind, stolen);
             }
@@ -270,6 +280,33 @@ fn project_function_taking(
             })
             .collect::<Result<_, LegalizationError>>()?;
         let stolen_terminator = result_transfer::steal_terminator_vectors(&mut block.terminator);
+        let stolen_work = std::mem::take(&mut block.terminator_metadata.work);
+        let stolen_ownership = if matches!(
+            block.terminator,
+            target_operations::TargetControlTerminator::InvokeNoNormal { .. }
+        ) {
+            None
+        } else {
+            Some(std::mem::take(&mut block.terminator_metadata.ownership))
+        };
+        let stolen_case_work = match &mut block.terminator {
+            target_operations::TargetControlTerminator::StructuralCase { cases, .. } => Some(
+                cases
+                    .iter_mut()
+                    .map(|case| std::mem::take(&mut case.work))
+                    .collect::<Vec<_>>(),
+            ),
+            target_operations::TargetControlTerminator::Return { .. }
+            | target_operations::TargetControlTerminator::ReturnScalar { .. }
+            | target_operations::TargetControlTerminator::ReturnStructural { .. }
+            | target_operations::TargetControlTerminator::Jump { .. }
+            | target_operations::TargetControlTerminator::Conditional { .. }
+            | target_operations::TargetControlTerminator::EliminateEmpty { .. }
+            | target_operations::TargetControlTerminator::Crash { .. }
+            | target_operations::TargetControlTerminator::PrivilegeExit { .. }
+            | target_operations::TargetControlTerminator::ExternalCompletion { .. }
+            | target_operations::TargetControlTerminator::InvokeNoNormal { .. } => None,
+        };
         let mut terminator = crate::preparation::legalization::control::project(
             function.machine,
             block,
@@ -281,6 +318,63 @@ fn project_function_taking(
             obligation_facts,
             types,
         )?;
+        match &mut terminator {
+            legalized_operations::LegalizedScalarTerminator::Return(returned)
+            | legalized_operations::LegalizedScalarTerminator::ReturnCleanup { returned, .. } => {
+                returned.work = stolen_work;
+                if let Some(ownership) = stolen_ownership {
+                    returned.ownership = ownership;
+                }
+            }
+            legalized_operations::LegalizedScalarTerminator::Jump { ownership, .. }
+            | legalized_operations::LegalizedScalarTerminator::Conditional { ownership, .. } => {
+                if let Some(taken) = stolen_ownership {
+                    *ownership = taken;
+                }
+            }
+            legalized_operations::LegalizedScalarTerminator::EliminateEmpty {
+                work,
+                ownership,
+                ..
+            }
+            | legalized_operations::LegalizedScalarTerminator::Crash {
+                work, ownership, ..
+            }
+            | legalized_operations::LegalizedScalarTerminator::PrivilegeExit {
+                work,
+                ownership,
+                ..
+            }
+            | legalized_operations::LegalizedScalarTerminator::ExternalCompletion {
+                work,
+                ownership,
+                ..
+            }
+            | legalized_operations::LegalizedScalarTerminator::InvokeNoNormal {
+                work,
+                ownership,
+                ..
+            } => {
+                *work = stolen_work;
+                if let Some(taken) = stolen_ownership {
+                    *ownership = taken;
+                }
+            }
+            legalized_operations::LegalizedScalarTerminator::StructuralCase {
+                cases,
+                ownership,
+                ..
+            } => {
+                if let Some(taken) = stolen_ownership {
+                    *ownership = taken;
+                }
+                if let Some(case_works) = stolen_case_work {
+                    for (case, work) in cases.iter_mut().zip(case_works) {
+                        case.work = work;
+                    }
+                }
+            }
+        }
         if let Some(stolen) = stolen_terminator {
             result_transfer::restore_terminator_vectors(&mut terminator, stolen);
         }
@@ -296,7 +390,7 @@ fn project_function_taking(
     let mut legalized = legalized_operations::LegalizedScalarFunction {
         machine: function.machine,
         attachment: function.attachment,
-        provenance: function.provenance.clone(),
+        provenance: std::mem::take(&mut function.provenance),
         call_plan: function.graph.call_plan.clone(),
         parameters: scalar_graph::parameters(function, types)?,
         structural: crate::preparation::legalization::scalar_graph::structural_contract(function)?,
