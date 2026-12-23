@@ -2,6 +2,8 @@
 // Settlement maps the reached operations to executions in the admitted cohort.
 // Pre-install control flow is computed separately in pre_install.omg.
 
+use {provider_admission_callback_entries}/callback_entries.omg as ce;
+
 public const SI_OP_NONE: u64 = 0;
 
 public const SI_OP_INSTALL: u64 = 1;
@@ -118,12 +120,6 @@ public data CheckedCallback [copy] {
     machine_id: u64;
     operation_id: u64;
     application_index: u64;
-    entry_admitted: bool8;
-    registrar_machine: u64;
-    registrar_op: u64;
-    static_machine_ordinal: u64;
-    requirement: u64;
-    body_contract: u64;
 }
 
 public data CheckedRegistration [copy] {
@@ -132,17 +128,6 @@ public data CheckedRegistration [copy] {
     installer_boundary: u64;
     registrar_boundary: u64;
     registrar_app_id: u64;
-}
-
-public data RetainedOccurrence [copy] {
-    present: bool8;
-    application_index: u64;
-    terminal_operation: u64;
-    callback_thunk_identity: u64;
-    boundary_entry_plan: u64;
-    entry_parameters_hash: u64;
-    thunk_entry: u64;
-    custody_ok: bool8;
 }
 
 public data SelectedRegistrar [copy] {
@@ -187,7 +172,8 @@ public data InstalledInterruptProposal [copy] {
     canonical_requirement_overload: u64;
     contract_commitment: u64;
     boundary_entry_plan: u64;
-    entry_parameters_hash: u64;
+    entry_param_start: u64;
+    entry_param_count: u64;
     materialization: Materialization;
 }
 
@@ -2750,7 +2736,26 @@ machine any_registration_reached(
     }
 }
 
+machine same_parameters(
+    parameters: @[|ce|::EntryParameterSpec],
+    first: u64,
+    second: u64,
+    n: u64,
+    i: u64
+) -> bool8
+    requires i <= n
+    terminates by n - i {
+    transition {
+        first > parameters.length || n > parameters.length - first -> false,
+        second > parameters.length || n > parameters.length - second -> false,
+        i >= n -> true,
+        !|ce|::same_parameter(parameters[first + i], parameters[second + i]) -> false,
+        _ -> same_parameters(parameters, first, second, n, i + 1)
+    }
+}
+
 machine check_single_proposal(
+    entry_index: u64,
     plan_psi: u64,
     plan_entry: u64,
     proposal: InstalledInterruptProposal,
@@ -2766,7 +2771,8 @@ machine check_single_proposal(
     reached: @[OperationSite],
     reached_direct: bool8,
     reached_sorted: @[OperationSite],
-    occurrences: @[RetainedOccurrence],
+    entries: @[|ce|::AdmittedEntry],
+    parameters: @[|ce|::EntryParameterSpec],
     registrars: @[SelectedRegistrar],
     binders: @[RegistrarBinder]
 ) -> u32
@@ -2788,24 +2794,22 @@ machine check_single_proposal(
         o >= operations.length -> SI_ERR_NO_OPERATION,
         operations[o].kind != OP_KIND_BOUNDARY_CALL || operations[o].boundary_id != registrations[r].installer_boundary -> SI_ERR_INSTALLER_CHANGED,
         c >= callbacks.length -> SI_ERR_CALLBACK_ABSENT,
+        proposal.callback_caller_psi != plan_psi || proposal.callback_thunk_placement != proposal.placement_index -> SI_ERR_PLACEMENT_IDENTITY_CHANGED,
+        entry_index >= entries.length -> SI_ERR_OCCURRENCE_MISSING,
         _ -> {
-            let callback: CheckedCallback = callbacks[c];
+            let entry: |ce|::AdmittedEntry = entries[entry_index];
+            let callback: |ce|::CallbackApplication = entry.application;
+            let occurrence: |ce|::CallbackOccurrence = entry.occurrence;
             transition {
-                !callback.entry_admitted || callback.registrar_machine != site.machine_id || callback.registrar_op != site.operation_id || callback.static_machine_ordinal != proposal.static_machine_ordinal || callback.requirement != proposal.canonical_requirement_overload || callback.body_contract != proposal.contract_commitment ->
+                entry.psi != plan_psi -> SI_ERR_CUSTODY_REFUSED,
+                callback.application_index != proposal.application_index || callback.registrar_machine != site.machine_id || callback.registrar_operation != site.operation_id || callback.static_machine_ordinal != proposal.static_machine_ordinal || callback.requirement != proposal.canonical_requirement_overload || callback.body_contract != proposal.contract_commitment ->
                     SI_ERR_CALLBACK_CONTRACT_CHANGED,
-                proposal.callback_caller_psi != plan_psi || proposal.callback_thunk_placement != proposal.placement_index -> SI_ERR_PLACEMENT_IDENTITY_CHANGED,
-                proposal.placement_index >= occurrences.length -> SI_ERR_OCCURRENCE_MISSING,
-                _ -> {
-                    let occurrence: RetainedOccurrence = occurrences[proposal.placement_index];
-                    transition {
-                        !occurrence.present -> SI_ERR_OCCURRENCE_MISSING,
-                        occurrence.application_index != proposal.application_index || occurrence.terminal_operation != proposal.operation_id || occurrence.callback_thunk_identity != proposal.callback_thunk_identity || occurrence.boundary_entry_plan != proposal.boundary_entry_plan || occurrence.entry_parameters_hash != proposal.entry_parameters_hash ->
-                            SI_ERR_OCCURRENCE_CHANGED,
-                        !site_is_reached(reached, reached_direct, reached_sorted, site) && occurrence.thunk_entry != plan_entry -> SI_ERR_UNREACHED_NON_ENTRY,
-                        !occurrence.custody_ok -> SI_ERR_CUSTODY_REFUSED,
-                        _ -> check_materialization(registrations[r], callback, proposal.materialization, registrars, binders)
-                    }
-                }
+                occurrence.placement_index != proposal.placement_index || occurrence.application_index != proposal.application_index || occurrence.terminal_operation != proposal.operation_id || occurrence.callback_thunk_id != proposal.callback_thunk_identity || occurrence.boundary_entry_plan_id != proposal.boundary_entry_plan ->
+                    SI_ERR_OCCURRENCE_CHANGED,
+                occurrence.entry_param_count != proposal.entry_param_count || !same_parameters(parameters, occurrence.entry_param_start, proposal.entry_param_start, proposal.entry_param_count, 0) ->
+                    SI_ERR_OCCURRENCE_CHANGED,
+                !site_is_reached(reached, reached_direct, reached_sorted, site) && occurrence.thunk_entry_machine != plan_entry -> SI_ERR_UNREACHED_NON_ENTRY,
+                _ -> check_materialization(registrations[r], callback, proposal.materialization, registrars, binders)
             }
         }
     }
@@ -2813,7 +2817,7 @@ machine check_single_proposal(
 
 machine check_materialization(
     registration: CheckedRegistration,
-    callback: CheckedCallback,
+    callback: |ce|::CallbackApplication,
     materialization: Materialization,
     registrars: @[SelectedRegistrar],
     binders: @[RegistrarBinder]
@@ -2872,7 +2876,8 @@ machine verify_proposals_loop(
     reached: @[OperationSite],
     reached_direct: bool8,
     reached_sorted: @[OperationSite],
-    occurrences: @[RetainedOccurrence],
+    entries: @[|ce|::AdmittedEntry],
+    parameters: @[|ce|::EntryParameterSpec],
     registrars: @[SelectedRegistrar],
     binders: @[RegistrarBinder],
     admitted_apps: @mutable [SiKeyIndex],
@@ -2889,6 +2894,7 @@ machine verify_proposals_loop(
         true -> {
             let proposal: InstalledInterruptProposal = proposals[proposal_index];
             let status: u32 = check_single_proposal(
+                proposal_index,
                 plan_psi,
                 plan_entry,
                 proposal,
@@ -2904,7 +2910,8 @@ machine verify_proposals_loop(
                 reached,
                 reached_direct,
                 reached_sorted,
-                occurrences,
+                entries,
+                parameters,
                 registrars,
                 binders
             );
@@ -2930,7 +2937,8 @@ machine verify_proposals_loop(
                         reached,
                         reached_direct,
                         reached_sorted,
-                        occurrences,
+                        entries,
+                        parameters,
                         registrars,
                         binders,
                         admitted_apps,
@@ -3024,7 +3032,8 @@ public machine admit_static_interrupts(
     callbacks: @[CheckedCallback],
     helpers: @[AdmittedHelperRow],
     proposals: @[InstalledInterruptProposal],
-    occurrences: @[RetainedOccurrence],
+    entries: @[|ce|::AdmittedEntry],
+    parameters: @[|ce|::EntryParameterSpec],
     registrars: @[SelectedRegistrar],
     binders: @[RegistrarBinder],
     boundary_index_scratch: @mutable [SiKeyIndex],
@@ -3219,7 +3228,8 @@ public machine admit_static_interrupts(
                                                                                 reached,
                                                                                 reached_direct,
                                                                                 @reached_scratch[..],
-                                                                                occurrences,
+                                                                                entries,
+                                                                                parameters,
                                                                                 registrars,
                                                                                 binders,
                                                                                 admitted_applications_out,

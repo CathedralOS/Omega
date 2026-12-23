@@ -13,6 +13,8 @@
 use checks/published_object_and_isa_verifier.omg as published_verifier;
 use checks/provider_and_installation_verifier.omg as admission_verifier;
 use checks/stage_and_policy_verifier.omg as policy_verifier;
+use {provider_admission_callback_entries}/callback_entries.omg as ce;
+use {provider_admission_callback_entries}/index.omg as entry_index;
 use {provider_admission_static_interrupts}/static_interrupts.omg as si;
 use {published_object_verification}/verify_published_objects.omg as published_objects;
 use {published_object_verification}/published_objects.omg as published_objects_entry;
@@ -242,7 +244,23 @@ public machine verify_installation_provider_and_binding_boundary(
     interrupt_callbacks: @[|si|::CheckedCallback],
     interrupt_helpers: @[|si|::AdmittedHelperRow],
     interrupt_proposals: @[|si|::InstalledInterruptProposal],
-    interrupt_occurrences: @[|si|::RetainedOccurrence],
+    entry_bodies: @[|ce|::CanonicalBody],
+    entry_formals: @[u64],
+    entry_applications: @[|ce|::CallbackApplication],
+    entry_occurrences: @[|ce|::CallbackOccurrence],
+    entry_thunk_formals: @[u64],
+    entry_parameters: @[|ce|::EntryParameterSpec],
+    entry_calling: @[|ce|::InstalledCalling],
+    entry_expected: @[|ce|::EntryParameterSpec],
+    entry_abis: @[|ce|::BoundaryAbiBinding],
+    entry_requests: @mutable [|ce|::EntryRequest],
+    entry_body_index: @mutable [|entry_index|::Row],
+    entry_placement_index: @mutable [|entry_index|::Row],
+    entry_bindings: @mutable [|entry_index|::Row],
+    entry_plans: @mutable [|entry_index|::Row],
+    entry_scratch: @mutable [|entry_index|::Row],
+    entry_admitted: @mutable [|ce|::AdmittedEntry],
+    entry_ordinals: @mutable [u64],
     interrupt_registrars: @[|si|::SelectedRegistrar],
     interrupt_binders: @[|si|::RegistrarBinder],
     interrupt_boundary_index_scratch: @mutable [|si|::SiKeyIndex],
@@ -328,7 +346,7 @@ public machine verify_installation_provider_and_binding_boundary(
         true -> verdict_refused(VER_ERR_INSTALLATION_ADMISSION_FAILED, DOMAIN_INSTALLATION_ADMISSION, install_result.status_code, 0u64),
         false -> {
             let provider_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_provider_admission_gates(
-                install_input.program.psi,
+                install_input.program,
                 review_boundaries,
                 mechanism_boundaries,
                 native_binding_boundaries,
@@ -340,7 +358,23 @@ public machine verify_installation_provider_and_binding_boundary(
                 interrupt_callbacks,
                 interrupt_helpers,
                 interrupt_proposals,
-                interrupt_occurrences,
+                entry_bodies,
+                entry_formals,
+                entry_applications,
+                entry_occurrences,
+                entry_thunk_formals,
+                entry_parameters,
+                entry_calling,
+                entry_expected,
+                entry_abis,
+                entry_requests,
+                entry_body_index,
+                entry_placement_index,
+                entry_bindings,
+                entry_plans,
+                entry_scratch,
+                entry_admitted,
+                entry_ordinals,
                 interrupt_registrars,
                 interrupt_binders,
                 interrupt_boundary_index_scratch,
