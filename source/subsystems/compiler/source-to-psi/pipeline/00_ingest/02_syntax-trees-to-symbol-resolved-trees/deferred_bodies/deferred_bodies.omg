@@ -105,7 +105,45 @@ public machine find_pending_position(
     sym_idx: u32,
     sym_gen: u32
 ) -> u32 {
-    binary_search_pending_loop(sorted_entries, sym_idx, sym_gen, 0u64, sorted_entries.length)
+    match sorted_entries.length > 0u64 {
+        true -> {
+            let first_idx: u32 = sorted_entries[0u64].sym_idx;
+            match sym_idx >= first_idx {
+                true -> {
+                    let delta: u64 = (sym_idx - first_idx) as u64;
+                    match delta < sorted_entries.length {
+                        true -> {
+                            let probe: PendingSlotEntry = sorted_entries[delta];
+                            match probe.sym_idx == sym_idx && probe.sym_gen == sym_gen {
+                                true -> probe.position,
+                                false -> binary_search_pending_loop(sorted_entries, sym_idx, sym_gen, 0u64, sorted_entries.length)
+                            }
+                        },
+                        false -> binary_search_pending_loop(sorted_entries, sym_idx, sym_gen, 0u64, sorted_entries.length)
+                    }
+                },
+                false -> binary_search_pending_loop(sorted_entries, sym_idx, sym_gen, 0u64, sorted_entries.length)
+            }
+        },
+        false -> PENDING_NOT_FOUND
+    }
+}
+
+machine clear_u8_prefix(
+    buf: @mutable [u8],
+    index: u64,
+    limit: u64
+) -> u64
+    requires limit <= buf.length
+    requires index <= limit
+    terminates by limit - index {
+    match index < limit {
+        false -> index,
+        true -> {
+            buf[index] = 0u8;
+            clear_u8_prefix(buf, index + 1u64, limit)
+        }
+    }
 }
 
 machine clear_u8_slice(
@@ -114,13 +152,7 @@ machine clear_u8_slice(
 ) -> u64
     requires index <= buf.length
     terminates by buf.length - index {
-    match index < buf.length {
-        false -> index,
-        true -> {
-            buf[index] = 0u8;
-            clear_u8_slice(buf, index + 1u64)
-        }
-    }
+    clear_u8_prefix(buf, index, buf.length)
 }
 
 machine write_u8_at(
@@ -252,6 +284,80 @@ machine find_symbol_in_pending(
     }
 }
 
+machine pending_strictly_ascending_loop(
+    pending_symbols: @[u32],
+    index: u64
+) -> bool8
+    requires index <= pending_symbols.length
+    terminates by pending_symbols.length - index {
+    match index < pending_symbols.length {
+        false -> true,
+        true ->
+            match index == 0u64 {
+                true -> pending_strictly_ascending_loop(pending_symbols, 1u64),
+                false ->
+                    match pending_symbols[index - 1u64] < pending_symbols[index] {
+                        false -> false,
+                        true -> pending_strictly_ascending_loop(pending_symbols, index + 1u64)
+                    }
+            }
+    }
+}
+
+machine binary_search_symbol_loop(
+    pending_symbols: @[u32],
+    target: u32,
+    low: u64,
+    span: u64
+) -> u64
+    requires low <= pending_symbols.length
+    requires span <= pending_symbols.length - low
+    terminates by span {
+    match span == 0u64 {
+        true -> pending_symbols.length,
+        false -> {
+            let half: u64 = span / 2u64;
+            match half < span && half <= pending_symbols.length - low {
+                false -> pending_symbols.length,
+                true -> {
+                    let mid: u64 = low + half;
+                    let sym: u32 = pending_symbols[mid];
+                    match sym == target {
+                        true -> mid,
+                        false ->
+                            match sym < target {
+                                true -> binary_search_symbol_loop(pending_symbols, target, mid + 1u64, (span - half) - 1u64),
+                                false -> binary_search_symbol_loop(pending_symbols, target, low, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_symbol_in_pending_sorted(
+    pending_symbols: @[u32],
+    target: u32
+) -> u64 {
+    match pending_symbols.length > 0u64 {
+        false -> pending_symbols.length,
+        true -> {
+            let first: u32 = pending_symbols[0u64];
+            match target < first {
+                true -> pending_symbols.length,
+                false -> {
+                    let delta: u64 = (target -first) as u64;
+                    match delta < pending_symbols.length && pending_symbols[delta] == target {
+                        true -> delta,
+                        false -> binary_search_symbol_loop(pending_symbols, target, 0u64, pending_symbols.length)
+                    }
+                }
+            }
+        }
+    }
+}
+
 data MarkSelectedResult [copy] {
     ok: bool8;
     taken_count: u32;
@@ -259,6 +365,7 @@ data MarkSelectedResult [copy] {
 
 machine mark_selected_pending_loop(
     pending_symbols: @[u32],
+    pending_is_strictly_ascending: bool8,
     selected_symbols: @[u32],
     taken_flags: @mutable [u8],
     out_taken: @mutable [u32],
@@ -271,19 +378,39 @@ machine mark_selected_pending_loop(
         false -> MarkSelectedResult { ok: true, taken_count: taken_count },
         true -> {
             let sym: u32 = selected_symbols[index];
-            let pos: u64 = find_symbol_in_pending(pending_symbols, sym, 0u64);
+            let pos: u64 = match pending_is_strictly_ascending {
+                true -> find_symbol_in_pending_sorted(pending_symbols, sym),
+                false -> find_symbol_in_pending(pending_symbols, sym, 0u64)
+            };
             match pos < pending_symbols.length && pos < taken_flags.length {
                 false -> MarkSelectedResult { ok: false, taken_count: 0u32 },
                 true ->
                     match taken_flags[pos] != 0u8 {
-                        true -> mark_selected_pending_loop(pending_symbols, selected_symbols, taken_flags, out_taken, index + 1u64, taken_count),
+                        true ->
+                            mark_selected_pending_loop(
+                                pending_symbols,
+                                pending_is_strictly_ascending,
+                                selected_symbols,
+                                taken_flags,
+                                out_taken,
+                                index + 1u64,
+                                taken_count
+                            ),
                         false ->
                             match taken_count < 4294967295u32 && (taken_count as u64) < out_taken.length {
                                 false -> MarkSelectedResult { ok: false, taken_count: 0u32 },
                                 true -> {
                                     taken_flags[pos] = 1u8;
                                     out_taken[taken_count as u64] = sym;
-                                    mark_selected_pending_loop(pending_symbols, selected_symbols, taken_flags, out_taken, index + 1u64, taken_count + 1u32)
+                                    mark_selected_pending_loop(
+                                        pending_symbols,
+                                        pending_is_strictly_ascending,
+                                        selected_symbols,
+                                        taken_flags,
+                                        out_taken,
+                                        index + 1u64,
+                                        taken_count + 1u32
+                                    )
                                 }
                             }
                     }
@@ -326,8 +453,21 @@ public machine partition_pending_batch(
     out_taken: @mutable [u32],
     out_remaining: @mutable [u32]
 ) -> PartitionSummary {
-    _ = clear_u8_slice(taken_flags, 0u64);
-    let marked: MarkSelectedResult = mark_selected_pending_loop(pending_symbols, selected_symbols, taken_flags, out_taken, 0u64, 0u32);
+    let clear_limit: u64 = match pending_symbols.length < taken_flags.length {
+        true -> pending_symbols.length,
+        false -> taken_flags.length
+    };
+    _ = clear_u8_prefix(taken_flags, 0u64, clear_limit);
+    let pending_is_strictly_ascending: bool8 = pending_strictly_ascending_loop(pending_symbols, 0u64);
+    let marked: MarkSelectedResult = mark_selected_pending_loop(
+        pending_symbols,
+        pending_is_strictly_ascending,
+        selected_symbols,
+        taken_flags,
+        out_taken,
+        0u64,
+        0u32
+    );
     match marked.ok {
         false -> PartitionSummary {
                 status: PARTITION_MISSING_PENDING,
