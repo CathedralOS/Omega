@@ -754,10 +754,12 @@ fn adapt<'a>(
         });
     }
     for block in &function.blocks {
-        graph.payload_scalar_parameters.insert(
-            block.id,
-            block.parameters.iter().map(|value| value.value).collect(),
-        );
+        if !block.parameters.is_empty() {
+            graph.payload_scalar_parameters.insert(
+                block.id,
+                block.parameters.iter().map(|value| value.value).collect(),
+            );
+        }
         for (position, parameter) in block.structural_parameters.iter().enumerate() {
             if declaration(parameter.place)?.kind
                 != (StructuralPlaceKind::BlockParameter {
