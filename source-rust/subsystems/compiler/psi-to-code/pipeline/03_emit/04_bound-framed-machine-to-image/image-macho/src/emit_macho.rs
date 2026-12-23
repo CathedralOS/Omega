@@ -626,7 +626,55 @@ fn emit_macho_container_contents(
         )?;
     }
     output.pad_to(plan.code_signature_offset);
-    let image_uuid = derive_macho_uuid(output.as_bytes());
+    let exec_regions = std::mem::take(&mut image.executable_regions);
+    let data_regions_input = std::mem::take(&mut image.data_regions);
+    let (image_uuid, (executable_regions, data_regions)) =
+        if worker_budget::current_workers() > 1 && text.len() >= 64 * 1024 {
+            let container_bytes = output.as_bytes();
+            let text_bytes = &container_bytes[text.clone()];
+            let data_bytes = if plan.has_data_segment {
+                &container_bytes[data.clone()]
+            } else {
+                &[]
+            };
+            worker_budget::join(
+                || derive_macho_uuid(container_bytes),
+                || {
+                    worker_budget::join(
+                        || place_executable_extent(text_bytes, exec_regions, layout.text_address),
+                        || {
+                            place_data_extent(
+                                data_bytes,
+                                data_regions_input,
+                                layout.data_address,
+                                "initialized-data",
+                            )
+                        },
+                    )
+                },
+            )
+        } else {
+            let container_bytes = output.as_bytes();
+            let image_uuid = derive_macho_uuid(container_bytes);
+            let executable_regions = place_executable_extent(
+                &container_bytes[text.clone()],
+                exec_regions,
+                layout.text_address,
+            );
+            let data_regions = place_data_extent(
+                if plan.has_data_segment {
+                    &container_bytes[data.clone()]
+                } else {
+                    &[]
+                },
+                data_regions_input,
+                layout.data_address,
+                "initialized-data",
+            );
+            (image_uuid, (executable_regions, data_regions))
+        };
+    let executable_regions = executable_regions?;
+    let data_regions = data_regions?;
     output
         .write_at(uuid_bytes_offset, &image_uuid)
         .ok_or_else(|| macho_emission_error("Mach-O LC_UUID patch offset out of bounds"))?;
@@ -686,22 +734,6 @@ fn emit_macho_container_contents(
             )?;
         }
     }
-
-    let executable_regions = place_executable_extent(
-        &output.as_bytes()[text.clone()],
-        image.executable_regions,
-        layout.text_address,
-    )?;
-    let data_regions = place_data_extent(
-        if plan.has_data_segment {
-            &output.as_bytes()[data.clone()]
-        } else {
-            &[]
-        },
-        image.data_regions,
-        layout.data_address,
-        "initialized-data",
-    )?;
 
     let bytes = output.into_image_bytes();
     let text_bytes = text.len();

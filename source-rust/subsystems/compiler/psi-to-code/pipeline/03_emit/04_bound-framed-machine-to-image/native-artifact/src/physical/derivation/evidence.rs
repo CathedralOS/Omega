@@ -446,6 +446,26 @@ fn derive_object_physical_evidence(
     } else {
         Vec::new()
     };
+    let (operators_sorted, operators_order) = if index_operators {
+        object
+            .emission_facts()
+            .admission
+            .calls()
+            .map_or((false, Vec::new()), |calls| {
+                let operators = calls.operations.operators.as_slice();
+                if operators.is_sorted_by_key(|row| (row.0, row.1)) {
+                    (true, Vec::new())
+                } else {
+                    let mut order: Vec<usize> = (0..operators.len()).collect();
+                    order.sort_unstable_by_key(|&operator_index| {
+                        (operators[operator_index].0, operators[operator_index].1)
+                    });
+                    (false, order)
+                }
+            })
+    } else {
+        (false, Vec::new())
+    };
     for occurrence in operator_occurrences {
         let operation = occurrence.operation();
         let reference = if refs_sorted {
@@ -513,6 +533,8 @@ fn derive_object_physical_evidence(
             image,
             matches!(scope, NativePhysicalEvidenceScope::ValidatedOptimizedProjection(optimized)
                 if optimized.fragment_publication().is_some()),
+            operators_sorted,
+            &operators_order,
         )?
         else {
             return Ok(blocked(

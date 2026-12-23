@@ -47,19 +47,48 @@ pub(super) fn derive_operator_physical_span(
     object: &image_emission::ObjectArtifact,
     image: &[u8],
     fragment_publication: bool,
+    operators_sorted: bool,
+    operators_order: &[usize],
 ) -> Result<Option<OperatorPhysicalSpan>, &'static str> {
     let facts = object
         .emission_facts()
         .admission
         .calls()
         .ok_or("missing operator admission")?;
-    let mut matches = facts
-        .operations
-        .operators
-        .iter()
-        .filter(|row| row.0 == occurrence.machine() && row.1 == occurrence.operation());
-    let (Some(&(_, _, _, operation)), None) = (matches.next(), matches.next()) else {
-        return Err("D29 occurrence has no unique admitted operator");
+    let operators = facts.operations.operators.as_slice();
+    let key = (occurrence.machine(), occurrence.operation());
+    let operation = if operators_sorted {
+        let pos = operators_order_partition_empty(operators, key);
+        match (operators.get(pos), operators.get(pos + 1)) {
+            (Some(&(machine, op, _, fact)), next)
+                if (machine, op) == key && next.is_none_or(|row| (row.0, row.1) != key) =>
+            {
+                fact
+            }
+            _ => return Err("D29 occurrence has no unique admitted operator"),
+        }
+    } else if !operators_order.is_empty() {
+        let pos =
+            operators_order.partition_point(|&idx| (operators[idx].0, operators[idx].1) < key);
+        match (operators_order.get(pos), operators_order.get(pos + 1)) {
+            (Some(&idx), next)
+                if (operators[idx].0, operators[idx].1) == key
+                    && next.is_none_or(|&next_idx| {
+                        (operators[next_idx].0, operators[next_idx].1) != key
+                    }) =>
+            {
+                operators[idx].3
+            }
+            _ => return Err("D29 occurrence has no unique admitted operator"),
+        }
+    } else {
+        let mut matches = operators
+            .iter()
+            .filter(|row| row.0 == key.0 && row.1 == key.1);
+        let (Some(&(_, _, _, operation)), None) = (matches.next(), matches.next()) else {
+            return Err("D29 occurrence has no unique admitted operator");
+        };
+        operation
     };
     match realization {
         BoundaryApplicationRealization::NativeBinding { .. } => {
@@ -318,3 +347,10 @@ fn derive_span(
 
 #[cfg(test)]
 mod tests;
+
+fn operators_order_partition_empty<M: Ord, O: Ord, A, F>(
+    operators: &[(M, O, A, F)],
+    key: (M, O),
+) -> usize {
+    operators.partition_point(|row| row.0 < key.0 || (row.0 == key.0 && row.1 < key.1))
+}

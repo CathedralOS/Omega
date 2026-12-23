@@ -198,7 +198,7 @@ fn parallel_drop_post_allocation_program(
                     || {
                         machine_functions
                             .into_par_iter()
-                            .with_max_len(16)
+                            .with_min_len(128)
                             .for_each(drop)
                     },
                     || {
@@ -207,7 +207,7 @@ fn parallel_drop_post_allocation_program(
                                 if let Some(mut selected_plan) = Arc::into_inner(selected) {
                                     let owned = selected_plan.functions.take_owned_entries();
                                     worker_budget::join(
-                                        || owned.into_par_iter().with_max_len(16).for_each(drop),
+                                        || owned.into_par_iter().with_min_len(128).for_each(drop),
                                         || drop(selected_plan),
                                     );
                                 }
@@ -223,7 +223,7 @@ fn parallel_drop_post_allocation_program(
                 || {
                     direct_functions
                         .into_par_iter()
-                        .with_max_len(16)
+                        .with_min_len(128)
                         .for_each(drop)
                 },
                 || {
@@ -383,10 +383,11 @@ fn encode_functions(
         let mut rows = Vec::with_capacity(row_count);
         let mut encoded = SelectedFormEncodedRowStore::with_row_capacity(row_count);
         let mut counts = machine_code::SelectedFormEncodingCounts::default();
+        let mut encoded_shards = Vec::with_capacity(batches.len());
         for (_, item) in batches {
             let (mut local_rows, local_encoded, local_counts) = item?;
             encoded.append_from(&local_encoded, &mut local_rows);
-            drop(local_encoded);
+            encoded_shards.push(local_encoded);
             rows.extend(local_rows);
             counts.ordinary_encoded += local_counts.ordinary_encoded;
             counts.ordinary_deferred_control += local_counts.ordinary_deferred_control;
@@ -398,6 +399,7 @@ fn encode_functions(
                 local_counts.ordinary_normalized_foreign_import_fixups;
             counts.ordinary_image_address_fixups += local_counts.ordinary_image_address_fixups;
         }
+        encoded_shards.into_par_iter().for_each(drop);
         (rows, encoded, counts)
     } else {
         let mut rows = Vec::with_capacity(row_count);
