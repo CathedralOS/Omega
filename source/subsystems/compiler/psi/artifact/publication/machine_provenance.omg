@@ -6,6 +6,7 @@ use {omega_record_storage}/limits.omg as rlim;
 use {omega_record_storage}/reader.omg as rr;
 use {omega_record_storage}/writer.omg as rw;
 use {omega_source_text}/source_text.omg as st;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 // Hold a name for every machine in a full published module.
 public const PROV_MAX_MACHINES: u64 = 32768u64;
@@ -127,12 +128,30 @@ machine prov_push_str(
     )
         requires byte_index <= bytes.length && base <= PROV_MAX_STRINGS && bytes.length <= PROV_MAX_STRINGS - base
         terminates by bytes.length - byte_index {
-        transition byte_index < bytes.length {
-            true -> {
-                p.strings[base + byte_index] = bytes[byte_index];
-                copy_bytes(p, base, bytes, byte_index + 1u64)
-            },
-            _ -> {}
+        copy_words_loop(@mutable p.strings[base + byte_index..base + bytes.length], @bytes[byte_index..bytes.length], 0u64);
+
+        machine copy_words_loop(
+            destination: @mutable [u8],
+            source: @[u8],
+            offset: u64
+        )
+            requires destination.length == source.length && offset <= source.length
+            terminates by source.length - offset {
+            transition {
+                source.length - offset >= 8u64 -> {
+                    |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
+                    copy_words_loop(destination, source, offset + 8u64)
+                },
+                source.length - offset >= 4u64 -> {
+                    |byte_obs|::store_u32_le(destination, offset, |byte_obs|::load_u32_le(source, offset));
+                    copy_words_loop(destination, source, offset + 4u64)
+                },
+                offset < source.length -> {
+                    destination[offset] = source[offset];
+                    copy_words_loop(destination, source, offset + 1u64)
+                },
+                _ -> {}
+            }
         }
     }
 }

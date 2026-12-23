@@ -1,5 +1,6 @@
 // Read one postorder proposition table or a counted list of tables.
 use wire.omg as w;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use declarations/structural_fields.omg as field;
 use error.omg as err;
 use terms/terms_table_and_fields.omg as table;
@@ -217,6 +218,10 @@ machine compare_bytes(
         pos == a.length && pos == b.length -> SAME,
         pos == a.length -> BEFORE,
         pos == b.length -> AFTER,
+        a.length - pos >= 8u64 && b.length - pos >= 8u64 && |byte_obs|::load_u64_le(a, pos) == |byte_obs|::load_u64_le(b, pos) ->
+            compare_bytes(a, b, pos + 8u64),
+        a.length - pos >= 4u64 && b.length - pos >= 4u64 && |byte_obs|::load_u32_le(a, pos) == |byte_obs|::load_u32_le(b, pos) ->
+            compare_bytes(a, b, pos + 4u64),
         a[pos] < b[pos] -> BEFORE,
         a[pos] > b[pos] -> AFTER,
         _ -> compare_bytes(a, b, pos + 1)

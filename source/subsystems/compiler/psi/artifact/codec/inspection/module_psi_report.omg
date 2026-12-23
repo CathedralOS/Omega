@@ -1,6 +1,7 @@
 use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
 use publication/canonical_publish.omg as canon;
 use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // Pure byte-buffer inspection report formatter for validated Terminal Psi
 // modules (`module_inspection::ModuleSummary` + `ModuleCatalogTables`).
 //
@@ -238,12 +239,30 @@ machine copy_bytes(
     requires src.length <= dst.length - dst_offset
     requires idx <= src.length
     terminates by src.length - idx {
-    transition idx < src.length {
-        true -> {
-            dst[dst_offset + idx] = src[idx];
-            copy_bytes(dst, dst_offset, src, idx + 1u64)
-        },
-        false -> {}
+    copy_words_loop(@mutable dst[dst_offset + idx..dst_offset + src.length], @src[idx..src.length], 0u64);
+
+    machine copy_words_loop(
+        destination: @mutable [u8],
+        source: @[u8],
+        offset: u64
+    )
+        requires destination.length == source.length && offset <= source.length
+        terminates by source.length - offset {
+        transition {
+            source.length - offset >= 8u64 -> {
+                |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
+                copy_words_loop(destination, source, offset + 8u64)
+            },
+            source.length - offset >= 4u64 -> {
+                |byte_obs|::store_u32_le(destination, offset, |byte_obs|::load_u32_le(source, offset));
+                copy_words_loop(destination, source, offset + 4u64)
+            },
+            offset < source.length -> {
+                destination[offset] = source[offset];
+                copy_words_loop(destination, source, offset + 1u64)
+            },
+            _ -> {}
+        }
     }
 }
 

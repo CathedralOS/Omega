@@ -286,6 +286,10 @@ machine bytes_less_than(
     transition {
         byte_index == left.length -> byte_index < right.length,
         byte_index == right.length -> false,
+        left.length - byte_index >= 8u64 && right.length - byte_index >= 8u64 && |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) ->
+            bytes_less_than(left, right, byte_index + 8u64),
+        left.length - byte_index >= 4u64 && right.length - byte_index >= 4u64 && |byte_obs|::load_u32_le(left, byte_index) == |byte_obs|::load_u32_le(right, byte_index) ->
+            bytes_less_than(left, right, byte_index + 4u64),
         left[byte_index] < right[byte_index] -> true,
         left[byte_index] > right[byte_index] -> false,
         _ -> bytes_less_than(left, right, byte_index + 1u64)
