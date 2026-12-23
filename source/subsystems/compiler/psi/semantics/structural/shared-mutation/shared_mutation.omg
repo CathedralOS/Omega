@@ -243,6 +243,129 @@ machine finalize_frame_result(
     }
 }
 
+data MutChildStep [copy] {
+    done: bool8;
+    result: u8;
+    next_depth: u64;
+    next_phase: u64;
+    next_child_result: u8;
+    next_cycle_hit: bool8;
+    next_edges: u64;
+    next_pushes: u64;
+}
+
+machine mut_step_done(
+    result: u8
+) -> MutChildStep
+    ensures result.next_depth == 0u64
+    ensures result.next_phase == 0u64
+    ensures result.next_edges == 0u64
+    ensures result.next_pushes == 0u64 {
+    MutChildStep {
+        done: true,
+        result: result,
+        next_depth: 0u64,
+        next_phase: 0u64,
+        next_child_result: MUT_NONE,
+        next_cycle_hit: false,
+        next_edges: 0u64,
+        next_pushes: 0u64
+    }
+}
+
+machine visit_mut_child(
+    types: @[SharedMutTypeRow],
+    types_len: u64,
+    fields_len: u64,
+    frames: @mutable [MutFrame],
+    stack_depth: u64,
+    state_marks: @mutable [u8],
+    child_type_id: u32,
+    next_edges: u64,
+    remaining_pushes: u64
+) -> MutChildStep
+    requires types_len <= types.length
+    requires types_len <= state_marks.length
+    requires stack_depth <= frames.length && stack_depth <= MAX_UNBOUNDED_MUT_FRAMES
+    requires next_edges <= MAX_UNBOUNDED_MUT_EDGES
+    requires remaining_pushes <= MAX_UNBOUNDED_MUT_PUSHES
+    ensures result.next_depth <= frames.length && result.next_depth <= MAX_UNBOUNDED_MUT_FRAMES
+    ensures result.next_phase <= 1u64
+    ensures result.next_edges <= MAX_UNBOUNDED_MUT_EDGES
+    ensures result.next_pushes <= MAX_UNBOUNDED_MUT_PUSHES {
+    let child_position: u64 = find_first_type_step(types, 0u64, types_len, child_type_id);
+    match child_position < types_len {
+        false -> mut_step_done(MUT_UNBOUNDED),
+        true -> {
+            let child_mark: u8 = state_marks[child_position];
+            match {
+                child_mark == MUT_MARK_ACTIVE ->
+                    MutChildStep {
+                        done: false,
+                        result: MUT_UNBOUNDED,
+                        next_depth: stack_depth,
+                        next_phase: 1u64,
+                        next_child_result: MUT_NONE,
+                        next_cycle_hit: true,
+                        next_edges: next_edges,
+                        next_pushes: remaining_pushes
+                    },
+                child_mark != MUT_MARK_UNVISITED ->
+                    MutChildStep {
+                        done: false,
+                        result: MUT_UNBOUNDED,
+                        next_depth: stack_depth,
+                        next_phase: 1u64,
+                        next_child_result: cached_mutation_from_mark(child_mark),
+                        next_cycle_hit: false,
+                        next_edges: next_edges,
+                        next_pushes: remaining_pushes
+                    },
+                _ -> {
+                    let child_row: SharedMutTypeRow = types[child_position];
+                    let leaf: u8 = leaf_type_mutation(child_row);
+                    match {
+                        leaf < 3u8 -> {
+                            state_marks[child_position] = done_mark_for_mutation(leaf);
+                            MutChildStep {
+                                done: false,
+                                result: MUT_UNBOUNDED,
+                                next_depth: stack_depth,
+                                next_phase: 1u64,
+                                next_child_result: leaf,
+                                next_cycle_hit: false,
+                                next_edges: next_edges,
+                                next_pushes: remaining_pushes
+                            }
+                        },
+                        stack_depth >= frames.length || stack_depth >= MAX_UNBOUNDED_MUT_FRAMES || remaining_pushes == 0u64 -> mut_step_done(MUT_UNBOUNDED),
+                        _ -> {
+                            let push_outcome: PushFrameOutcome = push_composite_frame(child_row, child_position, fields_len, frames, stack_depth);
+                            let pushed_edge_count: u64 = push_outcome.edges;
+                            match push_outcome.ok && pushed_edge_count <= MAX_UNBOUNDED_MUT_EDGES - next_edges {
+                                false -> mut_step_done(MUT_UNBOUNDED),
+                                true -> {
+                                    state_marks[child_position] = MUT_MARK_ACTIVE;
+                                    MutChildStep {
+                                        done: false,
+                                        result: MUT_UNBOUNDED,
+                                        next_depth: stack_depth + 1u64,
+                                        next_phase: 0u64,
+                                        next_child_result: MUT_NONE,
+                                        next_cycle_hit: false,
+                                        next_edges: next_edges + pushed_edge_count,
+                                        next_pushes: remaining_pushes - 1u64
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine mut_dfs_step(
     types: @[SharedMutTypeRow],
     types_len: u64,
@@ -266,14 +389,15 @@ machine mut_dfs_step(
     transition stack_depth == 0u64 {
         true -> child_result,
         false -> {
+            let cur_measure: u64 = 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase;
             let top_index: u64 = stack_depth - 1u64;
             let top: MutFrame = frames[top_index];
-            transition return_phase == 1u64 {
-                true -> {
+            match {
+                return_phase == 1u64 -> {
                     let merged: u8 = max_mut(top.best, child_result);
                     let merged_cycle: bool8 = top.cycle_hit || child_cycle_hit;
                     let done_early: bool8 = merged == MUT_UNBOUNDED || (top.promote_nonzero && merged != MUT_NONE);
-                    transition done_early {
+                    match done_early {
                         true -> {
                             match top.type_pos < state_marks.length {
                                 true -> {
@@ -311,344 +435,127 @@ machine mut_dfs_step(
                         }
                     }
                 },
-                false -> {
-                    transition top.single_child_pending {
+                top.single_child_pending && remaining_edges > 0u64 -> {
+                    let next_edges: u64 = remaining_edges - 1u64;
+                    let child_type_id: u32 = top.single_child_id;
+                    frames[top_index] = MutFrame {
+                        type_id: top.type_id,
+                        type_pos: top.type_pos,
+                        promote_nonzero: top.promote_nonzero,
+                        single_child_pending: false,
+                        single_child_id: 0u32,
+                        next_field: top.next_field,
+                        end_field: top.end_field,
+                        best: top.best,
+                        cycle_hit: top.cycle_hit
+                    };
+                    let step: MutChildStep = visit_mut_child(
+                        types,
+                        types_len,
+                        fields.length,
+                        frames,
+                        stack_depth,
+                        state_marks,
+                        child_type_id,
+                        next_edges,
+                        remaining_pushes
+                    );
+                    let next_measure: u64 = 4294967296u64 * step.next_pushes + 4u64 * step.next_edges + 2u64 * step.next_depth + step.next_phase;
+                    match step.done || next_measure >= cur_measure {
+                        true -> step.result,
+                        false ->
+                            mut_dfs_step(
+                                types,
+                                types_len,
+                                fields,
+                                frames,
+                                step.next_depth,
+                                state_marks,
+                                step.next_phase,
+                                step.next_child_result,
+                                step.next_cycle_hit,
+                                step.next_edges,
+                                step.next_pushes
+                            )
+                    }
+                },
+                top.single_child_pending -> MUT_UNBOUNDED,
+                top.next_field >= top.end_field -> {
+                    let frame_result: u8 = finalize_frame_result(top);
+                    let propagate_cycle: bool8 = top.cycle_hit && frame_result != MUT_UNBOUNDED;
+                    match top.type_pos < state_marks.length {
                         true -> {
-                            transition remaining_edges == 0u64 {
-                                true -> MUT_UNBOUNDED,
-                                false -> {
-                                    let next_edges: u64 = remaining_edges - 1u64;
-                                    let child_type_id: u32 = top.single_child_id;
-                                    frames[top_index] = MutFrame {
-                                        type_id: top.type_id,
-                                        type_pos: top.type_pos,
-                                        promote_nonzero: top.promote_nonzero,
-                                        single_child_pending: false,
-                                        single_child_id: 0u32,
-                                        next_field: top.next_field,
-                                        end_field: top.end_field,
-                                        best: top.best,
-                                        cycle_hit: top.cycle_hit
-                                    };
-                                    let child_position: u64 = find_first_type_step(types, 0u64, types_len, child_type_id);
-                                    transition child_position < types_len {
-                                        false -> MUT_UNBOUNDED,
-                                        true -> {
-                                            let child_mark: u8 = state_marks[child_position];
-                                            transition child_mark == MUT_MARK_ACTIVE {
-                                                true ->
-                                                    mut_dfs_step(
-                                                        types,
-                                                        types_len,
-                                                        fields,
-                                                        frames,
-                                                        stack_depth,
-                                                        state_marks,
-                                                        1u64,
-                                                        MUT_NONE,
-                                                        true,
-                                                        next_edges,
-                                                        remaining_pushes
-                                                    ),
-                                                false -> {
-                                                    transition child_mark != MUT_MARK_UNVISITED {
-                                                        true ->
-                                                            mut_dfs_step(
-                                                                types,
-                                                                types_len,
-                                                                fields,
-                                                                frames,
-                                                                stack_depth,
-                                                                state_marks,
-                                                                1u64,
-                                                                cached_mutation_from_mark(child_mark),
-                                                                false,
-                                                                next_edges,
-                                                                remaining_pushes
-                                                            ),
-                                                        false -> {
-                                                            let child_row: SharedMutTypeRow = types[child_position];
-                                                            let leaf: u8 = leaf_type_mutation(child_row);
-                                                            transition leaf < 3u8 {
-                                                                true -> {
-                                                                    state_marks[child_position] = done_mark_for_mutation(leaf);
-                                                                    mut_dfs_step(
-                                                                        types,
-                                                                        types_len,
-                                                                        fields,
-                                                                        frames,
-                                                                        stack_depth,
-                                                                        state_marks,
-                                                                        1u64,
-                                                                        leaf,
-                                                                        false,
-                                                                        next_edges,
-                                                                        remaining_pushes
-                                                                    )
-                                                                },
-                                                                false -> {
-                                                                    transition stack_depth < frames.length && stack_depth < MAX_UNBOUNDED_MUT_FRAMES
-                                                                            && remaining_pushes > 0u64 {
-                                                                        false -> MUT_UNBOUNDED,
-                                                                        true -> {
-                                                                            let push_outcome: PushFrameOutcome = push_composite_frame(
-                                                                                child_row,
-                                                                                child_position,
-                                                                                fields.length,
-                                                                                frames,
-                                                                                stack_depth
-                                                                            );
-                                                                            let pushed_edge_count: u64 = push_outcome.edges;
-                                                                            transition push_outcome.ok && pushed_edge_count <= MAX_UNBOUNDED_MUT_EDGES - next_edges {
-                                                                                false -> MUT_UNBOUNDED,
-                                                                                true -> {
-                                                                                    state_marks[child_position] = MUT_MARK_ACTIVE;
-                                                                                    let next_total_edges: u64 = next_edges + pushed_edge_count;
-                                                                                    let next_pushes: u64 = remaining_pushes - 1u64;
-                                                                                    let next_depth: u64 = stack_depth + 1u64;
-                                                                                    transition 4294967296u64 * next_pushes + 4u64 * next_total_edges + 2u64 * next_depth + 0u64 < 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase {
-                                                                                        false -> MUT_UNBOUNDED,
-                                                                                        true ->
-                                                                                            mut_dfs_step(
-                                                                                                types,
-                                                                                                types_len,
-                                                                                                fields,
-                                                                                                frames,
-                                                                                                next_depth,
-                                                                                                state_marks,
-                                                                                                0u64,
-                                                                                                MUT_NONE,
-                                                                                                false,
-                                                                                                next_total_edges,
-                                                                                                next_pushes
-                                                                                            )
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            state_marks[top.type_pos] = match propagate_cycle {
+                                true -> MUT_MARK_UNVISITED,
+                                false -> done_mark_for_mutation(frame_result)
+                            };
                         },
-                        false -> {
-                            transition top.next_field >= top.end_field {
-                                true -> {
-                                    let frame_result: u8 = finalize_frame_result(top);
-                                    let propagate_cycle: bool8 = top.cycle_hit && frame_result != MUT_UNBOUNDED;
-                                    match top.type_pos < state_marks.length {
-                                        true -> {
-                                            match propagate_cycle {
-                                                true -> {
-                                                    state_marks[top.type_pos] = MUT_MARK_UNVISITED;
-                                                },
-                                                false -> {
-                                                    state_marks[top.type_pos] = done_mark_for_mutation(frame_result);
-                                                }
-                                            };
-                                        },
-                                        false -> {}
-                                    };
+                        false -> {}
+                    };
+                    mut_dfs_step(
+                        types,
+                        types_len,
+                        fields,
+                        frames,
+                        top_index,
+                        state_marks,
+                        1u64,
+                        frame_result,
+                        propagate_cycle,
+                        remaining_edges,
+                        remaining_pushes
+                    )
+                },
+                top.next_field >= fields.length || remaining_edges == 0u64 -> MUT_UNBOUNDED,
+                _ -> {
+                    let next_edges: u64 = remaining_edges - 1u64;
+                    let field_row: SharedMutFieldRow = fields[top.next_field];
+                    frames[top_index] = MutFrame {
+                        type_id: top.type_id,
+                        type_pos: top.type_pos,
+                        promote_nonzero: top.promote_nonzero,
+                        single_child_pending: false,
+                        single_child_id: 0u32,
+                        next_field: top.next_field + 1u64,
+                        end_field: top.end_field,
+                        best: top.best,
+                        cycle_hit: top.cycle_hit
+                    };
+                    match {
+                        field_row.is_erased || field_row.kind == SM_FIELD_SCALAR || field_row.kind == SM_FIELD_BYTE_SHARED ->
+                            mut_dfs_step(types, types_len, fields, frames, stack_depth, state_marks, 0u64, MUT_NONE, false, next_edges, remaining_pushes),
+                        field_row.kind == SM_FIELD_ATOMIC || field_row.kind == SM_FIELD_ATOMIC_BOUNDED_INTEGER ->
+                            mut_dfs_step(types, types_len, fields, frames, stack_depth, state_marks, 1u64, MUT_INLINE, false, next_edges, remaining_pushes),
+                        field_row.kind == SM_FIELD_BYTE_MUT_VIEW || field_row.kind != SM_FIELD_STRUCTURAL -> MUT_UNBOUNDED,
+                        _ -> {
+                            let step: MutChildStep = visit_mut_child(
+                                types,
+                                types_len,
+                                fields.length,
+                                frames,
+                                stack_depth,
+                                state_marks,
+                                field_row.structural_type_id,
+                                next_edges,
+                                remaining_pushes
+                            );
+                            let next_measure: u64 = 4294967296u64 * step.next_pushes + 4u64 * step.next_edges + 2u64 * step.next_depth + step.next_phase;
+                            match step.done || next_measure >= cur_measure {
+                                true -> step.result,
+                                false ->
                                     mut_dfs_step(
                                         types,
                                         types_len,
                                         fields,
                                         frames,
-                                        top_index,
+                                        step.next_depth,
                                         state_marks,
-                                        1u64,
-                                        frame_result,
-                                        propagate_cycle,
-                                        remaining_edges,
-                                        remaining_pushes
+                                        step.next_phase,
+                                        step.next_child_result,
+                                        step.next_cycle_hit,
+                                        step.next_edges,
+                                        step.next_pushes
                                     )
-                                },
-                                false -> {
-                                    transition top.next_field < fields.length {
-                                        false -> MUT_UNBOUNDED,
-                                        true -> {
-                                            transition remaining_edges == 0u64 {
-                                                true -> MUT_UNBOUNDED,
-                                                false -> {
-                                                    let next_edges: u64 = remaining_edges - 1u64;
-                                                    let field_row: SharedMutFieldRow = fields[top.next_field];
-                                                    frames[top_index] = MutFrame {
-                                                        type_id: top.type_id,
-                                                        type_pos: top.type_pos,
-                                                        promote_nonzero: top.promote_nonzero,
-                                                        single_child_pending: false,
-                                                        single_child_id: 0u32,
-                                                        next_field: top.next_field + 1u64,
-                                                        end_field: top.end_field,
-                                                        best: top.best,
-                                                        cycle_hit: top.cycle_hit
-                                                    };
-                                                    transition field_row.is_erased || field_row.kind == SM_FIELD_SCALAR || field_row.kind == SM_FIELD_BYTE_SHARED {
-                                                        true ->
-                                                            mut_dfs_step(
-                                                                types,
-                                                                types_len,
-                                                                fields,
-                                                                frames,
-                                                                stack_depth,
-                                                                state_marks,
-                                                                0u64,
-                                                                MUT_NONE,
-                                                                false,
-                                                                next_edges,
-                                                                remaining_pushes
-                                                            ),
-                                                        false -> {
-                                                            transition field_row.kind == SM_FIELD_ATOMIC || field_row.kind == SM_FIELD_ATOMIC_BOUNDED_INTEGER {
-                                                                true ->
-                                                                    mut_dfs_step(
-                                                                        types,
-                                                                        types_len,
-                                                                        fields,
-                                                                        frames,
-                                                                        stack_depth,
-                                                                        state_marks,
-                                                                        1u64,
-                                                                        MUT_INLINE,
-                                                                        false,
-                                                                        next_edges,
-                                                                        remaining_pushes
-                                                                    ),
-                                                                false -> {
-                                                                    transition field_row.kind == SM_FIELD_BYTE_MUT_VIEW || field_row.kind != SM_FIELD_STRUCTURAL {
-                                                                        true -> MUT_UNBOUNDED,
-                                                                        false -> {
-                                                                            let child_type_id: u32 = field_row.structural_type_id;
-                                                                            let child_position: u64 = find_first_type_step(
-                                                                                types,
-                                                                                0u64,
-                                                                                types_len,
-                                                                                child_type_id
-                                                                            );
-                                                                            transition child_position < types_len {
-                                                                                false -> MUT_UNBOUNDED,
-                                                                                true -> {
-                                                                                    let child_mark: u8 = state_marks[child_position];
-                                                                                    transition child_mark == MUT_MARK_ACTIVE {
-                                                                                        true ->
-                                                                                            mut_dfs_step(
-                                                                                                types,
-                                                                                                types_len,
-                                                                                                fields,
-                                                                                                frames,
-                                                                                                stack_depth,
-                                                                                                state_marks,
-                                                                                                1u64,
-                                                                                                MUT_NONE,
-                                                                                                true,
-                                                                                                next_edges,
-                                                                                                remaining_pushes
-                                                                                            ),
-                                                                                        false -> {
-                                                                                            transition child_mark != MUT_MARK_UNVISITED {
-                                                                                                true ->
-                                                                                                    mut_dfs_step(
-                                                                                                        types,
-                                                                                                        types_len,
-                                                                                                        fields,
-                                                                                                        frames,
-                                                                                                        stack_depth,
-                                                                                                        state_marks,
-                                                                                                        1u64,
-                                                                                                        cached_mutation_from_mark(child_mark),
-                                                                                                        false,
-                                                                                                        next_edges,
-                                                                                                        remaining_pushes
-                                                                                                    ),
-                                                                                                false -> {
-                                                                                                    let child_row: SharedMutTypeRow = types[child_position];
-                                                                                                    let leaf: u8 = leaf_type_mutation(child_row);
-                                                                                                    transition leaf < 3u8 {
-                                                                                                        true -> {
-                                                                                                            state_marks[child_position] = done_mark_for_mutation(leaf);
-                                                                                                            mut_dfs_step(
-                                                                                                                types,
-                                                                                                                types_len,
-                                                                                                                fields,
-                                                                                                                frames,
-                                                                                                                stack_depth,
-                                                                                                                state_marks,
-                                                                                                                1u64,
-                                                                                                                leaf,
-                                                                                                                false,
-                                                                                                                next_edges,
-                                                                                                                remaining_pushes
-                                                                                                            )
-                                                                                                        },
-                                                                                                        false -> {
-                                                                                                            transition stack_depth < frames.length
-                                                                                                                    && stack_depth < MAX_UNBOUNDED_MUT_FRAMES
-                                                                                                                    && remaining_pushes > 0u64 {
-                                                                                                                false -> MUT_UNBOUNDED,
-                                                                                                                true -> {
-                                                                                                                    let push_outcome: PushFrameOutcome = push_composite_frame(
-                                                                                                                        child_row,
-                                                                                                                        child_position,
-                                                                                                                        fields.length,
-                                                                                                                        frames,
-                                                                                                                        stack_depth
-                                                                                                                    );
-                                                                                                                    let pushed_edge_count: u64 = push_outcome.edges;
-                                                                                                                    transition push_outcome.ok
-                                                                                                                            && pushed_edge_count <= MAX_UNBOUNDED_MUT_EDGES - next_edges {
-                                                                                                                        false -> MUT_UNBOUNDED,
-                                                                                                                        true -> {
-                                                                                                                            state_marks[child_position] = MUT_MARK_ACTIVE;
-                                                                                                                            let next_total_edges: u64 = next_edges + pushed_edge_count;
-                                                                                                                            let next_pushes: u64 = remaining_pushes - 1u64;
-                                                                                                                            let next_depth: u64 = stack_depth + 1u64;
-                                                                                                                            transition 4294967296u64 * next_pushes + 4u64 * next_total_edges + 2u64 * next_depth + 0u64 < 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase {
-                                                                                                                                false -> MUT_UNBOUNDED,
-                                                                                                                                true ->
-                                                                                                                                    mut_dfs_step(
-                                                                                                                                        types,
-                                                                                                                                        types_len,
-                                                                                                                                        fields,
-                                                                                                                                        frames,
-                                                                                                                                        next_depth,
-                                                                                                                                        state_marks,
-                                                                                                                                        0u64,
-                                                                                                                                        MUT_NONE,
-                                                                                                                                        false,
-                                                                                                                                        next_total_edges,
-                                                                                                                                        next_pushes
-                                                                                                                                    )
-                                                                                                                            }
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
                             }
                         }
                     }
