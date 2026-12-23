@@ -97,7 +97,28 @@ impl FunctionImplicitLiveness {
         }
 
         if any_live_in {
-            let mut preds: Vec<Vec<usize>> = vec![Vec::new(); block_count];
+            // Build compact CSR predecessor adjacency in two linear passes (2 allocs vs block_count).
+            let mut pred_offsets = vec![0usize; block_count + 1];
+            for block in blocks {
+                for succ in terminator_successors(&block.terminator) {
+                    let succ_idx = match &block_index_by_id {
+                        Some(map) => map.get(succ.block.0).copied(),
+                        None => {
+                            let raw = succ.block.0 as usize;
+                            (raw < block_count).then_some(raw)
+                        }
+                    };
+                    if let Some(succ_idx) = succ_idx {
+                        pred_offsets[succ_idx + 1] += 1;
+                    }
+                }
+            }
+            for idx in 0..block_count {
+                pred_offsets[idx + 1] += pred_offsets[idx];
+            }
+            let total_edges = pred_offsets[block_count];
+            let mut pred_targets = vec![0usize; total_edges];
+            let mut write_cursors = pred_offsets[..block_count].to_vec();
             for (pred_idx, block) in blocks.iter().enumerate() {
                 for succ in terminator_successors(&block.terminator) {
                     let succ_idx = match &block_index_by_id {
@@ -108,7 +129,9 @@ impl FunctionImplicitLiveness {
                         }
                     };
                     if let Some(succ_idx) = succ_idx {
-                        preds[succ_idx].push(pred_idx);
+                        let slot = write_cursors[succ_idx];
+                        write_cursors[succ_idx] = slot + 1;
+                        pred_targets[slot] = pred_idx;
                     }
                 }
             }
@@ -133,7 +156,8 @@ impl FunctionImplicitLiveness {
                     .get(succ_idx)
                     .is_some_and(|units| !units.is_empty());
 
-                for &pred_idx in &preds[succ_idx] {
+                let pred_range = pred_offsets[succ_idx]..pred_offsets[succ_idx + 1];
+                for &pred_idx in &pred_targets[pred_range] {
                     let mut changed = false;
                     let propagated_mask = succ_mask & !kill_masks[pred_idx];
                     if (live_in_masks[pred_idx] | propagated_mask) != live_in_masks[pred_idx] {

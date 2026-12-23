@@ -197,14 +197,16 @@ fn record_local_store_into(
         // Mark aligned qword offsets covering `[offset, end)` as Top (capped at 32 qwords).
         let mut cur = u64::from(offset & !7);
         let mut marked = 0usize;
+        let mut batch = [(slot, 0u32); MAX_ALIGNED_QWORD_INVALIDATIONS];
         while cur < write_end && marked < MAX_ALIGNED_QWORD_INVALIDATIONS {
             let Ok(cur_u32) = u32::try_from(cur) else {
                 break;
             };
-            local_qwords.insert((slot, cur_u32), QwordLattice::Top);
+            batch[marked] = (slot, cur_u32);
             cur += 8;
             marked += 1;
         }
+        local_qwords.insert_sorted_same_value(&batch[..marked], QwordLattice::Top);
         if !is_aligned || cur < write_end {
             local_escaped_mutably.insert(slot);
         }
@@ -747,7 +749,7 @@ fn analyze_function_with_scratch(
     > = FlatMap::new();
     let mut outgoing_ptr_passes: Vec<(semantic_vocabulary::InvocationSite, u32, PtrOriginKind)> =
         Vec::new();
-    let mut unknown_call_sites: FlatSet<semantic_vocabulary::InvocationSite> = FlatSet::new();
+    let mut unknown_call_sites_buf: Vec<semantic_vocabulary::InvocationSite> = Vec::new();
     let mut param_mutated_at_8: FlatSet<ParamPtrNode> = FlatSet::new();
     // Any entry-fixed-view register that is non-SSA (redefined later) is omitted from
     // `ptr_origin`, so stores or escapes through it before redefinition would otherwise
@@ -913,7 +915,7 @@ fn analyze_function_with_scratch(
                 let Some(&callee_idx) = machine_to_idx.get(&callee_machine) else {
                     // Unknown callee: conservatively mark all operand pointer origins escaped.
                     for &site in &invocation_sites {
-                        unknown_call_sites.insert(site);
+                        unknown_call_sites_buf.push(site);
                     }
                     for op in &inst.operands {
                         if let Some(&orig) = ptr_origin.get(&op.virtual_register) {
@@ -1372,13 +1374,12 @@ fn analyze_function_with_scratch(
                         // Unknown side-effecting instruction: conservatively mark any pointer operand escaped
                         // and record any call provenance as an unknown call site.
                         for &op_id in &inst.provenance.operations {
-                            unknown_call_sites
-                                .insert(semantic_vocabulary::InvocationSite::Operation(op_id));
+                            unknown_call_sites_buf
+                                .push(semantic_vocabulary::InvocationSite::Operation(op_id));
                         }
                         for &edge_id in &inst.provenance.edges {
-                            unknown_call_sites.insert(
-                                semantic_vocabulary::InvocationSite::InvokeNoNormal(edge_id),
-                            );
+                            unknown_call_sites_buf
+                                .push(semantic_vocabulary::InvocationSite::InvokeNoNormal(edge_id));
                         }
                         for op in &inst.operands {
                             if !matches!(op.access, RegisterOperandAccess::Def)
@@ -1432,11 +1433,11 @@ fn analyze_function_with_scratch(
                 | selected_instructions::SelectedTerminator::OperationInvokeNoNormal { .. }
         ) {
             for &op_id in &term.provenance.operations {
-                unknown_call_sites.insert(semantic_vocabulary::InvocationSite::Operation(op_id));
+                unknown_call_sites_buf.push(semantic_vocabulary::InvocationSite::Operation(op_id));
             }
             for &edge_id in &term.provenance.edges {
-                unknown_call_sites
-                    .insert(semantic_vocabulary::InvocationSite::InvokeNoNormal(edge_id));
+                unknown_call_sites_buf
+                    .push(semantic_vocabulary::InvocationSite::InvokeNoNormal(edge_id));
             }
         }
         for op in &term.operands {
@@ -1470,6 +1471,8 @@ fn analyze_function_with_scratch(
     // Any outgoing pointer pass that does not match a unique known direct internal call
     // (for example an external or indirect call) escapes conservatively.
     if !outgoing_ptr_passes.is_empty() {
+        let unknown_call_sites: FlatSet<semantic_vocabulary::InvocationSite> =
+            unknown_call_sites_buf.into_iter().collect();
         for (site, arg_idx, orig) in outgoing_ptr_passes {
             if unknown_call_sites.contains(&site) {
                 mark_ptr_escaped(orig, &mut local_escaped_mutably, &mut param_mutated_at_8);

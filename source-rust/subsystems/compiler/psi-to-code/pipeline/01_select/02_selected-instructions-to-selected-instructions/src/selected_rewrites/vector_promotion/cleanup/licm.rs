@@ -178,10 +178,21 @@ pub(super) fn is_obligation_read_role(role: &SelectedMemoryAccessRole) -> bool {
 /// whose backing elements live in a separate buffer).
 pub(super) fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<PlaceId> {
     let mut places = Vec::new();
-    let Some(structural) = function.structural.as_ref() else {
-        return places;
-    };
     let mut borrowed_types = Vec::new();
+    collect_borrowed_view_places_into(function, &mut places, &mut borrowed_types);
+    places
+}
+
+pub(super) fn collect_borrowed_view_places_into(
+    function: &SelectedFunction,
+    places: &mut Vec<PlaceId>,
+    borrowed_types: &mut Vec<semantic_vocabulary::StructuralTypeId>,
+) {
+    places.clear();
+    borrowed_types.clear();
+    let Some(structural) = function.structural.as_ref() else {
+        return;
+    };
     for decl in &structural.structural_types {
         if matches!(
             decl.shape,
@@ -195,7 +206,7 @@ pub(super) fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<P
         }
     }
     if borrowed_types.is_empty() {
-        return places;
+        return;
     }
     if !borrowed_types.is_sorted() {
         borrowed_types.sort_unstable();
@@ -205,13 +216,13 @@ pub(super) fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<P
 
     for param in &structural.parameters {
         if is_borrowed_descriptor_type(param.semantic.structural_type) {
-            push_unique_place(&mut places, param.semantic.place);
+            push_unique_place(places, param.semantic.place);
         }
     }
     for (_, params) in &function.structural_block_parameters {
         for param in params.iter() {
             if is_borrowed_descriptor_type(param.structural_type) {
-                push_unique_place(&mut places, param.place);
+                push_unique_place(places, param.place);
             }
         }
     }
@@ -223,7 +234,7 @@ pub(super) fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<P
             | StructuralPlaceKind::ByteSequenceLiteral {
                 structural_type, ..
             } if is_borrowed_descriptor_type(structural_type) => {
-                push_unique_place(&mut places, decl.id);
+                push_unique_place(places, decl.id);
             }
             StructuralPlaceKind::OperationResult { .. }
             | StructuralPlaceKind::ByteSequenceLiteral { .. }
@@ -237,7 +248,6 @@ pub(super) fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<P
     if !places.is_sorted() {
         places.sort_unstable();
     }
-    places
 }
 
 // Two forms can read the same bytes but produce different lane layouts.
@@ -616,21 +626,37 @@ pub(super) fn build_pointer_origins(
     }
 
     if !prop_edges.is_empty() && origins.len() > 0 {
-        for _ in 0..prop_edges.len() {
-            let prev_len = origins.len();
-            for &(src, dst, byte_offset) in &prop_edges {
-                if byte_offset == 0 {
-                    if let Some(&orig) = origins.get(&src) {
-                        origins.insert(dst, orig);
-                    }
-                } else if let Some(&(root, off)) = origins.get(&src)
-                    && let Some(sum) = off.checked_add(byte_offset)
-                {
-                    origins.insert(dst, (root, sum));
-                }
+        // Record initial seeds before sorting edges by source register for O(E log E) BFS.
+        let mut worklist: Vec<VirtualRegisterId> = Vec::with_capacity(prop_edges.len().min(64));
+        prop_edges.sort_unstable_by_key(|edge| edge.0.0);
+        for &(src, _, _) in &prop_edges {
+            if origins.get(&src).is_some() && worklist.last().copied() != Some(src) {
+                worklist.push(src);
             }
-            if origins.len() == prev_len {
-                break;
+        }
+        let mut head = 0usize;
+        while head < worklist.len() {
+            let src = worklist[head];
+            head += 1;
+            let Some(&(root, off)) = origins.get(&src) else {
+                continue;
+            };
+            let start = prop_edges.partition_point(|edge| edge.0.0 < src.0);
+            for &(edge_src, dst, byte_offset) in &prop_edges[start..] {
+                if edge_src != src {
+                    break;
+                }
+                let propagated = if byte_offset == 0 {
+                    Some((root, off))
+                } else {
+                    off.checked_add(byte_offset).map(|sum| (root, sum))
+                };
+                if let Some(orig) = propagated
+                    && origins.get(&dst).is_none()
+                {
+                    origins.insert(dst, orig);
+                    worklist.push(dst);
+                }
             }
         }
     }

@@ -86,8 +86,8 @@ pub(super) fn analyze_non_escaping_slots(
     slot_sizes: &SlotMap<usize>,
     multi_def_vregs: &VregSet,
 ) -> SlotAnalysis {
-    let mut touched_slots: FlatSet<LocalStorageSlotId> = FlatSet::new();
-    let mut escaped: FlatSet<LocalStorageSlotId> = FlatSet::new();
+    let mut touched_slots_buf: Vec<LocalStorageSlotId> = Vec::new();
+    let mut escaped_buf: Vec<LocalStorageSlotId> = Vec::new();
     let mut structural_edge_read_slots: FlatMap<usize, FlatSet<LocalStorageSlotId>> =
         FlatMap::new();
     let mut structural_edge_written_slots: FlatMap<usize, FlatSet<LocalStorageSlotId>> =
@@ -115,7 +115,7 @@ pub(super) fn analyze_non_escaping_slots(
         let candidate =
             candidate || (size == 16 && matches!(slot, LocalStorageSlotId::WideScalar { .. }));
         if !candidate || size == 0 || size > MAX_TRACKED_SLOT_BYTES {
-            escaped.insert(slot);
+            escaped_buf.push(slot);
         }
     }
 
@@ -130,7 +130,7 @@ pub(super) fn analyze_non_escaping_slots(
             .structural_home()
             .and_then(|home| home.operation_result())
         {
-            escaped.insert(LocalStorageSlotId::Structural {
+            escaped_buf.push(LocalStorageSlotId::Structural {
                 operation,
                 place: result.place,
             });
@@ -149,13 +149,13 @@ pub(super) fn analyze_non_escaping_slots(
                         access: selected_instructions::FrameSlotAccessKind::Address,
                     },
                 )) => {
-                    touched_slots.insert(s);
+                    touched_slots_buf.push(s);
                     let size = slot_sizes.get(&s).copied().unwrap_or(0);
                     if (byte_offset as usize) > size
                         || inst.operands.len() != 1
                         || multi_def_vregs.contains(&inst.operands[0].virtual_register)
                     {
-                        escaped.insert(s);
+                        escaped_buf.push(s);
                     }
                 }
                 Some(selected_instructions::InstructionSlotRef::Frame(
@@ -167,23 +167,23 @@ pub(super) fn analyze_non_escaping_slots(
                             | selected_instructions::FrameSlotAccessKind::Store { byte_width },
                     },
                 )) => {
-                    touched_slots.insert(s);
+                    touched_slots_buf.push(s);
                     let size = slot_sizes.get(&s).copied().unwrap_or(0);
                     if (byte_offset as usize).saturating_add(usize::from(byte_width)) > size {
-                        escaped.insert(s);
+                        escaped_buf.push(s);
                     }
                 }
                 Some(selected_instructions::InstructionSlotRef::DedicatedLocal {
                     slot, ..
                 }) => {
-                    escaped.insert(slot);
+                    escaped_buf.push(slot);
                 }
                 Some(selected_instructions::InstructionSlotRef::Frame(_)) | None => {}
             }
         }
         let term = terminator_instruction(&block.terminator);
         if let Some(s) = term.kind.local_slot() {
-            escaped.insert(s);
+            escaped_buf.push(s);
         }
         for succ in terminator_successors(&block.terminator) {
             if matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation) {
@@ -197,7 +197,7 @@ pub(super) fn analyze_non_escaping_slots(
             {
                 // A direct structural_case edge reads the dispatched sum from `slot`
                 // without explicit loads in the predecessor block body.
-                escaped.insert(slot);
+                escaped_buf.push(slot);
             }
             if succ.structural_bindings.is_empty() {
                 continue;
@@ -223,7 +223,7 @@ pub(super) fn analyze_non_escaping_slots(
                         // Direct Address/ScalarReference bindings publish `s`'s address into
                         // `destination` (or read its descriptor), so successor blocks may
                         // alias `s` through `destination`.
-                        escaped.insert(s);
+                        escaped_buf.push(s);
                         structural_edge_read_slots
                             .entry(block_idx)
                             .or_default()
@@ -234,7 +234,7 @@ pub(super) fn analyze_non_escaping_slots(
                                 .or_default()
                                 .insert(destination);
                         } else {
-                            escaped.insert(destination);
+                            escaped_buf.push(destination);
                         }
                     }
                     selected_instructions::SelectedStructuralTransport::WholeValue {
@@ -255,7 +255,7 @@ pub(super) fn analyze_non_escaping_slots(
                                 .or_default()
                                 .insert(destination);
                         } else {
-                            escaped.insert(destination);
+                            escaped_buf.push(destination);
                         }
                     }
                     selected_instructions::SelectedStructuralTransport::Unused => {}
@@ -264,6 +264,8 @@ pub(super) fn analyze_non_escaping_slots(
         }
     }
 
+    let mut escaped: FlatSet<LocalStorageSlotId> = escaped_buf.into_iter().collect();
+    let mut escaped_tail_buf: Vec<LocalStorageSlotId> = Vec::new();
     // Track local pointers across all blocks (single-def SSA FrameAddress -> CopyI64 / AddressOffset)
     // and ensure no pointer escapes to a terminator, stored value, call, or unsupported op.
     let mut ptr_to_slot_global: VregMap<(usize, LocalStorageSlotId, u32)> = VregMap::new();
@@ -417,7 +419,7 @@ pub(super) fn analyze_non_escaping_slots(
                         }
                     };
                     if !ok {
-                        escaped.insert(s);
+                        escaped_tail_buf.push(s);
                     }
                 }
             }
@@ -425,7 +427,7 @@ pub(super) fn analyze_non_escaping_slots(
             let term = terminator_instruction(&block.terminator);
             for op in &term.operands {
                 if let Some(&(_, s, _)) = ptr_to_slot_global.get(&op.virtual_register) {
-                    escaped.insert(s);
+                    escaped_tail_buf.push(s);
                 }
             }
             for succ in terminator_successors(&block.terminator) {
@@ -438,18 +440,20 @@ pub(super) fn analyze_non_escaping_slots(
                         EdgeRegister::Parameter | EdgeRegister::CaseParameter => false,
                     };
                     if escapes && let Some(&(_, s, _)) = ptr_to_slot_global.get(&register) {
-                        escaped.insert(s);
+                        escaped_tail_buf.push(s);
                     }
                 });
             }
         }
     }
 
-    let non_escaping_slots: FlatSet<LocalStorageSlotId> = touched_slots
+    if !escaped_tail_buf.is_empty() {
+        escaped.extend(escaped_tail_buf);
+    }
+    let non_escaping_slots: FlatSet<LocalStorageSlotId> = touched_slots_buf
         .into_iter()
         .filter(|slot| !escaped.contains(slot))
         .collect();
-    ptr_to_slot_global.retain(|_, (_, s, _)| non_escaping_slots.contains(s));
 
     SlotAnalysis {
         non_escaping_slots,
@@ -486,7 +490,7 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
         return false;
     }
 
-    let mut accessed_slots: FlatSet<LocalStorageSlotId> = FlatSet::new();
+    let mut accessed_slots_buf: Vec<LocalStorageSlotId> = Vec::new();
     for record in &function.normalized_foreign_calls {
         if let Some((operation, result)) = record
             .call
@@ -494,7 +498,7 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
             .structural_home()
             .and_then(|home| home.operation_result())
         {
-            accessed_slots.insert(LocalStorageSlotId::Structural {
+            accessed_slots_buf.push(LocalStorageSlotId::Structural {
                 operation,
                 place: result.place,
             });
@@ -513,7 +517,7 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
                     if inst.operands.len() != 1
                         || !frame_slot_ptr.contains_key(inst.operands[0].virtual_register.0)
                     {
-                        accessed_slots.insert(s);
+                        accessed_slots_buf.push(s);
                     }
                 }
                 Some(selected_instructions::InstructionSlotRef::Frame(
@@ -534,7 +538,7 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
                 | Some(selected_instructions::InstructionSlotRef::DedicatedLocal {
                     slot: s, ..
                 }) => {
-                    accessed_slots.insert(s);
+                    accessed_slots_buf.push(s);
                 }
                 Some(selected_instructions::InstructionSlotRef::Frame(_)) | None => {
                     if matches!(
@@ -547,7 +551,7 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
                                 frame_slot_ptr.get(inst.operands[0].virtual_register.0)
                             && !frame_slot_ptr.contains_key(inst.operands[1].virtual_register.0)
                         {
-                            accessed_slots.insert(s);
+                            accessed_slots_buf.push(s);
                         }
                     } else {
                         for op in &inst.operands {
@@ -555,7 +559,7 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
                                 && let Some(&(FrameStorageSlotId::Local(s), _)) =
                                     frame_slot_ptr.get(op.virtual_register.0)
                             {
-                                accessed_slots.insert(s);
+                                accessed_slots_buf.push(s);
                             }
                         }
                     }
@@ -564,13 +568,13 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
         }
         let term = terminator_instruction(&block.terminator);
         if let Some(s) = term.kind.local_slot() {
-            accessed_slots.insert(s);
+            accessed_slots_buf.push(s);
         }
         for op in &term.operands {
             if let Some(&(FrameStorageSlotId::Local(s), _)) =
                 frame_slot_ptr.get(op.virtual_register.0)
             {
-                accessed_slots.insert(s);
+                accessed_slots_buf.push(s);
             }
         }
         for succ in terminator_successors(&block.terminator) {
@@ -581,14 +585,14 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
                 if accessed
                     && let Some(&(FrameStorageSlotId::Local(s), _)) = frame_slot_ptr.get(reg.0)
                 {
-                    accessed_slots.insert(s);
+                    accessed_slots_buf.push(s);
                 }
             });
             if let Some(case) = &succ.structural_case
                 && let selected_instructions::SelectedCaseDispatchSource::Local { slot } =
                     case.source
             {
-                accessed_slots.insert(slot);
+                accessed_slots_buf.push(slot);
             }
             if !matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation) {
                 for sb in &succ.structural_bindings {
@@ -603,16 +607,16 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
                             destination,
                             ..
                         } => {
-                            accessed_slots.insert(destination);
+                            accessed_slots_buf.push(destination);
                             if let selected_instructions::SelectedAddressBase::Local(s) = base {
-                                accessed_slots.insert(s);
+                                accessed_slots_buf.push(s);
                             }
                         }
                         selected_instructions::SelectedStructuralTransport::WholeValue {
                             destination,
                             ..
                         } => {
-                            accessed_slots.insert(destination);
+                            accessed_slots_buf.push(destination);
                         }
                         selected_instructions::SelectedStructuralTransport::Unused => {}
                     }
@@ -621,6 +625,7 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
         }
     }
 
+    let accessed_slots: FlatSet<LocalStorageSlotId> = accessed_slots_buf.into_iter().collect();
     let mut changed = false;
     for block in &mut function.blocks {
         for succ in selected_instructions::terminator_successors_mut(&mut block.terminator) {

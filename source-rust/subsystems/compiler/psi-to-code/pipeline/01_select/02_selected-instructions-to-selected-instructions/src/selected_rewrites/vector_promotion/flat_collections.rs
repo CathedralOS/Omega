@@ -92,10 +92,6 @@ impl<T> VregMap<T> {
     pub(super) fn iter(&self) -> impl Iterator<Item = (VirtualRegisterId, &T)> {
         self.inner.entries.iter().map(|(key, value)| (*key, value))
     }
-
-    pub(super) fn retain(&mut self, mut f: impl FnMut(VirtualRegisterId, &mut T) -> bool) {
-        self.inner.retain(|key, value| f(*key, value));
-    }
 }
 
 impl<T: Copy> VregMap<T> {}
@@ -251,6 +247,57 @@ impl<K: Ord, V> FlatMap<K, V> {
             Ok(i) => self.entries[i].1 = value,
             Err(i) => self.entries.insert(i, (key, value)),
         }
+    }
+
+    /// Merges strictly ascending keys with a cloned `value` in O(len + batch.len()).
+    pub(super) fn insert_sorted_same_value(&mut self, batch: &[K], value: V)
+    where
+        K: Copy,
+        V: Clone,
+    {
+        if batch.is_empty() {
+            return;
+        }
+        if batch.len() == 1 {
+            self.insert(batch[0], value);
+            return;
+        }
+        let first_key = batch[0];
+        if self
+            .entries
+            .last()
+            .is_none_or(|(last_key, _)| *last_key < first_key)
+        {
+            self.entries.reserve(batch.len());
+            for &key in batch {
+                self.entries.push((key, value.clone()));
+            }
+            return;
+        }
+        let start = self.entries.partition_point(|(k, _)| *k < first_key);
+        let mut merged = Vec::with_capacity(self.entries.len() + batch.len());
+        merged.extend(self.entries.drain(..start));
+        let mut existing = self.entries.drain(..).peekable();
+        let mut batch_index = 0usize;
+        while batch_index < batch.len() {
+            let batch_key = batch[batch_index];
+            match existing.peek() {
+                Some((existing_key, _)) if *existing_key < batch_key => {
+                    merged.push(existing.next().expect("peeked entry"));
+                }
+                Some((existing_key, _)) if *existing_key == batch_key => {
+                    let _ = existing.next();
+                    merged.push((batch_key, value.clone()));
+                    batch_index += 1;
+                }
+                _ => {
+                    merged.push((batch_key, value.clone()));
+                    batch_index += 1;
+                }
+            }
+        }
+        merged.extend(existing);
+        self.entries = merged;
     }
 
     pub(super) fn entry(&mut self, key: K) -> FlatMapEntry<'_, K, V> {

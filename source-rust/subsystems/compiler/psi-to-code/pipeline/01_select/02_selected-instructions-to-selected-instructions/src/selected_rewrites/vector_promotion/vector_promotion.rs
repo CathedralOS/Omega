@@ -190,12 +190,14 @@ pub(crate) fn promote_and_simplify_tracking_changes(
             contracts.map(|program| MachineContexts::new(program, environment)),
             cleanup::DceScratch::default(),
             crate::aegraph::AeGraphBodyScratch::default(),
+            if_convert::IfConvertScratch::default(),
         )
     };
-    let run = |(machines, dce_scratch, aegraph_scratch): &mut (
+    let run = |(machines, dce_scratch, aegraph_scratch, if_convert_scratch): &mut (
         Option<MachineContexts<'_>>,
         cleanup::DceScratch,
         crate::aegraph::AeGraphBodyScratch,
+        if_convert::IfConvertScratch,
     ),
                (index, function): (usize, &mut SelectedFunction)| {
         let mut facts = PromotionFacts::default();
@@ -239,6 +241,7 @@ pub(crate) fn promote_and_simplify_tracking_changes(
             PromotionMode::Explicit(ranges, admitted),
             dce_scratch,
             aegraph_scratch,
+            if_convert_scratch,
         )?;
         // Inlining and packed promotion can expose a sign extension that
         // selection saw as a conversion helper. The original scalar path
@@ -977,6 +980,7 @@ fn promote_function(
     mode: PromotionMode<'_>,
     dce_scratch: &mut cleanup::DceScratch,
     aegraph_scratch: &mut crate::aegraph::AeGraphBodyScratch,
+    if_convert_scratch: &mut if_convert::IfConvertScratch,
 ) -> Result<bool, StructuralRewriteError> {
     if function.blocks.is_empty() {
         return Ok(false);
@@ -1461,6 +1465,7 @@ fn promote_function(
             keys,
             gpr64_class,
             publication,
+            if_convert_scratch,
         ) {
             break;
         }
@@ -1631,6 +1636,7 @@ fn promote_function(
                     keys,
                     gpr64_class,
                     publication,
+                    if_convert_scratch,
                 ) {
                     break;
                 }
@@ -1750,6 +1756,7 @@ pub(crate) fn normalize_baseline_addressing(
         !selections.contains(optimization_core::Optimization::SelectedAddressOffsetFold);
     let contracts = std::sync::Arc::clone(&program.plan.contracts);
     let mut functions: Vec<SelectedFunction> = program.plan.functions.iter().cloned().collect();
+    let mut if_convert_scratch = if_convert::IfConvertScratch::default();
     let mut any_changed = false;
     for function in &mut functions {
         if is_checked_assembly_function(Some(&contracts), function.machine) {
@@ -1812,7 +1819,7 @@ pub(crate) fn normalize_baseline_addressing(
                 let ranges = proved_value_ranges
                     .filter(|_| !changed && !if_converted)
                     .and_then(crate::aegraph::EntryRanges::selected);
-                if !if_convert::if_convert_diamonds_with_evidence(
+                if !if_convert::if_convert_diamonds_with_evidence_and_scratch(
                     function,
                     environment,
                     &keys,
@@ -1820,6 +1827,7 @@ pub(crate) fn normalize_baseline_addressing(
                     ranges,
                     // The baseline addressing path carries no publication facts.
                     None,
+                    &mut if_convert_scratch,
                 ) {
                     break;
                 }
