@@ -262,10 +262,10 @@ impl Facts<'_> {
             id: root.id,
             kind: tile.kind,
             constraint: key,
-            operands,
-            implicit_uses: vec![],
-            implicit_defs: vec![],
-            clobbers: constraint.clobbers.clone(),
+            operands: operands.into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: constraint.clobbers.as_slice().into(),
             provenance,
         })
     }

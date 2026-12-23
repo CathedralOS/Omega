@@ -18,7 +18,7 @@ fn fixture() -> SelectedFunction {
         id: SelectedInstructionId(id),
         kind,
         constraint: register_model::RegisterConstraintKey::instruction(0),
-        operands: vec![SelectedOperand {
+        operands: (vec![SelectedOperand {
             operand: 0,
             virtual_register: VirtualRegisterId(0),
             access: register_model::RegisterOperandAccess::Use,
@@ -26,10 +26,11 @@ fn fixture() -> SelectedFunction {
             fixed_view: None,
             tied_to: None,
             early_clobber: false,
-        }],
-        implicit_uses: vec![],
-        implicit_defs: vec![],
-        clobbers: vec![],
+        }])
+        .into(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance,
     };
     SelectedFunction {

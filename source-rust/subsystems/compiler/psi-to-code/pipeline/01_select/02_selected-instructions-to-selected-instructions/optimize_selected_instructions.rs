@@ -603,10 +603,10 @@ mod tests {
                 value: IntegerValue::Unsigned(5),
             },
             constraint: lit_row.key,
-            operands: vec![selected_operand(&lit_row.operands[0], lit_reg)],
-            implicit_uses: lit_row.implicit_uses.clone(),
-            implicit_defs: lit_row.implicit_defs.clone(),
-            clobbers: lit_row.clobbers.clone(),
+            operands: (vec![selected_operand(&lit_row.operands[0], lit_reg)]).into(),
+            implicit_uses: (lit_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (lit_row.implicit_defs.as_slice()).into(),
+            clobbers: (lit_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::from_data(
                 selected_instructions::SelectedInstructionProvenanceData {
                     operations: vec![lit_op],
@@ -627,14 +627,15 @@ mod tests {
                 accepted_fact: AcceptedObligationFactIdentity::from_bytes([1; 32]),
             },
             constraint: add_row.key,
-            operands: vec![
+            operands: (vec![
                 selected_operand(&add_row.operands[0], caller_arg),
                 selected_operand(&add_row.operands[1], lit_reg),
                 selected_operand(&add_row.operands[2], sum_reg),
-            ],
-            implicit_uses: add_row.implicit_uses.clone(),
-            implicit_defs: add_row.implicit_defs.clone(),
-            clobbers: add_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (add_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (add_row.implicit_defs.as_slice()).into(),
+            clobbers: (add_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::from_data(
                 selected_instructions::SelectedInstructionProvenanceData {
                     operations: vec![add_op],
@@ -802,10 +803,10 @@ mod tests {
                 value: IntegerValue::Unsigned(0x1234),
             },
             constraint: lit_row.key,
-            operands: vec![selected_operand(&lit_row.operands[0], lit_reg)],
-            implicit_uses: lit_row.implicit_uses.clone(),
-            implicit_defs: lit_row.implicit_defs.clone(),
-            clobbers: lit_row.clobbers.clone(),
+            operands: (vec![selected_operand(&lit_row.operands[0], lit_reg)]).into(),
+            implicit_uses: (lit_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (lit_row.implicit_defs.as_slice()).into(),
+            clobbers: (lit_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::from_data(
                 selected_instructions::SelectedInstructionProvenanceData {
                     operations: vec![lit_op],
@@ -823,13 +824,14 @@ mod tests {
             id: ext_id,
             kind: SelectedInstructionKind::ZeroExtendU8,
             constraint: zext_row.key,
-            operands: vec![
+            operands: (vec![
                 selected_operand(&zext_row.operands[0], lit_reg),
                 selected_operand(&zext_row.operands[1], ext_reg),
-            ],
-            implicit_uses: zext_row.implicit_uses.clone(),
-            implicit_defs: zext_row.implicit_defs.clone(),
-            clobbers: zext_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (zext_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (zext_row.implicit_defs.as_slice()).into(),
+            clobbers: (zext_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::from_data(
                 selected_instructions::SelectedInstructionProvenanceData {
                     operations: vec![ext_op],
@@ -994,13 +996,14 @@ mod tests {
             id: copy_id,
             kind: SelectedInstructionKind::CopyI64,
             constraint: copy_row.key,
-            operands: vec![
+            operands: (vec![
                 selected_operand(&copy_row.operands[0], source_reg),
                 selected_operand(&copy_row.operands[1], copy_reg),
-            ],
-            implicit_uses: copy_row.implicit_uses.clone(),
-            implicit_defs: copy_row.implicit_defs.clone(),
-            clobbers: copy_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
+            clobbers: (copy_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::from_data(
                 selected_instructions::SelectedInstructionProvenanceData {
                     operations: vec![copy_op],
@@ -1018,13 +1021,14 @@ mod tests {
             id: copy2_id,
             kind: SelectedInstructionKind::CopyI64,
             constraint: copy_row.key,
-            operands: vec![
+            operands: (vec![
                 selected_operand(&copy_row.operands[0], copy_reg),
                 selected_operand(&copy_row.operands[1], ret_reg),
-            ],
-            implicit_uses: copy_row.implicit_uses.clone(),
-            implicit_defs: copy_row.implicit_defs.clone(),
-            clobbers: copy_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
+            clobbers: (copy_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::from_data(
                 selected_instructions::SelectedInstructionProvenanceData {
                     operations: vec![copy2_op],
@@ -1175,20 +1179,20 @@ mod tests {
                     id: cmp_id,
                     kind: SelectedInstructionKind::CompareI64Zero,
                     constraint: cmp_row.key,
-                    operands: vec![selected_operand(&cmp_row.operands[0], arg_reg)],
-                    implicit_uses: cmp_row.implicit_uses.clone(),
-                    implicit_defs: cmp_row.implicit_defs.clone(),
-                    clobbers: cmp_row.clobbers.clone(),
+                    operands: (vec![selected_operand(&cmp_row.operands[0], arg_reg)]).into(),
+                    implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
+                    clobbers: (cmp_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 };
                 let branch_inst = SelectedInstruction {
                     id: branch_id,
                     kind: SelectedInstructionKind::ConditionalBranchNonZero,
                     constraint: branch_row.key,
-                    operands: Vec::new(),
-                    implicit_uses: branch_row.implicit_uses.clone(),
-                    implicit_defs: branch_row.implicit_defs.clone(),
-                    clobbers: branch_row.clobbers.clone(),
+                    operands: Default::default(),
+                    implicit_uses: (branch_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (branch_row.implicit_defs.as_slice()).into(),
+                    clobbers: (branch_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 };
                 blocks.push(SelectedBlock {
@@ -1226,10 +1230,10 @@ mod tests {
                     id: ret_id,
                     kind: SelectedInstructionKind::ReturnScalar,
                     constraint: ret_row.key,
-                    operands: vec![selected_operand(&ret_row.operands[0], arg_reg)],
-                    implicit_uses: ret_row.implicit_uses.clone(),
-                    implicit_defs: ret_row.implicit_defs.clone(),
-                    clobbers: ret_row.clobbers.clone(),
+                    operands: (vec![selected_operand(&ret_row.operands[0], arg_reg)]).into(),
+                    implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                    clobbers: (ret_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 };
                 blocks.push(SelectedBlock {
@@ -1421,23 +1425,24 @@ mod tests {
                     byte_offset: 0,
                 },
                 constraint: fa_row.key,
-                operands: vec![selected_operand(&fa_row.operands[0], slot_ptr)],
-                implicit_uses: fa_row.implicit_uses.clone(),
-                implicit_defs: fa_row.implicit_defs.clone(),
-                clobbers: fa_row.clobbers.clone(),
+                operands: (vec![selected_operand(&fa_row.operands[0], slot_ptr)]).into(),
+                implicit_uses: (fa_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (fa_row.implicit_defs.as_slice()).into(),
+                clobbers: (fa_row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             SelectedInstruction {
                 id: load_id,
                 kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
                 constraint: load64_row.key,
-                operands: vec![
+                operands: (vec![
                     selected_operand(&load64_row.operands[0], slot_ptr),
                     selected_operand(&load64_row.operands[1], loaded_reg),
-                ],
-                implicit_uses: load64_row.implicit_uses.clone(),
-                implicit_defs: load64_row.implicit_defs.clone(),
-                clobbers: load64_row.clobbers.clone(),
+                ])
+                .into(),
+                implicit_uses: (load64_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (load64_row.implicit_defs.as_slice()).into(),
+                clobbers: (load64_row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             },
         ]);
@@ -1453,14 +1458,15 @@ mod tests {
             id: SelectedInstructionId(10),
             kind: SelectedInstructionKind::PackedAddI16x8,
             constraint: add_row.key,
-            operands: vec![
+            operands: (vec![
                 selected_operand(&add_row.operands[0], arg_reg),
                 selected_operand(&add_row.operands[1], arg_reg),
                 selected_operand(&add_row.operands[2], arg_reg),
-            ],
-            implicit_uses: add_row.implicit_uses.clone(),
-            implicit_defs: add_row.implicit_defs.clone(),
-            clobbers: add_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (add_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (add_row.implicit_defs.as_slice()).into(),
+            clobbers: (add_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         });
         selected_instructions::compaction::renumber_function(&mut callee);
@@ -1548,10 +1554,10 @@ mod tests {
                 id: SelectedInstructionId(id),
                 kind,
                 constraint: RegisterConstraintKey::instruction(0),
-                operands,
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                operands: operands.into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::from_data(
                     selected_instructions::SelectedInstructionProvenanceData {
                         operations: Vec::new(),

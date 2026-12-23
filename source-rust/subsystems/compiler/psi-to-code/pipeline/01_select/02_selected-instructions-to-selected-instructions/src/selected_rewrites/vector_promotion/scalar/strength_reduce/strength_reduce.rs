@@ -674,10 +674,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                     id: inst.id,
                                     kind: SelectedInstructionKind::CopyI64,
                                     constraint: keys.copy_i64,
-                                    operands: make_operands(crow, &[addend, dst]),
-                                    implicit_uses: crow.implicit_uses.clone(),
-                                    implicit_defs: crow.implicit_defs.clone(),
-                                    clobbers: crow.clobbers.clone(),
+                                    operands: make_operands(crow, &[addend, dst]).into(),
+                                    implicit_uses: (crow.implicit_uses.as_slice()).into(),
+                                    implicit_defs: (crow.implicit_defs.as_slice()).into(),
+                                    clobbers: (crow.clobbers.as_slice()).into(),
                                     provenance: std::mem::take(&mut inst.provenance),
                                 });
                                 handled = true;
@@ -688,10 +688,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 id: inst.id,
                                 kind: SelectedInstructionKind::WrappingAddI64,
                                 constraint: keys.add_i64,
-                                operands: make_operands(add_row, &[addend, idx, dst]),
-                                implicit_uses: add_row.implicit_uses.clone(),
-                                implicit_defs: add_row.implicit_defs.clone(),
-                                clobbers: add_row.clobbers.clone(),
+                                operands: make_operands(add_row, &[addend, idx, dst]).into(),
+                                implicit_uses: (add_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (add_row.implicit_defs.as_slice()).into(),
+                                clobbers: (add_row.clobbers.as_slice()).into(),
                                 provenance: std::mem::take(&mut inst.provenance),
                             });
                             handled = true;
@@ -701,10 +701,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 id: inst.id,
                                 kind: SelectedInstructionKind::AddShiftedLeftI64 { shift: b },
                                 constraint: keys.add_i64,
-                                operands: make_operands(add_row, &[addend, idx, dst]),
-                                implicit_uses: add_row.implicit_uses.clone(),
-                                implicit_defs: add_row.implicit_defs.clone(),
-                                clobbers: add_row.clobbers.clone(),
+                                operands: make_operands(add_row, &[addend, idx, dst]).into(),
+                                implicit_uses: (add_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (add_row.implicit_defs.as_slice()).into(),
+                                clobbers: (add_row.clobbers.as_slice()).into(),
                                 provenance: std::mem::take(&mut inst.provenance),
                             });
                             handled = true;
@@ -722,10 +722,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 id: tmp_id,
                                 kind: SelectedInstructionKind::AddShiftedLeftI64 { shift: a },
                                 constraint: keys.add_i64,
-                                operands: make_operands(add_row, &[idx, idx, tmp_vreg]),
-                                implicit_uses: add_row.implicit_uses.clone(),
-                                implicit_defs: add_row.implicit_defs.clone(),
-                                clobbers: add_row.clobbers.clone(),
+                                operands: make_operands(add_row, &[idx, idx, tmp_vreg]).into(),
+                                implicit_uses: (add_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (add_row.implicit_defs.as_slice()).into(),
+                                clobbers: (add_row.clobbers.as_slice()).into(),
                                 provenance: SelectedInstructionProvenance::default(),
                             });
                             let final_kind = if b == 0 {
@@ -737,10 +737,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 id: inst.id,
                                 kind: final_kind,
                                 constraint: keys.add_i64,
-                                operands: make_operands(add_row, &[addend, tmp_vreg, dst]),
-                                implicit_uses: add_row.implicit_uses.clone(),
-                                implicit_defs: add_row.implicit_defs.clone(),
-                                clobbers: add_row.clobbers.clone(),
+                                operands: make_operands(add_row, &[addend, tmp_vreg, dst]).into(),
+                                implicit_uses: (add_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (add_row.implicit_defs.as_slice()).into(),
+                                clobbers: (add_row.clobbers.as_slice()).into(),
                                 provenance: std::mem::take(&mut inst.provenance),
                             });
                             handled = true;
@@ -799,10 +799,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                         id: inst.id,
                         kind,
                         constraint: row.key,
-                        operands: make_operands(row, &[source, dst]),
-                        implicit_uses: row.implicit_uses.clone(),
-                        implicit_defs: row.implicit_defs.clone(),
-                        clobbers: row.clobbers.clone(),
+                        operands: make_operands(row, &[source, dst]).into(),
+                        implicit_uses: (row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (row.implicit_defs.as_slice()).into(),
+                        clobbers: (row.clobbers.as_slice()).into(),
                         provenance: std::mem::take(&mut inst.provenance),
                     });
                     handled = true;
@@ -818,10 +818,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                         value: IntegerValue::Unsigned(0),
                                     },
                                     constraint: keys.materialize_i64,
-                                    operands: make_operands(mrow, &[dst]),
-                                    implicit_uses: mrow.implicit_uses.clone(),
-                                    implicit_defs: mrow.implicit_defs.clone(),
-                                    clobbers: mrow.clobbers.clone(),
+                                    operands: make_operands(mrow, &[dst]).into(),
+                                    implicit_uses: (mrow.implicit_uses.as_slice()).into(),
+                                    implicit_defs: (mrow.implicit_defs.as_slice()).into(),
+                                    clobbers: (mrow.clobbers.as_slice()).into(),
                                     provenance: std::mem::take(&mut inst.provenance),
                                 });
                                 handled = true;
@@ -835,10 +835,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                     id: inst.id,
                                     kind: SelectedInstructionKind::CopyI64,
                                     constraint: keys.copy_i64,
-                                    operands: make_operands(crow, &[idx, dst]),
-                                    implicit_uses: crow.implicit_uses.clone(),
-                                    implicit_defs: crow.implicit_defs.clone(),
-                                    clobbers: crow.clobbers.clone(),
+                                    operands: make_operands(crow, &[idx, dst]).into(),
+                                    implicit_uses: (crow.implicit_uses.as_slice()).into(),
+                                    implicit_defs: (crow.implicit_defs.as_slice()).into(),
+                                    clobbers: (crow.clobbers.as_slice()).into(),
                                     provenance: std::mem::take(&mut inst.provenance),
                                 });
                                 handled = true;
@@ -854,10 +854,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                         shift: b,
                                     },
                                     constraint: keys.extend_integer_word,
-                                    operands: make_operands(srow, &[idx, dst]),
-                                    implicit_uses: srow.implicit_uses.clone(),
-                                    implicit_defs: srow.implicit_defs.clone(),
-                                    clobbers: srow.clobbers.clone(),
+                                    operands: make_operands(srow, &[idx, dst]).into(),
+                                    implicit_uses: (srow.implicit_uses.as_slice()).into(),
+                                    implicit_defs: (srow.implicit_defs.as_slice()).into(),
+                                    clobbers: (srow.clobbers.as_slice()).into(),
                                     provenance: std::mem::take(&mut inst.provenance),
                                 });
                                 handled = true;
@@ -869,10 +869,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                     id: inst.id,
                                     kind: SelectedInstructionKind::AddShiftedLeftI64 { shift: a },
                                     constraint: keys.add_i64,
-                                    operands: make_operands(add_row, &[idx, idx, dst]),
-                                    implicit_uses: add_row.implicit_uses.clone(),
-                                    implicit_defs: add_row.implicit_defs.clone(),
-                                    clobbers: add_row.clobbers.clone(),
+                                    operands: make_operands(add_row, &[idx, idx, dst]).into(),
+                                    implicit_uses: (add_row.implicit_uses.as_slice()).into(),
+                                    implicit_defs: (add_row.implicit_defs.as_slice()).into(),
+                                    clobbers: (add_row.clobbers.as_slice()).into(),
                                     provenance: std::mem::take(&mut inst.provenance),
                                 });
                                 handled = true;
@@ -891,10 +891,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                     id: tmp_id,
                                     kind: SelectedInstructionKind::AddShiftedLeftI64 { shift: a },
                                     constraint: keys.add_i64,
-                                    operands: make_operands(add_row, &[idx, idx, tmp_vreg]),
-                                    implicit_uses: add_row.implicit_uses.clone(),
-                                    implicit_defs: add_row.implicit_defs.clone(),
-                                    clobbers: add_row.clobbers.clone(),
+                                    operands: make_operands(add_row, &[idx, idx, tmp_vreg]).into(),
+                                    implicit_uses: (add_row.implicit_uses.as_slice()).into(),
+                                    implicit_defs: (add_row.implicit_defs.as_slice()).into(),
+                                    clobbers: (add_row.clobbers.as_slice()).into(),
                                     provenance: SelectedInstructionProvenance::default(),
                                 });
                                 new_insts.push(SelectedInstruction {
@@ -903,10 +903,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                         shift: b,
                                     },
                                     constraint: keys.extend_integer_word,
-                                    operands: make_operands(srow, &[tmp_vreg, dst]),
-                                    implicit_uses: srow.implicit_uses.clone(),
-                                    implicit_defs: srow.implicit_defs.clone(),
-                                    clobbers: srow.clobbers.clone(),
+                                    operands: make_operands(srow, &[tmp_vreg, dst]).into(),
+                                    implicit_uses: (srow.implicit_uses.as_slice()).into(),
+                                    implicit_defs: (srow.implicit_defs.as_slice()).into(),
+                                    clobbers: (srow.clobbers.as_slice()).into(),
                                     provenance: std::mem::take(&mut inst.provenance),
                                 });
                                 handled = true;
@@ -931,10 +931,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 value: IntegerValue::Unsigned(0),
                             },
                             constraint: keys.materialize_i64,
-                            operands: make_operands(materialize_row, &[destination]),
-                            implicit_uses: materialize_row.implicit_uses.clone(),
-                            implicit_defs: materialize_row.implicit_defs.clone(),
-                            clobbers: materialize_row.clobbers.clone(),
+                            operands: make_operands(materialize_row, &[destination]).into(),
+                            implicit_uses: (materialize_row.implicit_uses.as_slice()).into(),
+                            implicit_defs: (materialize_row.implicit_defs.as_slice()).into(),
+                            clobbers: (materialize_row.clobbers.as_slice()).into(),
                             provenance: std::mem::take(&mut inst.provenance),
                         });
                         handled = true;
@@ -947,10 +947,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             id: inst.id,
                             kind: SelectedInstructionKind::CopyI64,
                             constraint: keys.copy_i64,
-                            operands: make_operands(copy_constraint, &[source, destination]),
-                            implicit_uses: copy_constraint.implicit_uses.clone(),
-                            implicit_defs: copy_constraint.implicit_defs.clone(),
-                            clobbers: copy_constraint.clobbers.clone(),
+                            operands: make_operands(copy_constraint, &[source, destination]).into(),
+                            implicit_uses: (copy_constraint.implicit_uses.as_slice()).into(),
+                            implicit_defs: (copy_constraint.implicit_defs.as_slice()).into(),
+                            clobbers: (copy_constraint.clobbers.as_slice()).into(),
                             provenance: std::mem::take(&mut inst.provenance),
                         });
                         handled = true;
@@ -964,10 +964,11 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             id: inst.id,
                             kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift },
                             constraint: keys.extend_integer_word,
-                            operands: make_operands(shift_constraint, &[source, destination]),
-                            implicit_uses: shift_constraint.implicit_uses.clone(),
-                            implicit_defs: shift_constraint.implicit_defs.clone(),
-                            clobbers: shift_constraint.clobbers.clone(),
+                            operands: make_operands(shift_constraint, &[source, destination])
+                                .into(),
+                            implicit_uses: (shift_constraint.implicit_uses.as_slice()).into(),
+                            implicit_defs: (shift_constraint.implicit_defs.as_slice()).into(),
+                            clobbers: (shift_constraint.clobbers.as_slice()).into(),
                             provenance: std::mem::take(&mut inst.provenance),
                         });
                         handled = true;
@@ -1015,10 +1016,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                         id: inst.id,
                                         kind: SelectedInstructionKind::CopyI64,
                                         constraint: keys.copy_i64,
-                                        operands: make_operands(crow, &[lhs, dst]),
-                                        implicit_uses: crow.implicit_uses.clone(),
-                                        implicit_defs: crow.implicit_defs.clone(),
-                                        clobbers: crow.clobbers.clone(),
+                                        operands: make_operands(crow, &[lhs, dst]).into(),
+                                        implicit_uses: (crow.implicit_uses.as_slice()).into(),
+                                        implicit_defs: (crow.implicit_defs.as_slice()).into(),
+                                        clobbers: (crow.clobbers.as_slice()).into(),
                                         provenance: std::mem::take(&mut inst.provenance),
                                     });
                                     handled = true;
@@ -1032,10 +1033,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                         shift: k,
                                     },
                                     constraint: keys.extend_integer_word,
-                                    operands: make_operands(srow, &[lhs, dst]),
-                                    implicit_uses: srow.implicit_uses.clone(),
-                                    implicit_defs: srow.implicit_defs.clone(),
-                                    clobbers: srow.clobbers.clone(),
+                                    operands: make_operands(srow, &[lhs, dst]).into(),
+                                    implicit_uses: (srow.implicit_uses.as_slice()).into(),
+                                    implicit_defs: (srow.implicit_defs.as_slice()).into(),
+                                    clobbers: (srow.clobbers.as_slice()).into(),
                                     provenance: std::mem::take(&mut inst.provenance),
                                 });
                                 handled = true;
@@ -1052,10 +1053,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                             value: IntegerValue::Unsigned(0),
                                         },
                                         constraint: keys.materialize_i64,
-                                        operands: make_operands(mrow, &[dst]),
-                                        implicit_uses: mrow.implicit_uses.clone(),
-                                        implicit_defs: mrow.implicit_defs.clone(),
-                                        clobbers: mrow.clobbers.clone(),
+                                        operands: make_operands(mrow, &[dst]).into(),
+                                        implicit_uses: (mrow.implicit_uses.as_slice()).into(),
+                                        implicit_defs: (mrow.implicit_defs.as_slice()).into(),
+                                        clobbers: (mrow.clobbers.as_slice()).into(),
                                         provenance: std::mem::take(&mut inst.provenance),
                                     });
                                     handled = true;
@@ -1070,10 +1071,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                             width: k,
                                         },
                                         constraint: keys.extend_integer_word,
-                                        operands: make_operands(srow, &[lhs, dst]),
-                                        implicit_uses: srow.implicit_uses.clone(),
-                                        implicit_defs: srow.implicit_defs.clone(),
-                                        clobbers: srow.clobbers.clone(),
+                                        operands: make_operands(srow, &[lhs, dst]).into(),
+                                        implicit_uses: (srow.implicit_uses.as_slice()).into(),
+                                        implicit_defs: (srow.implicit_defs.as_slice()).into(),
+                                        clobbers: (srow.clobbers.as_slice()).into(),
                                         provenance: std::mem::take(&mut inst.provenance),
                                     });
                                     handled = true;
@@ -1086,10 +1087,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                     id: inst.id,
                                     kind: SelectedInstructionKind::ZeroExtendU32,
                                     constraint: keys.copy_i64,
-                                    operands: make_operands(crow, &[lhs, dst]),
-                                    implicit_uses: crow.implicit_uses.clone(),
-                                    implicit_defs: crow.implicit_defs.clone(),
-                                    clobbers: crow.clobbers.clone(),
+                                    operands: make_operands(crow, &[lhs, dst]).into(),
+                                    implicit_uses: (crow.implicit_uses.as_slice()).into(),
+                                    implicit_defs: (crow.implicit_defs.as_slice()).into(),
+                                    clobbers: (crow.clobbers.as_slice()).into(),
                                     provenance: std::mem::take(&mut inst.provenance),
                                 });
                                 handled = true;
@@ -1115,20 +1116,20 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                         value: IntegerValue::Unsigned(u128::from(mask)),
                                     },
                                     constraint: keys.materialize_i64,
-                                    operands: make_operands(mrow, &[mask_vreg]),
-                                    implicit_uses: mrow.implicit_uses.clone(),
-                                    implicit_defs: mrow.implicit_defs.clone(),
-                                    clobbers: mrow.clobbers.clone(),
+                                    operands: make_operands(mrow, &[mask_vreg]).into(),
+                                    implicit_uses: (mrow.implicit_uses.as_slice()).into(),
+                                    implicit_defs: (mrow.implicit_defs.as_slice()).into(),
+                                    clobbers: (mrow.clobbers.as_slice()).into(),
                                     provenance: mask_prov,
                                 });
                                 new_insts.push(SelectedInstruction {
                                     id: inst.id,
                                     kind: SelectedInstructionKind::BitwiseAndI64,
                                     constraint: keys.subtract_i64,
-                                    operands: make_operands(arow, &[lhs, mask_vreg, dst]),
-                                    implicit_uses: arow.implicit_uses.clone(),
-                                    implicit_defs: arow.implicit_defs.clone(),
-                                    clobbers: arow.clobbers.clone(),
+                                    operands: make_operands(arow, &[lhs, mask_vreg, dst]).into(),
+                                    implicit_uses: (arow.implicit_uses.as_slice()).into(),
+                                    implicit_defs: (arow.implicit_defs.as_slice()).into(),
+                                    clobbers: (arow.clobbers.as_slice()).into(),
                                     provenance: std::mem::take(&mut inst.provenance),
                                 });
                                 handled = true;
@@ -1169,10 +1170,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             value: IntegerValue::Unsigned(u128::from(magic)),
                         },
                         constraint: keys.materialize_i64,
-                        operands: make_operands(mrow, &[magic_vreg]),
-                        implicit_uses: mrow.implicit_uses.clone(),
-                        implicit_defs: mrow.implicit_defs.clone(),
-                        clobbers: mrow.clobbers.clone(),
+                        operands: make_operands(mrow, &[magic_vreg]).into(),
+                        implicit_uses: (mrow.implicit_uses.as_slice()).into(),
+                        implicit_defs: (mrow.implicit_defs.as_slice()).into(),
+                        clobbers: (mrow.clobbers.as_slice()).into(),
                         provenance: prov.clone(),
                     });
 
@@ -1201,10 +1202,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                         id: hi_id,
                         kind: SelectedInstructionKind::MultiplyHighU64,
                         constraint: keys.remainder_u64,
-                        operands: hi_ops,
-                        implicit_uses: mhrow.implicit_uses.clone(),
-                        implicit_defs: mhrow.implicit_defs.clone(),
-                        clobbers: mhrow.clobbers.clone(),
+                        operands: (hi_ops).into(),
+                        implicit_uses: (mhrow.implicit_uses.as_slice()).into(),
+                        implicit_defs: (mhrow.implicit_defs.as_slice()).into(),
+                        clobbers: (mhrow.clobbers.as_slice()).into(),
                         provenance: if hi_is_final {
                             std::mem::take(&mut inst.provenance)
                         } else {
@@ -1232,10 +1233,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 id: sh_id,
                                 kind: SelectedInstructionKind::ShiftRightU64Immediate { shift },
                                 constraint: keys.extend_integer_word,
-                                operands: make_operands(srow, &[hi_vreg, q]),
-                                implicit_uses: srow.implicit_uses.clone(),
-                                implicit_defs: srow.implicit_defs.clone(),
-                                clobbers: srow.clobbers.clone(),
+                                operands: make_operands(srow, &[hi_vreg, q]).into(),
+                                implicit_uses: (srow.implicit_uses.as_slice()).into(),
+                                implicit_defs: (srow.implicit_defs.as_slice()).into(),
+                                clobbers: (srow.clobbers.as_slice()).into(),
                                 provenance: if q_is_final {
                                     std::mem::take(&mut inst.provenance)
                                 } else {
@@ -1253,10 +1254,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             id: sub1_id,
                             kind: SelectedInstructionKind::WrappingSubtractI64,
                             constraint: keys.subtract_i64,
-                            operands: make_operands(subrow, &[lhs, hi_vreg, t1]),
-                            implicit_uses: subrow.implicit_uses.clone(),
-                            implicit_defs: subrow.implicit_defs.clone(),
-                            clobbers: subrow.clobbers.clone(),
+                            operands: make_operands(subrow, &[lhs, hi_vreg, t1]).into(),
+                            implicit_uses: (subrow.implicit_uses.as_slice()).into(),
+                            implicit_defs: (subrow.implicit_defs.as_slice()).into(),
+                            clobbers: (subrow.clobbers.as_slice()).into(),
                             provenance: prov.clone(),
                         });
                         // t2 = t1 >> 1
@@ -1267,10 +1268,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             id: sh1_id,
                             kind: SelectedInstructionKind::ShiftRightU64Immediate { shift: 1 },
                             constraint: keys.extend_integer_word,
-                            operands: make_operands(srow, &[t1, t2]),
-                            implicit_uses: srow.implicit_uses.clone(),
-                            implicit_defs: srow.implicit_defs.clone(),
-                            clobbers: srow.clobbers.clone(),
+                            operands: make_operands(srow, &[t1, t2]).into(),
+                            implicit_uses: (srow.implicit_uses.as_slice()).into(),
+                            implicit_defs: (srow.implicit_defs.as_slice()).into(),
+                            clobbers: (srow.clobbers.as_slice()).into(),
                             provenance: prov.clone(),
                         });
                         // t3 = t2 + hi
@@ -1289,10 +1290,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             id: add1_id,
                             kind: SelectedInstructionKind::WrappingAddI64,
                             constraint: keys.add_i64,
-                            operands: make_operands(add_row, &[t2, hi_vreg, t3]),
-                            implicit_uses: add_row.implicit_uses.clone(),
-                            implicit_defs: add_row.implicit_defs.clone(),
-                            clobbers: add_row.clobbers.clone(),
+                            operands: make_operands(add_row, &[t2, hi_vreg, t3]).into(),
+                            implicit_uses: (add_row.implicit_uses.as_slice()).into(),
+                            implicit_defs: (add_row.implicit_defs.as_slice()).into(),
+                            clobbers: (add_row.clobbers.as_slice()).into(),
                             provenance: if t3_is_final {
                                 std::mem::take(&mut inst.provenance)
                             } else {
@@ -1319,10 +1320,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                     shift: shift - 1,
                                 },
                                 constraint: keys.extend_integer_word,
-                                operands: make_operands(srow, &[t3, q]),
-                                implicit_uses: srow.implicit_uses.clone(),
-                                implicit_defs: srow.implicit_defs.clone(),
-                                clobbers: srow.clobbers.clone(),
+                                operands: make_operands(srow, &[t3, q]).into(),
+                                implicit_uses: (srow.implicit_uses.as_slice()).into(),
+                                implicit_defs: (srow.implicit_defs.as_slice()).into(),
+                                clobbers: (srow.clobbers.as_slice()).into(),
                                 provenance: if q_is_final {
                                     std::mem::take(&mut inst.provenance)
                                 } else {
@@ -1342,20 +1343,20 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             id: prod_id,
                             kind: SelectedInstructionKind::WrappingMultiplyI64,
                             constraint: keys.multiply_i64,
-                            operands: make_operands(mulrow, &[q_vreg, rhs, prod]),
-                            implicit_uses: mulrow.implicit_uses.clone(),
-                            implicit_defs: mulrow.implicit_defs.clone(),
-                            clobbers: mulrow.clobbers.clone(),
+                            operands: make_operands(mulrow, &[q_vreg, rhs, prod]).into(),
+                            implicit_uses: (mulrow.implicit_uses.as_slice()).into(),
+                            implicit_defs: (mulrow.implicit_defs.as_slice()).into(),
+                            clobbers: (mulrow.clobbers.as_slice()).into(),
                             provenance: prov,
                         });
                         new_insts.push(SelectedInstruction {
                             id: inst.id,
                             kind: SelectedInstructionKind::WrappingSubtractI64,
                             constraint: keys.subtract_i64,
-                            operands: make_operands(subrow, &[lhs, prod, dst]),
-                            implicit_uses: subrow.implicit_uses.clone(),
-                            implicit_defs: subrow.implicit_defs.clone(),
-                            clobbers: subrow.clobbers.clone(),
+                            operands: make_operands(subrow, &[lhs, prod, dst]).into(),
+                            implicit_uses: (subrow.implicit_uses.as_slice()).into(),
+                            implicit_defs: (subrow.implicit_defs.as_slice()).into(),
+                            clobbers: (subrow.clobbers.as_slice()).into(),
                             provenance: std::mem::take(&mut inst.provenance),
                         });
                     }
@@ -1378,10 +1379,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 value: IntegerValue::Unsigned(0),
                             },
                             constraint: keys.materialize_i64,
-                            operands: make_operands(materialize_row, &[destination]),
-                            implicit_uses: materialize_row.implicit_uses.clone(),
-                            implicit_defs: materialize_row.implicit_defs.clone(),
-                            clobbers: materialize_row.clobbers.clone(),
+                            operands: make_operands(materialize_row, &[destination]).into(),
+                            implicit_uses: (materialize_row.implicit_uses.as_slice()).into(),
+                            implicit_defs: (materialize_row.implicit_defs.as_slice()).into(),
+                            clobbers: (materialize_row.clobbers.as_slice()).into(),
                             provenance: std::mem::take(&mut inst.provenance),
                         });
                         handled = true;
@@ -1394,10 +1395,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             id: inst.id,
                             kind: SelectedInstructionKind::CopyI64,
                             constraint: keys.copy_i64,
-                            operands: make_operands(copy_constraint, &[source, destination]),
-                            implicit_uses: copy_constraint.implicit_uses.clone(),
-                            implicit_defs: copy_constraint.implicit_defs.clone(),
-                            clobbers: copy_constraint.clobbers.clone(),
+                            operands: make_operands(copy_constraint, &[source, destination]).into(),
+                            implicit_uses: (copy_constraint.implicit_uses.as_slice()).into(),
+                            implicit_defs: (copy_constraint.implicit_defs.as_slice()).into(),
+                            clobbers: (copy_constraint.clobbers.as_slice()).into(),
                             provenance: std::mem::take(&mut inst.provenance),
                         });
                         handled = true;
@@ -1411,10 +1412,11 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             id: inst.id,
                             kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift },
                             constraint: keys.extend_integer_word,
-                            operands: make_operands(shift_constraint, &[source, destination]),
-                            implicit_uses: shift_constraint.implicit_uses.clone(),
-                            implicit_defs: shift_constraint.implicit_defs.clone(),
-                            clobbers: shift_constraint.clobbers.clone(),
+                            operands: make_operands(shift_constraint, &[source, destination])
+                                .into(),
+                            implicit_uses: (shift_constraint.implicit_uses.as_slice()).into(),
+                            implicit_defs: (shift_constraint.implicit_defs.as_slice()).into(),
+                            clobbers: (shift_constraint.clobbers.as_slice()).into(),
                             provenance: std::mem::take(&mut inst.provenance),
                         });
                         handled = true;
@@ -1480,10 +1482,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             id: s1_id,
                             kind: SelectedInstructionKind::ShiftRightI64Immediate { shift: 63 },
                             constraint: keys.extend_integer_word,
-                            operands: make_operands(srow, &[lhs, s1]),
-                            implicit_uses: srow.implicit_uses.clone(),
-                            implicit_defs: srow.implicit_defs.clone(),
-                            clobbers: srow.clobbers.clone(),
+                            operands: make_operands(srow, &[lhs, s1]).into(),
+                            implicit_uses: (srow.implicit_uses.as_slice()).into(),
+                            implicit_defs: (srow.implicit_defs.as_slice()).into(),
+                            clobbers: (srow.clobbers.as_slice()).into(),
                             provenance: prov.clone(),
                         });
                         // bias = sign >>u (64 - k)
@@ -1494,10 +1496,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             id: b_id,
                             kind: SelectedInstructionKind::ShiftRightU64Immediate { shift: 64 - k },
                             constraint: keys.extend_integer_word,
-                            operands: make_operands(srow, &[s1, bias]),
-                            implicit_uses: srow.implicit_uses.clone(),
-                            implicit_defs: srow.implicit_defs.clone(),
-                            clobbers: srow.clobbers.clone(),
+                            operands: make_operands(srow, &[s1, bias]).into(),
+                            implicit_uses: (srow.implicit_uses.as_slice()).into(),
+                            implicit_defs: (srow.implicit_defs.as_slice()).into(),
+                            clobbers: (srow.clobbers.as_slice()).into(),
                             provenance: prov.clone(),
                         });
                         // adj = lhs + bias
@@ -1508,10 +1510,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             id: a_id,
                             kind: SelectedInstructionKind::WrappingAddI64,
                             constraint: keys.add_i64,
-                            operands: make_operands(add_row, &[lhs, bias, adj]),
-                            implicit_uses: add_row.implicit_uses.clone(),
-                            implicit_defs: add_row.implicit_defs.clone(),
-                            clobbers: add_row.clobbers.clone(),
+                            operands: make_operands(add_row, &[lhs, bias, adj]).into(),
+                            implicit_uses: (add_row.implicit_uses.as_slice()).into(),
+                            implicit_defs: (add_row.implicit_defs.as_slice()).into(),
+                            clobbers: (add_row.clobbers.as_slice()).into(),
                             provenance: prov.clone(),
                         });
                         // q = adj >>s k
@@ -1530,10 +1532,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             id: q_id,
                             kind: SelectedInstructionKind::ShiftRightI64Immediate { shift: k },
                             constraint: keys.extend_integer_word,
-                            operands: make_operands(srow, &[adj, q]),
-                            implicit_uses: srow.implicit_uses.clone(),
-                            implicit_defs: srow.implicit_defs.clone(),
-                            clobbers: srow.clobbers.clone(),
+                            operands: make_operands(srow, &[adj, q]).into(),
+                            implicit_uses: (srow.implicit_uses.as_slice()).into(),
+                            implicit_defs: (srow.implicit_defs.as_slice()).into(),
+                            clobbers: (srow.clobbers.as_slice()).into(),
                             provenance: if q_is_final {
                                 std::mem::take(&mut inst.provenance)
                             } else {
@@ -1552,10 +1554,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 value: IntegerValue::Signed(i128::from(magic_s)),
                             },
                             constraint: keys.materialize_i64,
-                            operands: make_operands(mrow, &[magic_vreg]),
-                            implicit_uses: mrow.implicit_uses.clone(),
-                            implicit_defs: mrow.implicit_defs.clone(),
-                            clobbers: mrow.clobbers.clone(),
+                            operands: make_operands(mrow, &[magic_vreg]).into(),
+                            implicit_uses: (mrow.implicit_uses.as_slice()).into(),
+                            implicit_defs: (mrow.implicit_defs.as_slice()).into(),
+                            clobbers: (mrow.clobbers.as_slice()).into(),
                             provenance: prov.clone(),
                         });
                         let hi_id = next_instruction_id(&mut next_inst);
@@ -1578,10 +1580,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             id: hi_id,
                             kind: SelectedInstructionKind::MultiplyHighI64,
                             constraint: keys.remainder_u64,
-                            operands: hi_ops,
-                            implicit_uses: mhrow.implicit_uses.clone(),
-                            implicit_defs: mhrow.implicit_defs.clone(),
-                            clobbers: mhrow.clobbers.clone(),
+                            operands: (hi_ops).into(),
+                            implicit_uses: (mhrow.implicit_uses.as_slice()).into(),
+                            implicit_defs: (mhrow.implicit_defs.as_slice()).into(),
+                            clobbers: (mhrow.clobbers.as_slice()).into(),
                             provenance: prov.clone(),
                         });
                         let hi1 = if add {
@@ -1597,10 +1599,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 id: add_id,
                                 kind: SelectedInstructionKind::WrappingAddI64,
                                 constraint: keys.add_i64,
-                                operands: make_operands(add_row, &[hi0, lhs, t]),
-                                implicit_uses: add_row.implicit_uses.clone(),
-                                implicit_defs: add_row.implicit_defs.clone(),
-                                clobbers: add_row.clobbers.clone(),
+                                operands: make_operands(add_row, &[hi0, lhs, t]).into(),
+                                implicit_uses: (add_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (add_row.implicit_defs.as_slice()).into(),
+                                clobbers: (add_row.clobbers.as_slice()).into(),
                                 provenance: prov.clone(),
                             });
                             t
@@ -1615,10 +1617,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 id: sh_id,
                                 kind: SelectedInstructionKind::ShiftRightI64Immediate { shift },
                                 constraint: keys.extend_integer_word,
-                                operands: make_operands(srow, &[hi1, t]),
-                                implicit_uses: srow.implicit_uses.clone(),
-                                implicit_defs: srow.implicit_defs.clone(),
-                                clobbers: srow.clobbers.clone(),
+                                operands: make_operands(srow, &[hi1, t]).into(),
+                                implicit_uses: (srow.implicit_uses.as_slice()).into(),
+                                implicit_defs: (srow.implicit_defs.as_slice()).into(),
+                                clobbers: (srow.clobbers.as_slice()).into(),
                                 provenance: prov.clone(),
                             });
                             t
@@ -1633,10 +1635,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             id: sgn_id,
                             kind: SelectedInstructionKind::ShiftRightU64Immediate { shift: 63 },
                             constraint: keys.extend_integer_word,
-                            operands: make_operands(srow, &[lhs, sgn]),
-                            implicit_uses: srow.implicit_uses.clone(),
-                            implicit_defs: srow.implicit_defs.clone(),
-                            clobbers: srow.clobbers.clone(),
+                            operands: make_operands(srow, &[lhs, sgn]).into(),
+                            implicit_uses: (srow.implicit_uses.as_slice()).into(),
+                            implicit_defs: (srow.implicit_defs.as_slice()).into(),
+                            clobbers: (srow.clobbers.as_slice()).into(),
                             provenance: prov.clone(),
                         });
                         // q = hi2 + sign
@@ -1655,10 +1657,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             id: q_id,
                             kind: SelectedInstructionKind::WrappingAddI64,
                             constraint: keys.add_i64,
-                            operands: make_operands(add_row, &[hi2, sgn, q]),
-                            implicit_uses: add_row.implicit_uses.clone(),
-                            implicit_defs: add_row.implicit_defs.clone(),
-                            clobbers: add_row.clobbers.clone(),
+                            operands: make_operands(add_row, &[hi2, sgn, q]).into(),
+                            implicit_uses: (add_row.implicit_uses.as_slice()).into(),
+                            implicit_defs: (add_row.implicit_defs.as_slice()).into(),
+                            clobbers: (add_row.clobbers.as_slice()).into(),
                             provenance: if q_is_final {
                                 std::mem::take(&mut inst.provenance)
                             } else {
@@ -1684,10 +1686,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 id: prod_id,
                                 kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: k },
                                 constraint: keys.extend_integer_word,
-                                operands: make_operands(srow, &[q_vreg, prod]),
-                                implicit_uses: srow.implicit_uses.clone(),
-                                implicit_defs: srow.implicit_defs.clone(),
-                                clobbers: srow.clobbers.clone(),
+                                operands: make_operands(srow, &[q_vreg, prod]).into(),
+                                implicit_uses: (srow.implicit_uses.as_slice()).into(),
+                                implicit_defs: (srow.implicit_defs.as_slice()).into(),
+                                clobbers: (srow.clobbers.as_slice()).into(),
                                 provenance: prov,
                             });
                         } else {
@@ -1695,10 +1697,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 id: prod_id,
                                 kind: SelectedInstructionKind::WrappingMultiplyI64,
                                 constraint: keys.multiply_i64,
-                                operands: make_operands(mulrow, &[q_vreg, rhs, prod]),
-                                implicit_uses: mulrow.implicit_uses.clone(),
-                                implicit_defs: mulrow.implicit_defs.clone(),
-                                clobbers: mulrow.clobbers.clone(),
+                                operands: make_operands(mulrow, &[q_vreg, rhs, prod]).into(),
+                                implicit_uses: (mulrow.implicit_uses.as_slice()).into(),
+                                implicit_defs: (mulrow.implicit_defs.as_slice()).into(),
+                                clobbers: (mulrow.clobbers.as_slice()).into(),
                                 provenance: prov,
                             });
                         }
@@ -1706,10 +1708,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             id: inst.id,
                             kind: SelectedInstructionKind::WrappingSubtractI64,
                             constraint: keys.subtract_i64,
-                            operands: make_operands(subrow, &[lhs, prod, dst]),
-                            implicit_uses: subrow.implicit_uses.clone(),
-                            implicit_defs: subrow.implicit_defs.clone(),
-                            clobbers: subrow.clobbers.clone(),
+                            operands: make_operands(subrow, &[lhs, prod, dst]).into(),
+                            implicit_uses: (subrow.implicit_uses.as_slice()).into(),
+                            implicit_defs: (subrow.implicit_defs.as_slice()).into(),
+                            clobbers: (subrow.clobbers.as_slice()).into(),
                             provenance: std::mem::take(&mut inst.provenance),
                         });
                     }
@@ -2357,10 +2359,10 @@ fn fold_branch_range_checks(
                         immediate: IntegerValue::Unsigned(u128::from(lo)),
                     },
                     constraint: keys.subtract_i64_immediate,
-                    operands: make_operands(sub_row, &[x, tmp_vreg]),
-                    implicit_uses: sub_row.implicit_uses.clone(),
-                    implicit_defs: sub_row.implicit_defs.clone(),
-                    clobbers: sub_row.clobbers.clone(),
+                    operands: make_operands(sub_row, &[x, tmp_vreg]).into(),
+                    implicit_uses: (sub_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (sub_row.implicit_defs.as_slice()).into(),
+                    clobbers: (sub_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 });
             function.blocks[b1_idx]
@@ -2371,10 +2373,10 @@ fn fold_branch_range_checks(
                         immediate: IntegerValue::Unsigned(u128::from(width)),
                     },
                     constraint: keys.compare_i64_immediate,
-                    operands: make_operands(cmp_row, &[tmp_vreg]),
-                    implicit_uses: cmp_row.implicit_uses.clone(),
-                    implicit_defs: cmp_row.implicit_defs.clone(),
-                    clobbers: cmp_row.clobbers.clone(),
+                    operands: make_operands(cmp_row, &[tmp_vreg]).into(),
+                    implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
+                    clobbers: (cmp_row.clobbers.as_slice()).into(),
                     provenance: merged_cmp_prov,
                 });
 
@@ -2387,9 +2389,9 @@ fn fold_branch_range_checks(
             };
             new_br_inst.constraint = keys.conditional_branch;
             new_br_inst.operands.clear();
-            new_br_inst.implicit_uses = br_row.implicit_uses.clone();
-            new_br_inst.implicit_defs = br_row.implicit_defs.clone();
-            new_br_inst.clobbers = br_row.clobbers.clone();
+            new_br_inst.implicit_uses = (br_row.implicit_uses.as_slice()).into();
+            new_br_inst.implicit_defs = (br_row.implicit_defs.as_slice()).into();
+            new_br_inst.clobbers = (br_row.clobbers.as_slice()).into();
             new_br_inst.provenance = merged_br_prov;
             function.blocks[b1_idx].terminator = if shared_was_taken {
                 SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
@@ -2942,10 +2944,10 @@ fn fold_select_range_checks(
                                     immediate: IntegerValue::Unsigned(u128::from(lo)),
                                 },
                                 constraint: keys.subtract_i64_immediate,
-                                operands: make_operands(sub_row, &[x1, tmp_vreg]),
-                                implicit_uses: sub_row.implicit_uses.clone(),
-                                implicit_defs: sub_row.implicit_defs.clone(),
-                                clobbers: sub_row.clobbers.clone(),
+                                operands: make_operands(sub_row, &[x1, tmp_vreg]).into(),
+                                implicit_uses: (sub_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (sub_row.implicit_defs.as_slice()).into(),
+                                clobbers: (sub_row.clobbers.as_slice()).into(),
                                 provenance: SelectedInstructionProvenance::default(),
                             };
 
@@ -2954,10 +2956,10 @@ fn fold_select_range_checks(
                                 immediate: IntegerValue::Unsigned(u128::from(width - 1)),
                             };
                             cmp2_inst.constraint = keys.compare_i64_immediate;
-                            cmp2_inst.operands = make_operands(cmp_row, &[tmp_vreg]);
-                            cmp2_inst.implicit_uses = cmp_row.implicit_uses.clone();
-                            cmp2_inst.implicit_defs = cmp_row.implicit_defs.clone();
-                            cmp2_inst.clobbers = cmp_row.clobbers.clone();
+                            cmp2_inst.operands = make_operands(cmp_row, &[tmp_vreg]).into();
+                            cmp2_inst.implicit_uses = (cmp_row.implicit_uses.as_slice()).into();
+                            cmp2_inst.implicit_defs = (cmp_row.implicit_defs.as_slice()).into();
+                            cmp2_inst.clobbers = (cmp_row.clobbers.as_slice()).into();
                             cmp2_inst.provenance = merged_cmp2_prov;
 
                             let sel_inst = &mut function.blocks[block_idx].instructions[i];
@@ -2965,10 +2967,10 @@ fn fold_select_range_checks(
                             sel_inst.kind =
                                 SelectedInstructionKind::MaterializeBooleanU64LessOrEqual;
                             sel_inst.constraint = keys.materialize_boolean;
-                            sel_inst.operands = make_operands(mat_bool_row, &[dst]);
-                            sel_inst.implicit_uses = mat_bool_row.implicit_uses.clone();
-                            sel_inst.implicit_defs = mat_bool_row.implicit_defs.clone();
-                            sel_inst.clobbers = mat_bool_row.clobbers.clone();
+                            sel_inst.operands = make_operands(mat_bool_row, &[dst]).into();
+                            sel_inst.implicit_uses = (mat_bool_row.implicit_uses.as_slice()).into();
+                            sel_inst.implicit_defs = (mat_bool_row.implicit_defs.as_slice()).into();
+                            sel_inst.clobbers = (mat_bool_row.clobbers.as_slice()).into();
                             sel_inst.provenance = merged_sel_prov;
 
                             deleted[cmp1_idx] = true;
@@ -3324,10 +3326,10 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                     let inst = &mut block.instructions[k];
                     inst.kind = fold.kind;
                     inst.constraint = key;
-                    inst.operands = operands;
-                    inst.implicit_defs.clone_from(&row.implicit_defs);
-                    inst.implicit_uses.clone_from(&row.implicit_uses);
-                    inst.clobbers.clone_from(&row.clobbers);
+                    inst.operands = operands.into();
+                    inst.implicit_defs = (row.implicit_defs).as_slice().into();
+                    inst.implicit_uses = (row.implicit_uses).as_slice().into();
+                    inst.clobbers = (row.clobbers).as_slice().into();
                     block_changed = true;
                     any_fused = true;
                     continue;
@@ -3485,10 +3487,13 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                         dst_inst.operands = make_operands(
                                             erow,
                                             &[src_op.virtual_register, dst_op.virtual_register],
-                                        );
-                                        dst_inst.implicit_uses.clone_from(&erow.implicit_uses);
-                                        dst_inst.implicit_defs.clone_from(&erow.implicit_defs);
-                                        dst_inst.clobbers.clone_from(&erow.clobbers);
+                                        )
+                                        .into();
+                                        dst_inst.implicit_uses =
+                                            (erow.implicit_uses).as_slice().into();
+                                        dst_inst.implicit_defs =
+                                            (erow.implicit_defs).as_slice().into();
+                                        dst_inst.clobbers = (erow.clobbers).as_slice().into();
                                         dst_inst.provenance = merged_prov;
                                         deleted[sh_pos] = true;
                                         uses[sh_idx] = 0;
@@ -3705,10 +3710,11 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                             src_op.virtual_register,
                             dst_inst.operands[2].virtual_register,
                         ],
-                    );
-                    dst_inst.implicit_uses = add_row.implicit_uses.clone();
-                    dst_inst.implicit_defs = add_row.implicit_defs.clone();
-                    dst_inst.clobbers = add_row.clobbers.clone();
+                    )
+                    .into();
+                    dst_inst.implicit_uses = (add_row.implicit_uses.as_slice()).into();
+                    dst_inst.implicit_defs = (add_row.implicit_defs.as_slice()).into();
+                    dst_inst.clobbers = (add_row.clobbers.as_slice()).into();
                 }
                 dst_inst.provenance = merged_prov;
                 deleted[sh_pos] = true;
@@ -3787,10 +3793,10 @@ mod tests {
             id: SelectedInstructionId(id),
             kind,
             constraint: key,
-            operands,
-            implicit_uses: vec![],
-            implicit_defs: vec![],
-            clobbers: vec![],
+            operands: operands.into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
 
@@ -3895,10 +3901,10 @@ mod tests {
             id: SelectedInstructionId(id),
             kind,
             constraint: key,
-            operands,
-            implicit_uses: vec![],
-            implicit_defs: vec![],
-            clobbers: vec![],
+            operands: operands.into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let func = SelectedFunction {
@@ -4025,10 +4031,10 @@ mod tests {
                 id: SelectedInstructionId(id),
                 kind,
                 constraint: key,
-                operands,
-                implicit_uses,
-                implicit_defs,
-                clobbers: vec![],
+                operands: operands.into(),
+                implicit_uses: implicit_uses.into(),
+                implicit_defs: implicit_defs.into(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             }
         };
@@ -4201,7 +4207,7 @@ mod tests {
             id: SelectedInstructionId(inst_id),
             kind: SelectedInstructionKind::MaterializeBooleanEqual,
             constraint: keys.materialize_boolean,
-            operands: vec![SelectedOperand {
+            operands: (vec![SelectedOperand {
                 operand: 0,
                 virtual_register: VirtualRegisterId(1),
                 access: RegisterOperandAccess::Def,
@@ -4209,10 +4215,11 @@ mod tests {
                 fixed_view: None,
                 tied_to: None,
                 early_clobber: false,
-            }],
-            implicit_uses: flag_units.clone(),
-            implicit_defs: vec![],
-            clobbers: vec![],
+            }])
+            .into(),
+            implicit_uses: (flag_units.clone()).into(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
 
@@ -4269,10 +4276,10 @@ mod tests {
                                 immediate: IntegerValue::Unsigned(10),
                             },
                             constraint: keys.compare_i64_immediate,
-                            operands: make_operands(cmp_row, &[VirtualRegisterId(0)]),
-                            implicit_uses: cmp_row.implicit_uses.clone(),
-                            implicit_defs: cmp_row.implicit_defs.clone(),
-                            clobbers: cmp_row.clobbers.clone(),
+                            operands: make_operands(cmp_row, &[VirtualRegisterId(0)]).into(),
+                            implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
+                            implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
+                            clobbers: (cmp_row.clobbers.as_slice()).into(),
                             provenance: SelectedInstructionProvenance::default(),
                         }],
                         terminator: SelectedTerminator::ConditionalBranchU64LessThan {
@@ -4280,10 +4287,10 @@ mod tests {
                                 id: SelectedInstructionId(2),
                                 kind: SelectedInstructionKind::ConditionalBranchU64LessThan,
                                 constraint: keys.conditional_branch,
-                                operands: vec![],
-                                implicit_uses: br_row.implicit_uses.clone(),
-                                implicit_defs: br_row.implicit_defs.clone(),
-                                clobbers: br_row.clobbers.clone(),
+                                operands: Default::default(),
+                                implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (br_row.implicit_defs.as_slice()).into(),
+                                clobbers: (br_row.clobbers.as_slice()).into(),
                                 provenance: SelectedInstructionProvenance::default(),
                             },
                             when_less: make_succ(2, 1),
@@ -4299,10 +4306,10 @@ mod tests {
                                 immediate: IntegerValue::Unsigned(20),
                             },
                             constraint: keys.compare_i64_immediate,
-                            operands: make_operands(cmp_row, &[VirtualRegisterId(0)]),
-                            implicit_uses: cmp_row.implicit_uses.clone(),
-                            implicit_defs: cmp_row.implicit_defs.clone(),
-                            clobbers: cmp_row.clobbers.clone(),
+                            operands: make_operands(cmp_row, &[VirtualRegisterId(0)]).into(),
+                            implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
+                            implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
+                            clobbers: (cmp_row.clobbers.as_slice()).into(),
                             provenance: SelectedInstructionProvenance::default(),
                         }],
                         terminator: SelectedTerminator::ConditionalBranchU64LessThan {
@@ -4310,10 +4317,10 @@ mod tests {
                                 id: SelectedInstructionId(4),
                                 kind: SelectedInstructionKind::ConditionalBranchU64LessThan,
                                 constraint: keys.conditional_branch,
-                                operands: vec![],
-                                implicit_uses: br_row.implicit_uses.clone(),
-                                implicit_defs: br_row.implicit_defs.clone(),
-                                clobbers: br_row.clobbers.clone(),
+                                operands: Default::default(),
+                                implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (br_row.implicit_defs.as_slice()).into(),
+                                clobbers: (br_row.clobbers.as_slice()).into(),
                                 provenance: SelectedInstructionProvenance::default(),
                             },
                             when_less: make_succ(3, 3),
@@ -4333,10 +4340,10 @@ mod tests {
                                 id: SelectedInstructionId(5),
                                 kind: SelectedInstructionKind::ReturnUnit,
                                 constraint: keys.return_unit,
-                                operands: vec![],
-                                implicit_uses: vec![],
-                                implicit_defs: vec![],
-                                clobbers: vec![],
+                                operands: Default::default(),
+                                implicit_uses: Default::default(),
+                                implicit_defs: Default::default(),
+                                clobbers: Default::default(),
                                 provenance: SelectedInstructionProvenance::default(),
                             },
                             psi_return_edge: EdgeId::new(5).unwrap(),
@@ -4355,10 +4362,10 @@ mod tests {
                                 id: SelectedInstructionId(6),
                                 kind: SelectedInstructionKind::ReturnUnit,
                                 constraint: keys.return_unit,
-                                operands: vec![],
-                                implicit_uses: vec![],
-                                implicit_defs: vec![],
-                                clobbers: vec![],
+                                operands: Default::default(),
+                                implicit_uses: Default::default(),
+                                implicit_defs: Default::default(),
+                                clobbers: Default::default(),
                                 provenance: SelectedInstructionProvenance::default(),
                             },
                             psi_return_edge: EdgeId::new(6).unwrap(),
@@ -4443,10 +4450,10 @@ mod tests {
             id: SelectedInstructionId(id),
             kind,
             constraint: key,
-            operands: make_operands(row, regs),
-            implicit_uses: row.implicit_uses.clone(),
-            implicit_defs: row.implicit_defs.clone(),
-            clobbers: row.clobbers.clone(),
+            operands: make_operands(row, regs).into(),
+            implicit_uses: (row.implicit_uses.as_slice()).into(),
+            implicit_defs: (row.implicit_defs.as_slice()).into(),
+            clobbers: (row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         };
 
@@ -4541,10 +4548,10 @@ mod tests {
                             id: SelectedInstructionId(9),
                             kind: SelectedInstructionKind::ReturnUnit,
                             constraint: keys.return_unit,
-                            operands: vec![],
-                            implicit_uses: vec![],
-                            implicit_defs: vec![],
-                            clobbers: vec![],
+                            operands: Default::default(),
+                            implicit_uses: Default::default(),
+                            implicit_defs: Default::default(),
+                            clobbers: Default::default(),
                             provenance: SelectedInstructionProvenance::default(),
                         },
                         psi_return_edge: EdgeId::new(1).unwrap(),
@@ -4658,10 +4665,10 @@ mod tests {
             id: SelectedInstructionId(id),
             kind,
             constraint: key,
-            operands: make_operands(row, regs),
-            implicit_uses: row.implicit_uses.clone(),
-            implicit_defs: row.implicit_defs.clone(),
-            clobbers: row.clobbers.clone(),
+            operands: make_operands(row, regs).into(),
+            implicit_uses: (row.implicit_uses.as_slice()).into(),
+            implicit_defs: (row.implicit_defs.as_slice()).into(),
+            clobbers: (row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let wrap = |instructions: Vec<SelectedInstruction>, num_vregs: u32| SelectedFunction {
@@ -4689,10 +4696,10 @@ mod tests {
                         id: SelectedInstructionId(99),
                         kind: SelectedInstructionKind::ReturnUnit,
                         constraint: keys.return_unit,
-                        operands: vec![],
-                        implicit_uses: vec![],
-                        implicit_defs: vec![],
-                        clobbers: vec![],
+                        operands: Default::default(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     psi_return_edge: EdgeId::new(1).unwrap(),
@@ -4937,10 +4944,10 @@ mod tests {
                 id: SelectedInstructionId(id),
                 kind,
                 constraint,
-                operands: super::make_operands(row, vregs),
-                implicit_uses: row.implicit_uses.clone(),
-                implicit_defs: row.implicit_defs.clone(),
-                clobbers: row.clobbers.clone(),
+                operands: (super::make_operands(row, vregs)).into(),
+                implicit_uses: (row.implicit_uses.as_slice()).into(),
+                implicit_defs: (row.implicit_defs.as_slice()).into(),
+                clobbers: (row.clobbers.as_slice()).into(),
                 provenance,
             };
         let wrap = |insts: Vec<SelectedInstruction>, vreg_count: u32| SelectedFunction {
@@ -4968,10 +4975,10 @@ mod tests {
                         id: SelectedInstructionId(99),
                         kind: SelectedInstructionKind::ReturnUnit,
                         constraint: keys.return_unit,
-                        operands: Vec::new(),
-                        implicit_uses: Vec::new(),
-                        implicit_defs: Vec::new(),
-                        clobbers: Vec::new(),
+                        operands: Default::default(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     psi_return_edge: EdgeId::new(1).unwrap(),
@@ -5255,10 +5262,10 @@ mod tests {
                             value: IntegerValue::Signed(8),
                         },
                         constraint: keys.materialize_i64,
-                        operands: super::make_operands(mat_row, &[VirtualRegisterId(1)]),
-                        implicit_uses: mat_row.implicit_uses.clone(),
-                        implicit_defs: mat_row.implicit_defs.clone(),
-                        clobbers: mat_row.clobbers.clone(),
+                        operands: (super::make_operands(mat_row, &[VirtualRegisterId(1)])).into(),
+                        implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                        clobbers: (mat_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     SelectedInstruction {
@@ -5271,17 +5278,18 @@ mod tests {
                                 ),
                         },
                         constraint: keys.remainder_i64,
-                        operands: super::make_operands(
+                        operands: (super::make_operands(
                             rem_row,
                             &[
                                 VirtualRegisterId(0),
                                 VirtualRegisterId(1),
                                 VirtualRegisterId(2),
                             ],
-                        ),
-                        implicit_uses: rem_row.implicit_uses.clone(),
-                        implicit_defs: rem_row.implicit_defs.clone(),
-                        clobbers: rem_row.clobbers.clone(),
+                        ))
+                        .into(),
+                        implicit_uses: (rem_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (rem_row.implicit_defs.as_slice()).into(),
+                        clobbers: (rem_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                 ],
@@ -5290,10 +5298,10 @@ mod tests {
                         id: SelectedInstructionId(3),
                         kind: SelectedInstructionKind::ReturnScalar,
                         constraint: keys.return_i64,
-                        operands: super::make_operands(ret_row, &[VirtualRegisterId(2)]),
-                        implicit_uses: ret_row.implicit_uses.clone(),
-                        implicit_defs: ret_row.implicit_defs.clone(),
-                        clobbers: ret_row.clobbers.clone(),
+                        operands: (super::make_operands(ret_row, &[VirtualRegisterId(2)])).into(),
+                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                        clobbers: (ret_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     psi_return_edge: EdgeId::new(1).unwrap(),
@@ -5407,31 +5415,33 @@ mod tests {
                             id: SelectedInstructionId(1),
                             kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: 2 },
                             constraint: keys.extend_integer_word,
-                            operands: sh_ops,
-                            implicit_uses: vec![],
-                            implicit_defs: vec![],
-                            clobbers: vec![],
+                            operands: (sh_ops).into(),
+                            implicit_uses: Default::default(),
+                            implicit_defs: Default::default(),
+                            clobbers: Default::default(),
                             provenance: SelectedInstructionProvenance::default(),
                         },
                         SelectedInstruction {
                             id: SelectedInstructionId(2),
                             kind: SelectedInstructionKind::WrappingAddI64,
                             constraint: keys.add_i64,
-                            operands: super::make_operands(
+                            operands: (super::make_operands(
                                 add_row,
                                 &[
                                     VirtualRegisterId(1),
                                     VirtualRegisterId(2),
                                     VirtualRegisterId(3),
                                 ],
-                            ),
-                            implicit_uses: vec![],
-                            implicit_defs: if add_implicit_def {
+                            ))
+                            .into(),
+                            implicit_uses: Default::default(),
+                            implicit_defs: (if add_implicit_def {
                                 vec![flag_unit]
                             } else {
                                 vec![]
-                            },
-                            clobbers: vec![],
+                            })
+                            .into(),
+                            clobbers: Default::default(),
                             provenance: SelectedInstructionProvenance::default(),
                         },
                     ],
@@ -5440,10 +5450,11 @@ mod tests {
                             id: SelectedInstructionId(3),
                             kind: SelectedInstructionKind::ReturnScalar,
                             constraint: keys.return_i64,
-                            operands: super::make_operands(ret_row, &[VirtualRegisterId(3)]),
-                            implicit_uses: ret_row.implicit_uses.clone(),
-                            implicit_defs: ret_row.implicit_defs.clone(),
-                            clobbers: ret_row.clobbers.clone(),
+                            operands: (super::make_operands(ret_row, &[VirtualRegisterId(3)]))
+                                .into(),
+                            implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                            implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                            clobbers: (ret_row.clobbers.as_slice()).into(),
                             provenance: SelectedInstructionProvenance::default(),
                         },
                         psi_return_edge: EdgeId::new(1).unwrap(),
@@ -5521,10 +5532,11 @@ mod tests {
                                     id: return_id,
                                     kind: SelectedInstructionKind::ReturnScalar,
                                     constraint: keys.return_i64,
-                                    operands: super::make_operands(ret_row, &[return_vreg]),
-                                    implicit_uses: ret_row.implicit_uses.clone(),
-                                    implicit_defs: ret_row.implicit_defs.clone(),
-                                    clobbers: ret_row.clobbers.clone(),
+                                    operands: (super::make_operands(ret_row, &[return_vreg]))
+                                        .into(),
+                                    implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                                    implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                                    clobbers: (ret_row.clobbers.as_slice()).into(),
                                     provenance: SelectedInstructionProvenance::default(),
                                 },
                                 psi_return_edge: EdgeId::new(1).unwrap(),
@@ -5583,27 +5595,29 @@ mod tests {
                                 value: IntegerValue::Unsigned(u128::from(factor)),
                             },
                             constraint: keys.materialize_i64,
-                            operands: super::make_operands(mat_row, &[VirtualRegisterId(1)]),
-                            implicit_uses: mat_row.implicit_uses.clone(),
-                            implicit_defs: mat_row.implicit_defs.clone(),
-                            clobbers: mat_row.clobbers.clone(),
+                            operands: (super::make_operands(mat_row, &[VirtualRegisterId(1)]))
+                                .into(),
+                            implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                            implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                            clobbers: (mat_row.clobbers.as_slice()).into(),
                             provenance: SelectedInstructionProvenance::default(),
                         },
                         SelectedInstruction {
                             id: SelectedInstructionId(1),
                             kind: SelectedInstructionKind::WrappingMultiplyI64,
                             constraint: keys.multiply_i64,
-                            operands: super::make_operands(
+                            operands: (super::make_operands(
                                 mul_row,
                                 &[
                                     VirtualRegisterId(0),
                                     VirtualRegisterId(1),
                                     VirtualRegisterId(2),
                                 ],
-                            ),
-                            implicit_uses: mul_row.implicit_uses.clone(),
-                            implicit_defs: mul_row.implicit_defs.clone(),
-                            clobbers: mul_row.clobbers.clone(),
+                            ))
+                            .into(),
+                            implicit_uses: (mul_row.implicit_uses.as_slice()).into(),
+                            implicit_defs: (mul_row.implicit_defs.as_slice()).into(),
+                            clobbers: (mul_row.clobbers.as_slice()).into(),
                             provenance: SelectedInstructionProvenance::default(),
                         },
                     ],
@@ -5639,27 +5653,28 @@ mod tests {
                             value: IntegerValue::Unsigned(7),
                         },
                         constraint: keys.materialize_i64,
-                        operands: super::make_operands(mat_row, &[VirtualRegisterId(1)]),
-                        implicit_uses: mat_row.implicit_uses.clone(),
-                        implicit_defs: mat_row.implicit_defs.clone(),
-                        clobbers: mat_row.clobbers.clone(),
+                        operands: (super::make_operands(mat_row, &[VirtualRegisterId(1)])).into(),
+                        implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                        clobbers: (mat_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     SelectedInstruction {
                         id: SelectedInstructionId(1),
                         kind: SelectedInstructionKind::WrappingMultiplyI64,
                         constraint: keys.multiply_i64,
-                        operands: super::make_operands(
+                        operands: (super::make_operands(
                             mul_row,
                             &[
                                 VirtualRegisterId(0),
                                 VirtualRegisterId(1),
                                 VirtualRegisterId(2),
                             ],
-                        ),
-                        implicit_uses: mul_row.implicit_uses.clone(),
-                        implicit_defs: mul_row.implicit_defs.clone(),
-                        clobbers: mul_row.clobbers.clone(),
+                        ))
+                        .into(),
+                        implicit_uses: (mul_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (mul_row.implicit_defs.as_slice()).into(),
+                        clobbers: (mul_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                 ],
@@ -5717,13 +5732,14 @@ mod tests {
                                 immediate,
                             },
                             constraint: mul_imm_key,
-                            operands: super::make_operands(
+                            operands: (super::make_operands(
                                 mul_imm_row,
                                 &[VirtualRegisterId(0), VirtualRegisterId(1)],
-                            ),
-                            implicit_uses: mul_imm_row.implicit_uses.clone(),
-                            implicit_defs: mul_imm_row.implicit_defs.clone(),
-                            clobbers: mul_imm_row.clobbers.clone(),
+                            ))
+                            .into(),
+                            implicit_uses: (mul_imm_row.implicit_uses.as_slice()).into(),
+                            implicit_defs: (mul_imm_row.implicit_defs.as_slice()).into(),
+                            clobbers: (mul_imm_row.clobbers.as_slice()).into(),
                             provenance: SelectedInstructionProvenance::default(),
                         }],
                         VirtualRegisterId(1),

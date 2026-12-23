@@ -220,9 +220,9 @@ mod tests {
             kind,
             constraint: RegisterConstraintKey::instruction(0),
             operands,
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: empty_prov(),
         };
         let op = |idx, reg, access| SelectedOperand {
@@ -245,7 +245,7 @@ mod tests {
             work: Vec::new(),
         };
         let ret = |id| SelectedTerminator::Return {
-            instruction: inst(id, SelectedInstructionKind::ReturnUnit, Vec::new()),
+            instruction: inst(id, SelectedInstructionKind::ReturnUnit, Default::default()),
             psi_return_edge: EdgeId::new(99).unwrap(),
         };
 
@@ -288,13 +288,13 @@ mod tests {
                         SelectedInstructionKind::RegisterAccess {
                             operation: RegisterOperation::CpuFeatureProbe(avx2),
                         },
-                        vec![op(0, 0, RegisterOperandAccess::Def)],
+                        vec![op(0, 0, RegisterOperandAccess::Def)].into(),
                     )],
                     terminator: SelectedTerminator::ConditionalBranch {
                         instruction: inst(
                             1,
                             SelectedInstructionKind::BranchIfNonZeroI64,
-                            vec![op(0, 0, RegisterOperandAccess::Use)],
+                            vec![op(0, 0, RegisterOperandAccess::Use)].into(),
                         ),
                         when_nonzero: succ(1),
                         when_zero: succ(2),

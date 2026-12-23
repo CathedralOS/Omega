@@ -37,9 +37,9 @@ pub fn copy_shaped(
             .zip([value, output])
             .map(|(operand, register)| selected_operand(operand, register))
             .collect(),
-        implicit_uses: copy.implicit_uses.clone(),
-        implicit_defs: copy.implicit_defs.clone(),
-        clobbers: copy.clobbers.clone(),
+        implicit_uses: copy.implicit_uses.as_slice().into(),
+        implicit_defs: copy.implicit_defs.as_slice().into(),
+        clobbers: copy.clobbers.as_slice().into(),
         provenance,
     }
 }

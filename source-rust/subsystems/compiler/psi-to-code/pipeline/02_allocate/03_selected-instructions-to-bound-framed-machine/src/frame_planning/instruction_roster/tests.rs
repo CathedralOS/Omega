@@ -14,10 +14,10 @@ fn instruction(id: u32, callee: u32) -> SelectedInstruction {
             target: SelectedCallTarget::Machine(MachineId::new(u64::from(callee)).unwrap()),
         },
         constraint: register_model::RegisterConstraintKey::instruction(0),
-        operands: Vec::new(),
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
+        operands: Default::default(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: Default::default(),
     }
 }

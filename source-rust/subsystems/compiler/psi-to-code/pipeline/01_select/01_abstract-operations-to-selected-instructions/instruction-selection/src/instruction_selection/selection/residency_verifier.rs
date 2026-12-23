@@ -195,10 +195,10 @@ mod tests {
             id: SelectedInstructionId(instructions.len() as u32),
             kind: SelectedInstructionKind::ReturnUnit,
             constraint: keys.return_unit,
-            operands: Vec::new(),
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         SelectedFunction {
@@ -333,7 +333,7 @@ mod tests {
             id: SelectedInstructionId(0),
             kind: SelectedInstructionKind::CopyI64,
             constraint: keys.copy_i64,
-            operands: vec![
+            operands: (vec![
                 SelectedOperand {
                     operand: copy_row.operands[0].operand,
                     virtual_register: VirtualRegisterId(0),
@@ -352,10 +352,11 @@ mod tests {
                     tied_to: None,
                     early_clobber: false,
                 },
-            ],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            ])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let function = minimal_function(&environment, Vec::new(), vregs, vec![bad_copy]);

@@ -781,7 +781,7 @@ mod tests {
                 byte_offset: 0,
             },
             constraint: test_constraint(),
-            operands: vec![SelectedOperand {
+            operands: (vec![SelectedOperand {
                 operand: 0,
                 virtual_register: VirtualRegisterId(0),
                 access: RegisterOperandAccess::Def,
@@ -789,17 +789,18 @@ mod tests {
                 fixed_view: None,
                 tied_to: None,
                 early_clobber: false,
-            }],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            }])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let ret = SelectedInstruction {
             id: SelectedInstructionId(1),
             kind: SelectedInstructionKind::ReturnScalar,
             constraint: test_constraint(),
-            operands: vec![SelectedOperand {
+            operands: (vec![SelectedOperand {
                 operand: 0,
                 virtual_register: VirtualRegisterId(0),
                 access: RegisterOperandAccess::Use,
@@ -807,10 +808,11 @@ mod tests {
                 fixed_view: None,
                 tied_to: None,
                 early_clobber: false,
-            }],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            }])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         SelectedFunction {
@@ -900,10 +902,10 @@ mod tests {
             id: SelectedInstructionId(0),
             kind: SelectedInstructionKind::CopyI64,
             constraint: test_constraint(),
-            operands: Vec::new(),
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         assert_eq!(
@@ -928,10 +930,10 @@ mod tests {
             id: SelectedInstructionId(0),
             kind: SelectedInstructionKind::CopyI64,
             constraint: test_constraint(),
-            operands: Vec::new(),
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let contracts = Arc::make_mut(&mut function.contracts);

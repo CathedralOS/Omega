@@ -208,10 +208,10 @@ pub(crate) fn rewritten_consumer(
     }
     consumer.kind = rewritten_kind;
     consumer.constraint = action.immediate_constraint;
-    consumer.operands = operands;
-    consumer.implicit_uses = row.implicit_uses.clone();
-    consumer.implicit_defs = row.implicit_defs.clone();
-    consumer.clobbers = row.clobbers.clone();
+    consumer.operands = operands.into();
+    consumer.implicit_uses = (row.implicit_uses.as_slice()).into();
+    consumer.implicit_defs = (row.implicit_defs.as_slice()).into();
+    consumer.clobbers = (row.clobbers.as_slice()).into();
     consumer.provenance.operations = operations;
     consumer.provenance.work = work;
     for edge in literal_provenance.edges {
@@ -529,10 +529,10 @@ mod tests {
                 byte_offset: 0,
             },
             constraint: environment.selected_keys().copy_i64,
-            operands: Vec::new(),
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         });
         func.blocks[0].terminator = selected_instructions::SelectedTerminator::Return {
@@ -540,10 +540,10 @@ mod tests {
                 id: SelectedInstructionId(1),
                 kind: SelectedInstructionKind::ReturnUnit,
                 constraint: environment.selected_keys().copy_i64,
-                operands: Vec::new(),
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                operands: Default::default(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
@@ -619,7 +619,7 @@ mod tests {
                 value: IntegerValue::Unsigned(0),
             },
             constraint: environment.selected_keys().materialize_i64,
-            operands: vec![SelectedOperand {
+            operands: (vec![SelectedOperand {
                 operand: 0,
                 virtual_register: VirtualRegisterId(1),
                 access: RegisterOperandAccess::Def,
@@ -627,10 +627,11 @@ mod tests {
                 fixed_view: None,
                 tied_to: None,
                 early_clobber: false,
-            }],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            }])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::from_data(
                 SelectedInstructionProvenanceData {
                     operations: vec![shared_op],
@@ -647,7 +648,7 @@ mod tests {
             id: SelectedInstructionId(1),
             kind: SelectedInstructionKind::WrappingAddI64,
             constraint: environment.selected_keys().add_i64,
-            operands: vec![
+            operands: (vec![
                 SelectedOperand {
                     operand: 0,
                     virtual_register: VirtualRegisterId(0),
@@ -675,10 +676,11 @@ mod tests {
                     tied_to: None,
                     early_clobber: false,
                 },
-            ],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            ])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::from_data(
                 SelectedInstructionProvenanceData {
                     operations: vec![shared_op],

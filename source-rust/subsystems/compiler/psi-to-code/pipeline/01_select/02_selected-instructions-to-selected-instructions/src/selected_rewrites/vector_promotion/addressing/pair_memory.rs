@@ -1255,10 +1255,13 @@ pub(super) fn pair_aarch64_loads_and_stores(
                     merge_provenance_into(&mut block.instructions[i1].provenance, deleted_prov);
                     block.instructions[i1].kind = new_kind;
                     block.instructions[i1].constraint = pair_key;
-                    block.instructions[i1].operands = make_operands(pair_row, &[c1.base, rt1, rt2]);
-                    block.instructions[i1].implicit_uses = pair_row.implicit_uses.clone();
-                    block.instructions[i1].implicit_defs = pair_row.implicit_defs.clone();
-                    block.instructions[i1].clobbers = pair_row.clobbers.clone();
+                    block.instructions[i1].operands =
+                        make_operands(pair_row, &[c1.base, rt1, rt2]).into();
+                    block.instructions[i1].implicit_uses =
+                        (pair_row.implicit_uses.as_slice()).into();
+                    block.instructions[i1].implicit_defs =
+                        (pair_row.implicit_defs.as_slice()).into();
+                    block.instructions[i1].clobbers = (pair_row.clobbers.as_slice()).into();
                     removed[i2] = true;
 
                     if !first_is_low {
@@ -1280,10 +1283,13 @@ pub(super) fn pair_aarch64_loads_and_stores(
                     merge_provenance_into(&mut block.instructions[i2].provenance, deleted_prov);
                     block.instructions[i2].kind = new_kind;
                     block.instructions[i2].constraint = pair_key;
-                    block.instructions[i2].operands = make_operands(pair_row, &[c1.base, rt1, rt2]);
-                    block.instructions[i2].implicit_uses = pair_row.implicit_uses.clone();
-                    block.instructions[i2].implicit_defs = pair_row.implicit_defs.clone();
-                    block.instructions[i2].clobbers = pair_row.clobbers.clone();
+                    block.instructions[i2].operands =
+                        make_operands(pair_row, &[c1.base, rt1, rt2]).into();
+                    block.instructions[i2].implicit_uses =
+                        (pair_row.implicit_uses.as_slice()).into();
+                    block.instructions[i2].implicit_defs =
+                        (pair_row.implicit_defs.as_slice()).into();
+                    block.instructions[i2].clobbers = (pair_row.clobbers.as_slice()).into();
                     removed[i1] = true;
 
                     origin_remaps
@@ -1406,9 +1412,9 @@ mod local_ptr_worklist_tests {
             kind,
             constraint,
             operands,
-            implicit_uses: vec![],
-            implicit_defs: vec![],
-            clobbers: vec![],
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance,
         };
         let entry_vreg = |id: u32| VirtualRegister {
@@ -1458,7 +1464,7 @@ mod local_ptr_worklist_tests {
                         99,
                         SelectedInstructionKind::ReturnUnit,
                         keys.return_unit,
-                        vec![],
+                        vec![].into(),
                         SelectedInstructionProvenance::default(),
                     ),
                     psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
@@ -1477,7 +1483,8 @@ mod local_ptr_worklist_tests {
                         vec![
                             mk_op(0, 0, RegisterOperandAccess::Use),
                             mk_op(1, 1, RegisterOperandAccess::Def),
-                        ],
+                        ]
+                        .into(),
                         SelectedInstructionProvenance::default(),
                     ),
                     mk_inst(
@@ -1487,7 +1494,8 @@ mod local_ptr_worklist_tests {
                         vec![
                             mk_op(0, 0, RegisterOperandAccess::Use),
                             mk_op(1, 2, RegisterOperandAccess::Def),
-                        ],
+                        ]
+                        .into(),
                         SelectedInstructionProvenance::default(),
                     ),
                 ],
@@ -1518,7 +1526,8 @@ mod local_ptr_worklist_tests {
                         vec![
                             mk_op(0, 0, RegisterOperandAccess::Use),
                             mk_op(1, 1, RegisterOperandAccess::Def),
-                        ],
+                        ]
+                        .into(),
                         SelectedInstructionProvenance::default(),
                     ),
                     mk_inst(
@@ -1528,7 +1537,8 @@ mod local_ptr_worklist_tests {
                         vec![
                             mk_op(0, 0, RegisterOperandAccess::Use),
                             mk_op(1, 2, RegisterOperandAccess::Def),
-                        ],
+                        ]
+                        .into(),
                         inlined_prov,
                     ),
                 ],
@@ -1566,7 +1576,8 @@ mod local_ptr_worklist_tests {
                         vec![
                             mk_op(0, 0, RegisterOperandAccess::Use),
                             mk_op(1, 1, RegisterOperandAccess::Def),
-                        ],
+                        ]
+                        .into(),
                         SelectedInstructionProvenance::default(),
                     ),
                     mk_inst(
@@ -1576,7 +1587,8 @@ mod local_ptr_worklist_tests {
                         vec![
                             mk_op(0, 3, RegisterOperandAccess::Use),
                             mk_op(1, 4, RegisterOperandAccess::Def),
-                        ],
+                        ]
+                        .into(),
                         barrier_prov,
                     ),
                     mk_inst(
@@ -1586,7 +1598,8 @@ mod local_ptr_worklist_tests {
                         vec![
                             mk_op(0, 0, RegisterOperandAccess::Use),
                             mk_op(1, 2, RegisterOperandAccess::Def),
-                        ],
+                        ]
+                        .into(),
                         work_prov,
                     ),
                 ],
@@ -1623,7 +1636,7 @@ mod local_ptr_worklist_tests {
                             byte_offset: 0,
                         },
                         frame_key,
-                        vec![mk_op(0, 10, RegisterOperandAccess::Def)],
+                        vec![mk_op(0, 10, RegisterOperandAccess::Def)].into(),
                         SelectedInstructionProvenance::default(),
                     ),
                     // Copy Outgoing pointer into multi-def vreg 11 (defined twice).
@@ -1634,7 +1647,8 @@ mod local_ptr_worklist_tests {
                         vec![
                             mk_op(0, 10, RegisterOperandAccess::Use),
                             mk_op(1, 11, RegisterOperandAccess::Def),
-                        ],
+                        ]
+                        .into(),
                         SelectedInstructionProvenance::default(),
                     ),
                     mk_inst(
@@ -1644,7 +1658,8 @@ mod local_ptr_worklist_tests {
                         vec![
                             mk_op(0, 10, RegisterOperandAccess::Use),
                             mk_op(1, 11, RegisterOperandAccess::Def),
-                        ],
+                        ]
+                        .into(),
                         SelectedInstructionProvenance::default(),
                     ),
                     mk_inst(
@@ -1657,7 +1672,8 @@ mod local_ptr_worklist_tests {
                         vec![
                             mk_op(0, 10, RegisterOperandAccess::Use),
                             mk_op(1, 0, RegisterOperandAccess::Use),
-                        ],
+                        ]
+                        .into(),
                         SelectedInstructionProvenance::default(),
                     ),
                     // Intervening Load64 through the multi-def alias reads byte 0 written above!
@@ -1668,7 +1684,8 @@ mod local_ptr_worklist_tests {
                         vec![
                             mk_op(0, 11, RegisterOperandAccess::Use),
                             mk_op(1, 12, RegisterOperandAccess::Def),
-                        ],
+                        ]
+                        .into(),
                         SelectedInstructionProvenance::default(),
                     ),
                     mk_inst(
@@ -1681,7 +1698,8 @@ mod local_ptr_worklist_tests {
                         vec![
                             mk_op(0, 10, RegisterOperandAccess::Use),
                             mk_op(1, 1, RegisterOperandAccess::Use),
-                        ],
+                        ]
+                        .into(),
                         SelectedInstructionProvenance::default(),
                     ),
                 ],
@@ -1754,7 +1772,7 @@ mod local_ptr_worklist_tests {
                                 byte_offset: 0,
                             },
                             frame_key,
-                            vec![mk_op(0, 10, RegisterOperandAccess::Def)],
+                            vec![mk_op(0, 10, RegisterOperandAccess::Def)].into(),
                             SelectedInstructionProvenance::default(),
                         )],
                         terminator: SelectedTerminator::Jump {
@@ -1762,7 +1780,7 @@ mod local_ptr_worklist_tests {
                                 98,
                                 SelectedInstructionKind::Jump,
                                 keys.jump,
-                                vec![],
+                                vec![].into(),
                                 SelectedInstructionProvenance::default(),
                             ),
                             successor: selected_instructions::SelectedSuccessor {
@@ -1790,7 +1808,7 @@ mod local_ptr_worklist_tests {
                                     byte_offset: 0,
                                 },
                                 frame_key,
-                                vec![mk_op(0, 11, RegisterOperandAccess::Def)],
+                                vec![mk_op(0, 11, RegisterOperandAccess::Def)].into(),
                                 SelectedInstructionProvenance::default(),
                             ),
                             mk_inst(
@@ -1803,7 +1821,8 @@ mod local_ptr_worklist_tests {
                                 vec![
                                     mk_op(0, 11, RegisterOperandAccess::Use),
                                     mk_op(1, 0, RegisterOperandAccess::Use),
-                                ],
+                                ]
+                                .into(),
                                 SelectedInstructionProvenance::default(),
                             ),
                             // Intervening load through the predecessor block's Outgoing alias.
@@ -1814,7 +1833,8 @@ mod local_ptr_worklist_tests {
                                 vec![
                                     mk_op(0, 10, RegisterOperandAccess::Use),
                                     mk_op(1, 12, RegisterOperandAccess::Def),
-                                ],
+                                ]
+                                .into(),
                                 SelectedInstructionProvenance::default(),
                             ),
                             mk_inst(
@@ -1827,7 +1847,8 @@ mod local_ptr_worklist_tests {
                                 vec![
                                     mk_op(0, 11, RegisterOperandAccess::Use),
                                     mk_op(1, 1, RegisterOperandAccess::Use),
-                                ],
+                                ]
+                                .into(),
                                 SelectedInstructionProvenance::default(),
                             ),
                         ],
@@ -1836,7 +1857,7 @@ mod local_ptr_worklist_tests {
                                 99,
                                 SelectedInstructionKind::ReturnUnit,
                                 keys.return_unit,
-                                vec![],
+                                vec![].into(),
                                 SelectedInstructionProvenance::default(),
                             ),
                             psi_return_edge: semantic_vocabulary::EdgeId::new(2).unwrap(),
@@ -1860,7 +1881,7 @@ mod local_ptr_worklist_tests {
                         1,
                         SelectedInstructionKind::Load64 { byte_offset: 0 },
                         load_key,
-                        vec![mk_op(0, 0, RegisterOperandAccess::Use), ec_op],
+                        vec![mk_op(0, 0, RegisterOperandAccess::Use), ec_op].into(),
                         SelectedInstructionProvenance::default(),
                     ),
                     mk_inst(
@@ -1870,7 +1891,8 @@ mod local_ptr_worklist_tests {
                         vec![
                             mk_op(0, 0, RegisterOperandAccess::Use),
                             mk_op(1, 2, RegisterOperandAccess::Def),
-                        ],
+                        ]
+                        .into(),
                         SelectedInstructionProvenance::default(),
                     ),
                 ],
@@ -1900,7 +1922,8 @@ mod local_ptr_worklist_tests {
                 vec![
                     mk_op(0, 1, RegisterOperandAccess::Use),
                     mk_op(1, 2, RegisterOperandAccess::Def),
-                ],
+                ]
+                .into(),
                 SelectedInstructionProvenance::default(),
             );
             assert!(

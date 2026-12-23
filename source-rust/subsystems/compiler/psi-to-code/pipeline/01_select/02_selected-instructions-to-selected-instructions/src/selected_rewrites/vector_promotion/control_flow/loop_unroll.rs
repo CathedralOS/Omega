@@ -1222,7 +1222,7 @@ pub(super) fn unroll_tiny_constant_loops(
                         id: iter_iv_inst_id,
                         kind: SelectedInstructionKind::MaterializeI64 { value: iter_iv_val },
                         constraint: keys.materialize_i64,
-                        operands: vec![SelectedOperand {
+                        operands: (vec![SelectedOperand {
                             operand: 0,
                             virtual_register: iter_iv_reg,
                             access: RegisterOperandAccess::Def,
@@ -1230,10 +1230,11 @@ pub(super) fn unroll_tiny_constant_loops(
                             fixed_view: None,
                             tied_to: None,
                             early_clobber: false,
-                        }],
-                        implicit_uses: mat_row.implicit_uses.clone(),
-                        implicit_defs: mat_row.implicit_defs.clone(),
-                        clobbers: mat_row.clobbers.clone(),
+                        }])
+                        .into(),
+                        implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                        clobbers: (mat_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     });
                     iter_remap.insert(branch_match.induction_register.0, iter_iv_reg);
@@ -1384,7 +1385,7 @@ pub(super) fn unroll_tiny_constant_loops(
                         value: final_induction_value,
                     },
                     constraint: keys.materialize_i64,
-                    operands: vec![SelectedOperand {
+                    operands: (vec![SelectedOperand {
                         operand: 0,
                         virtual_register: final_iv_reg,
                         access: RegisterOperandAccess::Def,
@@ -1392,10 +1393,11 @@ pub(super) fn unroll_tiny_constant_loops(
                         fixed_view: None,
                         tied_to: None,
                         early_clobber: false,
-                    }],
-                    implicit_uses: mat_row.implicit_uses.clone(),
-                    implicit_defs: mat_row.implicit_defs.clone(),
-                    clobbers: mat_row.clobbers.clone(),
+                    }])
+                    .into(),
+                    implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                    clobbers: (mat_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 });
                 current_param_values.insert(branch_match.induction_register.0, final_iv_reg);
@@ -1574,10 +1576,10 @@ pub(super) fn unroll_tiny_constant_loops(
                     id: jump_inst_id,
                     kind: SelectedInstructionKind::Jump,
                     constraint: keys.jump,
-                    operands: Vec::new(),
-                    implicit_uses: jump_row.implicit_uses.clone(),
-                    implicit_defs: jump_row.implicit_defs.clone(),
-                    clobbers: jump_row.clobbers.clone(),
+                    operands: Default::default(),
+                    implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
+                    clobbers: (jump_row.clobbers.as_slice()).into(),
                     provenance: merged_jump_prov,
                 },
                 successor: new_exit_edge,
@@ -1696,9 +1698,9 @@ mod tests {
                         early_clobber: row.operands[index].early_clobber,
                     })
                     .collect(),
-                implicit_uses: row.implicit_uses.clone(),
-                implicit_defs: row.implicit_defs.clone(),
-                clobbers: row.clobbers.clone(),
+                implicit_uses: row.implicit_uses.as_slice().into(),
+                implicit_defs: row.implicit_defs.as_slice().into(),
+                clobbers: row.clobbers.as_slice().into(),
                 provenance: SelectedInstructionProvenance::default(),
             }
         }

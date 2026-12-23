@@ -139,10 +139,10 @@ impl Tree<'_> {
             id,
             kind,
             constraint,
-            operands: cleanup::make_operands(row, &registers),
-            implicit_defs: row.implicit_defs.clone(),
-            implicit_uses: row.implicit_uses.clone(),
-            clobbers: row.clobbers.clone(),
+            operands: (cleanup::make_operands(row, &registers)).into(),
+            implicit_defs: (row.implicit_defs.as_slice()).into(),
+            implicit_uses: (row.implicit_uses.as_slice()).into(),
+            clobbers: (row.clobbers.as_slice()).into(),
             provenance,
         });
         // Compare independent issue demand in quarter cycles. Charge at

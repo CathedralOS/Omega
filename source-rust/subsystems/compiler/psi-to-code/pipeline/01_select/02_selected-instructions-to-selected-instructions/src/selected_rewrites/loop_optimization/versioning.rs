@@ -312,9 +312,9 @@ fn build_inst(
         kind,
         constraint,
         operands,
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: SelectedInstructionProvenance::default(),
     })
 }

@@ -21,10 +21,10 @@ fn jump_inst(
         id: SelectedInstructionId(id),
         kind: SelectedInstructionKind::Jump,
         constraint: key,
-        operands: Vec::new(),
-        implicit_uses: row.implicit_uses.clone(),
-        implicit_defs: row.implicit_defs.clone(),
-        clobbers: row.clobbers.clone(),
+        operands: Default::default(),
+        implicit_uses: row.implicit_uses.as_slice().into(),
+        implicit_defs: row.implicit_defs.as_slice().into(),
+        clobbers: row.clobbers.as_slice().into(),
         provenance: SelectedInstructionProvenance::default(),
     }
 }
@@ -34,10 +34,10 @@ fn ret_inst(id: u32, key: register_model::RegisterConstraintKey) -> SelectedInst
         id: SelectedInstructionId(id),
         kind: SelectedInstructionKind::ReturnUnit,
         constraint: key,
-        operands: Vec::new(),
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
+        operands: Default::default(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: SelectedInstructionProvenance::default(),
     }
 }
@@ -1347,10 +1347,10 @@ fn forward_fixed_views_rewrites_post_call_result_copies_and_respects_unit_clobbe
                 id: SelectedInstructionId(0),
                 kind: SelectedInstructionKind::Jump,
                 constraint: keys.jump,
-                operands: Vec::new(),
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                operands: Default::default(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             };
 
@@ -1588,7 +1588,7 @@ fn tail_duplicates_empty_return_in_leaf_function_and_skips_framed_function() {
             id: SelectedInstructionId(7),
             kind: SelectedInstructionKind::ReturnScalar,
             constraint: keys.return_i64,
-            operands: vec![SelectedOperand {
+            operands: (vec![SelectedOperand {
                 operand: 0,
                 virtual_register: v_ret,
                 class: gpr_class,
@@ -1596,10 +1596,11 @@ fn tail_duplicates_empty_return_in_leaf_function_and_skips_framed_function() {
                 fixed_view: None,
                 tied_to: None,
                 early_clobber: false,
-            }],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            }])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::from_data(
                 SelectedInstructionProvenanceData {
                     edges: vec![ret_edge],
@@ -2203,10 +2204,10 @@ fn promotes_surviving_threaded_edge_transfer_to_source_and_skips_case_dispatch_f
         id: SelectedInstructionId(id),
         kind: SelectedInstructionKind::ReturnUnit,
         constraint: keys.return_unit,
-        operands: Vec::new(),
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
+        operands: Default::default(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: SelectedInstructionProvenance::default(),
     };
     let jump_edge = |block: u32, src: u64, edge: u64| SelectedSuccessor {
@@ -3198,7 +3199,7 @@ fn fuse_multiply_add_guards_inlined_obligations_traps_work_and_settlements() {
             accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
         },
         constraint: keys.add_i64,
-        operands: vec![
+        operands: (vec![
             selected_instructions::SelectedOperand {
                 operand: 0,
                 virtual_register: VirtualRegisterId(0),
@@ -3226,10 +3227,11 @@ fn fuse_multiply_add_guards_inlined_obligations_traps_work_and_settlements() {
                 tied_to: None,
                 early_clobber: false,
             },
-        ],
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
+        ])
+        .into(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: SelectedInstructionProvenance::default(),
     };
     let mut trap_fn = build(Some(trap_mid));

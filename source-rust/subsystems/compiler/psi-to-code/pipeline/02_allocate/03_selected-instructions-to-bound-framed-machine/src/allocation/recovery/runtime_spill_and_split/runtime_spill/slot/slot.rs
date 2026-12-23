@@ -3334,10 +3334,10 @@ mod tests {
                 id: SelectedInstructionId(id),
                 kind,
                 constraint: register_model::RegisterConstraintKey::instruction(1),
-                operands,
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                operands: operands.into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             }
         };
@@ -3627,7 +3627,7 @@ mod tests {
                 byte_offset: 0,
             },
             constraint: register_model::RegisterConstraintKey::instruction(0),
-            operands: vec![selected_instructions::SelectedOperand {
+            operands: (vec![selected_instructions::SelectedOperand {
                 operand: 0,
                 virtual_register: VirtualRegisterId(0),
                 access: RegisterOperandAccess::Use,
@@ -3635,10 +3635,11 @@ mod tests {
                 fixed_view: None,
                 tied_to: None,
                 early_clobber: false,
-            }],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            }])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: selected_instructions::SelectedInstructionProvenance::default(),
         };
         assert_eq!(
@@ -3658,7 +3659,7 @@ mod tests {
                 byte_offset: 0,
             },
             constraint: register_model::RegisterConstraintKey::instruction(0),
-            operands: vec![selected_instructions::SelectedOperand {
+            operands: (vec![selected_instructions::SelectedOperand {
                 operand: 0,
                 virtual_register: VirtualRegisterId(1),
                 access: RegisterOperandAccess::Def,
@@ -3666,10 +3667,11 @@ mod tests {
                 fixed_view: None,
                 tied_to: None,
                 early_clobber: false,
-            }],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            }])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: selected_instructions::SelectedInstructionProvenance::default(),
         };
         assert_eq!(
@@ -3702,10 +3704,10 @@ mod tests {
             id: SelectedInstructionId(id),
             kind,
             constraint: register_model::RegisterConstraintKey::instruction(0),
-            operands: Vec::new(),
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: Default::default(),
         };
         let mk_succ = |edge: u64, block: u32| SelectedSuccessor {

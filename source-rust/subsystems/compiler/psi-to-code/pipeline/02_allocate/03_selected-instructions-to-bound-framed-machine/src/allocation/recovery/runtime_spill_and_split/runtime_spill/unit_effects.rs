@@ -370,10 +370,10 @@ mod tests {
                 id: SelectedInstructionId(id),
                 kind: SelectedInstructionKind::CopyI64,
                 constraint: RegisterConstraintKey::instruction(0),
-                operands,
-                implicit_uses,
-                implicit_defs,
-                clobbers: Vec::new(),
+                operands: operands.into(),
+                implicit_uses: implicit_uses.into(),
+                implicit_defs: implicit_defs.into(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             };
 
@@ -438,10 +438,10 @@ mod tests {
                         id: SelectedInstructionId(10),
                         kind: SelectedInstructionKind::ReturnUnit,
                         constraint: RegisterConstraintKey::instruction(0),
-                        operands: Vec::new(),
-                        implicit_uses: Vec::new(),
-                        implicit_defs: Vec::new(),
-                        clobbers: Vec::new(),
+                        operands: Default::default(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     psi_return_edge: EdgeId::new(1).unwrap(),
@@ -539,7 +539,7 @@ mod tests {
         barrier_function.blocks[0].instructions[2]
             .implicit_uses
             .clear();
-        barrier_function.blocks[0].instructions[3].implicit_uses = vec![flags];
+        barrier_function.blocks[0].instructions[3].implicit_uses = (vec![flags]).into();
         let mut barrier_defs = vec![StorageDefinition {
             block_index: 0,
             position: StoragePosition::AfterInstruction(SelectedInstructionId(1)),

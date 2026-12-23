@@ -31,7 +31,7 @@ fn suspension_calls_keep_the_execution_owners_incoming_register() {
             target: SelectedCallTarget::Machine(MachineId::new(1).unwrap()),
         },
         constraint: environment.selected_keys().call_unit[0],
-        operands: vec![SelectedOperand {
+        operands: (vec![SelectedOperand {
             operand: 0,
             virtual_register: owner.id,
             access: RegisterOperandAccess::Use,
@@ -39,10 +39,11 @@ fn suspension_calls_keep_the_execution_owners_incoming_register() {
             fixed_view: Some(view.id),
             tied_to: None,
             early_clobber: false,
-        }],
-        implicit_uses: vec![],
-        implicit_defs: vec![],
-        clobbers: vec![],
+        }])
+        .into(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: Default::default(),
     };
     let occurrences = OccurrencePlan {
@@ -130,10 +131,10 @@ fn repeated_float_scratch_argument_gets_independent_fixed_views() {
             target: SelectedCallTarget::Machine(MachineId::new(2).unwrap()),
         },
         constraint: keys.call_unit[0],
-        operands: vec![argument(0, "xmm0"), argument(1, "xmm1")],
-        implicit_uses: vec![],
-        implicit_defs: vec![],
-        clobbers: vec![],
+        operands: (vec![argument(0, "xmm0"), argument(1, "xmm1")]).into(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: Default::default(),
     };
     let original = call.clone();
@@ -362,7 +363,7 @@ fn shared_vector128_class_splits_128bit_abi_transport_with_packed_copy_not_float
                 target: SelectedCallTarget::Machine(MachineId::new(2).unwrap()),
             },
             constraint: call_key,
-            operands: vec![SelectedOperand {
+            operands: (vec![SelectedOperand {
                 operand: 0,
                 virtual_register: reg,
                 access: RegisterOperandAccess::Use,
@@ -370,10 +371,11 @@ fn shared_vector128_class_splits_128bit_abi_transport_with_packed_copy_not_float
                 fixed_view: Some(view(fixed)),
                 tied_to: None,
                 early_clobber: false,
-            }],
-            implicit_uses: vec![],
-            implicit_defs: vec![],
-            clobbers: vec![],
+            }])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: Default::default(),
         };
 
@@ -387,10 +389,10 @@ fn shared_vector128_class_splits_128bit_abi_transport_with_packed_copy_not_float
                     byte_offset: 0,
                 },
                 constraint: load_frame_key,
-                operands: load_operands,
-                implicit_uses: load_frame_row.implicit_uses.clone(),
-                implicit_defs: load_frame_row.implicit_defs.clone(),
-                clobbers: load_frame_row.clobbers.clone(),
+                operands: (load_operands).into(),
+                implicit_uses: (load_frame_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (load_frame_row.implicit_defs.as_slice()).into(),
+                clobbers: (load_frame_row.clobbers.as_slice()).into(),
                 provenance: Default::default(),
             },
             call_op(1, vec_reg, p128_class, vec_views[0]),
@@ -405,10 +407,10 @@ fn shared_vector128_class_splits_128bit_abi_transport_with_packed_copy_not_float
             id: SelectedInstructionId(7),
             kind: SelectedInstructionKind::ReturnUnit,
             constraint: keys.return_unit,
-            operands: vec![],
-            implicit_uses: ret_row.implicit_uses.clone(),
-            implicit_defs: ret_row.implicit_defs.clone(),
-            clobbers: ret_row.clobbers.clone(),
+            operands: Default::default(),
+            implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+            clobbers: (ret_row.clobbers.as_slice()).into(),
             provenance: Default::default(),
         };
 
@@ -572,7 +574,7 @@ fn sparse_registers_and_block_settlements_remap_accurately() {
             target: SelectedCallTarget::Machine(MachineId::new(2).unwrap()),
         },
         constraint: call_key,
-        operands: vec![SelectedOperand {
+        operands: (vec![SelectedOperand {
             operand: 0,
             virtual_register: sparse_reg,
             access: RegisterOperandAccess::Use,
@@ -580,10 +582,11 @@ fn sparse_registers_and_block_settlements_remap_accurately() {
             fixed_view: Some(view(fixed)),
             tied_to: None,
             early_clobber: false,
-        }],
-        implicit_uses: vec![],
-        implicit_defs: vec![],
-        clobbers: vec![],
+        }])
+        .into(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: Default::default(),
     };
     let ret_row = environment.constraint(keys.return_unit).unwrap();
@@ -591,10 +594,10 @@ fn sparse_registers_and_block_settlements_remap_accurately() {
         id: SelectedInstructionId(id),
         kind: SelectedInstructionKind::ReturnUnit,
         constraint: keys.return_unit,
-        operands: vec![],
-        implicit_uses: ret_row.implicit_uses.clone(),
-        implicit_defs: ret_row.implicit_defs.clone(),
-        clobbers: ret_row.clobbers.clone(),
+        operands: Default::default(),
+        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+        clobbers: (ret_row.clobbers.as_slice()).into(),
         provenance: Default::default(),
     };
     let make_settlement =
@@ -772,7 +775,7 @@ fn hosted_body_and_terminator_settlements_survive_fixed_occurrence_before_copies
         id: SelectedInstructionId(1),
         kind: SelectedInstructionKind::HostedWriteByteI32 { slot: write_slot },
         constraint: keys.hosted_write_byte_i32.unwrap(),
-        operands: vec![SelectedOperand {
+        operands: (vec![SelectedOperand {
             operand: 0,
             virtual_register: reg,
             access: RegisterOperandAccess::Use,
@@ -780,10 +783,11 @@ fn hosted_body_and_terminator_settlements_survive_fixed_occurrence_before_copies
             fixed_view: Some(rsi_view),
             tied_to: None,
             early_clobber: false,
-        }],
-        implicit_uses: vec![],
-        implicit_defs: vec![],
-        clobbers: vec![],
+        }])
+        .into(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: selected_instructions::SelectedInstructionProvenance::from_data(
             selected_instructions::SelectedInstructionProvenanceData {
                 operations: vec![write_op],
@@ -796,7 +800,7 @@ fn hosted_body_and_terminator_settlements_survive_fixed_occurrence_before_copies
         id: SelectedInstructionId(2),
         kind: SelectedInstructionKind::HostedExitProcessI32,
         constraint: keys.hosted_exit_process_i32.unwrap(),
-        operands: vec![SelectedOperand {
+        operands: (vec![SelectedOperand {
             operand: 0,
             virtual_register: reg,
             access: RegisterOperandAccess::Use,
@@ -804,10 +808,11 @@ fn hosted_body_and_terminator_settlements_survive_fixed_occurrence_before_copies
             fixed_view: Some(rdi_view),
             tied_to: None,
             early_clobber: false,
-        }],
-        implicit_uses: vec![],
-        implicit_defs: vec![],
-        clobbers: vec![],
+        }])
+        .into(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: selected_instructions::SelectedInstructionProvenance::from_data(
             selected_instructions::SelectedInstructionProvenanceData {
                 values: vec![value_id],

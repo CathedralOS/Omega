@@ -250,10 +250,10 @@ pub(crate) fn rewritten(admitted: &Admission<'_>) -> SelectedInstruction {
             value: admitted.value,
         },
         constraint: admitted.row.key,
-        operands: vec![admitted.operand],
-        implicit_uses: admitted.row.implicit_uses.clone(),
-        implicit_defs: admitted.row.implicit_defs.clone(),
-        clobbers: admitted.row.clobbers.clone(),
+        operands: (vec![admitted.operand]).into(),
+        implicit_uses: admitted.row.implicit_uses.as_slice().into(),
+        implicit_defs: admitted.row.implicit_defs.as_slice().into(),
+        clobbers: admitted.row.clobbers.as_slice().into(),
         provenance: admitted.provenance.clone(),
     }
 }

@@ -811,9 +811,9 @@ fn build_instruction(
         kind,
         constraint,
         operands,
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance,
     })
 }
@@ -1067,7 +1067,7 @@ fn emit_scalar_loop_inner(
                 id: inst_id,
                 kind: original.kind,
                 constraint: original.constraint,
-                operands,
+                operands: operands.into(),
                 implicit_uses: original.implicit_uses.clone(),
                 implicit_defs: original.implicit_defs.clone(),
                 clobbers: original.clobbers.clone(),
@@ -1333,9 +1333,9 @@ mod tests {
             kind,
             constraint,
             operands,
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         }
     }

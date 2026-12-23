@@ -688,10 +688,11 @@ mod tests {
                 fixed_view: None,
                 tied_to: None,
                 early_clobber: false,
-            }],
-            implicit_uses: Vec::new(),
-            implicit_defs,
-            clobbers,
+            }]
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: implicit_defs.into(),
+            clobbers: clobbers.into(),
             provenance: SelectedInstructionProvenance::default(),
         }
     }

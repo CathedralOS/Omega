@@ -95,10 +95,10 @@ fn licm_preserves_edge_transfer_and_tied_definitions_inside_loop() {
             value: IntegerValue::for_sign(IntegerSign::Signed, val as i128).unwrap(),
         },
         constraint: mat_key,
-        operands: vec![op_from(mat_row, 0, dst)],
-        implicit_uses: mat_row.implicit_uses.clone(),
-        implicit_defs: mat_row.implicit_defs.clone(),
-        clobbers: mat_row.clobbers.clone(),
+        operands: (vec![op_from(mat_row, 0, dst)]).into(),
+        implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+        implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+        clobbers: (mat_row.clobbers.as_slice()).into(),
         provenance: SelectedInstructionProvenance::default(),
     };
     let mk_jump =
@@ -108,10 +108,10 @@ fn licm_preserves_edge_transfer_and_tied_definitions_inside_loop() {
                     id: SelectedInstructionId(id),
                     kind: SelectedInstructionKind::Jump,
                     constraint: jump_key,
-                    operands: vec![],
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: Default::default(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 successor: SelectedSuccessor {
@@ -157,10 +157,10 @@ fn licm_preserves_edge_transfer_and_tied_definitions_inside_loop() {
                     id: SelectedInstructionId(2),
                     kind: SelectedInstructionKind::ConditionalBranchNonZero,
                     constraint: br_key,
-                    operands: vec![],
-                    implicit_uses: br_row.implicit_uses.clone(),
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: Default::default(),
+                    implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 when_nonzero: SelectedSuccessor {
@@ -209,10 +209,10 @@ fn licm_preserves_edge_transfer_and_tied_definitions_inside_loop() {
                     id: SelectedInstructionId(15),
                     kind: SelectedInstructionKind::ConditionalBranchNonZero,
                     constraint: br_key,
-                    operands: vec![],
-                    implicit_uses: br_row.implicit_uses.clone(),
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: Default::default(),
+                    implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 when_nonzero: SelectedSuccessor {
@@ -247,10 +247,10 @@ fn licm_preserves_edge_transfer_and_tied_definitions_inside_loop() {
                     id: SelectedInstructionId(16),
                     kind: SelectedInstructionKind::ReturnUnit,
                     constraint: ret_key,
-                    operands: vec![],
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: Default::default(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 psi_return_edge: EdgeId::new(8).unwrap(),
@@ -347,14 +347,15 @@ fn folds_boolean_branches_for_immediate_one_not_chain_and_less_or_equal() {
         id: SelectedInstructionId(id),
         kind,
         constraint: key,
-        operands: ops
+        operands: (ops
             .iter()
             .enumerate()
             .map(|(i, &v)| op_from(row, i, v))
-            .collect(),
-        implicit_uses: row.implicit_uses.clone(),
-        implicit_defs: row.implicit_defs.clone(),
-        clobbers: row.clobbers.clone(),
+            .collect::<Vec<_>>())
+        .into(),
+        implicit_uses: (row.implicit_uses.as_slice()).into(),
+        implicit_defs: (row.implicit_defs.as_slice()).into(),
+        clobbers: (row.clobbers.as_slice()).into(),
         provenance: SelectedInstructionProvenance::default(),
     };
     let succ = |blk: u32, src: u64, edge: u64| SelectedSuccessor {
@@ -376,10 +377,10 @@ fn folds_boolean_branches_for_immediate_one_not_chain_and_less_or_equal() {
                 id: SelectedInstructionId(id),
                 kind: SelectedInstructionKind::ReturnUnit,
                 constraint: ret_key,
-                operands: vec![],
-                implicit_uses: vec![],
-                implicit_defs: vec![],
-                clobbers: vec![],
+                operands: Default::default(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             psi_return_edge: EdgeId::new(edge).unwrap(),
@@ -444,10 +445,10 @@ fn folds_boolean_branches_for_immediate_one_not_chain_and_less_or_equal() {
                     id: SelectedInstructionId(5),
                     kind: SelectedInstructionKind::ConditionalBranchNonZero,
                     constraint: br_key,
-                    operands: vec![],
-                    implicit_uses: br_row.implicit_uses.clone(),
-                    implicit_defs: vec![],
-                    clobbers: br_row.clobbers.clone(),
+                    operands: Default::default(),
+                    implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: Default::default(),
+                    clobbers: (br_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 when_nonzero: succ(1, 2, 1),
@@ -544,10 +545,10 @@ fn folds_boolean_branches_for_immediate_one_not_chain_and_less_or_equal() {
                     id: SelectedInstructionId(5),
                     kind: SelectedInstructionKind::ConditionalBranchNonZero,
                     constraint: br_key,
-                    operands: vec![],
-                    implicit_uses: br_row.implicit_uses.clone(),
-                    implicit_defs: vec![],
-                    clobbers: br_row.clobbers.clone(),
+                    operands: Default::default(),
+                    implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: Default::default(),
+                    clobbers: (br_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 when_nonzero: succ(1, 2, 1),
@@ -656,14 +657,15 @@ fn dce_preserves_scalar_float_compare_flags_before_conditional_branches() {
         id: SelectedInstructionId(id),
         kind,
         constraint: key,
-        operands: ops
+        operands: (ops
             .iter()
             .enumerate()
             .map(|(i, &v)| op_from(row, i, v))
-            .collect(),
-        implicit_uses: row.implicit_uses.clone(),
-        implicit_defs: row.implicit_defs.clone(),
-        clobbers: row.clobbers.clone(),
+            .collect::<Vec<_>>())
+        .into(),
+        implicit_uses: (row.implicit_uses.as_slice()).into(),
+        implicit_defs: (row.implicit_defs.as_slice()).into(),
+        clobbers: (row.clobbers.as_slice()).into(),
         provenance: SelectedInstructionProvenance::default(),
     };
     let succ = |blk: u32, src: u64, edge: u64| SelectedSuccessor {
@@ -682,10 +684,10 @@ fn dce_preserves_scalar_float_compare_flags_before_conditional_branches() {
                 id: SelectedInstructionId(id),
                 kind: SelectedInstructionKind::ConditionalBranchU64LessThan,
                 constraint: br_key,
-                operands: vec![],
-                implicit_uses: br_row.implicit_uses.clone(),
-                implicit_defs: vec![],
-                clobbers: br_row.clobbers.clone(),
+                operands: Default::default(),
+                implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                implicit_defs: Default::default(),
+                clobbers: (br_row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             when_less: succ(less, (less + 1) as u64, (id * 2) as u64),
@@ -809,10 +811,10 @@ fn dce_preserves_scalar_float_compare_flags_before_conditional_branches() {
                     id: SelectedInstructionId(12),
                     kind: SelectedInstructionKind::ReturnUnit,
                     constraint: ret_key,
-                    operands: vec![],
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: Default::default(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 psi_return_edge: EdgeId::new(30).unwrap(),
@@ -990,10 +992,10 @@ fn dce_eliminates_dead_frame_address_and_edge_copy_by_transferring_provenance_to
                         byte_offset: 0,
                     },
                     constraint: fa_key,
-                    operands: vec![op_from(fa_row, 0, dead_fa_ptr)],
-                    implicit_uses: fa_row.implicit_uses.clone(),
-                    implicit_defs: fa_row.implicit_defs.clone(),
-                    clobbers: fa_row.clobbers.clone(),
+                    operands: (vec![op_from(fa_row, 0, dead_fa_ptr)]).into(),
+                    implicit_uses: (fa_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (fa_row.implicit_defs.as_slice()).into(),
+                    clobbers: (fa_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::from_data(
                         SelectedInstructionProvenanceData {
                             operations: vec![op_fa],
@@ -1010,13 +1012,14 @@ fn dce_eliminates_dead_frame_address_and_edge_copy_by_transferring_provenance_to
                     id: SelectedInstructionId(1),
                     kind: SelectedInstructionKind::CopyI64,
                     constraint: copy_key,
-                    operands: vec![
+                    operands: (vec![
                         op_from(copy_row, 0, dead_fa_ptr),
                         op_from(copy_row, 1, dead_edge_copy),
-                    ],
-                    implicit_uses: copy_row.implicit_uses.clone(),
-                    implicit_defs: copy_row.implicit_defs.clone(),
-                    clobbers: copy_row.clobbers.clone(),
+                    ])
+                    .into(),
+                    implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
+                    clobbers: (copy_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::from_data(
                         SelectedInstructionProvenanceData {
                             edges: vec![folded_edge],
@@ -1029,40 +1032,43 @@ fn dce_eliminates_dead_frame_address_and_edge_copy_by_transferring_provenance_to
                     id: SelectedInstructionId(2),
                     kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
                     constraint: load128_key,
-                    operands: vec![
+                    operands: (vec![
                         op_from(load128_row, 0, ext_in),
                         op_from(load128_row, 1, v_in),
-                    ],
-                    implicit_uses: load128_row.implicit_uses.clone(),
-                    implicit_defs: load128_row.implicit_defs.clone(),
-                    clobbers: load128_row.clobbers.clone(),
+                    ])
+                    .into(),
+                    implicit_uses: (load128_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (load128_row.implicit_defs.as_slice()).into(),
+                    clobbers: (load128_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 SelectedInstruction {
                     id: SelectedInstructionId(3),
                     kind: SelectedInstructionKind::PackedAddI16x8Reg,
                     constraint: add_reg_key,
-                    operands: vec![
+                    operands: (vec![
                         op_from(add_reg_row, 0, v_in),
                         op_from(add_reg_row, 1, v_in),
                         op_from(add_reg_row, 2, v_sum),
-                    ],
-                    implicit_uses: add_reg_row.implicit_uses.clone(),
-                    implicit_defs: add_reg_row.implicit_defs.clone(),
-                    clobbers: add_reg_row.clobbers.clone(),
+                    ])
+                    .into(),
+                    implicit_uses: (add_reg_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (add_reg_row.implicit_defs.as_slice()).into(),
+                    clobbers: (add_reg_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 SelectedInstruction {
                     id: SelectedInstructionId(4),
                     kind: SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
                     constraint: store128_key,
-                    operands: vec![
+                    operands: (vec![
                         op_from(store128_row, 0, ext_out),
                         op_from(store128_row, 1, v_sum),
-                    ],
-                    implicit_uses: store128_row.implicit_uses.clone(),
-                    implicit_defs: store128_row.implicit_defs.clone(),
-                    clobbers: store128_row.clobbers.clone(),
+                    ])
+                    .into(),
+                    implicit_uses: (store128_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (store128_row.implicit_defs.as_slice()).into(),
+                    clobbers: (store128_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
             ],
@@ -1072,10 +1078,10 @@ fn dce_eliminates_dead_frame_address_and_edge_copy_by_transferring_provenance_to
                     id: SelectedInstructionId(5),
                     kind: SelectedInstructionKind::Jump,
                     constraint: jump_key,
-                    operands: vec![],
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: Default::default(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::from_data(
                         SelectedInstructionProvenanceData {
                             operations: vec![op_cont],
@@ -1107,10 +1113,10 @@ fn dce_eliminates_dead_frame_address_and_edge_copy_by_transferring_provenance_to
                     id: SelectedInstructionId(6),
                     kind: SelectedInstructionKind::ReturnUnit,
                     constraint: ret_key,
-                    operands: vec![],
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: Default::default(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 psi_return_edge: ret_edge,
@@ -1214,14 +1220,15 @@ fn gpr_pair_vec_lane_provenance_cleared_across_call_prevents_vector_live_across_
         id: SelectedInstructionId(id),
         kind,
         constraint: key,
-        operands: ops
+        operands: (ops
             .iter()
             .enumerate()
             .map(|(i, &vr)| op_from(row, i, vr))
-            .collect(),
-        implicit_uses: row.implicit_uses.clone(),
-        implicit_defs: row.implicit_defs.clone(),
-        clobbers: row.clobbers.clone(),
+            .collect::<Vec<_>>())
+        .into(),
+        implicit_uses: (row.implicit_uses.as_slice()).into(),
+        implicit_defs: (row.implicit_defs.as_slice()).into(),
+        clobbers: (row.clobbers.as_slice()).into(),
         provenance: SelectedInstructionProvenance::default(),
     };
 
@@ -1355,14 +1362,15 @@ fn dead_local_store_elimination_preserves_stores_read_by_direct_frame_loads() {
             id: SelectedInstructionId(id),
             kind,
             constraint: key,
-            operands: vregs
+            operands: (vregs
                 .iter()
                 .enumerate()
                 .map(|(i, &r)| op_from(row, i, r))
-                .collect(),
-            implicit_uses: row.implicit_uses.clone(),
-            implicit_defs: row.implicit_defs.clone(),
-            clobbers: row.clobbers.clone(),
+                .collect::<Vec<_>>())
+            .into(),
+            implicit_uses: (row.implicit_uses.as_slice()).into(),
+            implicit_defs: (row.implicit_defs.as_slice()).into(),
+            clobbers: (row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         };
 
@@ -1548,14 +1556,15 @@ fn baseline_addressing_defers_for_packed_promotion_so_local_slots_promote_while_
             id: SelectedInstructionId(id),
             kind,
             constraint: key,
-            operands: regs
+            operands: (regs
                 .iter()
                 .enumerate()
                 .map(|(i, r)| op_from(row, i, *r))
-                .collect(),
-            implicit_uses: row.implicit_uses.clone(),
-            implicit_defs: row.implicit_defs.clone(),
-            clobbers: row.clobbers.clone(),
+                .collect::<Vec<_>>())
+            .into(),
+            implicit_uses: (row.implicit_uses.as_slice()).into(),
+            implicit_defs: (row.implicit_defs.as_slice()).into(),
+            clobbers: (row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         };
 
@@ -1789,14 +1798,15 @@ fn entry_block_dead_zero_init_elides_full_overwrite_before_escape_and_preserves_
             id: SelectedInstructionId(id),
             kind,
             constraint: key,
-            operands: regs
+            operands: (regs
                 .iter()
                 .enumerate()
                 .map(|(i, r)| op_from(row, i, *r))
-                .collect(),
-            implicit_uses: row.implicit_uses.clone(),
-            implicit_defs: row.implicit_defs.clone(),
-            clobbers: row.clobbers.clone(),
+                .collect::<Vec<_>>())
+            .into(),
+            implicit_uses: (row.implicit_uses.as_slice()).into(),
+            implicit_defs: (row.implicit_defs.as_slice()).into(),
+            clobbers: (row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         };
 
@@ -2073,14 +2083,15 @@ fn unknown_slot_does_not_alias_unknown_gpr_via_match_gpr32_lane() {
             id: SelectedInstructionId(id),
             kind,
             constraint: key,
-            operands: regs
+            operands: (regs
                 .iter()
                 .enumerate()
                 .map(|(i, r)| op_from(row, i, *r))
-                .collect(),
-            implicit_uses: row.implicit_uses.clone(),
-            implicit_defs: row.implicit_defs.clone(),
-            clobbers: row.clobbers.clone(),
+                .collect::<Vec<_>>())
+            .into(),
+            implicit_uses: (row.implicit_uses.as_slice()).into(),
+            implicit_defs: (row.implicit_defs.as_slice()).into(),
+            clobbers: (row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         };
 
@@ -2322,10 +2333,10 @@ fn dce_and_copy_prop_preserves_normalized_foreign_call_scalar_home_producer_copy
             id: SelectedInstructionId(0),
             kind: SelectedInstructionKind::CopyI64,
             constraint: copy_key,
-            operands: vec![op_from(copy_row, 0, v_src), op_from(copy_row, 1, v_pinned)],
-            implicit_uses: copy_row.implicit_uses.clone(),
-            implicit_defs: copy_row.implicit_defs.clone(),
-            clobbers: copy_row.clobbers.clone(),
+            operands: (vec![op_from(copy_row, 0, v_src), op_from(copy_row, 1, v_pinned)]).into(),
+            implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
+            clobbers: (copy_row.clobbers.as_slice()).into(),
             provenance: prov(pinned_op, 9),
         },
         // Foreign-call argument transport CopyI64 reading `v_pinned`.
@@ -2333,13 +2344,14 @@ fn dce_and_copy_prop_preserves_normalized_foreign_call_scalar_home_producer_copy
             id: SelectedInstructionId(1),
             kind: SelectedInstructionKind::CopyI64,
             constraint: copy_key,
-            operands: vec![
+            operands: (vec![
                 op_from(copy_row, 0, v_pinned),
                 op_from(copy_row, 1, v_foreign_arg),
-            ],
-            implicit_uses: copy_row.implicit_uses.clone(),
-            implicit_defs: copy_row.implicit_defs.clone(),
-            clobbers: copy_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
+            clobbers: (copy_row.clobbers.as_slice()).into(),
             provenance: prov(foreign_op, 9),
         },
         SelectedInstruction {
@@ -2349,7 +2361,7 @@ fn dce_and_copy_prop_preserves_normalized_foreign_call_scalar_home_producer_copy
                 ordinal: 0,
             },
             constraint: ret_key,
-            operands: vec![SelectedOperand {
+            operands: (vec![SelectedOperand {
                 operand: 0,
                 virtual_register: v_foreign_arg,
                 access: RegisterOperandAccess::Use,
@@ -2357,10 +2369,11 @@ fn dce_and_copy_prop_preserves_normalized_foreign_call_scalar_home_producer_copy
                 fixed_view: None,
                 tied_to: None,
                 early_clobber: false,
-            }],
-            implicit_uses: vec![],
-            implicit_defs: vec![],
-            clobbers: vec![],
+            }])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: prov(foreign_op, 9),
         },
         // Unrelated CopyI64 that should still copy-propagate into the add below.
@@ -2368,27 +2381,29 @@ fn dce_and_copy_prop_preserves_normalized_foreign_call_scalar_home_producer_copy
             id: SelectedInstructionId(3),
             kind: SelectedInstructionKind::CopyI64,
             constraint: copy_key,
-            operands: vec![
+            operands: (vec![
                 op_from(copy_row, 0, v_src),
                 op_from(copy_row, 1, v_unpinned),
-            ],
-            implicit_uses: copy_row.implicit_uses.clone(),
-            implicit_defs: copy_row.implicit_defs.clone(),
-            clobbers: copy_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
+            clobbers: (copy_row.clobbers.as_slice()).into(),
             provenance: prov(unpinned_op, 10),
         },
         SelectedInstruction {
             id: SelectedInstructionId(4),
             kind: SelectedInstructionKind::WrappingAddI64,
             constraint: add_key,
-            operands: vec![
+            operands: (vec![
                 op_from(add_row, 0, v_unpinned),
                 op_from(add_row, 1, v_src),
                 op_from(add_row, 2, v_sum),
-            ],
-            implicit_uses: add_row.implicit_uses.clone(),
-            implicit_defs: add_row.implicit_defs.clone(),
-            clobbers: add_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (add_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (add_row.implicit_defs.as_slice()).into(),
+            clobbers: (add_row.clobbers.as_slice()).into(),
             provenance: prov(add_op, 11),
         },
     ];
@@ -2464,10 +2479,10 @@ fn dce_and_copy_prop_preserves_normalized_foreign_call_scalar_home_producer_copy
     };
     instruction.constraint = keys.return_i64;
     instruction.kind = SelectedInstructionKind::ReturnScalar;
-    instruction.operands = make_test_return_operands(return_row, v_sum);
-    instruction.implicit_uses = return_row.implicit_uses.clone();
-    instruction.implicit_defs = return_row.implicit_defs.clone();
-    instruction.clobbers = return_row.clobbers.clone();
+    instruction.operands = (make_test_return_operands(return_row, v_sum)).into();
+    instruction.implicit_uses = (return_row.implicit_uses.clone()).into();
+    instruction.implicit_defs = (return_row.implicit_defs.clone()).into();
+    instruction.clobbers = (return_row.clobbers.clone()).into();
     promote_and_simplify(std::slice::from_mut(&mut selected), &env).unwrap();
     assert_eq!(selected.blocks[0].instructions.len(), 4);
     assert_eq!(
@@ -2573,14 +2588,15 @@ fn aarch64_atomic_and_fence_barriers_block_cse_dse_and_licm() {
             id: SelectedInstructionId(id),
             kind,
             constraint: key,
-            operands: vregs
+            operands: (vregs
                 .iter()
                 .enumerate()
                 .map(|(operand_index, &register)| op_from(row, operand_index, register))
-                .collect(),
-            implicit_uses: row.implicit_uses.clone(),
-            implicit_defs: row.implicit_defs.clone(),
-            clobbers: row.clobbers.clone(),
+                .collect::<Vec<_>>())
+            .into(),
+            implicit_uses: (row.implicit_uses.as_slice()).into(),
+            implicit_defs: (row.implicit_defs.as_slice()).into(),
+            clobbers: (row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         };
 

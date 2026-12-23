@@ -2705,7 +2705,7 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
                         id: sel_inst_id,
                         kind: SelectedInstructionKind::SelectI64 { condition: cond },
                         constraint: select_key,
-                        operands: vec![
+                        operands: (vec![
                             SelectedOperand {
                                 operand: 0,
                                 virtual_register: selected_true,
@@ -2733,10 +2733,11 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
                                 tied_to: None,
                                 early_clobber: false,
                             },
-                        ],
-                        implicit_uses: nzcv_units.to_vec(),
-                        implicit_defs: Vec::new(),
-                        clobbers: Vec::new(),
+                        ])
+                        .into(),
+                        implicit_uses: (nzcv_units.to_vec()).into(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: select_provenance.clone(),
                     });
                     ret_inst.operands[0].virtual_register = sel_vreg;
@@ -2755,7 +2756,7 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
                         id: cmp_inst_id,
                         kind: SelectedInstructionKind::CompareI64Zero,
                         constraint: keys.compare_i64_zero,
-                        operands: vec![SelectedOperand {
+                        operands: (vec![SelectedOperand {
                             operand: 0,
                             virtual_register: cond_vreg,
                             access: RegisterOperandAccess::Use,
@@ -2763,10 +2764,11 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
                             fixed_view: None,
                             tied_to: None,
                             early_clobber: false,
-                        }],
-                        implicit_uses: cmp0.implicit_uses.clone(),
-                        implicit_defs: cmp0.implicit_defs.clone(),
-                        clobbers: cmp0.clobbers.clone(),
+                        }])
+                        .into(),
+                        implicit_uses: (cmp0.implicit_uses.as_slice()).into(),
+                        implicit_defs: (cmp0.implicit_defs.as_slice()).into(),
+                        clobbers: (cmp0.clobbers.as_slice()).into(),
                         provenance: select_provenance.clone(),
                     });
                 }
@@ -3397,7 +3399,7 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
                         id: sel_inst_id,
                         kind: SelectedInstructionKind::CopyI64,
                         constraint: keys.copy_i64,
-                        operands: vec![
+                        operands: (vec![
                             SelectedOperand {
                                 operand: 0,
                                 virtual_register: true_arg,
@@ -3416,10 +3418,11 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
                                 tied_to: None,
                                 early_clobber: false,
                             },
-                        ],
-                        implicit_uses: Vec::new(),
-                        implicit_defs: Vec::new(),
-                        clobbers: Vec::new(),
+                        ])
+                        .into(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: select_provenance.clone(),
                     });
                 }
@@ -3432,7 +3435,7 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
                 id: sel_inst_id,
                 kind: SelectedInstructionKind::SelectI64 { condition: cond },
                 constraint: select_key,
-                operands: vec![
+                operands: (vec![
                     SelectedOperand {
                         operand: 0,
                         virtual_register: true_arg,
@@ -3460,10 +3463,11 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
                         tied_to: None,
                         early_clobber: false,
                     },
-                ],
-                implicit_uses: nzcv_units.to_vec(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                ])
+                .into(),
+                implicit_uses: (nzcv_units.to_vec()).into(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: select_provenance.clone(),
             });
         }
@@ -3519,7 +3523,7 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
                         id: copy_inst_id,
                         kind: SelectedInstructionKind::CopyI64,
                         constraint: keys.copy_i64,
-                        operands: vec![
+                        operands: (vec![
                             SelectedOperand {
                                 operand: 0,
                                 virtual_register: true_arg,
@@ -3538,10 +3542,11 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
                                 tied_to: None,
                                 early_clobber: false,
                             },
-                        ],
-                        implicit_uses: Vec::new(),
-                        implicit_defs: Vec::new(),
-                        clobbers: Vec::new(),
+                        ])
+                        .into(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: select_provenance.clone(),
                     });
                     new_bindings[bi].semantic.argument = sv;
@@ -3572,7 +3577,7 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
                 id: sel_inst_id,
                 kind: SelectedInstructionKind::SelectI64 { condition: cond },
                 constraint: select_key,
-                operands: vec![
+                operands: (vec![
                     SelectedOperand {
                         operand: 0,
                         virtual_register: true_arg,
@@ -3600,10 +3605,11 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
                         tied_to: None,
                         early_clobber: false,
                     },
-                ],
-                implicit_uses: nzcv_units.to_vec(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                ])
+                .into(),
+                implicit_uses: (nzcv_units.to_vec()).into(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: select_provenance.clone(),
             });
             new_bindings[bi].semantic.argument = sv;
@@ -3711,7 +3717,7 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
                         id: sel_inst_id,
                         kind: mat_kind,
                         constraint: keys.materialize_boolean,
-                        operands: vec![SelectedOperand {
+                        operands: (vec![SelectedOperand {
                             operand: 0,
                             virtual_register: sel_vreg,
                             access: RegisterOperandAccess::Def,
@@ -3719,10 +3725,11 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
                             fixed_view: None,
                             tied_to: None,
                             early_clobber: false,
-                        }],
-                        implicit_uses: nzcv_units.to_vec(),
-                        implicit_defs: Vec::new(),
-                        clobbers: Vec::new(),
+                        }])
+                        .into(),
+                        implicit_uses: (nzcv_units.to_vec()).into(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: select_provenance.clone(),
                     });
                 } else {
@@ -3741,7 +3748,7 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
                         id: sel_inst_id,
                         kind: SelectedInstructionKind::SelectI64 { condition: cond },
                         constraint: select_key,
-                        operands: vec![
+                        operands: (vec![
                             SelectedOperand {
                                 operand: 0,
                                 virtual_register: true_arg,
@@ -3769,10 +3776,11 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
                                 tied_to: None,
                                 early_clobber: false,
                             },
-                        ],
-                        implicit_uses: nzcv_units.to_vec(),
-                        implicit_defs: Vec::new(),
-                        clobbers: Vec::new(),
+                        ])
+                        .into(),
+                        implicit_uses: (nzcv_units.to_vec()).into(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: select_provenance.clone(),
                     });
                 }
@@ -3957,7 +3965,7 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
                     id: cmp_inst_id,
                     kind: SelectedInstructionKind::CompareI64Zero,
                     constraint: keys.compare_i64_zero,
-                    operands: vec![SelectedOperand {
+                    operands: (vec![SelectedOperand {
                         operand: 0,
                         virtual_register: cond_vreg,
                         access: RegisterOperandAccess::Use,
@@ -3965,10 +3973,11 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
                         fixed_view: None,
                         tied_to: None,
                         early_clobber: false,
-                    }],
-                    implicit_uses: cmp0.implicit_uses.clone(),
-                    implicit_defs: cmp0.implicit_defs.clone(),
-                    clobbers: cmp0.clobbers.clone(),
+                    }])
+                    .into(),
+                    implicit_uses: (cmp0.implicit_uses.as_slice()).into(),
+                    implicit_defs: (cmp0.implicit_defs.as_slice()).into(),
+                    clobbers: (cmp0.clobbers.as_slice()).into(),
                     provenance: select_provenance.clone(),
                 });
             }
@@ -3988,10 +3997,10 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
                 id: branch_id,
                 kind: SelectedInstructionKind::Jump,
                 constraint: keys.jump,
-                operands: Vec::new(),
-                implicit_uses: jump_implicit_uses.to_vec(),
-                implicit_defs: jump_implicit_defs.to_vec(),
-                clobbers: jump_clobbers.to_vec(),
+                operands: Default::default(),
+                implicit_uses: (jump_implicit_uses.to_vec()).into(),
+                implicit_defs: (jump_implicit_defs.to_vec()).into(),
+                clobbers: (jump_clobbers.to_vec()).into(),
                 provenance: merged_prov,
             },
             successor: selected_instructions::SelectedSuccessor {
@@ -4335,7 +4344,7 @@ mod subst_target_set_tests {
                     id: SelectedInstructionId(1),
                     kind: SelectedInstructionKind::CompareI64Zero,
                     constraint: keys.compare_i64_zero,
-                    operands: vec![SelectedOperand {
+                    operands: (vec![SelectedOperand {
                         operand: 0,
                         virtual_register: VirtualRegisterId(0),
                         access: RegisterOperandAccess::Use,
@@ -4343,10 +4352,11 @@ mod subst_target_set_tests {
                         fixed_view: None,
                         tied_to: None,
                         early_clobber: false,
-                    }],
-                    implicit_uses: cmp_row.implicit_uses.clone(),
-                    implicit_defs: cmp_row.implicit_defs.clone(),
-                    clobbers: cmp_row.clobbers.clone(),
+                    }])
+                    .into(),
+                    implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
+                    clobbers: (cmp_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 }],
                 terminator: SelectedTerminator::ConditionalBranch {
@@ -4354,10 +4364,10 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(2),
                         kind: SelectedInstructionKind::ConditionalBranchNonZero,
                         constraint: keys.conditional_branch,
-                        operands: Vec::new(),
-                        implicit_uses: br_row.implicit_uses.clone(),
-                        implicit_defs: br_row.implicit_defs.clone(),
-                        clobbers: br_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (br_row.implicit_defs.as_slice()).into(),
+                        clobbers: (br_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     when_nonzero: selected_instructions::SelectedSuccessor {
@@ -4391,7 +4401,7 @@ mod subst_target_set_tests {
                         value: IntegerValue::Unsigned(10),
                     },
                     constraint: keys.materialize_i64,
-                    operands: vec![SelectedOperand {
+                    operands: (vec![SelectedOperand {
                         operand: 0,
                         virtual_register: VirtualRegisterId(1),
                         access: RegisterOperandAccess::Def,
@@ -4399,10 +4409,11 @@ mod subst_target_set_tests {
                         fixed_view: None,
                         tied_to: None,
                         early_clobber: false,
-                    }],
-                    implicit_uses: mat_row.implicit_uses.clone(),
-                    implicit_defs: mat_row.implicit_defs.clone(),
-                    clobbers: mat_row.clobbers.clone(),
+                    }])
+                    .into(),
+                    implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                    clobbers: (mat_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 }],
                 terminator: SelectedTerminator::Return {
@@ -4410,7 +4421,7 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(4),
                         kind: SelectedInstructionKind::ReturnScalar,
                         constraint: keys.return_i64,
-                        operands: vec![SelectedOperand {
+                        operands: (vec![SelectedOperand {
                             operand: 0,
                             virtual_register: VirtualRegisterId(1),
                             access: RegisterOperandAccess::Use,
@@ -4418,10 +4429,11 @@ mod subst_target_set_tests {
                             fixed_view: ret_row.operands[0].fixed_view,
                             tied_to: None,
                             early_clobber: false,
-                        }],
-                        implicit_uses: ret_row.implicit_uses.clone(),
-                        implicit_defs: ret_row.implicit_defs.clone(),
-                        clobbers: ret_row.clobbers.clone(),
+                        }])
+                        .into(),
+                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                        clobbers: (ret_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     psi_return_edge: semantic_vocabulary::EdgeId::new(3).unwrap(),
@@ -4436,7 +4448,7 @@ mod subst_target_set_tests {
                         value: IntegerValue::Unsigned(20),
                     },
                     constraint: keys.materialize_i64,
-                    operands: vec![SelectedOperand {
+                    operands: (vec![SelectedOperand {
                         operand: 0,
                         virtual_register: VirtualRegisterId(2),
                         access: RegisterOperandAccess::Def,
@@ -4444,10 +4456,11 @@ mod subst_target_set_tests {
                         fixed_view: None,
                         tied_to: None,
                         early_clobber: false,
-                    }],
-                    implicit_uses: mat_row.implicit_uses.clone(),
-                    implicit_defs: mat_row.implicit_defs.clone(),
-                    clobbers: mat_row.clobbers.clone(),
+                    }])
+                    .into(),
+                    implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                    clobbers: (mat_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 }],
                 terminator: SelectedTerminator::Return {
@@ -4455,7 +4468,7 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(6),
                         kind: SelectedInstructionKind::ReturnScalar,
                         constraint: keys.return_i64,
-                        operands: vec![SelectedOperand {
+                        operands: (vec![SelectedOperand {
                             operand: 0,
                             virtual_register: VirtualRegisterId(2),
                             access: RegisterOperandAccess::Use,
@@ -4463,10 +4476,11 @@ mod subst_target_set_tests {
                             fixed_view: ret_row.operands[0].fixed_view,
                             tied_to: None,
                             early_clobber: false,
-                        }],
-                        implicit_uses: ret_row.implicit_uses.clone(),
-                        implicit_defs: ret_row.implicit_defs.clone(),
-                        clobbers: ret_row.clobbers.clone(),
+                        }])
+                        .into(),
+                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                        clobbers: (ret_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     psi_return_edge: semantic_vocabulary::EdgeId::new(4).unwrap(),
@@ -4564,7 +4578,7 @@ mod subst_target_set_tests {
                     id: SelectedInstructionId(1),
                     kind: SelectedInstructionKind::CompareI64Zero,
                     constraint: keys.compare_i64_zero,
-                    operands: vec![SelectedOperand {
+                    operands: (vec![SelectedOperand {
                         operand: 0,
                         virtual_register: VirtualRegisterId(1),
                         access: RegisterOperandAccess::Use,
@@ -4572,10 +4586,11 @@ mod subst_target_set_tests {
                         fixed_view: None,
                         tied_to: None,
                         early_clobber: false,
-                    }],
-                    implicit_uses: cmp_row.implicit_uses.clone(),
-                    implicit_defs: cmp_row.implicit_defs.clone(),
-                    clobbers: cmp_row.clobbers.clone(),
+                    }])
+                    .into(),
+                    implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
+                    clobbers: (cmp_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 }],
                 terminator: SelectedTerminator::ConditionalBranch {
@@ -4583,7 +4598,7 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(2),
                         kind: SelectedInstructionKind::BranchIfNonZeroI64,
                         constraint: br_nz_key,
-                        operands: vec![SelectedOperand {
+                        operands: (vec![SelectedOperand {
                             operand: 0,
                             virtual_register: VirtualRegisterId(0),
                             access: RegisterOperandAccess::Use,
@@ -4591,10 +4606,11 @@ mod subst_target_set_tests {
                             fixed_view: None,
                             tied_to: None,
                             early_clobber: false,
-                        }],
-                        implicit_uses: br_nz_row.implicit_uses.clone(),
-                        implicit_defs: br_nz_row.implicit_defs.clone(),
-                        clobbers: br_nz_row.clobbers.clone(),
+                        }])
+                        .into(),
+                        implicit_uses: (br_nz_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (br_nz_row.implicit_defs.as_slice()).into(),
+                        clobbers: (br_nz_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     when_nonzero: selected_instructions::SelectedSuccessor {
@@ -4628,7 +4644,7 @@ mod subst_target_set_tests {
                         value: IntegerValue::Unsigned(11),
                     },
                     constraint: keys.materialize_i64,
-                    operands: vec![SelectedOperand {
+                    operands: (vec![SelectedOperand {
                         operand: 0,
                         virtual_register: VirtualRegisterId(2),
                         access: RegisterOperandAccess::Def,
@@ -4636,10 +4652,11 @@ mod subst_target_set_tests {
                         fixed_view: None,
                         tied_to: None,
                         early_clobber: false,
-                    }],
-                    implicit_uses: mat_row.implicit_uses.clone(),
-                    implicit_defs: mat_row.implicit_defs.clone(),
-                    clobbers: mat_row.clobbers.clone(),
+                    }])
+                    .into(),
+                    implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                    clobbers: (mat_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 }],
                 terminator: SelectedTerminator::Jump {
@@ -4647,10 +4664,10 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(4),
                         kind: SelectedInstructionKind::Jump,
                         constraint: keys.jump,
-                        operands: Vec::new(),
-                        implicit_uses: jump_row.implicit_uses.clone(),
-                        implicit_defs: jump_row.implicit_defs.clone(),
-                        clobbers: jump_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
+                        clobbers: (jump_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     successor: selected_instructions::SelectedSuccessor {
@@ -4684,7 +4701,7 @@ mod subst_target_set_tests {
                         value: IntegerValue::Unsigned(22),
                     },
                     constraint: keys.materialize_i64,
-                    operands: vec![SelectedOperand {
+                    operands: (vec![SelectedOperand {
                         operand: 0,
                         virtual_register: VirtualRegisterId(3),
                         access: RegisterOperandAccess::Def,
@@ -4692,10 +4709,11 @@ mod subst_target_set_tests {
                         fixed_view: None,
                         tied_to: None,
                         early_clobber: false,
-                    }],
-                    implicit_uses: mat_row.implicit_uses.clone(),
-                    implicit_defs: mat_row.implicit_defs.clone(),
-                    clobbers: mat_row.clobbers.clone(),
+                    }])
+                    .into(),
+                    implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                    clobbers: (mat_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 }],
                 terminator: SelectedTerminator::Jump {
@@ -4703,10 +4721,10 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(6),
                         kind: SelectedInstructionKind::Jump,
                         constraint: keys.jump,
-                        operands: Vec::new(),
-                        implicit_uses: jump_row.implicit_uses.clone(),
-                        implicit_defs: jump_row.implicit_defs.clone(),
-                        clobbers: jump_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
+                        clobbers: (jump_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     successor: selected_instructions::SelectedSuccessor {
@@ -4736,7 +4754,7 @@ mod subst_target_set_tests {
                     id: SelectedInstructionId(7),
                     kind: SelectedInstructionKind::MaterializeBooleanEqual,
                     constraint: keys.materialize_boolean,
-                    operands: vec![SelectedOperand {
+                    operands: (vec![SelectedOperand {
                         operand: 0,
                         virtual_register: VirtualRegisterId(5),
                         access: RegisterOperandAccess::Def,
@@ -4744,10 +4762,11 @@ mod subst_target_set_tests {
                         fixed_view: None,
                         tied_to: None,
                         early_clobber: false,
-                    }],
-                    implicit_uses: mat_bool_row.implicit_uses.clone(),
-                    implicit_defs: mat_bool_row.implicit_defs.clone(),
-                    clobbers: mat_bool_row.clobbers.clone(),
+                    }])
+                    .into(),
+                    implicit_uses: (mat_bool_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (mat_bool_row.implicit_defs.as_slice()).into(),
+                    clobbers: (mat_bool_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 }]
             } else {
@@ -4762,7 +4781,7 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(8),
                         kind: SelectedInstructionKind::ReturnScalar,
                         constraint: keys.return_i64,
-                        operands: vec![SelectedOperand {
+                        operands: (vec![SelectedOperand {
                             operand: 0,
                             virtual_register: if join_reads_flags {
                                 VirtualRegisterId(5)
@@ -4774,10 +4793,11 @@ mod subst_target_set_tests {
                             fixed_view: ret_row.operands[0].fixed_view,
                             tied_to: None,
                             early_clobber: false,
-                        }],
-                        implicit_uses: ret_row.implicit_uses.clone(),
-                        implicit_defs: ret_row.implicit_defs.clone(),
-                        clobbers: ret_row.clobbers.clone(),
+                        }])
+                        .into(),
+                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                        clobbers: (ret_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     psi_return_edge: semantic_vocabulary::EdgeId::new(5).unwrap(),
@@ -4872,7 +4892,7 @@ mod subst_target_set_tests {
                 id: SelectedInstructionId(1),
                 kind: SelectedInstructionKind::CompareI64Zero,
                 constraint: keys.compare_i64_zero,
-                operands: vec![SelectedOperand {
+                operands: (vec![SelectedOperand {
                     operand: 0,
                     virtual_register: VirtualRegisterId(0),
                     access: RegisterOperandAccess::Use,
@@ -4880,10 +4900,11 @@ mod subst_target_set_tests {
                     fixed_view: None,
                     tied_to: None,
                     early_clobber: false,
-                }],
-                implicit_uses: cmp_row.implicit_uses.clone(),
-                implicit_defs: cmp_row.implicit_defs.clone(),
-                clobbers: cmp_row.clobbers.clone(),
+                }])
+                .into(),
+                implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
+                clobbers: (cmp_row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             };
             let init_mdef = SelectedInstruction {
@@ -4892,7 +4913,7 @@ mod subst_target_set_tests {
                     value: IntegerValue::Unsigned(1),
                 },
                 constraint: keys.materialize_i64,
-                operands: vec![SelectedOperand {
+                operands: (vec![SelectedOperand {
                     operand: 0,
                     virtual_register: VirtualRegisterId(1),
                     access: RegisterOperandAccess::Def,
@@ -4900,10 +4921,11 @@ mod subst_target_set_tests {
                     fixed_view: None,
                     tied_to: None,
                     early_clobber: false,
-                }],
-                implicit_uses: mat_row.implicit_uses.clone(),
-                implicit_defs: mat_row.implicit_defs.clone(),
-                clobbers: mat_row.clobbers.clone(),
+                }])
+                .into(),
+                implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                clobbers: (mat_row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             };
             let header_insts = if def_after_compare {
@@ -4920,10 +4942,10 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(3),
                         kind: SelectedInstructionKind::ConditionalBranchNonZero,
                         constraint: keys.conditional_branch,
-                        operands: Vec::new(),
-                        implicit_uses: br_row.implicit_uses.clone(),
-                        implicit_defs: br_row.implicit_defs.clone(),
-                        clobbers: br_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (br_row.implicit_defs.as_slice()).into(),
+                        clobbers: (br_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     when_nonzero: selected_instructions::SelectedSuccessor {
@@ -4957,7 +4979,7 @@ mod subst_target_set_tests {
                         value: IntegerValue::Unsigned(2),
                     },
                     constraint: keys.materialize_i64,
-                    operands: vec![SelectedOperand {
+                    operands: (vec![SelectedOperand {
                         operand: 0,
                         virtual_register: VirtualRegisterId(1),
                         access: RegisterOperandAccess::Def,
@@ -4965,10 +4987,11 @@ mod subst_target_set_tests {
                         fixed_view: None,
                         tied_to: None,
                         early_clobber: false,
-                    }],
-                    implicit_uses: mat_row.implicit_uses.clone(),
-                    implicit_defs: mat_row.implicit_defs.clone(),
-                    clobbers: mat_row.clobbers.clone(),
+                    }])
+                    .into(),
+                    implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                    clobbers: (mat_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 }],
                 terminator: SelectedTerminator::Jump {
@@ -4976,10 +4999,10 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(5),
                         kind: SelectedInstructionKind::Jump,
                         constraint: keys.jump,
-                        operands: Vec::new(),
-                        implicit_uses: jump_row.implicit_uses.clone(),
-                        implicit_defs: jump_row.implicit_defs.clone(),
-                        clobbers: jump_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
+                        clobbers: (jump_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     successor: selected_instructions::SelectedSuccessor {
@@ -5003,7 +5026,7 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(6),
                         kind: SelectedInstructionKind::ReturnScalar,
                         constraint: keys.return_i64,
-                        operands: vec![SelectedOperand {
+                        operands: (vec![SelectedOperand {
                             operand: 0,
                             virtual_register: VirtualRegisterId(1),
                             access: RegisterOperandAccess::Use,
@@ -5011,10 +5034,11 @@ mod subst_target_set_tests {
                             fixed_view: ret_row.operands[0].fixed_view,
                             tied_to: None,
                             early_clobber: false,
-                        }],
-                        implicit_uses: ret_row.implicit_uses.clone(),
-                        implicit_defs: ret_row.implicit_defs.clone(),
-                        clobbers: ret_row.clobbers.clone(),
+                        }])
+                        .into(),
+                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                        clobbers: (ret_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     psi_return_edge: semantic_vocabulary::EdgeId::new(4).unwrap(),
@@ -5087,10 +5111,10 @@ mod subst_target_set_tests {
                 value: IntegerValue::Unsigned(val),
             },
             constraint: keys.materialize_i64,
-            operands: vec![op(0, dst, RegisterOperandAccess::Def)],
-            implicit_uses: mat_row.implicit_uses.clone(),
-            implicit_defs: mat_row.implicit_defs.clone(),
-            clobbers: mat_row.clobbers.clone(),
+            operands: (vec![op(0, dst, RegisterOperandAccess::Def)]).into(),
+            implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+            clobbers: (mat_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let mk_jump_term =
@@ -5099,10 +5123,10 @@ mod subst_target_set_tests {
                     id: SelectedInstructionId(id),
                     kind: SelectedInstructionKind::Jump,
                     constraint: keys.jump,
-                    operands: Vec::new(),
-                    implicit_uses: jump_row.implicit_uses.clone(),
-                    implicit_defs: jump_row.implicit_defs.clone(),
-                    clobbers: jump_row.clobbers.clone(),
+                    operands: Default::default(),
+                    implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
+                    clobbers: (jump_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 successor: selected_instructions::SelectedSuccessor {
@@ -5128,10 +5152,10 @@ mod subst_target_set_tests {
                     id: SelectedInstructionId(3),
                     kind: SelectedInstructionKind::CompareI64Zero,
                     constraint: keys.compare_i64_zero,
-                    operands: vec![op(0, 0, RegisterOperandAccess::Use)],
-                    implicit_uses: cmp_row.implicit_uses.clone(),
-                    implicit_defs: cmp_row.implicit_defs.clone(),
-                    clobbers: cmp_row.clobbers.clone(),
+                    operands: (vec![op(0, 0, RegisterOperandAccess::Use)]).into(),
+                    implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
+                    clobbers: (cmp_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
             ],
@@ -5140,10 +5164,10 @@ mod subst_target_set_tests {
                     id: SelectedInstructionId(4),
                     kind: SelectedInstructionKind::ConditionalBranchNonZero,
                     constraint: keys.conditional_branch,
-                    operands: Vec::new(),
-                    implicit_uses: br_row.implicit_uses.clone(),
-                    implicit_defs: br_row.implicit_defs.clone(),
-                    clobbers: br_row.clobbers.clone(),
+                    operands: Default::default(),
+                    implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (br_row.implicit_defs.as_slice()).into(),
+                    clobbers: (br_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 when_nonzero: selected_instructions::SelectedSuccessor {
@@ -5177,13 +5201,14 @@ mod subst_target_set_tests {
                     id: SelectedInstructionId(5),
                     kind: SelectedInstructionKind::CopyI64,
                     constraint: keys.copy_i64,
-                    operands: vec![
+                    operands: (vec![
                         op(0, 1, RegisterOperandAccess::Use),
                         op(1, 2, RegisterOperandAccess::Def),
-                    ],
-                    implicit_uses: copy_row.implicit_uses.clone(),
-                    implicit_defs: copy_row.implicit_defs.clone(),
-                    clobbers: copy_row.clobbers.clone(),
+                    ])
+                    .into(),
+                    implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
+                    clobbers: (copy_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 mk_mat(6, 1, 10),
@@ -5206,7 +5231,7 @@ mod subst_target_set_tests {
                     id: SelectedInstructionId(10),
                     kind: SelectedInstructionKind::ReturnScalar,
                     constraint: keys.return_i64,
-                    operands: vec![SelectedOperand {
+                    operands: (vec![SelectedOperand {
                         operand: 0,
                         virtual_register: VirtualRegisterId(2),
                         access: RegisterOperandAccess::Use,
@@ -5214,10 +5239,11 @@ mod subst_target_set_tests {
                         fixed_view: ret_row.operands[0].fixed_view,
                         tied_to: None,
                         early_clobber: false,
-                    }],
-                    implicit_uses: ret_row.implicit_uses.clone(),
-                    implicit_defs: ret_row.implicit_defs.clone(),
-                    clobbers: ret_row.clobbers.clone(),
+                    }])
+                    .into(),
+                    implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                    clobbers: (ret_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 psi_return_edge: semantic_vocabulary::EdgeId::new(5).unwrap(),
@@ -5317,10 +5343,10 @@ mod subst_target_set_tests {
                 value: IntegerValue::Unsigned(val),
             },
             constraint: keys.materialize_i64,
-            operands: vec![op(0, dst, RegisterOperandAccess::Def)],
-            implicit_uses: mat_row.implicit_uses.clone(),
-            implicit_defs: mat_row.implicit_defs.clone(),
-            clobbers: mat_row.clobbers.clone(),
+            operands: (vec![op(0, dst, RegisterOperandAccess::Def)]).into(),
+            implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+            clobbers: (mat_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         };
 
@@ -5349,10 +5375,10 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(2),
                         kind: SelectedInstructionKind::CompareI64Zero,
                         constraint: keys.compare_i64_zero,
-                        operands: vec![op(0, 0, RegisterOperandAccess::Use)],
-                        implicit_uses: cmp_row.implicit_uses.clone(),
-                        implicit_defs: cmp_row.implicit_defs.clone(),
-                        clobbers: cmp_row.clobbers.clone(),
+                        operands: (vec![op(0, 0, RegisterOperandAccess::Use)]).into(),
+                        implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
+                        clobbers: (cmp_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                 ],
@@ -5361,10 +5387,10 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(3),
                         kind: SelectedInstructionKind::ConditionalBranchNonZero,
                         constraint: keys.conditional_branch,
-                        operands: Vec::new(),
-                        implicit_uses: br_row.implicit_uses.clone(),
-                        implicit_defs: br_row.implicit_defs.clone(),
-                        clobbers: br_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (br_row.implicit_defs.as_slice()).into(),
+                        clobbers: (br_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     when_nonzero: selected_instructions::SelectedSuccessor {
@@ -5398,10 +5424,10 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(4),
                         kind: SelectedInstructionKind::Jump,
                         constraint: keys.jump,
-                        operands: Vec::new(),
-                        implicit_uses: jump_row.implicit_uses.clone(),
-                        implicit_defs: jump_row.implicit_defs.clone(),
-                        clobbers: jump_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
+                        clobbers: (jump_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     successor: selected_instructions::SelectedSuccessor {
@@ -5425,10 +5451,10 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(5),
                         kind: SelectedInstructionKind::Jump,
                         constraint: keys.jump,
-                        operands: Vec::new(),
-                        implicit_uses: jump_row.implicit_uses.clone(),
-                        implicit_defs: jump_row.implicit_defs.clone(),
-                        clobbers: jump_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
+                        clobbers: (jump_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     successor: selected_instructions::SelectedSuccessor {
@@ -5457,7 +5483,7 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(7),
                         kind: SelectedInstructionKind::ReturnScalar,
                         constraint: keys.return_i64,
-                        operands: vec![SelectedOperand {
+                        operands: (vec![SelectedOperand {
                             operand: 0,
                             virtual_register: param_v,
                             access: RegisterOperandAccess::Use,
@@ -5465,10 +5491,11 @@ mod subst_target_set_tests {
                             fixed_view: ret_row.operands[0].fixed_view,
                             tied_to: None,
                             early_clobber: false,
-                        }],
-                        implicit_uses: ret_row.implicit_uses.clone(),
-                        implicit_defs: ret_row.implicit_defs.clone(),
-                        clobbers: ret_row.clobbers.clone(),
+                        }])
+                        .into(),
+                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                        clobbers: (ret_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     psi_return_edge: semantic_vocabulary::EdgeId::new(5).unwrap(),
@@ -5585,7 +5612,7 @@ mod subst_target_set_tests {
                     id: SelectedInstructionId(1),
                     kind: SelectedInstructionKind::CompareI64Zero,
                     constraint: keys.compare_i64_zero,
-                    operands: vec![SelectedOperand {
+                    operands: (vec![SelectedOperand {
                         operand: 0,
                         virtual_register: VirtualRegisterId(0),
                         access: RegisterOperandAccess::Use,
@@ -5593,10 +5620,11 @@ mod subst_target_set_tests {
                         fixed_view: None,
                         tied_to: None,
                         early_clobber: false,
-                    }],
-                    implicit_uses: cmp_row.implicit_uses.clone(),
-                    implicit_defs: cmp_row.implicit_defs.clone(),
-                    clobbers: cmp_row.clobbers.clone(),
+                    }])
+                    .into(),
+                    implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
+                    clobbers: (cmp_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 }],
                 terminator: SelectedTerminator::ConditionalBranch {
@@ -5604,10 +5632,10 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(2),
                         kind: SelectedInstructionKind::ConditionalBranchNonZero,
                         constraint: keys.conditional_branch,
-                        operands: Vec::new(),
-                        implicit_uses: br_row.implicit_uses.clone(),
-                        implicit_defs: br_row.implicit_defs.clone(),
-                        clobbers: br_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (br_row.implicit_defs.as_slice()).into(),
+                        clobbers: (br_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     when_nonzero: selected_instructions::SelectedSuccessor {
@@ -5641,10 +5669,10 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(3),
                         kind: SelectedInstructionKind::Jump,
                         constraint: keys.jump,
-                        operands: Vec::new(),
-                        implicit_uses: jump_row.implicit_uses.clone(),
-                        implicit_defs: jump_row.implicit_defs.clone(),
-                        clobbers: jump_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
+                        clobbers: (jump_row.clobbers.as_slice()).into(),
                         provenance: mk_work_prov(10, 1),
                     },
                     successor: selected_instructions::SelectedSuccessor {
@@ -5668,10 +5696,10 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(4),
                         kind: SelectedInstructionKind::Jump,
                         constraint: keys.jump,
-                        operands: Vec::new(),
-                        implicit_uses: jump_row.implicit_uses.clone(),
-                        implicit_defs: jump_row.implicit_defs.clone(),
-                        clobbers: jump_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
+                        clobbers: (jump_row.clobbers.as_slice()).into(),
                         provenance: mk_work_prov(20, else_units),
                     },
                     successor: selected_instructions::SelectedSuccessor {
@@ -5695,10 +5723,10 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(5),
                         kind: SelectedInstructionKind::ReturnUnit,
                         constraint: keys.return_unit,
-                        operands: Vec::new(),
-                        implicit_uses: ret_row.implicit_uses.clone(),
-                        implicit_defs: ret_row.implicit_defs.clone(),
-                        clobbers: ret_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                        clobbers: (ret_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     psi_return_edge: semantic_vocabulary::EdgeId::new(5).unwrap(),
@@ -5781,7 +5809,7 @@ mod subst_target_set_tests {
                 value: semantic_vocabulary::IntegerValue::Unsigned(7),
             },
             constraint: keys.materialize_i64,
-            operands: vec![SelectedOperand {
+            operands: (vec![SelectedOperand {
                 operand: 0,
                 virtual_register: scratch_vreg,
                 access: RegisterOperandAccess::Def,
@@ -5789,10 +5817,11 @@ mod subst_target_set_tests {
                 fixed_view: None,
                 tied_to: None,
                 early_clobber: false,
-            }],
-            implicit_uses: mat_row.implicit_uses.clone(),
-            implicit_defs: mat_row.implicit_defs.clone(),
-            clobbers: mat_row.clobbers.clone(),
+            }])
+            .into(),
+            implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+            clobbers: (mat_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         });
         assert!(
@@ -5885,7 +5914,7 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(1),
                         kind: SelectedInstructionKind::BranchIfNonZeroI64,
                         constraint: keys.conditional_branch,
-                        operands: vec![SelectedOperand {
+                        operands: (vec![SelectedOperand {
                             operand: 0,
                             virtual_register: VirtualRegisterId(0),
                             access: RegisterOperandAccess::Use,
@@ -5893,10 +5922,11 @@ mod subst_target_set_tests {
                             fixed_view: None,
                             tied_to: None,
                             early_clobber: early_clobber_arm,
-                        }],
-                        implicit_uses: br_row.implicit_uses.clone(),
-                        implicit_defs: br_row.implicit_defs.clone(),
-                        clobbers: br_row.clobbers.clone(),
+                        }])
+                        .into(),
+                        implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (br_row.implicit_defs.as_slice()).into(),
+                        clobbers: (br_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     when_nonzero: selected_instructions::SelectedSuccessor {
@@ -5930,10 +5960,10 @@ mod subst_target_set_tests {
                         value: IntegerValue::Unsigned(11),
                     },
                     constraint: keys.materialize_i64,
-                    operands: vec![mat_then_op],
-                    implicit_uses: mat_row.implicit_uses.clone(),
-                    implicit_defs: mat_row.implicit_defs.clone(),
-                    clobbers: mat_row.clobbers.clone(),
+                    operands: (vec![mat_then_op]).into(),
+                    implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                    clobbers: (mat_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 }],
                 terminator: SelectedTerminator::Jump {
@@ -5941,10 +5971,10 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(3),
                         kind: SelectedInstructionKind::Jump,
                         constraint: keys.jump,
-                        operands: Vec::new(),
-                        implicit_uses: jump_row.implicit_uses.clone(),
-                        implicit_defs: jump_row.implicit_defs.clone(),
-                        clobbers: jump_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
+                        clobbers: (jump_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     successor: selected_instructions::SelectedSuccessor {
@@ -5968,10 +5998,10 @@ mod subst_target_set_tests {
                         value: IntegerValue::Unsigned(22),
                     },
                     constraint: keys.materialize_i64,
-                    operands: vec![mat_else_op],
-                    implicit_uses: mat_row.implicit_uses.clone(),
-                    implicit_defs: mat_row.implicit_defs.clone(),
-                    clobbers: mat_row.clobbers.clone(),
+                    operands: (vec![mat_else_op]).into(),
+                    implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                    clobbers: (mat_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 }],
                 terminator: SelectedTerminator::Jump {
@@ -5979,10 +6009,10 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(5),
                         kind: SelectedInstructionKind::Jump,
                         constraint: keys.jump,
-                        operands: Vec::new(),
-                        implicit_uses: jump_row.implicit_uses.clone(),
-                        implicit_defs: jump_row.implicit_defs.clone(),
-                        clobbers: jump_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
+                        clobbers: (jump_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     successor: selected_instructions::SelectedSuccessor {
@@ -6007,10 +6037,10 @@ mod subst_target_set_tests {
                             id: SelectedInstructionId(6),
                             kind: SelectedInstructionKind::Jump,
                             constraint: keys.jump,
-                            operands: Vec::new(),
-                            implicit_uses: jump_row.implicit_uses.clone(),
-                            implicit_defs: jump_row.implicit_defs.clone(),
-                            clobbers: jump_row.clobbers.clone(),
+                            operands: Default::default(),
+                            implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
+                            implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
+                            clobbers: (jump_row.clobbers.as_slice()).into(),
                             provenance: SelectedInstructionProvenance::default(),
                         },
                         successor: selected_instructions::SelectedSuccessor {
@@ -6043,10 +6073,10 @@ mod subst_target_set_tests {
                             id: SelectedInstructionId(6),
                             kind: SelectedInstructionKind::ReturnUnit,
                             constraint: keys.return_unit,
-                            operands: Vec::new(),
-                            implicit_uses: ret_row.implicit_uses.clone(),
-                            implicit_defs: ret_row.implicit_defs.clone(),
-                            clobbers: ret_row.clobbers.clone(),
+                            operands: Default::default(),
+                            implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                            implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                            clobbers: (ret_row.clobbers.as_slice()).into(),
                             provenance: SelectedInstructionProvenance::default(),
                         },
                         psi_return_edge: semantic_vocabulary::EdgeId::new(5).unwrap(),
@@ -6101,10 +6131,10 @@ mod subst_target_set_tests {
                             id: SelectedInstructionId(7),
                             kind: SelectedInstructionKind::ReturnUnit,
                             constraint: keys.return_unit,
-                            operands: Vec::new(),
-                            implicit_uses: ret_row.implicit_uses.clone(),
-                            implicit_defs: ret_row.implicit_defs.clone(),
-                            clobbers: ret_row.clobbers.clone(),
+                            operands: Default::default(),
+                            implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                            implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                            clobbers: (ret_row.clobbers.as_slice()).into(),
                             provenance: SelectedInstructionProvenance::default(),
                         },
                         psi_return_edge: semantic_vocabulary::EdgeId::new(6).unwrap(),
@@ -6174,7 +6204,7 @@ mod subst_target_set_tests {
                             value: IntegerValue::Unsigned(7),
                         },
                         constraint: keys.materialize_i64,
-                        operands: vec![SelectedOperand {
+                        operands: (vec![SelectedOperand {
                             operand: 0,
                             virtual_register: VirtualRegisterId(1),
                             access: RegisterOperandAccess::Def,
@@ -6182,17 +6212,18 @@ mod subst_target_set_tests {
                             fixed_view: None,
                             tied_to: None,
                             early_clobber: false,
-                        }],
-                        implicit_uses: mat_row.implicit_uses.clone(),
-                        implicit_defs: mat_row.implicit_defs.clone(),
-                        clobbers: mat_row.clobbers.clone(),
+                        }])
+                        .into(),
+                        implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                        clobbers: (mat_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     SelectedInstruction {
                         id: SelectedInstructionId(1),
                         kind: SelectedInstructionKind::CompareI64Zero,
                         constraint: keys.compare_i64_zero,
-                        operands: vec![SelectedOperand {
+                        operands: (vec![SelectedOperand {
                             operand: 0,
                             virtual_register: VirtualRegisterId(0),
                             access: RegisterOperandAccess::Use,
@@ -6200,10 +6231,11 @@ mod subst_target_set_tests {
                             fixed_view: None,
                             tied_to: None,
                             early_clobber: false,
-                        }],
-                        implicit_uses: cmp0_row.implicit_uses.clone(),
-                        implicit_defs: cmp0_row.implicit_defs.clone(),
-                        clobbers: cmp0_row.clobbers.clone(),
+                        }])
+                        .into(),
+                        implicit_uses: (cmp0_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (cmp0_row.implicit_defs.as_slice()).into(),
+                        clobbers: (cmp0_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                 ],
@@ -6212,10 +6244,10 @@ mod subst_target_set_tests {
                         id: SelectedInstructionId(2),
                         kind: SelectedInstructionKind::ConditionalBranchNonZero,
                         constraint: keys.conditional_branch,
-                        operands: Vec::new(),
-                        implicit_uses: cb_row.implicit_uses.clone(),
-                        implicit_defs: cb_row.implicit_defs.clone(),
-                        clobbers: cb_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (cb_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (cb_row.implicit_defs.as_slice()).into(),
+                        clobbers: (cb_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     when_nonzero: selected_instructions::SelectedSuccessor {
@@ -6249,7 +6281,7 @@ mod subst_target_set_tests {
                         value: IntegerValue::Unsigned(1),
                     },
                     constraint: keys.materialize_i64,
-                    operands: vec![SelectedOperand {
+                    operands: (vec![SelectedOperand {
                         operand: 0,
                         virtual_register: VirtualRegisterId(2),
                         access: RegisterOperandAccess::Def,
@@ -6257,10 +6289,11 @@ mod subst_target_set_tests {
                         fixed_view: None,
                         tied_to: None,
                         early_clobber: false,
-                    }],
-                    implicit_uses: mat_row.implicit_uses.clone(),
-                    implicit_defs: mat_row.implicit_defs.clone(),
-                    clobbers: mat_row.clobbers.clone(),
+                    }])
+                    .into(),
+                    implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                    clobbers: (mat_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 }],
                 terminator: if return_diamond {
@@ -6269,10 +6302,10 @@ mod subst_target_set_tests {
                             id: SelectedInstructionId(4),
                             kind: SelectedInstructionKind::ReturnUnit,
                             constraint: keys.return_unit,
-                            operands: Vec::new(),
-                            implicit_uses: ret_row.implicit_uses.clone(),
-                            implicit_defs: ret_row.implicit_defs.clone(),
-                            clobbers: ret_row.clobbers.clone(),
+                            operands: Default::default(),
+                            implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                            implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                            clobbers: (ret_row.clobbers.as_slice()).into(),
                             provenance: SelectedInstructionProvenance::default(),
                         },
                         psi_return_edge: semantic_vocabulary::EdgeId::new(3).unwrap(),
@@ -6283,10 +6316,10 @@ mod subst_target_set_tests {
                             id: SelectedInstructionId(4),
                             kind: SelectedInstructionKind::Jump,
                             constraint: keys.jump,
-                            operands: Vec::new(),
-                            implicit_uses: jump_row.implicit_uses.clone(),
-                            implicit_defs: jump_row.implicit_defs.clone(),
-                            clobbers: jump_row.clobbers.clone(),
+                            operands: Default::default(),
+                            implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
+                            implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
+                            clobbers: (jump_row.clobbers.as_slice()).into(),
                             provenance: SelectedInstructionProvenance::default(),
                         },
                         successor: selected_instructions::SelectedSuccessor {
@@ -6311,7 +6344,7 @@ mod subst_target_set_tests {
                         value: IntegerValue::Unsigned(2),
                     },
                     constraint: keys.materialize_i64,
-                    operands: vec![SelectedOperand {
+                    operands: (vec![SelectedOperand {
                         operand: 0,
                         virtual_register: VirtualRegisterId(3),
                         access: RegisterOperandAccess::Def,
@@ -6319,10 +6352,11 @@ mod subst_target_set_tests {
                         fixed_view: None,
                         tied_to: None,
                         early_clobber: false,
-                    }],
-                    implicit_uses: mat_row.implicit_uses.clone(),
-                    implicit_defs: mat_row.implicit_defs.clone(),
-                    clobbers: mat_row.clobbers.clone(),
+                    }])
+                    .into(),
+                    implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                    clobbers: (mat_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 }],
                 terminator: if return_diamond {
@@ -6331,10 +6365,10 @@ mod subst_target_set_tests {
                             id: SelectedInstructionId(6),
                             kind: SelectedInstructionKind::ReturnUnit,
                             constraint: keys.return_unit,
-                            operands: Vec::new(),
-                            implicit_uses: ret_row.implicit_uses.clone(),
-                            implicit_defs: ret_row.implicit_defs.clone(),
-                            clobbers: ret_row.clobbers.clone(),
+                            operands: Default::default(),
+                            implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                            implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                            clobbers: (ret_row.clobbers.as_slice()).into(),
                             provenance: SelectedInstructionProvenance::default(),
                         },
                         psi_return_edge: semantic_vocabulary::EdgeId::new(4).unwrap(),
@@ -6345,10 +6379,10 @@ mod subst_target_set_tests {
                             id: SelectedInstructionId(6),
                             kind: SelectedInstructionKind::Jump,
                             constraint: keys.jump,
-                            operands: Vec::new(),
-                            implicit_uses: jump_row.implicit_uses.clone(),
-                            implicit_defs: jump_row.implicit_defs.clone(),
-                            clobbers: jump_row.clobbers.clone(),
+                            operands: Default::default(),
+                            implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
+                            implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
+                            clobbers: (jump_row.clobbers.as_slice()).into(),
                             provenance: SelectedInstructionProvenance::default(),
                         },
                         successor: selected_instructions::SelectedSuccessor {
@@ -6377,10 +6411,10 @@ mod subst_target_set_tests {
                             id: SelectedInstructionId(7),
                             kind: SelectedInstructionKind::ReturnUnit,
                             constraint: keys.return_unit,
-                            operands: Vec::new(),
-                            implicit_uses: ret_row.implicit_uses.clone(),
-                            implicit_defs: ret_row.implicit_defs.clone(),
-                            clobbers: ret_row.clobbers.clone(),
+                            operands: Default::default(),
+                            implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                            implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                            clobbers: (ret_row.clobbers.as_slice()).into(),
                             provenance: SelectedInstructionProvenance::default(),
                         },
                         psi_return_edge: semantic_vocabulary::EdgeId::new(5).unwrap(),

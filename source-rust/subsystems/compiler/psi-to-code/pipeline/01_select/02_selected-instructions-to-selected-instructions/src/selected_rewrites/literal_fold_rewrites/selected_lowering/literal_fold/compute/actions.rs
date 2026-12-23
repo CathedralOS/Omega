@@ -513,9 +513,9 @@ mod tests {
             kind,
             constraint: key,
             operands,
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance,
         };
         let mk_op = |operand, vreg, access| SelectedOperand {
@@ -533,7 +533,7 @@ mod tests {
             SelectedInstructionKind::MaterializeI64 {
                 value: IntegerValue::Unsigned(5),
             },
-            vec![mk_op(0, 1, RegisterOperandAccess::Def)],
+            vec![mk_op(0, 1, RegisterOperandAccess::Def)].into(),
             lit_prov.clone(),
         );
         assert!(producer_record_admits(&lit));
@@ -594,7 +594,7 @@ mod tests {
                         SelectedInstructionKind::MaterializeI64 {
                             value: IntegerValue::Unsigned(5),
                         },
-                        vec![mk_op(0, 1, RegisterOperandAccess::Def)],
+                        vec![mk_op(0, 1, RegisterOperandAccess::Def)].into(),
                         lit_prov.clone(),
                     ),
                     mid,
@@ -605,7 +605,8 @@ mod tests {
                             mk_op(0, 0, RegisterOperandAccess::Use),
                             mk_op(1, 1, RegisterOperandAccess::Use),
                             mk_op(2, 2, RegisterOperandAccess::Def),
-                        ],
+                        ]
+                        .into(),
                         SelectedInstructionProvenance::default(),
                     ),
                 ],
@@ -613,7 +614,7 @@ mod tests {
                     instruction: mk_inst(
                         4,
                         SelectedInstructionKind::ReturnUnit,
-                        Vec::new(),
+                        Vec::new().into(),
                         SelectedInstructionProvenance::default(),
                     ),
                     psi_return_edge: EdgeId::new(1).unwrap(),
@@ -627,7 +628,8 @@ mod tests {
             vec![
                 mk_op(0, 0, RegisterOperandAccess::Use),
                 mk_op(1, 3, RegisterOperandAccess::Def),
-            ],
+            ]
+            .into(),
             SelectedInstructionProvenance::default(),
         );
         let plain_fn = build_func(plain_mid.clone(), None);
@@ -658,7 +660,8 @@ mod tests {
                 mk_op(0, 0, RegisterOperandAccess::Use),
                 mk_op(1, 0, RegisterOperandAccess::Use),
                 mk_op(2, 3, RegisterOperandAccess::Def),
-            ],
+            ]
+            .into(),
             SelectedInstructionProvenance::default(),
         );
         let trap_fn = build_func(trap_mid, None);

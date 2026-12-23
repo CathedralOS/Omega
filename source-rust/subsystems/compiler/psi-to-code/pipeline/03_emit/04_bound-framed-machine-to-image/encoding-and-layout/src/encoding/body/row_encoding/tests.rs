@@ -42,7 +42,7 @@ fn fixture() -> (
             family: RegisterConstraintFamily::Instruction,
             variant: 0,
         },
-        operands: vec![SelectedOperand {
+        operands: (vec![SelectedOperand {
             operand: 0,
             virtual_register,
             access: RegisterOperandAccess::Def,
@@ -50,10 +50,11 @@ fn fixture() -> (
             fixed_view: None,
             tied_to: None,
             early_clobber: false,
-        }],
-        implicit_uses: vec![],
-        implicit_defs: vec![],
-        clobbers: vec![],
+        }])
+        .into(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: SelectedInstructionProvenance::default(),
     };
     let machine = PostAllocationMachineInstruction {
@@ -257,10 +258,10 @@ fn check_callable_rows(lends_owner: bool) {
         id: SelectedInstructionId(1),
         kind: SelectedInstructionKind::CallScalar { target: callable },
         constraint: constraint.key,
-        operands: Vec::new(),
-        implicit_uses: constraint.implicit_uses.clone(),
-        implicit_defs: constraint.implicit_defs.clone(),
-        clobbers: constraint.clobbers.clone(),
+        operands: Default::default(),
+        implicit_uses: (constraint.implicit_uses.as_slice()).into(),
+        implicit_defs: (constraint.implicit_defs.as_slice()).into(),
+        clobbers: (constraint.clobbers.as_slice()).into(),
         provenance: SelectedInstructionProvenance::default(),
     };
     let mut operands = Vec::new();
@@ -506,10 +507,10 @@ fn narrow_loads_join_catalog_address_encoder_and_receiving_replay_on_four_target
                 id: SelectedInstructionId(1),
                 kind,
                 constraint: declaration.constraint,
-                operands: Vec::new(),
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                operands: Default::default(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             };
             let mut operands = Vec::new();

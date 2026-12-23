@@ -512,9 +512,9 @@ fn fuse_shifted_alu_inner(
                             operand: 2,
                             ..dst_op
                         };
-                        dst_inst.implicit_uses = implicit_uses.clone();
-                        dst_inst.implicit_defs = implicit_defs.clone();
-                        dst_inst.clobbers = clobbers.clone();
+                        dst_inst.implicit_uses = (implicit_uses.clone()).into();
+                        dst_inst.implicit_defs = (implicit_defs.clone()).into();
+                        dst_inst.clobbers = (clobbers.clone()).into();
                         dst_inst.provenance = merged_prov;
                         deleted[sh_pos] = true;
                         uses[sh_idx] = 0;
@@ -1032,7 +1032,7 @@ mod tests {
                 ),
             },
             constraint: keys.add_i64,
-            operands: vec![
+            operands: (vec![
                 selected_instructions::SelectedOperand {
                     operand: 0,
                     virtual_register: VirtualRegisterId(0),
@@ -1060,10 +1060,11 @@ mod tests {
                     tied_to: None,
                     early_clobber: false,
                 },
-            ],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            ])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let (mut trap_fn, c, cat) = make_with_middle(trap_mid);

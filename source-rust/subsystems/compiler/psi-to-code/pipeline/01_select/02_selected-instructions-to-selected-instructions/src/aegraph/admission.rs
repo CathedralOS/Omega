@@ -333,14 +333,15 @@ mod tests {
             id: SelectedInstructionId(7),
             kind: SelectedInstructionKind::WrappingAddI64,
             constraint: RegisterConstraintKey::instruction(0),
-            operands: vec![
+            operands: (vec![
                 op(0, 0, RegisterOperandAccess::Use),
                 op(1, 1, RegisterOperandAccess::Use),
                 op(2, 2, RegisterOperandAccess::Def),
-            ],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            ])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let def_count = [1u32, 1, 1];
@@ -424,13 +425,14 @@ mod tests {
             id: SelectedInstructionId(8),
             kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: 64 },
             constraint: RegisterConstraintKey::instruction(0),
-            operands: vec![
+            operands: (vec![
                 op(0, 0, RegisterOperandAccess::Use),
                 op(1, 2, RegisterOperandAccess::Def),
-            ],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            ])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         assert!(!is_pure_aegraph_inst(
@@ -453,14 +455,15 @@ mod tests {
                 condition: selected_instructions::SelectI64Condition::Equal,
             },
             constraint: select_key,
-            operands: vec![
+            operands: (vec![
                 op(0, 0, RegisterOperandAccess::Use),
                 op(1, 1, RegisterOperandAccess::Use),
                 op(2, 2, RegisterOperandAccess::Def),
-            ],
-            implicit_uses: select_row.implicit_uses.clone(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            ])
+            .into(),
+            implicit_uses: (select_row.implicit_uses.as_slice()).into(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         assert!(is_pure_aegraph_inst(
@@ -507,14 +510,14 @@ mod tests {
             fixed_view: None,
             tied_to: None,
         };
-        let mk_x64 = |kind, ops| SelectedInstruction {
+        let mk_x64 = |kind, ops: Vec<selected_instructions::SelectedOperand>| SelectedInstruction {
             id: SelectedInstructionId(10),
             kind,
             constraint: RegisterConstraintKey::instruction(0),
-            operands: ops,
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            operands: (ops).into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let ok_lea = mk_x64(

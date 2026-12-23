@@ -1585,10 +1585,10 @@ mod tests {
             id: SelectedInstructionId(id),
             kind,
             constraint: RegisterConstraintKey::instruction(0),
-            operands,
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            operands: operands.into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: empty_provenance(),
         }
     }

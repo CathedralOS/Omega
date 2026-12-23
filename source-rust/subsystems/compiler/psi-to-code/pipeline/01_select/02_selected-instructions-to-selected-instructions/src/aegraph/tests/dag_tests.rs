@@ -323,10 +323,10 @@ fn a_rejoined_diamond_compares_shared_and_fused_encodings() {
                 id: SelectedInstructionId(index as u32),
                 kind,
                 constraint,
-                operands: make_operands(row, &registers.map(VirtualRegisterId)),
-                implicit_uses: row.implicit_uses.clone(),
-                implicit_defs: row.implicit_defs.clone(),
-                clobbers: row.clobbers.clone(),
+                operands: make_operands(row, &registers.map(VirtualRegisterId)).into(),
+                implicit_uses: (row.implicit_uses.as_slice()).into(),
+                implicit_defs: (row.implicit_defs.as_slice()).into(),
+                clobbers: (row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             }
         })
@@ -770,7 +770,7 @@ fn duplicate_live_out_exact_adds_preserve_both_proof_tokens() {
         id: SelectedInstructionId(4),
         kind: Kind::CompareI64,
         constraint: keys.compare_i64,
-        operands: vec![
+        operands: (vec![
             selected_instructions::SelectedOperand {
                 operand: 0,
                 virtual_register: VirtualRegisterId(2),
@@ -789,10 +789,11 @@ fn duplicate_live_out_exact_adds_preserve_both_proof_tokens() {
                 tied_to: compare_row.operands[1].tied_to,
                 early_clobber: compare_row.operands[1].early_clobber,
             },
-        ],
-        implicit_uses: compare_row.implicit_uses.clone(),
-        implicit_defs: compare_row.implicit_defs.clone(),
-        clobbers: compare_row.clobbers.clone(),
+        ])
+        .into(),
+        implicit_uses: (compare_row.implicit_uses.as_slice()).into(),
+        implicit_defs: (compare_row.implicit_defs.as_slice()).into(),
+        clobbers: (compare_row.clobbers.as_slice()).into(),
         provenance: SelectedInstructionProvenance::default(),
     };
 

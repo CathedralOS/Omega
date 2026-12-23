@@ -48,10 +48,10 @@ pub(crate) fn instruction(block: u32, kind: SelectedInstructionKind) -> Selected
             family: RegisterConstraintFamily::Instruction,
             variant: 0,
         },
-        operands: Vec::new(),
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
+        operands: Default::default(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: Default::default(),
     }
 }

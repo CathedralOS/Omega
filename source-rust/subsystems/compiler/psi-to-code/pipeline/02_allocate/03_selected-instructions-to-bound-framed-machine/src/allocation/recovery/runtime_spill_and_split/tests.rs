@@ -1863,7 +1863,7 @@ fn materialize_i64_rematerializes_across_edge_transfer_arguments() {
                 value: IntegerValue::Unsigned(1u128 << 30),
             },
             constraint: materialize,
-            operands: vec![SelectedOperand {
+            operands: (vec![SelectedOperand {
                 operand: 0,
                 virtual_register: imm_reg,
                 access: RegisterOperandAccess::Def,
@@ -1871,30 +1871,31 @@ fn materialize_i64_rematerializes_across_edge_transfer_arguments() {
                 fixed_view: None,
                 tied_to: None,
                 early_clobber: false,
-            }],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            }])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let jump_inst = SelectedInstruction {
             id: SelectedInstructionId(1),
             kind: SelectedInstructionKind::Jump,
             constraint: jump,
-            operands: Vec::new(),
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let ret_inst = SelectedInstruction {
             id: SelectedInstructionId(2),
             kind: SelectedInstructionKind::ReturnUnit,
             constraint: ret,
-            operands: Vec::new(),
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let b0 = SelectedBlock {
@@ -3547,7 +3548,7 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
                 id: SelectedInstructionId(id),
                 kind,
                 constraint: row.key,
-                operands: row
+                operands: (row
                     .operands
                     .iter()
                     .zip(regs)
@@ -3560,10 +3561,11 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
                         tied_to: op.tied_to,
                         early_clobber: op.early_clobber,
                     })
-                    .collect(),
-                implicit_uses: row.implicit_uses.clone(),
-                implicit_defs: row.implicit_defs.clone(),
-                clobbers: row.clobbers.clone(),
+                    .collect::<Vec<_>>())
+                .into(),
+                implicit_uses: (row.implicit_uses.as_slice()).into(),
+                implicit_defs: (row.implicit_defs.as_slice()).into(),
+                clobbers: (row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             }
         };
@@ -4431,7 +4433,7 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
         id: SelectedInstructionId(id),
         kind,
         constraint: row.key,
-        operands: row
+        operands: (row
             .operands
             .iter()
             .zip(regs)
@@ -4444,10 +4446,11 @@ fn direction_b_backward_load_chain_and_self_copy_chain_preserve_other_surviving_
                 tied_to: op.tied_to,
                 early_clobber: op.early_clobber,
             })
-            .collect(),
-        implicit_uses: row.implicit_uses.clone(),
-        implicit_defs: row.implicit_defs.clone(),
-        clobbers: row.clobbers.clone(),
+            .collect::<Vec<_>>())
+        .into(),
+        implicit_uses: (row.implicit_uses.as_slice()).into(),
+        implicit_defs: (row.implicit_defs.as_slice()).into(),
+        clobbers: (row.clobbers.as_slice()).into(),
         provenance: SelectedInstructionProvenance::default(),
     };
 
@@ -4866,7 +4869,7 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
             id: SelectedInstructionId(id),
             kind,
             constraint: row.key,
-            operands: row
+            operands: (row
                 .operands
                 .iter()
                 .zip(vregs.iter().copied())
@@ -4879,10 +4882,11 @@ fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
                     early_clobber: op.early_clobber,
                     virtual_register,
                 })
-                .collect(),
-            implicit_uses: row.implicit_uses.clone(),
-            implicit_defs: row.implicit_defs.clone(),
-            clobbers: row.clobbers.clone(),
+                .collect::<Vec<_>>())
+            .into(),
+            implicit_uses: (row.implicit_uses.as_slice()).into(),
+            implicit_defs: (row.implicit_defs.as_slice()).into(),
+            clobbers: (row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         };
 
@@ -5327,7 +5331,7 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
             id: SelectedInstructionId(id),
             kind,
             constraint: row.key,
-            operands: row
+            operands: (row
                 .operands
                 .iter()
                 .zip(vregs.iter().copied())
@@ -5340,10 +5344,11 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
                     early_clobber: op.early_clobber,
                     virtual_register,
                 })
-                .collect(),
-            implicit_uses: row.implicit_uses.clone(),
-            implicit_defs: row.implicit_defs.clone(),
-            clobbers: row.clobbers.clone(),
+                .collect::<Vec<_>>())
+            .into(),
+            implicit_uses: (row.implicit_uses.as_slice()).into(),
+            implicit_defs: (row.implicit_defs.as_slice()).into(),
+            clobbers: (row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         };
 
@@ -5954,9 +5959,9 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
                         early_clobber: spec.early_clobber,
                     })
                     .collect(),
-                implicit_uses: row.implicit_uses.clone(),
-                implicit_defs: row.implicit_defs.clone(),
-                clobbers: row.clobbers.clone(),
+                implicit_uses: row.implicit_uses.as_slice().into(),
+                implicit_defs: row.implicit_defs.as_slice().into(),
+                clobbers: row.clobbers.as_slice().into(),
                 provenance: SelectedInstructionProvenance::default(),
             }
         };
@@ -6477,7 +6482,7 @@ fn runtime_spill_retains_immediate_post_def_use_unless_per_use_or_sole_use() {
                 id: SelectedInstructionId(id),
                 kind,
                 constraint: row.key,
-                operands: row
+                operands: (row
                     .operands
                     .iter()
                     .zip(vregs)
@@ -6490,10 +6495,11 @@ fn runtime_spill_retains_immediate_post_def_use_unless_per_use_or_sole_use() {
                         tied_to: spec.tied_to,
                         early_clobber: spec.early_clobber,
                     })
-                    .collect(),
-                implicit_uses: row.implicit_uses.clone(),
-                implicit_defs: row.implicit_defs.clone(),
-                clobbers: row.clobbers.clone(),
+                    .collect::<Vec<_>>())
+                .into(),
+                implicit_uses: (row.implicit_uses.as_slice()).into(),
+                implicit_defs: (row.implicit_defs.as_slice()).into(),
+                clobbers: (row.clobbers.as_slice()).into(),
                 provenance: Default::default(),
             }
         };
@@ -6721,7 +6727,7 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
                 id: SelectedInstructionId(id),
                 kind,
                 constraint: row.key,
-                operands: row
+                operands: (row
                     .operands
                     .iter()
                     .zip(vregs)
@@ -6734,10 +6740,11 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
                         tied_to: spec.tied_to,
                         early_clobber: spec.early_clobber,
                     })
-                    .collect(),
-                implicit_uses: row.implicit_uses.clone(),
-                implicit_defs: row.implicit_defs.clone(),
-                clobbers: row.clobbers.clone(),
+                    .collect::<Vec<_>>())
+                .into(),
+                implicit_uses: (row.implicit_uses.as_slice()).into(),
+                implicit_defs: (row.implicit_defs.as_slice()).into(),
+                clobbers: (row.clobbers.as_slice()).into(),
                 provenance: Default::default(),
             }
         };
@@ -9823,10 +9830,10 @@ fn runtime_spill_and_rematerialization_refuse_borrowed_case_dispatch_pointer() {
                         id: SelectedInstructionId(10),
                         kind: SelectedInstructionKind::Jump,
                         constraint: jump_row.key,
-                        operands: Vec::new(),
-                        implicit_uses: jump_row.implicit_uses.clone(),
-                        implicit_defs: jump_row.implicit_defs.clone(),
-                        clobbers: jump_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
+                        clobbers: (jump_row.clobbers.as_slice()).into(),
                         provenance: Default::default(),
                     },
                     successor: SelectedSuccessor {
@@ -9850,10 +9857,10 @@ fn runtime_spill_and_rematerialization_refuse_borrowed_case_dispatch_pointer() {
                         id: SelectedInstructionId(11),
                         kind: SelectedInstructionKind::ReturnUnit,
                         constraint: ret_row.key,
-                        operands: Vec::new(),
-                        implicit_uses: ret_row.implicit_uses.clone(),
-                        implicit_defs: ret_row.implicit_defs.clone(),
-                        clobbers: ret_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                        clobbers: (ret_row.clobbers.as_slice()).into(),
                         provenance: Default::default(),
                     },
                     psi_return_edge: EdgeId::new(2).unwrap(),
@@ -9946,7 +9953,7 @@ fn multi_def_instruction_result_with_pre_origin_use_admits_spill_and_refuses_und
                 id,
                 kind,
                 constraint: row.key,
-                operands: row
+                operands: (row
                     .operands
                     .iter()
                     .zip(ops)
@@ -9959,10 +9966,11 @@ fn multi_def_instruction_result_with_pre_origin_use_admits_spill_and_refuses_und
                         tied_to: spec.tied_to,
                         early_clobber: spec.early_clobber,
                     })
-                    .collect(),
-                implicit_uses: row.implicit_uses.clone(),
-                implicit_defs: row.implicit_defs.clone(),
-                clobbers: row.clobbers.clone(),
+                    .collect::<Vec<_>>())
+                .into(),
+                implicit_uses: (row.implicit_uses.as_slice()).into(),
+                implicit_defs: (row.implicit_defs.as_slice()).into(),
+                clobbers: (row.clobbers.as_slice()).into(),
                 provenance: Default::default(),
             }
         };
@@ -10041,10 +10049,10 @@ fn multi_def_instruction_result_with_pre_origin_use_admits_spill_and_refuses_und
                         id: SelectedInstructionId(100),
                         kind: SelectedInstructionKind::Jump,
                         constraint: jump_row.key,
-                        operands: Vec::new(),
-                        implicit_uses: jump_row.implicit_uses.clone(),
-                        implicit_defs: jump_row.implicit_defs.clone(),
-                        clobbers: jump_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
+                        clobbers: (jump_row.clobbers.as_slice()).into(),
                         provenance: Default::default(),
                     },
                     successor: SelectedSuccessor {
@@ -10068,10 +10076,10 @@ fn multi_def_instruction_result_with_pre_origin_use_admits_spill_and_refuses_und
                         id: SelectedInstructionId(101),
                         kind: SelectedInstructionKind::Jump,
                         constraint: jump_row.key,
-                        operands: Vec::new(),
-                        implicit_uses: jump_row.implicit_uses.clone(),
-                        implicit_defs: jump_row.implicit_defs.clone(),
-                        clobbers: jump_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
+                        clobbers: (jump_row.clobbers.as_slice()).into(),
                         provenance: Default::default(),
                     },
                     successor: SelectedSuccessor {
@@ -10095,10 +10103,10 @@ fn multi_def_instruction_result_with_pre_origin_use_admits_spill_and_refuses_und
                         id: SelectedInstructionId(102),
                         kind: SelectedInstructionKind::ReturnUnit,
                         constraint: ret_row.key,
-                        operands: Vec::new(),
-                        implicit_uses: ret_row.implicit_uses.clone(),
-                        implicit_defs: ret_row.implicit_defs.clone(),
-                        clobbers: ret_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                        clobbers: (ret_row.clobbers.as_slice()).into(),
                         provenance: Default::default(),
                     },
                     psi_return_edge: EdgeId::new(3).unwrap(),

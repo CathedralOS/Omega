@@ -1572,7 +1572,7 @@ fn hoist_entry_parameter_descriptor_loads(
                 byte_offset: offset,
             },
             constraint: candidate.constraint,
-            operands: vec![
+            operands: (vec![
                 SelectedOperand {
                     operand: 0,
                     virtual_register: param_reg,
@@ -1591,10 +1591,11 @@ fn hoist_entry_parameter_descriptor_loads(
                     tied_to: None,
                     early_clobber: false,
                 },
-            ],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            ])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         });
         contracts.memory_accesses.push(SelectedMemoryAccess {
