@@ -772,6 +772,14 @@ machine check_instruction(
                             };
                             match {
                                 result.known -> {
+                                    match !verdict.ranges[lhs_slot].known && a.known {
+                                        true -> |cverdict|::set_value_range(verdict, inst.arg_a, a),
+                                        false -> {}
+                                    };
+                                    match !verdict.ranges[rhs_slot].known && b.known {
+                                        true -> |cverdict|::set_value_range(verdict, inst.arg_b, b),
+                                        false -> {}
+                                    };
                                     |cverdict|::set_value_range(verdict, inst_id, result);
                                     match result.minimum == result.maximum {
                                         true -> {
