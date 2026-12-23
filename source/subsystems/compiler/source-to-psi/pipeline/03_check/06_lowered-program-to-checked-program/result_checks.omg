@@ -385,85 +385,8 @@ machine apply_nonzero_result_lower_bound(
             || local_id == 0u32 || local_slot >= program.locals.length || program.locals[local_slot].is_mutable {
         true -> fact,
         false -> {
-            let init_value: u32 = unique_local_store_value(program, program.machines[machine_slot], local_id);
+            let init_value: u32 = |value_origins|::unique_store(program, local_id);
             lift_from_call_bound(program, init_value, fact, verdict)
-        }
-    }
-}
-
-data StoreSearch [copy] {
-    found_value: u32;
-    ambiguous: bool8;
-}
-
-machine unique_local_store_value(
-    program: @|lpir|::LoweredProgram,
-    machine_row: |lpir|::LoweredMachine,
-    local_id: u32
-) -> u32 {
-    let start_block: u64 = machine_row.block_start as u64;
-    let block_count: u64 = machine_row.block_count as u64;
-    transition start_block > program.blocks.length || block_count > program.blocks.length - start_block {
-        true -> 0u32,
-        false -> {
-            let search: StoreSearch = scan_blocks_for_store(program, local_id, start_block, start_block + block_count, StoreSearch { .. });
-            match search.ambiguous {
-                true -> 0u32,
-                false -> search.found_value
-            }
-        }
-    }
-}
-
-machine scan_blocks_for_store(
-    program: @|lpir|::LoweredProgram,
-    local_id: u32,
-    block_index: u64,
-    block_end: u64,
-    state: StoreSearch
-) -> StoreSearch
-    requires block_index <= block_end && block_end <= program.
-    blocks.length
-    terminates by block_end - block_index {
-    transition block_index == block_end || state.ambiguous {
-        true -> state,
-        false -> {
-            let block_row: |lpir|::LoweredBlock = program.blocks[block_index];
-            let inst_start: u64 = block_row.inst_start as u64;
-            let inst_count: u64 = block_row.inst_count as u64;
-            transition inst_start > program.insts.length || inst_count > program.insts.length - inst_start {
-                true -> StoreSearch { found_value: 0u32, ambiguous: true },
-                false -> {
-                    let next_state: StoreSearch = scan_insts_for_store(program, local_id, inst_start, inst_start + inst_count, state);
-                    scan_blocks_for_store(program, local_id, block_index + 1u64, block_end, next_state)
-                }
-            }
-        }
-    }
-}
-
-machine scan_insts_for_store(
-    program: @|lpir|::LoweredProgram,
-    local_id: u32,
-    inst_index: u64,
-    inst_end: u64,
-    state: StoreSearch
-) -> StoreSearch
-    requires inst_index <= inst_end && inst_end <= program.insts.length
-    terminates by inst_end - inst_index {
-    transition inst_index == inst_end || state.ambiguous {
-        true -> state,
-        false -> {
-            let row: |lpir|::LoweredInst = program.insts[inst_index];
-            let next_state: StoreSearch = match row.op == |lpir|::OP_STORE_LOCAL && row.arg_a == local_id {
-                false -> state,
-                true ->
-                    match state.found_value == 0u32 && row.arg_b != 0u32 {
-                        true -> StoreSearch { found_value: row.arg_b, ambiguous: false },
-                        false -> StoreSearch { found_value: 0u32, ambiguous: true }
-                    }
-            };
-            scan_insts_for_store(program, local_id, inst_index + 1u64, inst_end, next_state)
         }
     }
 }
