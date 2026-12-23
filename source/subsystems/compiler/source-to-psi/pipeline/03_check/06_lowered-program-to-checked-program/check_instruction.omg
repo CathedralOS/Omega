@@ -660,8 +660,8 @@ machine check_instruction(
                             let b: |cverdict|::Interval = |scalar_facts|::interval(verdict, rhs_slot, right.range);
                             let relation: |branch_bounds|::Order = match op == |lpir|::OP_SUB {
                                 false -> |branch_bounds|::Order { less: true, equal: true, greater: true },
-                                true ->
-                                    |subtraction|::order(
+                                true -> {
+                                    let base_ord: |branch_bounds|::Order = |subtraction|::order(
                                         program,
                                         facts,
                                         verdict,
@@ -674,7 +674,25 @@ machine check_instruction(
                                         @workspace.branches[..],
                                         @workspace.dominators[block_local_slot],
                                         @workspace.history
-                                    )
+                                    );
+                                    match base_ord.less && !is_signed && |embed_equations|::proves_value_le(
+                                            program,
+                                            facts,
+                                            verdict,
+                                            workspace,
+                                            machine_idx,
+                                            block_local_slot,
+                                            inst.arg_b,
+                                            inst.arg_a
+                                        ) {
+                                        true -> |branch_bounds|::Order {
+                                                less: false,
+                                                equal: base_ord.equal,
+                                                greater: base_ord.greater
+                                            },
+                                        false -> base_ord
+                                    }
+                                }
                             };
                             let independent: |cverdict|::Interval = |integer_bounds|::exact(op, a, b, relation, effective_width, is_signed);
                             let sum: bool8 = !independent.known && op == |lpir|::OP_ADD && !is_signed && carrier.known && |integer_bounds|::within(

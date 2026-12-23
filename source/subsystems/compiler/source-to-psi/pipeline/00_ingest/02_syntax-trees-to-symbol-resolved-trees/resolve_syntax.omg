@@ -5157,6 +5157,12 @@ machine drain_worklist(
                                     false -> BodyDemand::Reference
                                 };
                                 request_body(resolved, target, false, demand);
+                                match application.arguments.count > 0u32 && application.member.arena_index != 0u32 && target != SYMBOL_NONE && (target as u64) <= MAX_SYMBOLS
+                                        && resolved.symbol_kind[(target -1u32) as u64] == KIND_VARIANT {
+                                    true ->
+                                        enqueue_rows(stack, application.arguments, tables.expressions.static_count, WORK_STATIC_TYPE, scope_symbol, resolved),
+                                    false -> {}
+                                };
                             },
                             |exprs|::ExpressionNode::Call { value } -> {
                                 let description: bool8 = resolve_description(source, tables, value, slot, handle.generation, scope_symbol, resolved);

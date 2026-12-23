@@ -1,6 +1,9 @@
 // Retain declaration order for records and sums while the syntax page
 // is available. Each case starts its own sequence of field positions.
+use read/proofs/data_bounds.omg;
 use read/proofs/numeric_policy.omg as policies;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
@@ -912,8 +915,279 @@ public machine lower(
                     }
                 },
                 definition.supply_mode != |semantics|::SUPPLY_CHECKED_SHAPE || definition.quotient.carrier.arena_index != 0 || definition.access_policy.arena_index != 0 || definition.retired.count != 0 -> {},
-                _ -> append_fields(tables, resolved, typed, prepared, owner, false, base, count, program)
+                _ -> {
+                    append_fields(tables, resolved, typed, prepared, owner, false, base, count, program);
+                    retain_backed_region_field_no_wrap(tables, resolved, owner, base, 0u64, count, program)
+                }
             }
+        }
+    }
+}
+
+machine type_ident_name_id(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    ident: |ids|::Identifier
+) -> u32 {
+    let span: |rel|::SyntaxSpan = ident.source_span.span;
+    let start: u64 = ident.owned_start;
+    let len: u64 = ident.owned_len;
+    transition {
+        ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= tables.spellings.length ->
+            |symbols|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(@tables.spellings, span.start, span.end)),
+        ident.kind == |ids|::IDENT_KIND_OWNED && start <= tables.type_references.generated_names.owned_len && tables.type_references.generated_names.owned_len <= tables.type_references.generated_names.owned_bytes.length && len <= tables.type_references.generated_names.owned_len - start ->
+            |symbols|::lookup_name_id(@resolved.names, @tables.type_references.generated_names.owned_bytes[start..start + len]),
+        _ -> 0u32
+    }
+}
+
+machine constraint_has_backed(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    backed_name: u32,
+    start: u64,
+    offset: u64,
+    count: u64
+) -> bool8
+    requires offset <= count
+    terminates by count - offset {
+    let c_idx: u64 = start +| offset;
+    transition offset >= count || backed_name == 0u32 || c_idx >= tables.type_references.constraints.length {
+        true -> false,
+        false -> {
+            let c: |references|::DomainConstraint = tables.type_references.constraints[c_idx];
+            let p_start: u64 = c.name.path.start.arena_index as u64;
+            let p_count: u64 = c.name.path.count as u64;
+            let last_idx: u64 = (p_start -| 1u64) +| (p_count -| 1u64);
+            let is_backed: bool8 = match p_start > 0u64 && p_count > 0u64 && last_idx < tables.type_references.names.length {
+                true -> type_ident_name_id(tables, resolved, tables.type_references.names[last_idx]) == backed_name,
+                false -> false
+            };
+            transition is_backed {
+                true -> true,
+                false -> constraint_has_backed(tables, resolved, backed_name, start, offset + 1u64, count)
+            }
+        }
+    }
+}
+
+machine find_owner_field_ordinal(
+    program: @|ir|::LoweredProgram,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    name_id: u32
+) -> u32 {
+    transition name_id == 0u32 {
+        true -> 0u32,
+        false ->
+            match |ir|::record_for(program, owner) {
+                |ir|::SourceRecord::Fields { first, count } -> scan(program, resolved, first as u64, 0u64, count as u64, name_id),
+                _ -> 0u32
+            }
+    }
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        first: u64,
+        offset: u64,
+        count: u64,
+        name_id: u32
+    ) -> u32
+        requires offset <= count
+        terminates by count - offset {
+        let f_idx: u64 = first +| offset;
+        transition offset >= count || f_idx >= program.fields.length || offset >= 4294967295u64 {
+            true -> 0u32,
+            false -> {
+                let sym: u64 = program.fields[f_idx].symbol as u64;
+                let matches: bool8 = sym > 0u64 && sym <= resolved.symbol_name.length && resolved.symbol_name[sym - 1u64] == name_id;
+                transition matches {
+                    true -> (offset + 1u64) as u32,
+                    false -> scan(program, resolved, first, offset + 1u64, count, name_id)
+                }
+            }
+        }
+    }
+}
+
+machine has_attached_domain(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner_sym: u32,
+    leaf_name: u32
+) -> bool8 {
+    let o_slot: u64 = (owner_sym as u64) -| 1u64;
+    let limit: u64 = match resolved.domain_count <= resolved.domains.length {
+        true -> resolved.domain_count,
+        false -> resolved.domains.length
+    };
+    transition owner_sym == 0u32 || o_slot >= resolved.symbol_name.length || o_slot >= resolved.symbol_parent.length || leaf_name == 0u32 {
+        true -> false,
+        false -> scan(resolved, resolved.symbol_name[o_slot], resolved.symbol_parent[o_slot], leaf_name, 0u64, limit)
+    }
+
+    machine scan(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        owner_name: u32,
+        owner_scope: u32,
+        leaf_name: u32,
+        idx: u64,
+        limit: u64
+    ) -> bool8
+        requires idx <= limit && limit <= resolved.domains.length
+        terminates by limit - idx {
+        transition idx >= limit {
+            true -> false,
+            false -> {
+                let item: |symbols|::MembershipDomain = resolved.domains[idx];
+                transition item.leaf_name == leaf_name && item.owner_name == owner_name && item.owner_scope == owner_scope {
+                    true -> true,
+                    false -> scan(resolved, owner_name, owner_scope, leaf_name, idx + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+machine type_arg_sibling_field_ord(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    owner: u32,
+    arg_handle: |rel|::PageHandle
+) -> u32 {
+    let idx: u64 = arg_handle.arena_index as u64;
+    transition idx == 0u64 || idx > tables.type_references.nodes.length {
+        true -> 0u32,
+        false ->
+            match tables.type_references.nodes[idx - 1u64] {
+                |references|::TypeReferenceNode::Named { name } -> {
+                    let first: u64 = name.path.start.arena_index as u64;
+                    transition name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1u32 && first > 0u64 && first <= tables.type_references.names.length {
+                        true -> {
+                            let nid: u32 = type_ident_name_id(tables, resolved, tables.type_references.names[first - 1u64]);
+                            find_owner_field_ordinal(program, resolved, owner, nid)
+                        },
+                        false -> 0u32
+                    }
+                },
+                |references|::TypeReferenceNode::ConstExpression { expression } -> {
+                    let eslot: u64 = expression.arena_index as u64;
+                    transition eslot == 0u64 || eslot > resolved.expr_syms.length {
+                        true -> 0u32,
+                        false -> {
+                            let fsym: u64 = resolved.expr_syms[eslot - 1u64] as u64;
+                            transition fsym > 0u64 && fsym <= resolved.symbol_name.length {
+                                true -> find_owner_field_ordinal(program, resolved, owner, resolved.symbol_name[fsym - 1u64]),
+                                false -> 0u32
+                            }
+                        }
+                    }
+                },
+                _ -> 0u32
+            }
+    }
+}
+
+machine try_retain_region_field_no_wrap(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    tref: u64,
+    program: @mutable |ir|::LoweredProgram
+) {
+    transition tref == 0u64 || tref > tables.type_references.nodes.length {
+        true -> {},
+        false ->
+            match tables.type_references.nodes[tref - 1u64] {
+                |references|::TypeReferenceNode::Constrained { base_type, constraints } -> {
+                    let bslot: u64 = base_type.arena_index as u64;
+                    let backed_name: u32 = |symbols|::lookup_name_id(@resolved.names, "Backed");
+                    let c_start: u64 = constraints.start.arena_index as u64;
+                    let has_backed: bool8 = c_start > 0u64 && constraints.count > 0u32 && constraint_has_backed(
+                        tables,
+                        resolved,
+                        backed_name,
+                        c_start - 1u64,
+                        0u64,
+                        constraints.count as u64
+                    );
+                    let base_sym: u32 = match bslot > 0u64 && bslot <= resolved.type_syms.length {
+                        true -> resolved.type_syms[bslot - 1u64],
+                        false -> 0u32
+                    };
+                    let is_region_backed: bool8 = has_backed && base_sym != 0u32 && (base_sym as u64) <= resolved.symbol_name.length && |symbols|::name_equals(
+                        @resolved.names,
+                        resolved.symbol_name[(base_sym - 1u32) as u64],
+                        "Region"
+                    ) && has_attached_domain(resolved, base_sym, backed_name);
+                    match is_region_backed && bslot > 0u64 && bslot <= tables.type_references.nodes.length {
+                        true -> retain_from_region_generic(tables, resolved, owner, tables.type_references.nodes[bslot - 1u64], program),
+                        false -> {}
+                    }
+                },
+                _ -> {}
+            }
+    }
+}
+
+machine retain_from_region_generic(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    node: |references|::TypeReferenceNode,
+    program: @mutable |ir|::LoweredProgram
+) {
+    match node {
+        |references|::TypeReferenceNode::Generic { arguments,.. } -> {
+            let a_start: u64 = arguments.start.arena_index as u64;
+            match arguments.count == 5u32 && a_start > 0u64 && a_start + 3u64 < tables.type_references.arguments.length {
+                true -> {
+                    let base_ord: u32 = type_arg_sibling_field_ord(tables, resolved, program, owner, tables.type_references.arguments[a_start + 2u64]);
+                    let len_ord: u32 = type_arg_sibling_field_ord(tables, resolved, program, owner, tables.type_references.arguments[a_start + 3u64]);
+                    match base_ord != 0u32 && len_ord != 0u32 && program.guard_count < |ir|::MAX_ENTRY_GUARDS {
+                        true -> {
+                            let g_slot: u64 = program.guard_count;
+                            let pred: |ir|::ScalarGuard = |ir|::ScalarGuard::NoWrap {
+                                base: |ir|::GuardSubject { local: 0u32, field: base_ord, is_length: false },
+                                length: |ir|::GuardSubject { local: 0u32, field: len_ord, is_length: false },
+                                strict_u64: false
+                            };
+                            match |ir|::append_guard(program, |ir|::EntryGuard { machine_id: 0u32, carrier: |types|::TYPE_U64, predicate: pred }, 0u32) {
+                                true -> |data_bounds|::retain(program, |ir|::FieldBound { owner: owner, alternative: (g_slot + 1u64) as u32,.. }),
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine retain_backed_region_field_no_wrap(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    base: u64,
+    offset: u64,
+    count: u64,
+    program: @mutable |ir|::LoweredProgram
+)
+    requires offset <= count && base <= tables.data_members.length && count <= tables.data_members.length - base
+    terminates by count - offset {
+    transition offset >= count || !|ir|::is_ok(program) {
+        true -> {},
+        false -> {
+            match tables.data_members[base + offset] {
+                |decl|::DataMember::Field { value } ->
+                    try_retain_region_field_no_wrap(tables, resolved, owner, value.type_reference.arena_index as u64, program),
+                _ -> {}
+            };
+            retain_backed_region_field_no_wrap(tables, resolved, owner, base, offset + 1u64, count, program)
         }
     }
 }

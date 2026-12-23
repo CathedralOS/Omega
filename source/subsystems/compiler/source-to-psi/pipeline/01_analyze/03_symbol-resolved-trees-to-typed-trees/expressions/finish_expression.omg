@@ -41,6 +41,24 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/float_spelling.omg as floats;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 
+machine applied_variant_type(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    sym: u32,
+    sym_ty: u32,
+    application: |exprs|::StaticSymbolApplication,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let owner: u32 = |tside|::type_data_a(@typed.pool, sym_ty);
+    transition |tside|::is_variant(typed, sym) && application.arguments.count > 0u32 && application.member.arena_index != 0u32 && |tside|::type_kind(
+            @typed.pool,
+            sym_ty
+        ) == |tside|::TY_KIND_DATA && owner != |rside|::SYMBOL_NONE {
+        true -> |type_declarations|::lower_type_or_application(tables, resolved, |rel|::PageHandle { .. }, owner, application.arguments, typed),
+        false -> sym_ty
+    }
+}
+
 machine is_address_bound_symbol(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     sym: u32
@@ -167,7 +185,7 @@ machine finish_expression_type(
                             |type_declarations|::lower_type_reference(tables, resolved, type_reference, typed),
                         |exprs|::ExpressionNode::TypeExpression { type_reference } ->
                             |type_declarations|::lower_type_reference(tables, resolved, type_reference, typed),
-                        |exprs|::ExpressionNode::Name { members,.. } -> {
+                        |exprs|::ExpressionNode::Name { members, application,.. } -> {
                             let raw_sym: u32 = resolved.expr_syms[slot];
                             let sym: u32 = match raw_sym != |rside|::SYMBOL_NONE {
                                 true -> raw_sym,
@@ -208,10 +226,12 @@ machine finish_expression_type(
                                         },
                                         false -> {
                                             match work.kind != |work|::WORK_PATTERN_FINISH && |tside|::is_variant(typed, sym) {
-                                                true -> |calls|::check_case_arity(sym, 0, false, span_start, span_end, typed),
-                                                false -> {}
-                                            };
-                                            sym_ty
+                                                true -> {
+                                                    |calls|::check_case_arity(sym, 0, false, span_start, span_end, typed);
+                                                    applied_variant_type(tables, resolved, sym, sym_ty, application, typed)
+                                                },
+                                                false -> sym_ty
+                                            }
                                         }
                                     }
                             }
