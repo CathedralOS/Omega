@@ -998,31 +998,40 @@ impl Lowering<'_> {
             let Some((_, root_type)) = self.roots.get(root) else {
                 continue;
             };
-            let has_memberships = requirements.has_declared_memberships(root, &path);
+            let has_memberships = requirements.root_has_declared_memberships(root)
+                && requirements.has_declared_memberships(root, &path);
             if !has_memberships && let Some(obs) = default_observations.type_observations(carrier) {
                 if obs.is_empty() {
                     continue;
                 }
-                let (selected, resolved) = (match type_index {
-                    Some(index) => {
-                        terminal_semantics::canonical_static_projection(index, *root_type, &path)
+                let exact = if path.is_empty() {
+                    if *root_type != carrier {
+                        return Err(self.internal("a default clause changed its actual carrier"));
                     }
-                    None => terminal_semantics::canonical_static_projection(
-                        types.iter(),
-                        *root_type,
-                        &path,
-                    ),
-                })
-                .ok_or_else(|| {
-                    self.internal("a default clause has no exact canonical storage path")
-                })?;
-                if resolved.id != carrier {
-                    return Err(self.internal("a default clause changed its actual carrier"));
-                }
-                let mut exact = self.exact_root(root)?;
-                for segment in selected {
-                    exact = self.project(exact, projection(segment))?;
-                }
+                    self.exact_root(root)?
+                } else {
+                    let (selected, resolved) = (match type_index {
+                        Some(index) => terminal_semantics::canonical_static_projection(
+                            index, *root_type, &path,
+                        ),
+                        None => terminal_semantics::canonical_static_projection(
+                            types.iter(),
+                            *root_type,
+                            &path,
+                        ),
+                    })
+                    .ok_or_else(|| {
+                        self.internal("a default clause has no exact canonical storage path")
+                    })?;
+                    if resolved.id != carrier {
+                        return Err(self.internal("a default clause changed its actual carrier"));
+                    }
+                    let mut exact = self.exact_root(root)?;
+                    for segment in selected {
+                        exact = self.project(exact, projection(segment))?;
+                    }
+                    exact
+                };
                 seed_obs_fast.push((exact, carrier, Vec::new()));
                 continue;
             }
@@ -1184,60 +1193,73 @@ impl Lowering<'_> {
                             let step = if may_default_root {
                                 match place_carriers[parent_slot] {
                                     CarrierStep::None => CarrierStep::None,
-                                    CarrierStep::Structural(current) => match segment {
-                                        Segment::Field(field_id) => {
-                                            if let Some(StructuralTypeShape::Record {
-                                                fields, ..
-                                            }) = find_type(types, current).map(|t| &t.shape)
-                                                && let Some(field) = fields.iter().find(|c| {
-                                                    c.id == field_id && !c.relevance.is_erased()
-                                                })
-                                                && let StructuralFieldType::Structural(nested) =
-                                                    field.field_type
-                                            {
-                                                CarrierStep::Structural(nested)
-                                            } else {
-                                                CarrierStep::None
-                                            }
-                                        }
-                                        Segment::Case(case_id) => {
-                                            if let Some(StructuralTypeShape::Sum { cases }) =
-                                                find_type(types, current).map(|t| &t.shape)
-                                                && cases.iter().any(|c| c.id == case_id)
-                                            {
-                                                CarrierStep::Case {
-                                                    sum_type: current,
-                                                    case_id,
+                                    CarrierStep::Structural(current) => {
+                                        let shape = match type_index {
+                                            Some(index) => index.find(current).map(|t| &t.shape),
+                                            None => find_type(types, current).map(|t| &t.shape),
+                                        };
+                                        match segment {
+                                            Segment::Field(field_id) => {
+                                                if let Some(StructuralTypeShape::Record {
+                                                    fields,
+                                                    ..
+                                                }) = shape
+                                                    && let Some(field) = fields.iter().find(|c| {
+                                                        c.id == field_id && !c.relevance.is_erased()
+                                                    })
+                                                    && let StructuralFieldType::Structural(nested) =
+                                                        field.field_type
+                                                {
+                                                    CarrierStep::Structural(nested)
+                                                } else {
+                                                    CarrierStep::None
                                                 }
-                                            } else {
-                                                CarrierStep::None
                                             }
-                                        }
-                                        Segment::FixedIndex(_)
-                                        | Segment::RuntimeIndex { .. }
-                                        | Segment::AnyElement => {
-                                            if let Some(
-                                                StructuralTypeShape::FixedArray { element, .. }
-                                                | StructuralTypeShape::ElementView {
-                                                    element, ..
-                                                },
-                                            ) = find_type(types, current).map(|t| &t.shape)
-                                            {
-                                                CarrierStep::Structural(*element)
-                                            } else {
-                                                CarrierStep::None
+                                            Segment::Case(case_id) => {
+                                                if let Some(StructuralTypeShape::Sum { cases }) =
+                                                    shape
+                                                    && cases.iter().any(|c| c.id == case_id)
+                                                {
+                                                    CarrierStep::Case {
+                                                        sum_type: current,
+                                                        case_id,
+                                                    }
+                                                } else {
+                                                    CarrierStep::None
+                                                }
                                             }
+                                            Segment::FixedIndex(_)
+                                            | Segment::RuntimeIndex { .. }
+                                            | Segment::AnyElement => {
+                                                if let Some(
+                                                    StructuralTypeShape::FixedArray {
+                                                        element, ..
+                                                    }
+                                                    | StructuralTypeShape::ElementView {
+                                                        element,
+                                                        ..
+                                                    },
+                                                ) = shape
+                                                {
+                                                    CarrierStep::Structural(*element)
+                                                } else {
+                                                    CarrierStep::None
+                                                }
+                                            }
+                                            Segment::Referent
+                                            | Segment::Extent
+                                            | Segment::RepresentationView { .. }
+                                            | Segment::FixedRange { .. }
+                                            | Segment::UnknownContents => CarrierStep::None,
                                         }
-                                        Segment::Referent
-                                        | Segment::Extent
-                                        | Segment::RepresentationView { .. }
-                                        | Segment::FixedRange { .. }
-                                        | Segment::UnknownContents => CarrierStep::None,
-                                    },
+                                    }
                                     CarrierStep::Case { sum_type, case_id } => {
+                                        let shape = match type_index {
+                                            Some(index) => index.find(sum_type).map(|t| &t.shape),
+                                            None => find_type(types, sum_type).map(|t| &t.shape),
+                                        };
                                         if let Segment::Field(field_id) = segment
-                                            && let Some(StructuralTypeShape::Sum { cases }) =
-                                                find_type(types, sum_type).map(|t| &t.shape)
+                                            && let Some(StructuralTypeShape::Sum { cases }) = shape
                                             && let Some(case) =
                                                 cases.iter().find(|c| c.id == case_id)
                                             && let Some(field) = case.fields.iter().find(|c| {

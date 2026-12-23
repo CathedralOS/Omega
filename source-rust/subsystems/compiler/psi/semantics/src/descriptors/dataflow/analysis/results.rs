@@ -312,6 +312,25 @@ impl<'a> DescriptorAnalysis<'a> {
         summary.effects.observed().cloned()
     }
 
+    pub(crate) fn has_no_active_stored_effects(&mut self, identity: MachineId) -> bool {
+        let Some(summary) = self.dataflow.summary(identity, 0) else {
+            return true;
+        };
+        if summary.invalidates_contents {
+            return true;
+        }
+        let Some(observed) = summary.effects.observed() else {
+            return true;
+        };
+        observed.iter().all(|effect| {
+            !effect.origins.is_empty()
+                && effect
+                    .origins
+                    .iter()
+                    .all(|origin| effect.keeps_incoming(origin))
+        })
+    }
+
     /// Resolve the caller-side descriptor destinations written by one callee
     /// stored effect at this call site, mirroring `append_invocation_flow`.
     pub(crate) fn call_stored_effect_destinations(

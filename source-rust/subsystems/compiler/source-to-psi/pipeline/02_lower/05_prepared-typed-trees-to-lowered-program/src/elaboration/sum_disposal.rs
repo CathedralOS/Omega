@@ -218,27 +218,8 @@ pub(crate) fn expand_unmatched_sums(
         let (found, next_carried) = {
             let module = &*module;
             let walks = ModuleWalks::from_reusable(module, nominal_calls, carried.take(), &dirty);
-            let found = if parallel && walks_of_machine == 0 && machine_count - machine_index >= 2 {
-                use worker_budget::prelude::*;
-                let candidates: Vec<usize> = (machine_index..machine_count)
-                    .filter(|&index| eligible[index])
-                    .collect();
-                if candidates.len() >= 2 {
-                    candidates
-                        .into_par_iter()
-                        .with_max_len(1)
-                        .filter_map(|index| {
-                            missing_active_case(&walks, module.machines[index].id)
-                                .map(|missing| (index, missing))
-                        })
-                        .find_first(|_| true)
-                } else {
-                    candidates.into_iter().find_map(|index| {
-                        missing_active_case(&walks, module.machines[index].id)
-                            .map(|missing| (index, missing))
-                    })
-                }
-            } else {
+            let _ = parallel;
+            let found = {
                 let mut found = None;
                 let mut idx = machine_index;
                 let mut count = walks_of_machine;

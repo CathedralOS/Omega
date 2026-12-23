@@ -168,13 +168,7 @@ pub(crate) fn publish_write_frames(
         };
     // Hash independent contracts in parallel, then report the first failure in
     // machine order before editing any declaration or closed call.
-    let commitments: Vec<_> = if module.machines.len() >= 32 && worker_budget::current_workers() > 1
-    {
-        use worker_budget::prelude::*;
-        module.machines.par_iter().enumerate().map(commit).collect()
-    } else {
-        module.machines.iter().enumerate().map(commit).collect()
-    };
+    let commitments: Vec<_> = module.machines.iter().enumerate().map(commit).collect();
     let commitments = commitments.into_iter().collect::<Checked<Vec<_>>>()?;
     let mut contract_updates = spliced_contract_updates.to_vec();
     for (machine, committed) in module.machines.iter_mut().zip(commitments) {

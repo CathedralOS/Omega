@@ -241,7 +241,6 @@ pub(crate) fn lower_side_table_program_with_tail(
         issued_domains,
         build_selections,
         record_declarations,
-        worker_budget::current_workers() > 1,
         prelude_ledger,
         frozen_tail,
         capture_tail,
@@ -263,20 +262,8 @@ pub(crate) fn prepare_call_components<'a>(
     sync_retry_eligible: &dyn Fn(MachineId) -> bool,
     describe: &dyn Fn(MachineId) -> Option<(String, crate::SourceOrigin)>,
 ) -> Checked<components::Components> {
-    if bodies.len() >= 32 && worker_budget::current_workers() > 1 {
-        use worker_budget::prelude::*;
-        let items: Vec<_> = bodies.iter().collect();
-        let results: Vec<Checked<()>> = items
-            .into_par_iter()
-            .map(|(machine, body)| lower::operational::positions(machine, body))
-            .collect();
-        for result in results {
-            result?;
-        }
-    } else {
-        for (machine, body) in bodies.iter() {
-            lower::operational::positions(machine, body)?;
-        }
+    for (machine, body) in bodies.iter() {
+        lower::operational::positions(machine, body)?;
     }
     components::components(
         bodies,
@@ -314,7 +301,6 @@ pub(super) fn lower_program_with_parallel(
     issued_domains: &[crate::side_table_lowering::access::IssuedDomain],
     build_selections: &[terminal_check_tables::program::LoweredBuildSelection],
     record_declarations: &[crate::side_table_lowering::RecordDeclarationIdentity],
-    parallel: bool,
     prelude_ledger: Option<&super::prelude_storage::FinishedPreludeStorageLedger>,
     frozen_tail: Option<&super::prelude_storage::FrozenTailElaboration>,
     mut capture_tail: Option<(
@@ -785,8 +771,6 @@ pub(super) fn lower_program_with_parallel(
             tail.last_machine_id.get() as usize,
         )
     });
-    // Parallelize per-machine lowering only at >= 32 bodies so small modules do
-    // not pay rayon scheduling overhead for trivial work.
     let lowered_machines: Vec<Checked<Option<lower::Lowered>>> =
         if let Some((first_pos, last_pos)) = frozen_range {
             (1..=bodies.len())
@@ -797,13 +781,6 @@ pub(super) fn lower_program_with_parallel(
                         lower_one(position).map(Some)
                     }
                 })
-                .collect()
-        } else if parallel && bodies.len() >= 32 && capture_tail.is_none() {
-            use worker_budget::prelude::*;
-            (0..bodies.len())
-                .into_par_iter()
-                .with_max_len(1)
-                .map(|index| lower_one(index + 1).map(Some))
                 .collect()
         } else {
             (1..=bodies.len())
@@ -1417,7 +1394,7 @@ pub(crate) fn finish_side_table_storage_with_frozen_tail(
                 ),
             }
         };
-    let parallel = worker_budget::current_workers() > 1 && program.module.machines.len() >= 32;
+    let parallel = false;
     let carried =
         references::results::publish(program, &[], finished_slots, seeded_semantics, parallel)?;
     let mut retained_analyses = finish_storage(

@@ -511,6 +511,7 @@ fn finish_storage_inner(
         spliced_contract_updates,
     )?;
     let finish_tail = |module: &mut terminal_psi::TerminalModule| -> Checked<()> {
+        let _ = parallel;
         lower::suspension::publish_crossings(module).map_err(|detail| Refusal {
             reason: RefusalReason::Unsupported,
             site: terminal_check_tables::RefusalSite::Machine(diagnostic, Construct::Machine),
@@ -519,24 +520,13 @@ fn finish_storage_inner(
             obligation: None,
         })?;
         let capture = terminal_psi::UnoptimizedMachineBehavior::capture;
-        module.execution.unoptimized_behavior = if parallel && module.machines.len() >= 32 {
-            use worker_budget::prelude::*;
-            module.machines.par_iter().map(capture).collect()
-        } else {
-            module.machines.iter().map(capture).collect()
-        };
+        module.execution.unoptimized_behavior = module.machines.iter().map(capture).collect();
         Ok(())
     };
     let returned_analyses = if keep_retained_analyses {
         retained_analyses
     } else {
-        if parallel && let Some(reusable) = retained_analyses {
-            let _ = std::thread::Builder::new()
-                .name(String::from("psi-drop-analyses"))
-                .spawn(move || drop(reusable));
-        } else {
-            drop(retained_analyses);
-        }
+        drop(retained_analyses);
         None
     };
     finish_tail(module)?;
@@ -1276,7 +1266,7 @@ fn expand_displaced_stores(
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
     dirty_in: &[usize],
     finished_slots: &[bool],
-    parallel: bool,
+    _parallel: bool,
 ) -> Checked<(
     Option<terminal_semantics::ReusableModuleAnalyses>,
     Vec<usize>,
@@ -1442,26 +1432,10 @@ fn expand_displaced_stores(
                 Some((machine_index, displacements, None))
             }
         };
-        let evaluated: Vec<_> = if parallel
-            && candidate_machines.len() >= 2
-            && worker_budget::current_workers() > 1
-        {
-            use worker_budget::prelude::*;
-            let mut found: Vec<_> = candidate_machines
-                .into_par_iter()
-                .with_max_len(1)
-                .filter_map(filter_machine)
-                .collect();
-            if found.len() > 1 && !found.is_sorted_by_key(|(machine_index, _, _)| *machine_index) {
-                found.sort_unstable_by_key(|(machine_index, _, _)| *machine_index);
-            }
-            found
-        } else {
-            candidate_machines
-                .into_iter()
-                .filter_map(filter_machine)
-                .collect()
-        };
+        let evaluated: Vec<_> = candidate_machines
+            .into_iter()
+            .filter_map(filter_machine)
+            .collect();
         let mut saved_plans: Vec<Option<terminal_semantics::plain_affine::Plan>> = Vec::new();
         let mut per_machine = Vec::new();
         for (machine_index, displacements, plan) in evaluated {

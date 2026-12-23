@@ -287,12 +287,8 @@ fn publish_retained_call_loans(
                 }
             })
     };
-    let may_store_table: Vec<bool> = if parallel && module.machines.len() >= 64 {
-        use worker_budget::prelude::*;
-        module.machines.par_iter().map(compute_may_store).collect()
-    } else {
-        module.machines.iter().map(compute_may_store).collect()
-    };
+    let _ = parallel;
+    let may_store_table: Vec<bool> = module.machines.iter().map(compute_may_store).collect();
     let may_store = |slot: usize| may_store_table[slot];
     let retains_borrowed = |operation: &terminal_psi::Operation| {
         let is_call = operation.declared_invocation().is_some()
@@ -330,22 +326,12 @@ fn publish_retained_call_loans(
                 .flat_map(|block| &block.operations)
                 .any(retains_borrowed)
     };
-    let caller_flags: Vec<bool> = if parallel && module.machines.len() >= 64 {
-        use worker_budget::prelude::*;
-        module
-            .machines
-            .par_iter()
-            .enumerate()
-            .map(scan_caller)
-            .collect()
-    } else {
-        module
-            .machines
-            .iter()
-            .enumerate()
-            .map(scan_caller)
-            .collect()
-    };
+    let caller_flags: Vec<bool> = module
+        .machines
+        .iter()
+        .enumerate()
+        .map(scan_caller)
+        .collect();
     let mut callers = arena::IdSet::<MachineId>::default();
     for (machine, is_caller) in module.machines.iter().zip(caller_flags) {
         if is_caller {
@@ -402,12 +388,7 @@ fn publish_retained_call_loans(
         .then_some(machine.id)
     };
     let slots = 0..module.machines.len();
-    let bodies: Vec<_> = if parallel && slots.len() >= 32 {
-        use worker_budget::prelude::*;
-        slots.into_par_iter().map(select_body).collect()
-    } else {
-        slots.map(select_body).collect()
-    };
+    let bodies: Vec<_> = slots.map(select_body).collect();
     let graph = analyses
         .descriptor_closure(
             DescriptorSlotKind::BorrowedStorage,
@@ -537,36 +518,18 @@ fn publish_retained_call_loans(
         }
         Ok((machine.id, inserts))
     };
-    let mut caller_machines: Vec<_> = module
+    let caller_machines: Vec<_> = module
         .machines
         .iter()
         .filter(|machine| callers.contains(machine.id))
         .collect();
-    let per_caller: Vec<Checked<(MachineId, Vec<RetainedLoanInsert>)>> =
-        if parallel && caller_machines.len() >= 2 {
-            caller_machines.sort_unstable_by(|left, right| {
-                right
-                    .blocks
-                    .len()
-                    .cmp(&left.blocks.len())
-                    .then_with(|| left.id.cmp(&right.id))
-            });
-            use worker_budget::prelude::*;
-            caller_machines
-                .into_par_iter()
-                .with_max_len(1)
-                .map_init(
-                    || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
-                    solve_caller,
-                )
-                .collect()
-        } else {
-            let mut analysis = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
-            caller_machines
-                .into_iter()
-                .map(|machine| solve_caller(&mut analysis, machine))
-                .collect()
-        };
+    let per_caller: Vec<Checked<(MachineId, Vec<RetainedLoanInsert>)>> = {
+        let mut analysis = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
+        caller_machines
+            .into_iter()
+            .map(|machine| solve_caller(&mut analysis, machine))
+            .collect()
+    };
     let mut upgraded_views = Vec::new();
     for result in per_caller {
         let (machine_id, inserts) = result?;
@@ -745,23 +708,13 @@ fn publish_successor_loans(
         }
         Ok((machine.id, pending))
     };
-    let scanned: Vec<Checked<(MachineId, Vec<PendingSuccessorLoan>)>> =
-        if parallel && module.machines.len() >= 32 {
-            use worker_budget::prelude::*;
-            module
-                .machines
-                .par_iter()
-                .enumerate()
-                .map(scan_machine)
-                .collect()
-        } else {
-            module
-                .machines
-                .iter()
-                .enumerate()
-                .map(scan_machine)
-                .collect()
-        };
+    let _ = parallel;
+    let scanned: Vec<Checked<(MachineId, Vec<PendingSuccessorLoan>)>> = module
+        .machines
+        .iter()
+        .enumerate()
+        .map(scan_machine)
+        .collect();
     let mut published = Vec::new();
     for item in scanned {
         let (machine_id, pending) = item?;
@@ -1435,12 +1388,8 @@ fn publish_parents(
     // Build the per-machine indexes independently. Resolve errors in catalog
     // order before computing any parent or changing a lender.
     let slots = 0..module.machines.len();
-    let prepared: Vec<_> = if parallel && slots.len() >= 32 {
-        use worker_budget::prelude::*;
-        slots.into_par_iter().map(prepare).collect()
-    } else {
-        slots.map(prepare).collect()
-    };
+    let _ = parallel;
+    let prepared: Vec<_> = slots.map(prepare).collect();
     let queries: Vec<_> = prepared
         .into_iter()
         .filter_map(Result::transpose)
@@ -1809,30 +1758,11 @@ fn publish_parents(
         }
         Ok(local_updates)
     };
-    let per_machine: Vec<Checked<Vec<_>>> = if !parallel || queries.len() < 2 {
+    let per_machine: Vec<Checked<Vec<_>>> = {
         let mut analysis = shared_analysis(analyses, &graph, summaries.as_ref(), nominal_calls);
         queries
             .into_iter()
             .map(|query| solve_machine(&mut analysis, query))
-            .collect()
-    } else {
-        use worker_budget::prelude::*;
-        let mut queries = queries;
-        queries.sort_unstable_by(|left, right| {
-            right
-                .0
-                .blocks
-                .len()
-                .cmp(&left.0.blocks.len())
-                .then_with(|| left.0.id.cmp(&right.0.id))
-        });
-        queries
-            .into_par_iter()
-            .with_max_len(1)
-            .map_init(
-                || shared_analysis(analyses, &graph, summaries.as_ref(), nominal_calls),
-                solve_machine,
-            )
             .collect()
     };
     let updates = per_machine.into_iter().collect::<Checked<Vec<_>>>()?;

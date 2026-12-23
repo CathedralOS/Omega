@@ -337,7 +337,7 @@ pub fn reference_call_lifetimes(
     operation: &terminal_psi::Operation,
     analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
 ) -> Result<Vec<RetainedCallLoan>, crate::descriptor_results::DescriptorGraphError> {
-    reference_call_lifetimes_with_index(module, caller, operation, analysis, None)
+    reference_call_lifetimes_with_index(module, caller, operation, analysis, None, None)
 }
 
 pub fn reference_call_lifetimes_indexed(
@@ -347,7 +347,25 @@ pub fn reference_call_lifetimes_indexed(
     analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
     index: CallLifetimeIndex<'_>,
 ) -> Result<Vec<RetainedCallLoan>, crate::descriptor_results::DescriptorGraphError> {
-    reference_call_lifetimes_with_index(module, caller, operation, analysis, Some(index))
+    reference_call_lifetimes_with_index(module, caller, operation, analysis, Some(index), None)
+}
+
+pub(crate) fn reference_call_lifetimes_indexed_with_flags(
+    module: &terminal_psi::TerminalModule,
+    caller: &terminal_psi::TerminalMachine,
+    operation: &terminal_psi::Operation,
+    analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+    index: CallLifetimeIndex<'_>,
+    callee_may_store: &mut [u8],
+) -> Result<Vec<RetainedCallLoan>, crate::descriptor_results::DescriptorGraphError> {
+    reference_call_lifetimes_with_index(
+        module,
+        caller,
+        operation,
+        analysis,
+        Some(index),
+        Some(callee_may_store),
+    )
 }
 
 /// Whether `parameter` gives a callee writable storage that can hold a
@@ -425,6 +443,9 @@ fn retain_stored_effect_loans(
             module, caller.id, operation, detail,
         )
     };
+    if analysis.has_no_active_stored_effects(callee.id) {
+        return Ok(());
+    }
     let Some(mut active_effects) = analysis.stored_effects(callee.id) else {
         // Any callee body that actually retains a reference in caller storage
         // is independently refused when checked without a complete summary;
@@ -652,6 +673,7 @@ fn reference_call_lifetimes_with_index(
     operation: &terminal_psi::Operation,
     analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
     index: Option<CallLifetimeIndex<'_>>,
+    callee_may_store: Option<&mut [u8]>,
 ) -> Result<Vec<RetainedCallLoan>, crate::descriptor_results::DescriptorGraphError> {
     let refuse = |detail| {
         crate::descriptor_results::DescriptorGraphError::at_operation(
@@ -675,6 +697,26 @@ fn reference_call_lifetimes_with_index(
     });
     let stored_effect_callee = invocation.and_then(|call| match call.callee {
         terminal_psi::TargetMachineCallable::Machine(callee) => {
+            if let Some(flags) = callee_may_store {
+                let raw_id = callee.get() as usize;
+                if let Some(state) = flags.get(raw_id).copied() {
+                    if state == 1 {
+                        return None;
+                    }
+                    let body = module.machine(callee)?;
+                    if body.blocks.is_empty() {
+                        flags[raw_id] = 1;
+                        return None;
+                    }
+                    if state == 2 {
+                        return Some(body);
+                    }
+                    let may_store =
+                        callee_may_store_references_indexed(analysis.type_index(), body);
+                    flags[raw_id] = if may_store { 2 } else { 1 };
+                    return may_store.then_some(body);
+                }
+            }
             module.machine(callee).filter(|body| {
                 !body.blocks.is_empty()
                     && callee_may_store_references_indexed(analysis.type_index(), body)
@@ -683,6 +725,12 @@ fn reference_call_lifetimes_with_index(
         terminal_psi::TargetMachineCallable::Boundary(_) => None,
     });
     if borrowed_result.is_none() && stored_effect_callee.is_none() {
+        return Ok(Vec::new());
+    }
+    if borrowed_result.is_none()
+        && let Some(callee) = stored_effect_callee
+        && analysis.has_no_active_stored_effects(callee.id)
+    {
         return Ok(Vec::new());
     }
     let arguments = operation.kind.structural_arguments();

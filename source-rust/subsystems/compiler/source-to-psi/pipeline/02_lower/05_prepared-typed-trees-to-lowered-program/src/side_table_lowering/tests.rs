@@ -753,46 +753,33 @@ fn measure_stage05(
     trials: usize,
     verify: impl Fn(&terminal_psi::TerminalModule),
 ) {
-    let mut reference = None;
-    for workers in [1, 16] {
-        let pool = worker_budget::ExecutionBudget::with_workers(workers).unwrap();
-        let mut times = Vec::new();
-        for trial in 0..trials {
-            let (elapsed, (program, _, stats)) = pool.run(|| {
-                let start = std::time::Instant::now();
-                let result =
-                    crate::lower_from_side_tables_with_metrics(SideTableLoweringInput { ..input })
-                        .unwrap();
-                (start.elapsed(), std::hint::black_box(result))
-            });
-            assert_eq!(program.module.machines.len(), count);
-            times.push(elapsed.as_secs_f64() * 1000.0);
-            if trial == 0 {
-                verify(&program.module);
-                let bytes =
-                    terminal_codec::encode_module(&program.module).expect("encode lowered Psi");
-                eprintln!(
-                    "workers={workers} bodies={} resets={} bytes={}",
-                    stats.machines_lowered,
-                    stats.scratch_resets,
-                    bytes.len(),
-                );
-                if let Some(expected) = &reference {
-                    assert!(expected == &bytes, "worker count changed encoded Psi");
-                } else {
-                    reference = Some(bytes);
-                }
-            }
+    let mut times = Vec::new();
+    for trial in 0..trials {
+        let start = std::time::Instant::now();
+        let result =
+            crate::lower_from_side_tables_with_metrics(SideTableLoweringInput { ..input }).unwrap();
+        let (elapsed, (program, _, stats)) = (start.elapsed(), std::hint::black_box(result));
+        assert_eq!(program.module.machines.len(), count);
+        times.push(elapsed.as_secs_f64() * 1000.0);
+        if trial == 0 {
+            verify(&program.module);
+            let bytes = terminal_codec::encode_module(&program.module).expect("encode lowered Psi");
+            eprintln!(
+                "workers=1 bodies={} resets={} bytes={}",
+                stats.machines_lowered,
+                stats.scratch_resets,
+                bytes.len(),
+            );
         }
-        times.sort_by(f64::total_cmp);
-        let mean = times.iter().sum::<f64>() / times.len() as f64;
-        eprintln!(
-            "workers={workers} min/avg/max {:.3}/{mean:.3}/{:.3} ms {:.0} bodies/s",
-            times[0],
-            times.last().unwrap(),
-            count as f64 * 1000.0 / mean
-        );
     }
+    times.sort_by(f64::total_cmp);
+    let mean = times.iter().sum::<f64>() / times.len() as f64;
+    eprintln!(
+        "workers=1 min/avg/max {:.3}/{mean:.3}/{:.3} ms {:.0} bodies/s",
+        times[0],
+        times.last().unwrap(),
+        count as f64 * 1000.0 / mean
+    );
 }
 
 #[test]

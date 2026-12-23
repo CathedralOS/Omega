@@ -149,7 +149,7 @@ pub(crate) fn install(
             }
             set
         });
-        let mut active: Vec<usize> = module
+        let active: Vec<usize> = module
             .machines
             .iter()
             .enumerate()
@@ -168,46 +168,21 @@ pub(crate) fn install(
         if active.is_empty() {
             return Ok((walks.into_reusable(), Vec::new()));
         }
-        let planned = if parallel && active.len() >= 2 && worker_budget::current_workers() > 1 {
-            use worker_budget::prelude::*;
-            active.sort_unstable_by(|&a, &b| {
-                (module.machines[b].blocks.len(), a).cmp(&(module.machines[a].blocks.len(), b))
-            });
-            let mut done: Vec<_> = active
-                .into_par_iter()
-                .with_max_len(1)
-                .map(|index| {
-                    (
-                        index,
-                        plan_machine_reference_ends(
-                            &walks,
-                            &module.machines[index],
-                            &candidates,
-                            sources_ref,
-                        ),
-                    )
-                })
-                .collect();
-            if done.len() > 1 && !done.is_sorted_by_key(|(index, _)| *index) {
-                done.sort_unstable_by_key(|(index, _)| *index);
-            }
-            done
-        } else {
-            active
-                .into_iter()
-                .map(|index| {
-                    (
-                        index,
-                        plan_machine_reference_ends(
-                            &walks,
-                            &module.machines[index],
-                            &candidates,
-                            sources_ref,
-                        ),
-                    )
-                })
-                .collect()
-        };
+        let _ = parallel;
+        let planned: Vec<_> = active
+            .into_iter()
+            .map(|index| {
+                (
+                    index,
+                    plan_machine_reference_ends(
+                        &walks,
+                        &module.machines[index],
+                        &candidates,
+                        sources_ref,
+                    ),
+                )
+            })
+            .collect();
         (planned, walks.into_reusable())
     };
     let mut pending_sources: Vec<(MachineId, Vec<terminal_check_tables::program::SourceOrigin>)> =
