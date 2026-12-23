@@ -1084,7 +1084,7 @@ impl Prover<'_> {
         if let Some(&first) = candidates.first()
             && models[0].is_none_or(|v| integer.compare(first, v) == Some(Ordering::Less))
         {
-            for &candidate in candidates {
+            for &candidate in candidates.iter().take(1) {
                 if models[0].is_some_and(|v| integer.compare(candidate, v) != Some(Ordering::Less))
                 {
                     break;
@@ -1128,7 +1128,7 @@ impl Prover<'_> {
         if let Some(&last) = candidates.last()
             && models[1].is_none_or(|v| integer.compare(last, v) == Some(Ordering::Greater))
         {
-            for &candidate in candidates.iter().rev() {
+            for &candidate in candidates.iter().rev().take(1) {
                 if models[1]
                     .is_some_and(|v| integer.compare(candidate, v) != Some(Ordering::Greater))
                 {
