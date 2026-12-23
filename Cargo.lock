@@ -3347,6 +3347,7 @@ dependencies = [
  "syntax-trees",
  "typed-trees",
  "wire",
+ "worker-budget",
 ]
 
 [[package]]
