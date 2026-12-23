@@ -451,11 +451,7 @@ impl SideTableTyper<'_> {
         else {
             return;
         };
-        let Some(parameter) = self.generic_params.iter().find(|parameter| {
-            parameter
-                .param_symbol
-                .is_some_and(|symbol| symbol.raw() == row.data_first)
-        }) else {
+        let Some(parameter) = self.generic_params.by_param_symbol_raw(row.data_first) else {
             return;
         };
         for (handle, node) in self.ast.expressions.iter_expressions() {
@@ -711,14 +707,13 @@ impl SideTableTyper<'_> {
                 } = destination
                     && let Some(row) = pool.row(declared)
                     && row.kind == TypeKind::GenericParam
-                    && let Some(parameter) = self.generic_params.iter().find(|parameter| {
-                        parameter.owner_symbol == owner
-                            && parameter
+                    && let Some(parameter) =
+                        self.generic_params.for_owner(owner).find(|parameter| {
+                            parameter
                                 .param_symbol
                                 .is_some_and(|symbol| symbol.raw() == row.data_first)
-                    })
-                    && let Some((_, name)) =
-                        self.data_names.iter().find(|(symbol, _)| *symbol == owner)
+                        })
+                    && let Some(&name) = self.data_names.get(owner)
                 {
                     let message = format!(
                         "{place} requires `{name}` with `{} = {required}`, but this value carries `{actual}`",
@@ -888,19 +883,15 @@ impl SideTableTyper<'_> {
                                     .iter()
                                     .filter(|parameter| parameter.owner_symbol == owner)
                                     .nth(arg_index)
-                                    && let Some((_, name)) =
-                                        self.data_names.iter().find(|(symbol, _)| *symbol == owner)
+                                    && let Some(&name) = self.data_names.get(owner)
                                 {
                                     return format!(
                                         "{receiving} requires `{name}` with `{} = {left_val}`, but this value carries `{right_val}` (TypeMismatch)",
                                         param.param_name
                                     );
                                 }
-                                let is_const_param = self.generic_params.iter().any(|parameter| {
-                                    parameter.owner_symbol == owner
-                                        && parameter.param_index == arg_index as u32
-                                        && parameter.is_const
-                                });
+                                let is_const_param =
+                                    self.generic_params.is_const_param(owner, arg_index as u32);
                                 if is_const_param
                                     && self.const_type_to_affine(left_id).is_some()
                                     && self.const_type_to_affine(right_id).is_some()

@@ -1042,13 +1042,14 @@ impl<'input> SideTableTyper<'input> {
             return false;
         }
         self.active_generic_params.iter().any(|active| {
-            self.generic_params.iter().any(|entry| {
-                entry.owner_symbol == active.owner_symbol
-                    && entry.param_index == active.param_index
-                    && entry
-                        .param_symbol
-                        .is_some_and(|sym| sym.raw() == row.data_first)
-            })
+            self.generic_params
+                .for_owner(active.owner_symbol)
+                .any(|entry| {
+                    entry.param_index == active.param_index
+                        && entry
+                            .param_symbol
+                            .is_some_and(|sym| sym.raw() == row.data_first)
+                })
         })
     }
 
