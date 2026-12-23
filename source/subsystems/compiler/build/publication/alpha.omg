@@ -45,7 +45,7 @@ public machine alpha_tape_output_path(
             match out.length < ALPHA_TAPE_FILE_NAME_LEN {
                 true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
                 false -> {
-                    copy_bytes(@mutable out[0u64..ALPHA_TAPE_FILE_NAME_LEN], @fname[..], 0u64);
+                    |cw|::copy_bytes(@mutable out[0u64..ALPHA_TAPE_FILE_NAME_LEN], @fname[..], 0u64);
                     |cw|::WriteNameResult { ok: true, len: ALPHA_TAPE_FILE_NAME_LEN }
                 }
             },
@@ -61,8 +61,8 @@ public machine alpha_tape_output_path(
                             match ALPHA_TAPE_FILE_NAME_LEN <= out.length - dir_len {
                                 false -> |cw|::WriteNameResult { ok: false, len: 0u64 },
                                 true -> {
-                                    copy_bytes(@mutable out[0u64..dir_len], build_dir, 0u64);
-                                    copy_bytes(@mutable out[dir_len..dir_len + ALPHA_TAPE_FILE_NAME_LEN], @fname[..], 0u64);
+                                    |cw|::copy_bytes(@mutable out[0u64..dir_len], build_dir, 0u64);
+                                    |cw|::copy_bytes(@mutable out[dir_len..dir_len + ALPHA_TAPE_FILE_NAME_LEN], @fname[..], 0u64);
                                     |cw|::WriteNameResult { ok: true, len: dir_len + ALPHA_TAPE_FILE_NAME_LEN }
                                 }
                             }
@@ -76,35 +76,18 @@ public machine alpha_tape_output_path(
                                 false -> |cw|::WriteNameResult { ok: false, len: 0u64 },
                                 true -> {
                                     let end: u64 = fname_start + ALPHA_TAPE_FILE_NAME_LEN;
-                                    copy_bytes(@mutable out[0u64..dir_len], build_dir, 0u64);
+                                    |cw|::copy_bytes(@mutable out[0u64..dir_len], build_dir, 0u64);
                                     out[dir_len] = match windows {
                                         true -> 92u8,
                                         false -> 47u8
                                     };
-                                    copy_bytes(@mutable out[fname_start..end], @fname[..], 0u64);
+                                    |cw|::copy_bytes(@mutable out[fname_start..end], @fname[..], 0u64);
                                     |cw|::WriteNameResult { ok: true, len: end }
                                 }
                             }
                         }
                     }
             }
-        }
-    }
-
-    machine copy_bytes(
-        dst: @mutable [u8],
-        src: @[u8],
-        i: u64
-    )
-        requires src.length <= dst.length
-        requires i <= src.length
-        terminates by src.length - i {
-        transition i < src.length {
-            true -> {
-                dst[i] = src[i];
-                copy_bytes(dst, src, i + 1u64)
-            },
-            false -> {}
         }
     }
 }

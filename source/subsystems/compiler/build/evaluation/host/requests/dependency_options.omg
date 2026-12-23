@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use workspace_catalogs.omg as wc;
 
 public const SERVICE_BASE: u64 = 1152921504606846976u64;
@@ -76,13 +77,23 @@ machine slices_eq_loop(
     requires a.length == b.length
     requires byte_index <= a.length
     terminates by a.length - byte_index {
-    match byte_index < a.length {
-        true ->
+    transition {
+        a.length >= 8u64 && byte_index <= a.length - 8u64 ->
+            match |byte_obs|::load_u64_le(a, byte_index) == |byte_obs|::load_u64_le(b, byte_index) {
+                true -> slices_eq_loop(a, b, byte_index + 8u64),
+                false -> false
+            },
+        a.length >= 4u64 && byte_index <= a.length - 4u64 ->
+            match |byte_obs|::load_u32_le(a, byte_index) == |byte_obs|::load_u32_le(b, byte_index) {
+                true -> slices_eq_loop(a, b, byte_index + 4u64),
+                false -> false
+            },
+        byte_index < a.length ->
             match a[byte_index] == b[byte_index] {
                 true -> slices_eq_loop(a, b, byte_index + 1u64),
                 false -> false
             },
-        false -> true
+        _ -> true
     }
 }
 

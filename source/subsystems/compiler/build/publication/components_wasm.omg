@@ -8,7 +8,7 @@ public data WriteNameResult [copy] {
     len: u64;
 }
 
-machine copy_bytes(
+public machine copy_bytes(
     dst: @mutable [u8],
     src: @[u8],
     i: u64

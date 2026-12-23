@@ -2,6 +2,7 @@
 // structural readback admission, and leaf integer range checking.
 // Mirrors `source-rust/subsystems/compiler/build/settings/settings.rs` 1:1.
 // Recognized plain BuildPlan setting field tags (0 = ignored / separate admission).
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 public const SETTING_FIELD_IGNORED: u8 = 0u8;
 public const SETTING_FIELD_SUBSYSTEM: u8 = 1u8;
 public const SETTING_FIELD_IDENTIFIER: u8 = 2u8;
@@ -73,13 +74,22 @@ machine bytes_eq(
     ) -> bool8
         requires byte_index <= left.length && left.length == right.length
         terminates by left.length - byte_index {
-        transition byte_index < left.length {
-            true -> {
-                transition left[byte_index] != right[byte_index] {
-                    true -> false,
-                    _ -> walk(left, right, byte_index + 1u64)
-                }
-            },
+        transition {
+            left.length >= 8u64 && byte_index <= left.length - 8u64 ->
+                match |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) {
+                    true -> walk(left, right, byte_index + 8u64),
+                    _ -> false
+                },
+            left.length >= 4u64 && byte_index <= left.length - 4u64 ->
+                match |byte_obs|::load_u32_le(left, byte_index) == |byte_obs|::load_u32_le(right, byte_index) {
+                    true -> walk(left, right, byte_index + 4u64),
+                    _ -> false
+                },
+            byte_index < left.length ->
+                match left[byte_index] == right[byte_index] {
+                    true -> walk(left, right, byte_index + 1u64),
+                    _ -> false
+                },
             _ -> true
         }
     }

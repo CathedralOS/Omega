@@ -2,6 +2,7 @@
 // nominal identities, realized receiver permissions, and lock comparison from
 // `source-rust/subsystems/compiler/runtime_consent.rs`.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use request_outcome.omg as outcome;
 
 public const ORDERING_LESS: u8 = 0u8;
@@ -247,38 +248,8 @@ public machine digest32_zero(
     reaches none {
     Digest32 {
         bytes: [
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8
         ]
     }
 }
@@ -329,24 +300,10 @@ public machine digest32_is_zero(
     digest: Digest32
 ) -> bool8
     reaches none {
-    check_zero(digest, 0u64)
-
-    machine check_zero(
-        candidate: Digest32,
-        byte_index: u64
-    ) -> bool8
-        reaches none
-        requires byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        match byte_index < 32u64 {
-            false -> true,
-            true ->
-                match candidate.bytes[byte_index] == 0u8 {
-                    false -> false,
-                    true -> check_zero(candidate, byte_index + 1u64)
-                }
-        }
-    }
+    (|byte_obs|::load_u64_le(@digest.bytes[..], 0u64) | |byte_obs|::load_u64_le(@digest.bytes[..], 8u64) | |byte_obs|::load_u64_le(@digest.bytes[..], 16u64) | |byte_obs|::load_u64_le(
+        @digest.bytes[..],
+        24u64
+    )) == 0u64
 }
 
 public machine compare_digest32(
@@ -354,27 +311,48 @@ public machine compare_digest32(
     right: Digest32
 ) -> u8
     reaches none {
-    compare_bytes(left, right, 0u64)
+    compare_words(@left.bytes[..], @right.bytes[..], 0u64)
 
-    machine compare_bytes(
-        left_digest: Digest32,
-        right_digest: Digest32,
-        byte_index: u64
+    machine compare_words(
+        left_bytes: @[u8],
+        right_bytes: @[u8],
+        word_offset: u64
     ) -> u8
         reaches none
-        requires byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        match byte_index < 32u64 {
+        requires left_bytes.length == 32u64 && right_bytes.length == 32u64
+        requires word_offset <= 32u64
+        terminates by 32u64 - word_offset {
+        transition word_offset <= 24u64 {
+            false -> ORDERING_EQUAL,
+            true ->
+                match |byte_obs|::load_u64_le(left_bytes, word_offset) == |byte_obs|::load_u64_le(right_bytes, word_offset) {
+                    true -> compare_words(left_bytes, right_bytes, word_offset + 8u64),
+                    false -> compare_bytes(left_bytes, right_bytes, word_offset, word_offset + 8u64)
+                }
+        }
+    }
+
+    machine compare_bytes(
+        left_bytes: @[u8],
+        right_bytes: @[u8],
+        byte_index: u64,
+        limit: u64
+    ) -> u8
+        reaches none
+        requires left_bytes.length == 32u64 && right_bytes.length == 32u64
+        requires byte_index <= limit && limit <= 32u64
+        terminates by limit - byte_index {
+        match byte_index < limit {
             false -> ORDERING_EQUAL,
             true -> {
-                let left_byte: u8 = left_digest.bytes[byte_index];
-                let right_byte: u8 = right_digest.bytes[byte_index];
+                let left_byte: u8 = left_bytes[byte_index];
+                let right_byte: u8 = right_bytes[byte_index];
                 match left_byte < right_byte {
                     true -> ORDERING_LESS,
                     false ->
                         match left_byte > right_byte {
                             true -> ORDERING_GREATER,
-                            false -> compare_bytes(left_digest, right_digest, byte_index + 1u64)
+                            false -> compare_bytes(left_bytes, right_bytes, byte_index + 1u64, limit)
                         }
                 }
             }
@@ -387,7 +365,13 @@ public machine digest32_equals(
     right: Digest32
 ) -> bool8
     reaches none {
-    compare_digest32(left, right) == ORDERING_EQUAL
+    |byte_obs|::load_u64_le(@left.bytes[..], 0u64) == |byte_obs|::load_u64_le(@right.bytes[..], 0u64) && |byte_obs|::load_u64_le(@left.bytes[..], 8u64) == |byte_obs|::load_u64_le(
+        @right.bytes[..],
+        8u64
+    ) && |byte_obs|::load_u64_le(@left.bytes[..], 16u64) == |byte_obs|::load_u64_le(@right.bytes[..], 16u64) && |byte_obs|::load_u64_le(@left.bytes[..], 24u64) == |byte_obs|::load_u64_le(
+        @right.bytes[..],
+        24u64
+    )
 }
 
 public machine compare_text_spans(
@@ -440,27 +424,50 @@ public machine compare_text_spans(
         requires left_start <= left_bytes.length && common_length <= left_bytes.length - left_start
         requires right_start <= right_bytes.length && common_length <= right_bytes.length - right_start
         terminates by common_length - position {
-        match position < common_length {
-            false ->
-                match left_total < right_total {
-                    true -> ORDERING_LESS,
-                    false ->
-                        match left_total > right_total {
-                            true -> ORDERING_GREATER,
-                            false -> ORDERING_EQUAL
-                        }
+        compare_sliced(
+            @left_bytes[left_start..left_start + common_length],
+            left_total,
+            @right_bytes[right_start..right_start + common_length],
+            right_total,
+            common_length,
+            position
+        )
+
+        machine compare_sliced(
+            left_slice: @[u8],
+            left_total: u64,
+            right_slice: @[u8],
+            right_total: u64,
+            common_length: u64,
+            position: u64
+        ) -> u8
+            reaches none
+            requires position <= common_length && common_length <= left_slice.length && common_length <= right_slice.length
+            terminates by common_length - position {
+            transition {
+                common_length >= 8u64 && position <= common_length - 8u64 && |byte_obs|::load_u64_le(left_slice, position) == |byte_obs|::load_u64_le(right_slice, position) ->
+                    compare_sliced(left_slice, left_total, right_slice, right_total, common_length, position + 8u64),
+                position < common_length -> {
+                    let left_byte: u8 = left_slice[position];
+                    let right_byte: u8 = right_slice[position];
+                    match left_byte < right_byte {
+                        true -> ORDERING_LESS,
+                        false ->
+                            match left_byte > right_byte {
+                                true -> ORDERING_GREATER,
+                                false -> compare_sliced(left_slice, left_total, right_slice, right_total, common_length, position + 1u64)
+                            }
+                    }
                 },
-            true -> {
-                let left_byte: u8 = left_bytes[left_start + position];
-                let right_byte: u8 = right_bytes[right_start + position];
-                match left_byte < right_byte {
-                    true -> ORDERING_LESS,
-                    false ->
-                        match left_byte > right_byte {
-                            true -> ORDERING_GREATER,
-                            false -> compare_loop(left_bytes, left_start, left_total, right_bytes, right_start, right_total, common_length, position + 1u64)
-                        }
-                }
+                _ ->
+                    match left_total < right_total {
+                        true -> ORDERING_LESS,
+                        false ->
+                            match left_total > right_total {
+                                true -> ORDERING_GREATER,
+                                false -> ORDERING_EQUAL
+                            }
+                    }
             }
         }
     }

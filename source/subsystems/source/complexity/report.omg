@@ -3,6 +3,7 @@
 // fuel-metered complexity analysis, structured evidence comparison, and
 // Rust-parity text rendering over `{source_complexity}` path tables.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use work_algebra.omg;
 use lengths_and_summaries.omg;
 use inputs_and_estimate.omg;
@@ -1129,16 +1130,20 @@ machine append_bytes_loop(
     requires text_index <= text.length
     ensures result.written <= out.length
     terminates by text.length - text_index {
-    transition text_index == text.length {
-        true -> WriteCursor { ok: true, written: written },
-        false -> {
-            transition written < out.length {
-                false -> WriteCursor { ok: false, written: written },
-                true -> {
-                    out[written] = text[text_index];
-                    append_bytes_loop(out, written + 1u64, text, text_index + 1u64)
-                }
-            }
+    transition {
+        text.length >= 8u64 && text_index <= text.length - 8u64 && out.length >= 8u64 && written <= out.length - 8u64 -> {
+            |byte_obs|::store_u64_le(out, written, |byte_obs|::load_u64_le(text, text_index));
+            append_bytes_loop(out, written + 8u64, text, text_index + 8u64)
+        },
+        text.length >= 4u64 && text_index <= text.length - 4u64 && out.length >= 4u64 && written <= out.length - 4u64 -> {
+            |byte_obs|::store_u32_le(out, written, |byte_obs|::load_u32_le(text, text_index));
+            append_bytes_loop(out, written + 4u64, text, text_index + 4u64)
+        },
+        text_index == text.length -> WriteCursor { ok: true, written: written },
+        written >= out.length -> WriteCursor { ok: false, written: written },
+        _ -> {
+            out[written] = text[text_index];
+            append_bytes_loop(out, written + 1u64, text, text_index + 1u64)
         }
     }
 }

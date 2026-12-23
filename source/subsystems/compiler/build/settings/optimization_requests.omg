@@ -1,6 +1,7 @@
 // Product optimization requests, human report mode, and subtractive release rollback overlays.
 // Mirrors `source-rust/subsystems/compiler/build/settings/optimizations/{report_request,requests,rollback/{rollback,request,receipt}}.rs` 1:1.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {compiler_foundation}/optimization-selections/catalog.omg as cat;
 use {compiler_foundation}/optimization-selections/selections.omg as osel;
 
@@ -432,12 +433,30 @@ public machine rollback_receipt_format_display(
             && source_bytes.length <= 1000000u64
             && write_offset + source_bytes.length <= output.length
         terminates by source_bytes.length - byte_index {
-        transition byte_index < source_bytes.length {
-            true -> {
-                output[write_offset + byte_index] = source_bytes[byte_index];
-                copy_loop(output, write_offset, source_bytes, byte_index + 1u64)
-            },
-            _ -> {}
+        copy_words(@mutable output[write_offset..write_offset + source_bytes.length], source_bytes, byte_index)
+
+        machine copy_words(
+            dst: @mutable [u8],
+            src: @[u8],
+            offset: u64
+        )
+            requires src.length <= dst.length && offset <= src.length
+            terminates by src.length - offset {
+            transition {
+                src.length >= 8u64 && offset <= src.length - 8u64 -> {
+                    |byte_obs|::store_u64_le(dst, offset, |byte_obs|::load_u64_le(src, offset));
+                    copy_words(dst, src, offset + 8u64)
+                },
+                src.length >= 4u64 && offset <= src.length - 4u64 -> {
+                    |byte_obs|::store_u32_le(dst, offset, |byte_obs|::load_u32_le(src, offset));
+                    copy_words(dst, src, offset + 4u64)
+                },
+                offset < src.length -> {
+                    dst[offset] = src[offset];
+                    copy_words(dst, src, offset + 1u64)
+                },
+                _ -> {}
+            }
         }
     }
 
