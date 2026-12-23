@@ -1364,7 +1364,8 @@ machine comparison_holds_direct(
                 |lpir|::ParameterRelation::LessOrEqual -> first.maximum <= second.minimum
             };
             zero_le_unsigned || range_holds || match relation {
-                |lpir|::ParameterRelation::Equal -> false,
+                |lpir|::ParameterRelation::Equal ->
+                    guarded_equal(program, facts, workspace, block, eff_left, eff_left_length, eff_right, eff_right_length, verdict),
                 |lpir|::ParameterRelation::Less ->
                     guarded(program, facts, workspace, block, eff_left, eff_left_length, eff_right, eff_right_length, true, verdict),
                 |lpir|::ParameterRelation::LessOrEqual ->
@@ -1372,6 +1373,65 @@ machine comparison_holds_direct(
             }
         }
     }
+}
+
+// A dominating edge can establish equality of two arguments (or their
+// collection lengths) directly via `==` or antisymmetric `<=` / `>=`.
+machine guarded_equal(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    block: u64,
+    left: u32,
+    left_length: bool8,
+    right: u32,
+    right_length: bool8,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool8 {
+    let first_op: |branch_bounds|::Operand = match left_length {
+        true -> |branch_bounds|::Operand {
+                local: |branch_bounds|::stable_collection_local(program, facts, left),
+                ..
+            },
+        false -> |branch_bounds|::operand(program, facts, verdict, left)
+    };
+    let second_op: |branch_bounds|::Operand = match right_length {
+        true -> |branch_bounds|::Operand {
+                local: |branch_bounds|::stable_collection_local(program, facts, right),
+                ..
+            },
+        false -> |branch_bounds|::operand(program, facts, verdict, right)
+    };
+    let direct_eq: bool8 = match block < workspace.dominators.length && first_op.local != 0u32 && second_op.local != 0u32 {
+        false -> false,
+        true -> {
+            let guard: |check_workspace|::Dominators = workspace.dominators[block];
+            let order: |branch_bounds|::Order = |branch_bounds|::relative(@workspace.branches[..], @guard.positive, @guard.negative, first_op, second_op);
+            order.equal && !order.less && !order.greater
+        }
+    };
+    let antisymmetric_eq: bool8 = block < workspace.dominators.length && |argument_order|::guarded(
+        program,
+        @workspace.branches[..],
+        @workspace.history,
+        @workspace.dominators[block],
+        left,
+        left_length,
+        right,
+        right_length,
+        false
+    ) && |argument_order|::guarded(
+        program,
+        @workspace.branches[..],
+        @workspace.history,
+        @workspace.dominators[block],
+        right,
+        right_length,
+        left,
+        left_length,
+        false
+    );
+    direct_eq || antisymmetric_eq
 }
 
 // A dominating edge can order the two arguments even when their
