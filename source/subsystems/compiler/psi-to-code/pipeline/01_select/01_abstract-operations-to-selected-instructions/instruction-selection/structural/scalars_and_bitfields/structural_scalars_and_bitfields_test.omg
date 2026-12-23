@@ -1444,6 +1444,120 @@ public machine test_packed_int256_128_fallback_and_negative_twins()
     assert_true(st.inst_len == 7u64 && insts[2u64].kind == |pi256|::I256_IK_WIDEN_U8X8_TO_I16X8_REG && insts[3u64].kind == |pi256|::I256_IK_WIDEN_LOW_I16X8_TO_I32X4_REG
         && insts[5u64].kind == |pi256|::I256_IK_WIDEN_HIGH_I16X8_TO_I32X4_REG);
 
+    // 5b. MovemaskU8x32, ShiftRightLogicalI16x16, and BitcastU8x32ToI16x16: 128-bit fallback + AVX2 native path.
+    st = mk_packed_state(false, false);
+    mutable mm_row: |pi256|::Int256RowSpec = mk_int256_row_base(205u64, |pi256|::Int256Family::IntUnary, 95u64, 4u32, 32u32);
+    mm_row.un_op = |pi256|::Int256UnOp::MovemaskU8x32;
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @sem_keys[..],
+        caps,
+        mm_row
+    ) == |pf8|::PF_OK);
+    // 128-bit fallback: FrameAddress + 2*(Load128+MovemaskU8x16) + Shl(16) + BitwiseOr + Store(4) = 8 instructions.
+    assert_true(st.inst_len == 8u64 && insts[2u64].kind == |pi256|::I256_IK_MOVEMASK_U8X16_REG && insts[4u64].kind == |pi256|::I256_IK_MOVEMASK_U8X16_REG
+        && insts[5u64].kind == |pi256|::I256_IK_SHIFT_LEFT_I64_IMM && insts[5u64].imm_u8 == 16u8 && insts[6u64].kind == |pi256|::I256_IK_BITWISE_OR_I64
+        && insts[7u64].kind == |pf8|::PIK_STORE && insts[7u64].imm_u8 == 4u8);
+
+    st = mk_packed_state(false, false);
+    mutable srl_row: |pi256|::Int256RowSpec = mk_int256_row_base(206u64, |pi256|::Int256Family::IntUnary, 96u64, 32u32, 32u32);
+    srl_row.un_op = |pi256|::Int256UnOp::ShiftRightLogicalI16x16;
+    srl_row.imm_u8 = 4u8;
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @sem_keys[..],
+        caps,
+        srl_row
+    ) == |pf8|::PF_OK);
+    assert_true(st.inst_len == 7u64 && insts[2u64].kind == |pi256|::I256_IK_SRL_I16X8_REG && insts[2u64].imm_u8 == 4u8 && insts[5u64].kind == |pi256|::I256_IK_SRL_I16X8_REG);
+
+    st = mk_packed_state(false, false);
+    mutable bc_row: |pi256|::Int256RowSpec = mk_int256_row_base(207u64, |pi256|::Int256Family::IntUnary, 97u64, 32u32, 32u32);
+    bc_row.un_op = |pi256|::Int256UnOp::BitcastU8x32ToI16x16;
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @sem_keys[..],
+        caps,
+        bc_row
+    ) == |pf8|::PF_OK);
+    assert_true(st.inst_len == 5u64);
+
+    // Enable AVX2 256-bit keys and verify native 256-bit lowering for MovemaskU8x32, ShiftRightLogicalI16x16, BitcastU8x32ToI16x16.
+    mutable avx_keys: [u32; |pi256|::SEM_KEY_COUNT];
+    fill_sem_keys_loop(@mutable avx_keys[..], 0u64);
+    st = mk_packed_state(false, false);
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @avx_keys[..],
+        caps,
+        mm_row
+    ) == |pf8|::PF_OK);
+    // AVX2 MovemaskU8x32: FrameAddress + Load256 + MovemaskU8x32Reg + Store(4) = 4 instructions.
+    assert_true(st.inst_len == 4u64 && insts[1u64].kind == |pf8|::PIK_PACKED_LOAD_256 && insts[2u64].kind == |pi256|::I256_IK_MOVEMASK_U8X32_REG
+        && insts[3u64].kind == |pf8|::PIK_STORE && insts[3u64].imm_u8 == 4u8);
+    // Negative twin: MovemaskU8x32 with result_byte_size != 4 fails closed.
+    st = mk_packed_state(false, false);
+    mm_row.result_byte_size = 32u32;
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @avx_keys[..],
+        caps,
+        mm_row
+    ) == |pf8|::PF_ERR_INVALID);
+
+    st = mk_packed_state(false, false);
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @avx_keys[..],
+        caps,
+        srl_row
+    ) == |pf8|::PF_OK);
+    assert_true(st.inst_len == 4u64 && insts[2u64].kind == |pi256|::I256_IK_SRL_I16X16_REG && insts[2u64].imm_u8 == 4u8);
+
+    st = mk_packed_state(false, false);
+    assert_true(|pi256|::emit_int256(
+        @mutable st,
+        @mutable vregs[..],
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @avx_keys[..],
+        caps,
+        bc_row
+    ) == |pf8|::PF_OK);
+    assert_true(st.inst_len == 3u64 && insts[1u64].kind == |pf8|::PIK_PACKED_LOAD_256 && insts[2u64].kind == |pf8|::PIK_PACKED_STORE_256);
+
     // 6. Negative twins: wrong result byte size, wrong input byte size, aliasing place, non-int256 op.
     st = mk_packed_state(false, false);
     mutable bad_row: |pi256|::Int256RowSpec = mk_int256_row_base(204u64, |pi256|::Int256Family::IntUnary, 94u64, 32u32, 32u32);
