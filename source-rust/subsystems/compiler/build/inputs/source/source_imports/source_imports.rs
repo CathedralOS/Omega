@@ -61,8 +61,8 @@ pub(crate) use logical::LogicalSourceDiscovery;
 
 pub(crate) use package_selection::{ReconciledPackageImportRequest, source_import_scope};
 use paths::bundled_build_root;
-pub use paths::bundled_core_root;
 pub(crate) use paths::bundled_omega_root;
+pub use paths::{bundled_core_root, bundled_core_root_canonical};
 
 use crate::PackageCompilationInputs;
 use diagnostics::Diagnostic;

@@ -462,6 +462,7 @@ impl ImmutableSourceParseCheckpoint {
         timings: &mut CompileTimings,
         catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<(usize, AssembledSyntax), Vec<Diagnostic>> {
+        self.validate_child(package_inputs)?;
         self.assemble_sources(package_inputs, None, providers, timings, catalogue)
     }
 
@@ -474,7 +475,6 @@ impl ImmutableSourceParseCheckpoint {
         catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<(usize, AssembledSyntax), Vec<Diagnostic>> {
         crate::core_artifact_store::ensure_registered();
-        self.validate_child(package_inputs)?;
         let deferred_product = self.product_roots.is_some().then(|| self.fork());
         let source_scope = if deferred_product.is_some() {
             source_provenance::DependencyScope::Build
@@ -788,7 +788,6 @@ impl ImmutableSourceParseCheckpoint {
         catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<BuildScopeStageInputs, Vec<Diagnostic>> {
         crate::core_artifact_store::ensure_registered();
-        self.validate_child(package_inputs)?;
         let mut source_storage = Arc::unwrap_or_clone(self.source_storage);
         let mut imports = ImportQueue::default();
         for source in source_storage.sources.selected_files() {

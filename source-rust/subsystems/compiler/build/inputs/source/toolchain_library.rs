@@ -15,6 +15,7 @@ pub const PACKAGE_CATALOG: &str = "packages.tsv";
 // Locks the process to one canonical library root; parallel callers requesting
 // the same root succeed while a conflicting root or post-failure call refuses.
 static LIBRARY: OnceLock<Result<PathBuf, String>> = OnceLock::new();
+static CANONICAL_CORE: OnceLock<Result<PathBuf, String>> = OnceLock::new();
 
 /// Selects the process's toolchain library. Several callers in one process
 /// (parallel tests, for example) may select the same library; only a request
@@ -58,6 +59,20 @@ pub fn root() -> Result<PathBuf, String> {
                 },
             )?;
             validate(&root, option_env!("OMEGA_RELEASE_LIBRARY_SHA256"))
+        })
+        .clone()
+}
+
+pub fn core_root() -> Result<PathBuf, String> {
+    CANONICAL_CORE
+        .get_or_init(|| {
+            let core = root()?.join("core");
+            core.canonicalize().map_err(|error| {
+                format!(
+                    "failed to canonicalize toolchain root {} before compilation: {error}",
+                    core.display()
+                )
+            })
         })
         .clone()
 }

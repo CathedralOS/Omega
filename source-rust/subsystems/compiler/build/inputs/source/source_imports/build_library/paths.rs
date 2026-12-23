@@ -16,6 +16,15 @@ pub fn bundled_core_root() -> Result<PathBuf, Vec<Diagnostic>> {
     Ok(bundled_omega_root()?.join("core"))
 }
 
+pub fn bundled_core_root_canonical() -> Result<PathBuf, Vec<Diagnostic>> {
+    crate::source::toolchain_library::core_root().map_err(|error| {
+        vec![
+            Diagnostic::error(error)
+                .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
+        ]
+    })
+}
+
 pub(super) fn bundled_build_root() -> Result<PathBuf, Vec<Diagnostic>> {
     Ok(bundled_omega_root()?.join("build"))
 }
