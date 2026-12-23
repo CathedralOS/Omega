@@ -608,15 +608,12 @@ machine parse_embed_call_atom(
 data PolyFrame [copy] {
     slot: u64;
     stage: u8;
-    op: u8;
+    op: |exprs|::BinaryOperator;
     right_slot: u64;
     lhs: ParsedPoly;
 }
 
 const POLY_STACK_LIMIT: u64 = 16u64;
-const POLY_OP_ADD: u8 = 1u8;
-const POLY_OP_SUB: u8 = 2u8;
-const POLY_OP_MUL: u8 = 3u8;
 
 machine parse_embed_poly(
     tables: @|trees|::SyntaxTreeTables,
@@ -717,18 +714,14 @@ machine parse_embed_poly(
             |exprs|::ExpressionNode::Binary { expression } -> {
                 let left_idx: u64 = expression.left.arena_index as u64;
                 let right_idx: u64 = expression.right.arena_index as u64;
-                let op_tag: u8 = match {
-                    expression.operator in |exprs|::BinaryOperator::Add -> POLY_OP_ADD,
-                    expression.operator in |exprs|::BinaryOperator::Subtract -> POLY_OP_SUB,
-                    expression.operator in |exprs|::BinaryOperator::Multiply -> POLY_OP_MUL,
-                    _ -> 0u8
-                };
-                transition expression.negation || op_tag == 0u8 || expression.left.generation != generation || expression.right.generation != generation
+                let supported: bool8 = expression.operator in |exprs|::BinaryOperator::Add || expression.operator in |exprs|::BinaryOperator::Subtract
+                    || expression.operator in |exprs|::BinaryOperator::Multiply;
+                transition expression.negation || !supported || expression.left.generation != generation || expression.right.generation != generation
                         || left_idx == 0u64 || right_idx == 0u64 || left_idx > slot || right_idx > slot || top >= stack.length {
                     true -> false,
                     false -> {
                         stack[top - 1u64].stage = 1u8;
-                        stack[top - 1u64].op = op_tag;
+                        stack[top - 1u64].op = expression.operator;
                         stack[top - 1u64].right_slot = right_idx - 1u64;
                         stack[top] = PolyFrame { slot: left_idx - 1u64, stage: 0u8, .. };
                         true
@@ -801,9 +794,10 @@ machine parse_embed_poly(
                             },
                             false -> {
                                 let combined: ParsedPoly = match {
-                                    frame.op == POLY_OP_ADD -> poly_combine(frame.lhs, returned, 1i64),
-                                    frame.op == POLY_OP_SUB -> poly_combine(frame.lhs, returned, -1i64),
-                                    _ -> poly_multiply(frame.lhs, returned)
+                                    frame.op in |exprs|::BinaryOperator::Add -> poly_combine(frame.lhs, returned, 1i64),
+                                    frame.op in |exprs|::BinaryOperator::Subtract -> poly_combine(frame.lhs, returned, -1i64),
+                                    frame.op in |exprs|::BinaryOperator::Multiply -> poly_multiply(frame.lhs, returned),
+                                    _ -> ParsedPoly { valid: false, .. }
                                 };
                                 eval_loop(
                                     tables,
