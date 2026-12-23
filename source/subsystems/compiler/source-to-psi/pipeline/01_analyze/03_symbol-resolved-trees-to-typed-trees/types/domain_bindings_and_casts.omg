@@ -838,6 +838,7 @@ machine account_domain_entry_cast(
                 },
                 (resolved_sym != |rside|::SYMBOL_NONE || local) && |type_declarations|::is_policy_domain(resolved, typed, domain_sym) -> {
                     typed.membership_domains[slot] = domain_sym;
+                    typed.expr_dirty = typed.expr_dirty | |tside|::EXPR_DIRTY_MEMBERSHIP_DOMAINS;
                     let operand: u32 = match cast.form.entry.kind == |semantics|::CAST_ENTRY_ADD {
                         true -> policy_operand(tables, cast.value, src_ty, expected, typed),
                         false -> src_ty
@@ -870,6 +871,7 @@ machine account_domain_entry_cast(
                                 false -> {}
                             };
                             typed.membership_domains[slot] = domain_sym;
+                            typed.expr_dirty = typed.expr_dirty | |tside|::EXPR_DIRTY_MEMBERSHIP_DOMAINS;
                             produced
                         }
                     }

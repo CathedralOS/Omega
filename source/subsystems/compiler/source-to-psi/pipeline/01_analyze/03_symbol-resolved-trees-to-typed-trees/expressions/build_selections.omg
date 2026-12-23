@@ -157,6 +157,7 @@ machine type_build_selection(
                             };
                             typed.selection_count = index + 1;
                             typed.selection_ids[slot] = (index + 1) as u32;
+                            typed.expr_dirty = typed.expr_dirty | |tside|::EXPR_DIRTY_SELECTION_IDS;
                             typed.call_targets[slot] = commit;
                             result_type
                         }
@@ -244,6 +245,7 @@ machine type_build_selection(
                                 typed.selections[index] = row;
                                 typed.selection_count = index + 1;
                                 typed.selection_ids[slot] = (index + 1) as u32;
+                                typed.expr_dirty = typed.expr_dirty | |tside|::EXPR_DIRTY_SELECTION_IDS;
                                 typed.call_targets[slot] = commit;
                                 result_type
                             }

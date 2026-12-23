@@ -918,13 +918,39 @@ machine type_page_bodies(
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     requires count <= roots.items.length {
-    mutable pending: [|stage03_type|::PendingConstant; |parser|::ROOT_ITEM_CAPACITY];
-    match collect(roots, resolved, root_symbols, 0, count, @mutable pending[..], false, typed) {
-        true -> |stage03_type|::infer_unannotated_types_in_cohort(@roots.tables, resolved, @mutable pending[..count], typed),
+    match has_unannotated_constant(roots, 0u64, count) {
+        true -> {
+            mutable pending: [|stage03_type|::PendingConstant; |parser|::ROOT_ITEM_CAPACITY];
+            match collect(roots, resolved, root_symbols, 0, count, @mutable pending[..], false, typed) {
+                true -> |stage03_type|::infer_unannotated_types_in_cohort(@roots.tables, resolved, @mutable pending[..count], typed),
+                false -> {}
+            };
+        },
         false -> {}
     };
     mutable body_scratch: |stage03_type|::TypeScratch;
     type_bodies(source, roots, resolved, root_symbols, 0, count, headers_only, @mutable body_scratch, typed)
+
+    machine has_unannotated_constant(
+        roots: @|parser|::ParsedRootItems,
+        root: u64,
+        count: u64
+    ) -> bool8
+        requires root <= count && count <= roots.items.length
+        terminates by count - root {
+        transition root < count {
+            false -> false,
+            true ->
+                match roots.items[root] {
+                    |parser|::Root::Constant { declaration } ->
+                        match declaration.type_reference.arena_index == 0 {
+                            true -> true,
+                            false -> has_unannotated_constant(roots, root + 1u64, count)
+                        },
+                    _ -> has_unannotated_constant(roots, root + 1u64, count)
+                }
+        }
+    }
 
     machine collect(
         roots: @|parser|::ParsedRootItems,
