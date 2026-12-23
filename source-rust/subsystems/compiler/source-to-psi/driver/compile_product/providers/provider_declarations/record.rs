@@ -209,6 +209,154 @@ fn resolve_provider(
     }
 }
 
+/// Pre-indexed lookup tables over `syntax.root_item_handles()` for one
+/// `(syntax, dense_index, resolved, sources, scope)` view, turning repeated
+/// `item_in_scope` and provider-operand queries from O(N) scans into O(1) / O(log N).
+pub(crate) struct ScopeItemIndex<'syntax> {
+    by_symbol: Vec<Option<(syntax_trees::item::ItemHandle, source_text::SourceSpan)>>,
+    subjects: Vec<(
+        (&'syntax str, usize),
+        (syntax_trees::item::ItemHandle, SymbolId),
+    )>,
+    implementations: Vec<(
+        (&'syntax str, usize),
+        (syntax_trees::item::ItemHandle, SymbolId),
+    )>,
+}
+
+impl<'syntax> ScopeItemIndex<'syntax> {
+    pub(crate) fn build(
+        syntax: &'syntax SyntaxTrees,
+        dense_index: &DenseSyntaxIndex,
+        resolved: &ResolvedSideTable,
+        sources: &crate::source_inputs::SourceMap,
+        scope: source_provenance::DependencyScope,
+    ) -> Self {
+        let mut by_symbol = Vec::new();
+        let mut subjects = Vec::new();
+        let mut implementations = Vec::new();
+        for &handle in syntax.root_item_handles() {
+            let Some(symbol) = resolved.item_symbol(dense_index, handle) else {
+                continue;
+            };
+            let span = match syntax.root_item(handle) {
+                Item::Trait(definition) => definition.name.source_span(),
+                Item::Conformance(conformance) => conformance.alias.as_ref().map_or_else(
+                    || conformance.trait_name.source_span(),
+                    |alias| alias.source_span(),
+                ),
+                Item::Machine(machine) => machine.name.source_span(),
+                Item::Data(data) => data.name.source_span(),
+                Item::Const(constant) => constant.declaration.name.source_span(),
+                Item::TypeAlias(alias) => alias.name.source_span(),
+                Item::Domain(domain) => domain.name.source_span(),
+                Item::Capability(capability) => capability.name.source_span(),
+                Item::Measure(_) | Item::Package(_) | Item::Use(_) => continue,
+            };
+            let Some(file) = sources.get(span.source_id) else {
+                continue;
+            };
+            if !sources.source_is_selected(span.source_id) || file.dependency_scope != scope {
+                continue;
+            }
+            let symbol_index = symbol.zero_based_index();
+            if by_symbol.len() <= symbol_index {
+                by_symbol.resize(symbol_index + 1, None);
+            }
+            if by_symbol[symbol_index].is_none() {
+                by_symbol[symbol_index] = Some((handle, span));
+            }
+            match syntax.root_item(handle) {
+                Item::Trait(definition) if definition.is_boundary => {
+                    subjects.push((
+                        (definition.name.as_str(syntax), span.source_id.0),
+                        (handle, symbol),
+                    ));
+                }
+                Item::Machine(machine) if machine.boundary => {
+                    subjects.push((
+                        (machine.name.as_str(syntax), span.source_id.0),
+                        (handle, symbol),
+                    ));
+                }
+                Item::Conformance(conformance) => {
+                    if let Some(alias) = &conformance.alias {
+                        implementations.push((
+                            (alias.as_str(syntax), alias.source_span().source_id.0),
+                            (handle, symbol),
+                        ));
+                    }
+                }
+                Item::Const(_)
+                | Item::Data(_)
+                | Item::Machine(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_)
+                | Item::Domain(_)
+                | Item::Capability(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Use(_) => {}
+            }
+        }
+        subjects.sort_unstable_by_key(|&(key, _)| key);
+        implementations.sort_unstable_by_key(|&(key, _)| key);
+        Self {
+            by_symbol,
+            subjects,
+            implementations,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn item_in_scope(
+        &self,
+        symbol: SymbolId,
+    ) -> Option<(syntax_trees::item::ItemHandle, source_text::SourceSpan)> {
+        self.by_symbol
+            .get(symbol.zero_based_index())
+            .copied()
+            .flatten()
+    }
+
+    pub(crate) fn unique_provider_item(
+        &self,
+        target: Option<source_text::SourceId>,
+        name: &str,
+        subject: bool,
+    ) -> Option<(syntax_trees::item::ItemHandle, SymbolId)> {
+        let table = if subject {
+            &self.subjects
+        } else {
+            &self.implementations
+        };
+        let mut found = None;
+        if let Some(expected_source) = target {
+            let target_key = (name, expected_source.0);
+            let start = table.partition_point(|&(key, _)| key < target_key);
+            for &(key, value) in &table[start..] {
+                if key != target_key {
+                    break;
+                }
+                if found.replace(value).is_some() {
+                    return None;
+                }
+            }
+        } else {
+            let start = table.partition_point(|&((candidate_name, _), _)| candidate_name < name);
+            for &((candidate_name, _), value) in &table[start..] {
+                if candidate_name != name {
+                    break;
+                }
+                if found.replace(value).is_some() {
+                    return None;
+                }
+            }
+        }
+        found
+    }
+}
+
 /// Find the root item handle and source span for `symbol` within `scope`.
 pub(crate) fn item_in_scope(
     syntax: &SyntaxTrees,
@@ -253,17 +401,22 @@ pub(super) fn validate_provider_for_slot_from_side_tables(
     resolved: &ResolvedSideTable,
     sources: &crate::source_inputs::SourceMap,
     scope: source_provenance::DependencyScope,
+    scope_index: Option<&ScopeItemIndex<'_>>,
     provider: &SideTableProviderSelectionIdentity,
     provider_is_applied: bool,
 ) -> Result<syntax_trees::item::ItemHandle, Diagnostic> {
-    let Some((handle, _)) = item_in_scope(
-        syntax,
-        dense_index,
-        resolved,
-        sources,
-        scope,
-        provider.symbol,
-    ) else {
+    let resolved_item = match scope_index {
+        Some(index) => index.item_in_scope(provider.symbol),
+        None => item_in_scope(
+            syntax,
+            dense_index,
+            resolved,
+            sources,
+            scope,
+            provider.symbol,
+        ),
+    };
+    let Some((handle, _)) = resolved_item else {
         return Err(Diagnostic::error(format!(
             "provider selection `{}` is outside the {:?} planning context",
             provider.path, scope

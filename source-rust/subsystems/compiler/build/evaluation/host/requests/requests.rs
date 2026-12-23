@@ -170,6 +170,8 @@ pub struct TerminalBuildRequestHost {
     workspace: workspace::WorkspaceCatalogs,
     artifact: terminal_codec::TerminalExecutionIdentity,
     calls: Arc<[TerminalBuildRequestCall]>,
+    calls_by_site: Vec<(source_compiler::publication::BuildCallSite, usize)>, // Sorted by `BuildCallSite` for O(log N) lookup.
+    action_by_boundary: Vec<(semantic_vocabulary::BoundaryMachineId, Operation)>, // First action per `BoundaryMachineId`.
     original: TerminalStructuralValue,
     account: Option<EvaluationInvocationAccount>,
     requests: Mutex<Vec<IssuedBuildRequest>>, // Drained incrementally by the coordinator between interpreter steps.
@@ -241,6 +243,23 @@ impl TerminalBuildRequestHost {
             None
         };
         let handles = ActivationHandles::allocate()?;
+        let mut calls_by_site: Vec<(source_compiler::publication::BuildCallSite, usize)> = calls
+            .iter()
+            .enumerate()
+            .map(|(call_index, call)| (call.site, call_index))
+            .collect();
+        if !calls_by_site.is_sorted_by_key(|(site, _)| *site) {
+            calls_by_site.sort_by_key(|(site, _)| *site);
+        }
+        let mut action_by_boundary: Vec<(semantic_vocabulary::BoundaryMachineId, Operation)> =
+            calls
+                .iter()
+                .map(|call| (call.site.boundary, call.action))
+                .collect();
+        if !action_by_boundary.is_sorted_by_key(|(boundary, _)| *boundary) {
+            action_by_boundary.sort_by_key(|(boundary, _)| *boundary);
+        }
+        action_by_boundary.dedup_by_key(|(boundary, _)| *boundary);
         Ok(Arc::new(Self {
             network,
             datagrams,
@@ -248,6 +267,8 @@ impl TerminalBuildRequestHost {
             filesystem,
             artifact: artifact.custody_identity(),
             calls: Arc::clone(calls),
+            calls_by_site,
+            action_by_boundary,
             handles,
             inputs: InputBindings::new(handles, libraries),
             workspace: Default::default(),
@@ -270,6 +291,41 @@ impl TerminalBuildRequestHost {
 
     pub(crate) fn reflected_services(&self) -> Arc<ReflectedServices> {
         Arc::clone(&self.options.reflections)
+    }
+
+    fn call_at(&self, effect: &TerminalEffect) -> Option<&TerminalBuildRequestCall> {
+        let site = crate::build_execution::host::effect_call_site(effect)?;
+        let start = self
+            .calls_by_site
+            .partition_point(|(candidate, _)| *candidate < site);
+        self.calls_by_site
+            .get(start)
+            .filter(|(candidate, _)| *candidate == site)
+            .map(|&(_, call_index)| &self.calls[call_index])
+    }
+
+    fn has_call_at_site(
+        &self,
+        site: source_compiler::publication::BuildCallSite,
+        predicate: impl Fn(&TerminalBuildRequestCall) -> bool,
+    ) -> bool {
+        let start = self
+            .calls_by_site
+            .partition_point(|(candidate, _)| *candidate < site);
+        self.calls_by_site[start..]
+            .iter()
+            .take_while(|(candidate, _)| *candidate == site)
+            .any(|&(_, call_index)| predicate(&self.calls[call_index]))
+    }
+
+    fn action_for_boundary(
+        &self,
+        boundary: semantic_vocabulary::BoundaryMachineId,
+    ) -> Option<Operation> {
+        self.action_by_boundary
+            .binary_search_by_key(&boundary, |(candidate, _)| *candidate)
+            .ok()
+            .map(|position| self.action_by_boundary[position].1)
     }
 
     pub(crate) fn workspace_members(
@@ -410,11 +466,10 @@ impl TerminalImportAdapter for TerminalBuildRequestAdapter {
         program: &terminal_codec::TerminalExecutionIdentity,
         transfer: &terminal_codec::BuildTransfer,
     ) -> bool {
+        let is_wait = matches!(transfer, terminal_codec::BuildTransfer::Wait(_));
         self.host.artifact == *program
-            && self.host.calls.iter().any(|call| {
-                call.site == transfer.site()
-                    && matches!(transfer, terminal_codec::BuildTransfer::Wait(_))
-                        == (call.action == Operation::PrepareDependency)
+            && self.host.has_call_at_site(transfer.site(), |call| {
+                is_wait == (call.action == Operation::PrepareDependency)
             })
     }
 
@@ -553,9 +608,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
         let refuse = TerminalEffectRejection::new;
         let call = self
             .host
-            .calls
-            .iter()
-            .find(|call| crate::build_execution::host::is_call_at(effect, call.site))
+            .call_at(effect)
             .ok_or_else(|| refuse("Build request has no source-issued protocol call"))?;
         if call.action != Operation::PrepareDependency {
             return Ok(true);
@@ -586,12 +639,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
         boundary: semantic_vocabulary::BoundaryMachineId,
         _: &[TerminalScalarValue],
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
-        let action = self
-            .host
-            .calls
-            .iter()
-            .find(|call| call.site.boundary == boundary)
-            .map(|call| call.action);
+        let action = self.host.action_for_boundary(boundary);
         let arguments: &[usize] = match action {
             Some(Operation::LaunchProgram) => &[1],
             Some(Operation::DelegateProgram) => &[2],
@@ -623,9 +671,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
         };
         let call = self
             .host
-            .calls
-            .iter()
-            .find(|call| crate::build_execution::host::is_call_at(effect, call.site))
+            .call_at(effect)
             .ok_or_else(|| refuse("Build request has no source-issued protocol call"))?;
         if call.action == Operation::LaunchProgram {
             if !bytes.is_empty() {

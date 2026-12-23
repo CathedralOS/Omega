@@ -17,10 +17,12 @@
 mod record;
 mod requests;
 mod retained;
+pub(crate) use record::ScopeItemIndex;
 pub use record::{SideTableProviderSelection, SideTableProviderSelectionIdentity};
 pub use retained::rejoin_provider_defaults_from_side_tables;
 pub(crate) use retained::{
-    capture_provider_selection_from_side_tables, rejoin_in_scope_from_side_tables,
+    capture_provider_selection_from_side_tables,
+    capture_provider_selection_from_side_tables_indexed, rejoin_in_scope_from_side_tables,
 };
 
 use diagnostics::{Diagnostic, DriverRefusalKind};
@@ -151,6 +153,7 @@ pub(crate) fn operator_family_from_side_tables(
 /// application requirements, and checks non-generic conformance lifetime
 /// spelling directly over frozen `SyntaxTrees` + `ResolvedSideTable` +
 /// `SourceMap`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn form_provider_selection_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
@@ -165,9 +168,44 @@ pub(crate) fn form_provider_selection_from_side_tables(
     composition_mode: CompositionMode,
     source_span: source_text::SourceSpan,
 ) -> Result<SideTableFormedProviderSelection, Diagnostic> {
-    let Some((slot_handle, _)) =
-        record::item_in_scope(syntax, dense_index, resolved, sources, scope, slot.symbol)
-    else {
+    form_provider_selection_from_side_tables_indexed(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        scope,
+        None,
+        slot,
+        slot_application_identity,
+        provider,
+        provider_application_identity,
+        target,
+        composition_mode,
+        source_span,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn form_provider_selection_from_side_tables_indexed(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    scope: source_provenance::DependencyScope,
+    scope_index: Option<&ScopeItemIndex<'_>>,
+    slot: SideTableProviderSelectionIdentity,
+    slot_application_identity: Option<&str>,
+    provider: SideTableProviderSelectionIdentity,
+    provider_application_identity: Option<&str>,
+    target: Option<ProductTarget>,
+    composition_mode: CompositionMode,
+    source_span: source_text::SourceSpan,
+) -> Result<SideTableFormedProviderSelection, Diagnostic> {
+    let slot_item = match scope_index {
+        Some(index) => index.item_in_scope(slot.symbol),
+        None => record::item_in_scope(syntax, dense_index, resolved, sources, scope, slot.symbol),
+    };
+    let Some((slot_handle, _)) = slot_item else {
         return Err(Diagnostic::error(format!(
             "provider selection subject `{}` is outside the {:?} planning context",
             slot.path, scope
@@ -180,6 +218,7 @@ pub(crate) fn form_provider_selection_from_side_tables(
         resolved,
         sources,
         scope,
+        scope_index,
         &provider,
         provider_application_identity.is_some(),
     )?;

@@ -67,17 +67,44 @@ impl PackageHandoffDeclarations {
         let resolved = &indexed.side_table;
         let files = &source.parsed.files;
         let scope = DependencyScope::Product;
-        // Source IDs are local to each assembly, so we match each original
-        // author file onto the single selected file in `files` that continues
-        // its capture before following any `|alias|` path or retaining spans.
-        let rejoin = |original: &source_admission::SourceFile| {
-            let mut matches = files
-                .selected_files()
-                .filter(|file| file.continues_capture_of(original));
-            let first = matches.next()?;
-            matches.next().is_none().then_some(first.source_id)
+        // Source IDs are local to each assembly, so we index `files.selected_files()`
+        // by path once and pre-resolve each `authors` entry onto the single selected
+        // file that continues its capture, avoiding O(events * files) full-text comparisons.
+        let mut selected_by_path: Vec<(&std::path::Path, &source_admission::SourceFile)> = files
+            .selected_files()
+            .map(|file| (file.path.as_path(), file))
+            .collect();
+        selected_by_path.sort_unstable_by_key(|&(path, _)| path);
+        let rejoin_by_path = |original: &source_admission::SourceFile| -> Option<SourceId> {
+            let target_path = original.path.as_path();
+            let start = selected_by_path.partition_point(|&(path, _)| path < target_path);
+            let mut found = None;
+            for &(path, file) in &selected_by_path[start..] {
+                if path != target_path {
+                    break;
+                }
+                if file.continues_capture_of(original) && found.replace(file.source_id).is_some() {
+                    return None;
+                }
+            }
+            found
         };
-        let activated_file = rejoin(activation.source())
+        let author_rejoined = std::cell::RefCell::new(Vec::<Option<Option<SourceId>>>::new());
+        let rejoin_author_id = |author_id: SourceId| -> Option<SourceId> {
+            let slot = author_id.0;
+            if let Some(Some(resolved_id)) = author_rejoined.borrow().get(slot).copied() {
+                return resolved_id;
+            }
+            let original = authors.get(author_id)?;
+            let resolved_id = rejoin_by_path(original);
+            let mut table = author_rejoined.borrow_mut();
+            if table.len() <= slot {
+                table.resize(slot + 1, None);
+            }
+            table[slot] = Some(resolved_id);
+            resolved_id
+        };
+        let activated_file = rejoin_by_path(activation.source())
             .and_then(|id| files.get(id))
             .filter(|file| file.package_identity == Some(package))
             .ok_or_else(|| invalid("activation does not belong to the package"))?;
@@ -91,15 +118,13 @@ impl PackageHandoffDeclarations {
             if !operand.path.starts_with('|') {
                 return Ok((None, operand.path.clone()));
             }
-            let owner = authors.file_at(operand.source_span).and_then(rejoin)
+            let owner = rejoin_author_id(operand.source_span.source_id)
                 .ok_or_else(|| invalid(format!("missing selection author for {}", operand.path)))?;
             super::ProductNames { sources: files, resolved }
                 .resolve(owner, &operand.path).map(|(source, path)| (source, path.to_owned())).map_err(invalid)
         };
         let author = |span: SourceSpan, occurrence: SourceSpan| {
-            let file = authors
-                .file_at(span)
-                .and_then(rejoin)
+            let file = rejoin_author_id(span.source_id)
                 .and_then(|id| files.get(id))
                 .filter(|file| {
                     file.package_identity == Some(package)
@@ -134,9 +159,7 @@ impl PackageHandoffDeclarations {
             let [operand] = request.operands.as_ref() else {
                 return Err(invalid("service description requires one boundary trait"));
             };
-            let owner = authors
-                .file_at(operand.source_span)
-                .and_then(rejoin)
+            let owner = rejoin_author_id(operand.source_span.source_id)
                 .ok_or_else(|| invalid(format!("missing service author for {}", operand.path)))?;
             let occurrence = SourceSpan::new(owner, operand.source_span.span);
             let (_, definition) = super::declarations::find_unique_boundary_trait_in_syntax(
@@ -171,154 +194,172 @@ impl PackageHandoffDeclarations {
                 result.deferred_services.push((operand.path.clone(), key));
             }
         }
-        let provider_operand = |operand: &ProductDeclarationOperand,
-                                subject: bool|
-         -> Result<
-            (
-                SideTableProviderSelectionIdentity,
-                Option<(ProductStaticOperandGraph, String)>,
-            ),
-            Vec<Diagnostic>,
-        > {
-            let (target, name) = lookup(operand)?;
-            let mut candidates = syntax
-                .root_item_handles()
-                .iter()
-                .copied()
-                .filter_map(|handle| {
-                    let identifier = match syntax.root_item(handle) {
-                        Item::Trait(definition) if subject && definition.is_boundary => {
-                            &definition.name
-                        }
-                        Item::Machine(machine) if subject && machine.boundary => &machine.name,
-                        Item::Conformance(record) if !subject => record.alias.as_ref()?,
-                        _ => return None,
-                    };
-                    let id = identifier.source_span().source_id;
-                    (identifier.as_str(syntax) == name
-                        && target.is_none_or(|expected| id == expected)
-                        && files.source_is_selected(id)
-                        && files.get(id)?.dependency_scope == scope)
-                        .then(|| {
-                            resolved
-                                .item_symbol(dense, handle)
-                                .map(|symbol| (handle, symbol))
-                        })
-                        .flatten()
-                });
-            let (handle, symbol) = match (candidates.next(), candidates.next()) {
-                (Some(found), None) => found,
-                _ => {
+        let has_provider_selections = policy
+            .executed
+            .iter()
+            .any(|event| event.request.operation == BuildOperation::ProviderSelection);
+        if has_provider_selections {
+            let scope_index =
+                provider_declarations::ScopeItemIndex::build(syntax, dense, resolved, files, scope);
+            let provider_operand = |operand: &ProductDeclarationOperand,
+                                    subject: bool|
+             -> Result<
+                (
+                    SideTableProviderSelectionIdentity,
+                    Option<(ProductStaticOperandGraph, String)>,
+                ),
+                Vec<Diagnostic>,
+            > {
+                let (target, name) = lookup(operand)?;
+                let Some((handle, symbol)) =
+                    scope_index.unique_provider_item(target, &name, subject)
+                else {
                     return Err(invalid(format!(
                         "{} requires one named Product declaration",
                         operand.path
                     )));
+                };
+                let application = if let Some(graph) = &operand.application {
+                    let author_source = rejoin_author_id(operand.source_span.source_id)
+                        .ok_or_else(|| {
+                            invalid(format!("missing selection author for {}", operand.path))
+                        })?;
+                    let captured = capture_applied_provider_operand(
+                        syntax,
+                        dense,
+                        resolved,
+                        files,
+                        authors,
+                        scope,
+                        handle,
+                        &name,
+                        &operand.path,
+                        author_source,
+                        graph,
+                        &rejoin_by_path,
+                    )?;
+                    Some(captured)
+                } else {
+                    None
+                };
+                Ok((
+                    SideTableProviderSelectionIdentity {
+                        symbol,
+                        path: operand.path.clone(),
+                        application: application.as_ref().map(|(_, id)| id.clone()),
+                        application_graph: application
+                            .as_ref()
+                            .map(|(graph, _)| Box::new(graph.clone())),
+                    },
+                    application,
+                ))
+            };
+            for (ordinal, event) in policy.executed.iter().enumerate() {
+                if event.request.operation != BuildOperation::ProviderSelection {
+                    continue;
                 }
-            };
-            let application = if let Some(graph) = &operand.application {
-                let author_source = authors
-                    .file_at(operand.source_span)
-                    .and_then(rejoin)
-                    .ok_or_else(|| {
-                        invalid(format!("missing selection author for {}", operand.path))
-                    })?;
-                let captured = capture_applied_provider_operand(
-                    syntax,
-                    dense,
-                    resolved,
-                    files,
-                    authors,
-                    scope,
-                    handle,
-                    &name,
-                    &operand.path,
-                    author_source,
-                    graph,
-                    &rejoin,
-                )?;
-                Some(captured)
-            } else {
-                None
-            };
-            Ok((
-                SideTableProviderSelectionIdentity {
-                    symbol,
-                    path: operand.path.clone(),
-                    application: application.as_ref().map(|(_, id)| id.clone()),
-                    application_graph: application
-                        .as_ref()
-                        .map(|(graph, _)| Box::new(graph.clone())),
-                },
-                application,
-            ))
-        };
-        for (ordinal, event) in policy.executed.iter().enumerate() {
-            if event.request.operation != BuildOperation::ProviderSelection {
-                continue;
-            }
-            event.request.validate_shape().map_err(invalid)?;
-            let [slot, implementation] = event.request.operands.as_ref() else {
-                return Err(invalid("provider selection lost its operands"));
-            };
-            let selecting = event
-                .selecting_machine
-                .ok_or_else(|| invalid("provider selection lost its author"))?;
-            let occurrence = event.request.source_span;
-            let (producer, _) = author(selecting, occurrence)?;
-            let origin = BuildSelectionOrigin::from_retained_parts(
-                activation.clone(),
-                producer,
-                occurrence.span,
-                Some(ordinal as u64),
-            )
-            .map_err(invalid)?;
-            let (slot_identity, slot_application) = provider_operand(slot, true)?;
-            let (provider_identity, provider_application) =
-                provider_operand(implementation, false)?;
-            let choice = provider_declarations::form_provider_selection_from_side_tables(
-                syntax,
-                dense,
-                resolved,
-                files,
-                scope,
-                slot_identity,
-                slot_application.as_ref().map(|(_, id)| id.as_str()),
-                provider_identity,
-                provider_application.as_ref().map(|(_, id)| id.as_str()),
-                event.target,
-                event
-                    .composition
-                    .unwrap_or(semantic_vocabulary::source_selections::CompositionMode::Fused),
-                occurrence,
-            )
-            .map_err(|error| vec![error])?;
-            result.providers.push(
-                provider_declarations::capture_provider_selection_from_side_tables(
-                    syntax,
-                    dense,
-                    resolved,
-                    files,
-                    scope,
-                    &choice.selection,
-                    slot_application,
-                    provider_application,
-                    choice.composition_mode,
-                    origin,
+                event.request.validate_shape().map_err(invalid)?;
+                let [slot, implementation] = event.request.operands.as_ref() else {
+                    return Err(invalid("provider selection lost its operands"));
+                };
+                let selecting = event
+                    .selecting_machine
+                    .ok_or_else(|| invalid("provider selection lost its author"))?;
+                let occurrence = event.request.source_span;
+                let (producer, _) = author(selecting, occurrence)?;
+                let origin = BuildSelectionOrigin::from_retained_parts(
+                    activation.clone(),
+                    producer,
+                    occurrence.span,
+                    Some(ordinal as u64),
                 )
-                .map_err(invalid)?,
-            );
+                .map_err(invalid)?;
+                let (slot_identity, slot_application) = provider_operand(slot, true)?;
+                let (provider_identity, provider_application) =
+                    provider_operand(implementation, false)?;
+                let choice =
+                    provider_declarations::form_provider_selection_from_side_tables_indexed(
+                        syntax,
+                        dense,
+                        resolved,
+                        files,
+                        scope,
+                        Some(&scope_index),
+                        slot_identity,
+                        slot_application.as_ref().map(|(_, id)| id.as_str()),
+                        provider_identity,
+                        provider_application.as_ref().map(|(_, id)| id.as_str()),
+                        event.target,
+                        event.composition.unwrap_or(
+                            semantic_vocabulary::source_selections::CompositionMode::Fused,
+                        ),
+                        occurrence,
+                    )
+                    .map_err(|error| vec![error])?;
+                result.providers.push(
+                    provider_declarations::capture_provider_selection_from_side_tables_indexed(
+                        syntax,
+                        files,
+                        scope,
+                        &scope_index,
+                        &choice.selection,
+                        slot_application,
+                        provider_application,
+                        choice.composition_mode,
+                        origin,
+                    )
+                    .map_err(invalid)?,
+                );
+            }
         }
         let mut services =
             native_binding_declarations::BoundaryServices::new(syntax, dense, resolved, files);
+        let span_key = |span: SourceSpan| (span.source_id.0, span.span.start, span.span.end);
+        let declared_by_span = if policy.native_bindings.is_empty() {
+            Vec::new()
+        } else {
+            let mut rows: Vec<((usize, usize, usize), usize)> = policy
+                .declared
+                .iter()
+                .enumerate()
+                .filter(|(_, candidate)| candidate.operation == BuildOperation::NativeBinding)
+                .map(|(declared_index, candidate)| {
+                    (span_key(candidate.source_span), declared_index)
+                })
+                .collect();
+            rows.sort_unstable_by_key(|&(key, _)| key);
+            rows
+        };
+        let formations_by_span = if policy.native_bindings.is_empty() {
+            Vec::new()
+        } else {
+            let mut rows: Vec<(((usize, usize, usize), (usize, usize, usize)), usize)> = formations
+                .iter()
+                .enumerate()
+                .map(|(formation_index, row)| {
+                    (
+                        (span_key(row.author), span_key(row.request.source_span)),
+                        formation_index,
+                    )
+                })
+                .collect();
+            rows.sort_by_key(|&(key, _)| key);
+            rows
+        };
         for event in policy.native_bindings {
             let request = &event.request;
             request.validate_shape().map_err(invalid)?;
             let [operand] = request.operands.as_ref() else {
                 return Err(invalid("native binding lost its operand"));
             };
-            if request.operation != BuildOperation::NativeBinding
-                || !policy.declared.contains(request)
-            {
+            let req_span_key = span_key(request.source_span);
+            let declared_start = declared_by_span.partition_point(|&(key, _)| key < req_span_key);
+            let is_declared = request.operation == BuildOperation::NativeBinding
+                && declared_by_span[declared_start..]
+                    .iter()
+                    .take_while(|&&(key, _)| key == req_span_key)
+                    .any(|&(_, declared_index)| policy.declared[declared_index] == *request);
+            if !is_declared {
                 return Err(invalid("native binding lost its checked formation"));
             }
             let (target, path) = lookup(operand)?;
@@ -334,8 +375,13 @@ impl PackageHandoffDeclarations {
             )
             .map_err(invalid)?;
             let (producer, author_source) = author(event.selecting_machine, request.source_span)?;
-            let formation = formations
+            let formation_key = (span_key(event.selecting_machine), req_span_key);
+            let formation_start =
+                formations_by_span.partition_point(|&(key, _)| key < formation_key);
+            let formation = formations_by_span[formation_start..]
                 .iter()
+                .take_while(|&&(key, _)| key == formation_key)
+                .map(|&(_, formation_index)| &formations[formation_index])
                 .find(|row| {
                     row.request == *request
                         && row.author == event.selecting_machine

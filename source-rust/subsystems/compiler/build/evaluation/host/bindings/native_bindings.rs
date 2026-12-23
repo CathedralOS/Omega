@@ -49,15 +49,12 @@ impl TerminalBuildBindingAdapter {
         };
         let call = self
             .host
-            .calls
-            .iter()
-            .find(|call| {
-                crate::build_execution::host::is_call_at(effect, call.site)
-                    && matches!(
-                        call.action,
-                        TerminalBuildBindingOperation::BindNative
-                            | TerminalBuildBindingOperation::ExportNative
-                    )
+            .find_call_at(effect, |call| {
+                matches!(
+                    call.action,
+                    TerminalBuildBindingOperation::BindNative
+                        | TerminalBuildBindingOperation::ExportNative
+                )
             })
             .ok_or_else(|| refuse("native Build call has no exact source-issued context"))?;
         let BuildSelectionRequest::Declaration(request) = &call.request else {

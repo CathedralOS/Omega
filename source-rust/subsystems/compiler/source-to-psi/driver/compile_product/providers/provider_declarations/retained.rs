@@ -232,6 +232,7 @@ pub(crate) fn rejoin_in_scope_from_side_tables(
 /// [`SideTableProviderSelection`] (and optional static operand application
 /// graphs) into a [`RetainedProviderSelection`] directly over frozen
 /// `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn capture_provider_selection_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
@@ -250,12 +251,43 @@ pub(crate) fn capture_provider_selection_from_side_tables(
     composition_mode: super::CompositionMode,
     origin: crate::declaration_selection::BuildSelectionOrigin,
 ) -> Result<RetainedProviderSelection, String> {
+    let scope_index =
+        super::record::ScopeItemIndex::build(syntax, dense_index, resolved, sources, scope);
+    capture_provider_selection_from_side_tables_indexed(
+        syntax,
+        sources,
+        scope,
+        &scope_index,
+        selection,
+        subject_application,
+        provider_application,
+        composition_mode,
+        origin,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn capture_provider_selection_from_side_tables_indexed(
+    syntax: &SyntaxTrees,
+    sources: &crate::source_inputs::SourceMap,
+    scope: source_provenance::DependencyScope,
+    scope_index: &super::record::ScopeItemIndex<'_>,
+    selection: &SideTableProviderSelection,
+    subject_application: Option<(
+        crate::declaration_selection::product_operands::ProductStaticOperandGraph,
+        String,
+    )>,
+    provider_application: Option<(
+        crate::declaration_selection::product_operands::ProductStaticOperandGraph,
+        String,
+    )>,
+    composition_mode: super::CompositionMode,
+    origin: crate::declaration_selection::BuildSelectionOrigin,
+) -> Result<RetainedProviderSelection, String> {
     let anchor = |symbol: symbol_resolved_trees::side_table::SymbolId,
                   label: &str|
      -> Result<RetainedDeclaration, String> {
-        let Some((handle, span)) =
-            super::record::item_in_scope(syntax, dense_index, resolved, sources, scope, symbol)
-        else {
+        let Some((handle, span)) = scope_index.item_in_scope(symbol) else {
             return Err(format!(
                 "provider selection `{label}` lost its declaration in {:?} sources",
                 scope
