@@ -5,7 +5,6 @@ use super::*;
 use crate::descriptors::descriptor_lifetimes::{
     DescriptorFlowBinding, DescriptorFlowEdge, DescriptorFlowSource,
 };
-use crate::exactly_one::exactly_one;
 use semantic_vocabulary::ScalarTerm;
 
 enum ScalarArrival<'a> {
@@ -461,10 +460,7 @@ impl FlowAdapter<'_> {
         if !structural_arguments.is_empty() {
             return false;
         }
-        let Some(declaration) = exactly_one(
-            self.module.interfaces.boundary_machines.iter(),
-            |declaration| declaration.id == boundary,
-        ) else {
+        let Some(declaration) = self.module.boundary_machine(boundary) else {
             return false;
         };
         if declaration.completion
@@ -578,7 +574,7 @@ impl FlowAdapter<'_> {
                             .types()
                             .find(cleanup.structural_type)
                             .into_iter(),
-                        self.module.machines.iter(),
+                        self.callee_machine(cleanup.cleanup_machine).into_iter(),
                         cleanup,
                     )
                     .inspect_err(|reason| *self.failure_detail = Some(*reason))

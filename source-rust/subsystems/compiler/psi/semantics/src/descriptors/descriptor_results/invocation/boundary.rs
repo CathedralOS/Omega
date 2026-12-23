@@ -5,7 +5,6 @@ use super::{
     TerminalMachine, TerminalModule,
 };
 use super::{owned_shared_byte_descriptor_shape, plain_owned_shape};
-use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{PlaceId, ScalarType, StructuralTypeId};
 use terminal_psi::{
     BoundaryContentGuarantee, BoundaryMachineDeclaration, BoundaryMachineResult, OperationResult,
@@ -33,11 +32,7 @@ pub fn boundary_call_preserves_descriptor_storage(
     else {
         return false;
     };
-    let Some(declaration) =
-        exactly_one(module.interfaces.boundary_machines.iter(), |declaration| {
-            declaration.id == *boundary
-        })
-    else {
+    let Some(declaration) = module.boundary_machine(*boundary) else {
         return false;
     };
     if declaration.declaration.as_ref().is_some_and(|d| {
@@ -131,11 +126,7 @@ pub(crate) fn boundary_call_write_effect_for_row(
     else {
         return ProviderWriteEffect::Opaque;
     };
-    let Some(declaration) =
-        exactly_one(module.interfaces.boundary_machines.iter(), |declaration| {
-            declaration.id == *boundary
-        })
-    else {
+    let Some(declaration) = module.boundary_machine(*boundary) else {
         return ProviderWriteEffect::Opaque;
     };
     if !declaration.reference_outputs.is_empty()
