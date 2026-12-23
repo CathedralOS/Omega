@@ -204,8 +204,8 @@ fn finish_storage_inner(
         }
         usize::try_from(ty.get() - 1)
             .ok()
-            .and_then(|slot| type_has_borrowed_storage.get(slot).copied())
-            .unwrap_or(true)
+            .and_then(|slot| type_has_borrowed_storage.get(slot))
+            != Some(&false)
     };
     let machine_has_borrowed_storage: IdTable<MachineId, bool> = {
         let mut table = IdTable::default();
