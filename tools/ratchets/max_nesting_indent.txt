@@ -719,7 +719,6 @@
 52 source/subsystems/compiler/psi/artifact/optimization-selections/optimization_selections.omg
 76 source/subsystems/compiler/psi/artifact/publication/checked_program_entry.omg
 64 source/subsystems/compiler/psi/artifact/publication/machine_provenance.omg
-132 source/subsystems/compiler/psi/artifact/publication/published_entry.omg
 104 source/subsystems/compiler/psi/artifact/wire/codecs/calls/boundary_application_wire/boundary_application_wire.omg
 52 source/subsystems/compiler/psi/artifact/wire/codecs/layout/native_record_places.omg
 112 source/subsystems/compiler/psi/artifact/wire/codecs/layout/target_layouts.omg

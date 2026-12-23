@@ -554,7 +554,7 @@
 2 source/subsystems/compiler/psi/artifact/optimization-selections/optimization_selections.omg
 4 source/subsystems/compiler/psi/artifact/publication/checked_program_entry.omg
 5 source/subsystems/compiler/psi/artifact/publication/machine_provenance.omg
-12 source/subsystems/compiler/psi/artifact/publication/published_entry.omg
+11 source/subsystems/compiler/psi/artifact/publication/published_entry.omg
 1 source/subsystems/compiler/psi/artifact/wire/codecs/layout/record_inputs.omg
 6 source/subsystems/compiler/psi/artifact/wire/codecs/layout/target_layouts.omg
 1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/block_wire/block_wire.omg
