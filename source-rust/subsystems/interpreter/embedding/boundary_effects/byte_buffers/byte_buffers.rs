@@ -29,7 +29,8 @@ use crate::boundary::values::StructuralRuntimePlace;
 use crate::boundary::values::TerminalStructuralValue;
 use crate::engine::calls::arguments::StructuralCallArguments;
 use crate::engine::custody::{
-    StructuralArgumentSources, bind_active_retained_arguments, bind_active_structural_arguments,
+    StructuralArgumentSources, bind_active_retained_arguments,
+    bind_active_structural_arguments_owned, bind_validated_structural_places,
 };
 use crate::engine::execution::TerminalExecution;
 use crate::storage::byte_sequences::ByteSequenceView;
@@ -107,11 +108,33 @@ impl BoundaryArguments {
         identities.reserve_host_at_cursor(value, self.local_identity_cursor)
     }
 
+    pub(crate) fn byte_sequences_empty(&self) -> bool {
+        self.byte_sequences.is_empty()
+    }
+
+    pub(crate) fn into_validated_call_arguments(
+        self,
+        parameters: &[StructuralParameterDeclaration],
+        execution: &TerminalExecution<'_>,
+    ) -> Result<StructuralCallArguments, TerminalInterpretError> {
+        self.into_call_arguments_inner(parameters, execution, None, true)
+    }
+
     pub(crate) fn into_call_arguments(
+        self,
+        parameters: &[StructuralParameterDeclaration],
+        execution: &TerminalExecution<'_>,
+        sources: Option<StructuralArgumentSources<'_, '_>>,
+    ) -> Result<StructuralCallArguments, TerminalInterpretError> {
+        self.into_call_arguments_inner(parameters, execution, sources, false)
+    }
+
+    fn into_call_arguments_inner(
         mut self,
         parameters: &[StructuralParameterDeclaration],
         execution: &TerminalExecution<'_>,
         sources: Option<StructuralArgumentSources<'_, '_>>,
+        already_validated: bool,
     ) -> Result<StructuralCallArguments, TerminalInterpretError> {
         let types = &execution.structural_types();
         let account = execution.account.as_ref();
@@ -145,9 +168,12 @@ impl BoundaryArguments {
                 types,
                 account,
             ),
-            None => bind_active_structural_arguments(
+            None if already_validated && self.byte_sequences.is_empty() => {
+                bind_validated_structural_places(parameters, self.values, account)
+            }
+            None => bind_active_structural_arguments_owned(
                 parameters,
-                &self.values,
+                self.values,
                 types,
                 &execution
                     .array_initialization
@@ -613,7 +639,7 @@ impl TerminalExecution<'_> {
             local_identity_cursor: self.local_structural_identities.cursor(),
             values: Vec::with_capacity(arg_count),
             aggregate_backings: Vec::new(),
-            bytes: Vec::with_capacity(arg_count),
+            bytes: Vec::new(),
             buffers: Vec::new(),
             storage_inputs: BoundaryStorageInputs::default(),
             bindings: Vec::new(),

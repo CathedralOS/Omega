@@ -425,20 +425,32 @@ impl<'artifact> TerminalExecution<'artifact> {
                 )
             } else {
                 let types = self.structural_types();
-                let mut owned_arrays = Vec::new();
-                for (position, parameter) in boundary_declaration
-                    .structural_parameters
-                    .iter()
-                    .enumerate()
-                {
-                    if parameter.access == StructuralAccess::Owned
-                        && types
-                            .scalar_array_leaf_shape(parameter.structural_type)
-                            .is_some()
-                    {
-                        owned_arrays.push(position);
-                    }
-                }
+                let has_owned_array =
+                    boundary_declaration
+                        .structural_parameters
+                        .iter()
+                        .any(|parameter| {
+                            parameter.access == StructuralAccess::Owned
+                                && types
+                                    .scalar_array_leaf_shape(parameter.structural_type)
+                                    .is_some()
+                        });
+                let owned_arrays = if has_owned_array {
+                    boundary_declaration
+                        .structural_parameters
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(position, parameter)| {
+                            (parameter.access == StructuralAccess::Owned
+                                && types
+                                    .scalar_array_leaf_shape(parameter.structural_type)
+                                    .is_some())
+                            .then_some(position)
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 let opaque_positions = if owned_arrays.is_empty() {
                     Vec::new()
                 } else {
@@ -529,7 +541,18 @@ impl<'artifact> TerminalExecution<'artifact> {
             };
             let callee = self.program.verified_machine(callee_id)?;
             let mut prepared_arguments = if owned_arrays.is_empty() {
-                boundary_arguments.into_call_arguments(&callee.structural_parameters, self, None)?
+                if boundary_arguments.byte_sequences_empty()
+                    && callee.structural_parameters == boundary_declaration.structural_parameters
+                {
+                    boundary_arguments
+                        .into_validated_call_arguments(&callee.structural_parameters, self)?
+                } else {
+                    boundary_arguments.into_call_arguments(
+                        &callee.structural_parameters,
+                        self,
+                        None,
+                    )?
+                }
             } else {
                 boundary_arguments.into_call_arguments(
                     &select_positions(&callee.structural_parameters, &opaque_positions)?,
