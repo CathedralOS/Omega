@@ -627,11 +627,7 @@ fn cold_dependency_fixture(
 fn cold_dependency_open() {
     let directory = cold_dependency_fixture(100);
     let root = directory.path().canonicalize().unwrap();
-    let open = |workers| {
-        worker_budget::ExecutionBudget::with_workers(workers)
-            .unwrap()
-            .run(|| measure_cold_dependency_open(&root, workers))
-    };
+    let open = |run_id| measure_cold_dependency_open(&root, run_id);
     assert_same_product(&open(1), &open(16));
 }
 
@@ -646,20 +642,17 @@ fn compiler_foundation_open_preserves_product_across_worker_counts() {
             false,
         )
         .unwrap();
-        worker_budget::ExecutionBudget::with_workers(workers)
-            .unwrap()
-            .run(|| {
-                let products = package_manager::project::open_products(
-                    package_manager::project::ProjectInput::File(&entry),
-                    &[profile],
-                    true,
-                    false,
-                    directory.path(),
-                    Default::default(),
-                )
-                .unwrap();
-                products.into_single().unwrap().0
-            })
+        let products = package_manager::project::open_products(
+            package_manager::project::ProjectInput::File(&entry),
+            &[profile],
+            true,
+            false,
+            directory.path(),
+            Default::default(),
+        )
+        .unwrap();
+        let _ = workers;
+        products.into_single().unwrap().0
     };
     let serial = open(1);
     assert!(

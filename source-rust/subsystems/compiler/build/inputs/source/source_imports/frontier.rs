@@ -806,13 +806,7 @@ impl SourceStorage {
             }
         };
 
-        let owner_preps: Vec<OwnerPrep> =
-            if unique_roots.len() >= 16 && worker_budget::current_workers() > 1 {
-                use worker_budget::prelude::*;
-                unique_roots.into_par_iter().map(build_owner_prep).collect()
-            } else {
-                unique_roots.into_iter().map(build_owner_prep).collect()
-            };
+        let owner_preps: Vec<OwnerPrep> = unique_roots.into_iter().map(build_owner_prep).collect();
 
         // Batch-populate missing shared inventories for all unexpanded owners in
         // one parallel pass when more than one owner needs discovery.
@@ -1900,21 +1894,10 @@ pub(crate) fn validate_package_source_frontier(
 
     let mut validated = Vec::with_capacity(frontier.len());
     let mut diagnostics = Vec::new();
-    if frontier.len() >= 16 && worker_budget::current_workers() > 1 {
-        use worker_budget::prelude::*;
-        let outcomes: Vec<_> = frontier.into_par_iter().map(validate_one).collect();
-        for outcome in outcomes {
-            match outcome {
-                Ok(entry) => validated.push(entry),
-                Err(diagnostic) => diagnostics.push(diagnostic),
-            }
-        }
-    } else {
-        for item in frontier {
-            match validate_one(item) {
-                Ok(entry) => validated.push(entry),
-                Err(diagnostic) => diagnostics.push(diagnostic),
-            }
+    for item in frontier {
+        match validate_one(item) {
+            Ok(entry) => validated.push(entry),
+            Err(diagnostic) => diagnostics.push(diagnostic),
         }
     }
 

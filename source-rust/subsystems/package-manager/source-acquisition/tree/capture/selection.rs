@@ -2,8 +2,8 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use crate::source_acquisition::selection::{
     SourceCaptureObligation, SourceCaptureRequest, SourceSelectionError,
@@ -11,9 +11,8 @@ use crate::source_acquisition::selection::{
 use platform_custody::capability::fs::Dir as CapabilityDirectory;
 
 use super::traversal::{
-    BoundedBudgetStack, BudgetHelperGuard, CapturedDirectoryObservation, CapturedMemberObservation,
-    CapturedTreeObservations, MAX_CAPTURE_WORKERS, OpenDirectoryHandles, WorkQueue,
-    canonical_relative_path_bytes, capture_worker_count, excluded_from_capture,
+    CapturedDirectoryObservation, CapturedMemberObservation, CapturedTreeObservations,
+    OpenDirectoryHandles, canonical_relative_path_bytes, excluded_from_capture,
     open_verified_child, push_entry, read_and_validate_symlink_target,
 };
 use super::traversal_observations::{SourceEntry, SourceEntryKind, SourceTreePolicy};
@@ -165,24 +164,14 @@ enum CaptureTask {
     LeafBatch(Vec<ChildWork>),
 }
 
-enum CaptureSink<'q> {
-    Local(&'q mut Vec<CaptureTask>),
-    Shared(&'q WorkQueue<CaptureTask>),
-}
+struct CaptureSink<'q>(&'q mut Vec<CaptureTask>);
 
 impl CaptureSink<'_> {
     fn push(&mut self, task: CaptureTask) {
-        match self {
-            Self::Local(stack) => stack.push(task),
-            Self::Shared(queue) => queue.push(task),
-        }
+        self.0.push(task);
     }
-
     fn push_many(&mut self, items: impl IntoIterator<Item = CaptureTask>) {
-        match self {
-            Self::Local(stack) => stack.extend(items),
-            Self::Shared(queue) => queue.push_many(items),
-        }
+        self.0.extend(items);
     }
 }
 
@@ -465,8 +454,6 @@ pub(super) fn capture_members(
     // out immediately across one persistent worker pool.
     let mut initial_tasks: Vec<CaptureTask> = Vec::new();
     let mut seed_output = WorkerOutput::default();
-    let has_nested_dirs;
-    let mut pending_leaves = explicit_leaves.len();
 
     if !explicit_leaves.is_empty() {
         push_leaf_batches(explicit_leaves, &mut initial_tasks);
@@ -476,8 +463,6 @@ pub(super) fn capture_members(
         let dir = initial_dirs.pop().unwrap();
         let (child_dirs, leaves) =
             list_and_partition_directory(dir, root, limits, policy, &budget, &mut seed_output)?;
-        has_nested_dirs = !child_dirs.is_empty();
-        pending_leaves += leaves.len();
         if !leaves.is_empty() {
             push_leaf_batches(leaves, &mut initial_tasks);
         }
@@ -485,203 +470,32 @@ pub(super) fn capture_members(
             initial_tasks.push(CaptureTask::Child(child_dir));
         }
     } else {
-        has_nested_dirs = !initial_dirs.is_empty();
         for dir in initial_dirs {
             initial_tasks.push(CaptureTask::Directory(dir));
         }
     }
 
-    let wants_parallel = has_nested_dirs || pending_leaves >= 16;
-    let use_budget_scope =
-        wants_parallel && worker_budget::on_budget_worker() && worker_budget::current_workers() > 1;
-    let workers = if !wants_parallel || use_budget_scope {
-        1
-    } else {
-        capture_worker_count(usize::MAX)
-    };
-
-    if use_budget_scope {
-        let failed = AtomicBool::new(false);
-        let errors: Mutex<Vec<SourceResolveError>> = Mutex::new(Vec::new());
-        let collected: Mutex<Vec<WorkerOutput>> = Mutex::new(Vec::new());
-        let worker_limit = MAX_CAPTURE_WORKERS.min(worker_budget::current_workers());
-        let initial_len = initial_tasks.len();
-        let stack = BoundedBudgetStack::new(initial_tasks, worker_limit);
-        let context = BudgetCaptureContext {
+    let mut scratch = Vec::new();
+    while let Some(task) = initial_tasks.pop() {
+        let mut sink = CaptureSink(&mut initial_tasks);
+        run_capture_task(
+            task,
             root_directory,
             root,
             limits,
             policy,
-            budget: &budget,
-            failed: &failed,
-            errors: &errors,
-            collected: &collected,
-            stack: &stack,
-        };
-        worker_budget::scope(|scope| {
-            let helpers = stack.claim_helpers(initial_len.saturating_sub(1));
-            for _ in 0..helpers {
-                let guard = BudgetHelperGuard(context.stack);
-                let context_ref = &context;
-                scope.spawn(move |inner_scope| {
-                    let _guard = guard;
-                    run_budget_capture(inner_scope, context_ref);
-                });
-            }
-            run_budget_capture(scope, &context);
-        });
-        let mut errors = errors.into_inner().expect("error lock poisoned");
-        if !errors.is_empty() {
-            return Err(errors.remove(0));
-        }
-        merge_worker_output(seed_output, entries, observations);
-        for output in collected.into_inner().expect("output lock poisoned") {
-            merge_worker_output(output, entries, observations);
-        }
-    } else if workers <= 1 {
-        let mut scratch = Vec::new();
-        while let Some(task) = initial_tasks.pop() {
-            let mut sink = CaptureSink::Local(&mut initial_tasks);
-            run_capture_task(
-                task,
-                root_directory,
-                root,
-                limits,
-                policy,
-                &budget,
-                &mut sink,
-                &mut scratch,
-                &mut seed_output,
-                false,
-            )?;
-        }
-        merge_worker_output(seed_output, entries, observations);
-    } else {
-        let queue = WorkQueue::new(initial_tasks);
-        let failed = AtomicBool::new(false);
-        let errors: Mutex<Vec<SourceResolveError>> = Mutex::new(Vec::new());
-        let worker_outputs = std::thread::scope(|scope| {
-            let handles: Vec<_> = (0..workers)
-                .map(|_| {
-                    scope.spawn(|| {
-                        let mut scratch = Vec::new();
-                        let mut output = WorkerOutput::default();
-                        while let Some((task, _guard)) = queue.pop() {
-                            let mut sink = CaptureSink::Shared(&queue);
-                            if !failed.load(Ordering::Relaxed)
-                                && let Err(error) = run_capture_task(
-                                    task,
-                                    root_directory,
-                                    root,
-                                    limits,
-                                    policy,
-                                    &budget,
-                                    &mut sink,
-                                    &mut scratch,
-                                    &mut output,
-                                    true,
-                                )
-                            {
-                                failed.store(true, Ordering::Relaxed);
-                                queue.cancel();
-                                errors.lock().expect("error lock poisoned").push(error);
-                            }
-                        }
-                        output
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|handle| handle.join().expect("source capture worker panicked"))
-                .collect::<Vec<_>>()
-        });
-        let mut errors = errors.into_inner().expect("error lock poisoned");
-        if !errors.is_empty() {
-            return Err(errors.remove(0));
-        }
-        merge_worker_output(seed_output, entries, observations);
-        for output in worker_outputs {
-            merge_worker_output(output, entries, observations);
-        }
+            &budget,
+            &mut sink,
+            &mut scratch,
+            &mut seed_output,
+            false,
+        )?;
     }
-
+    merge_worker_output(seed_output, entries, observations);
     if entries.len() > limits.max_entries {
         return Err(too_many_files(limits.max_entries));
     }
     Ok(())
-}
-
-struct BudgetCaptureContext<'a> {
-    root_directory: &'a CapabilityDirectory,
-    root: &'a Path,
-    limits: LocalSourceLimits,
-    policy: SourceTreePolicy,
-    budget: &'a SharedBudget<'a>,
-    failed: &'a AtomicBool,
-    errors: &'a Mutex<Vec<SourceResolveError>>,
-    collected: &'a Mutex<Vec<WorkerOutput>>,
-    stack: &'a BoundedBudgetStack<CaptureTask>,
-}
-
-fn run_budget_capture<'scope>(
-    scope: &worker_budget::Scope<'scope>,
-    context: &'scope BudgetCaptureContext<'scope>,
-) {
-    let mut scratch = Vec::new();
-    let mut output = WorkerOutput::default();
-    let mut spawned = Vec::new();
-    let mut current_task = context.stack.pop();
-    while let Some(task) = current_task.take() {
-        if context.failed.load(Ordering::Relaxed) {
-            break;
-        }
-        spawned.clear();
-        let mut sink = CaptureSink::Local(&mut spawned);
-        if let Err(error) = run_capture_task(
-            task,
-            context.root_directory,
-            context.root,
-            context.limits,
-            context.policy,
-            context.budget,
-            &mut sink,
-            &mut scratch,
-            &mut output,
-            true,
-        ) {
-            context.failed.store(true, Ordering::Relaxed);
-            context.stack.clear();
-            context
-                .errors
-                .lock()
-                .expect("error lock poisoned")
-                .push(error);
-            return;
-        }
-        current_task = spawned.pop();
-        if !spawned.is_empty() {
-            let queued = context.stack.push_many(spawned.drain(..));
-            let helpers = context.stack.claim_helpers(queued);
-            for _ in 0..helpers {
-                let guard = BudgetHelperGuard(context.stack);
-                scope.spawn(move |inner_scope| {
-                    let _guard = guard;
-                    run_budget_capture(inner_scope, context);
-                });
-            }
-        }
-        if current_task.is_none() {
-            current_task = context.stack.pop();
-        }
-    }
-    if !output.entries.is_empty() || !output.directories.is_empty() || !output.members.is_empty() {
-        context
-            .collected
-            .lock()
-            .expect("output lock poisoned")
-            .push(output);
-    }
 }
 
 fn merge_worker_output(

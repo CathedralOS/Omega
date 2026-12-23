@@ -177,20 +177,6 @@ pub(crate) fn discover_package_imports(
         Ok::<_, Vec<Diagnostic>>((local_imports, local_retained, local_requests))
     };
 
-    if batch.len() >= 16 && worker_budget::current_workers() > 1 {
-        use worker_budget::prelude::*;
-        let per_source: Vec<_> = batch.par_iter().map(discover_one).collect();
-        let mut imports = Vec::new();
-        let mut requests = Vec::new();
-        for outcome in per_source {
-            let (mut local_imports, mut local_retained, mut local_requests) = outcome?;
-            imports.append(&mut local_imports);
-            storage.resolved_imports.append(&mut local_retained);
-            requests.append(&mut local_requests);
-        }
-        return Ok((imports, requests));
-    }
-
     let mut imports = Vec::new();
     let mut requests = Vec::new();
     for parsed_source in batch {

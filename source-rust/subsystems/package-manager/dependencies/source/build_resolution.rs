@@ -91,15 +91,6 @@ impl DeclaredBuildSource {
             .map(|offset| &self.backings[offset + 1].1)
     }
 
-    pub(crate) fn has_non_empty_backing(
-        &self,
-        purpose: package_compilation::build_declarations::DependencyPurpose,
-        ordinal: usize,
-    ) -> bool {
-        self.backing_for(purpose, ordinal)
-            .is_some_and(|backing| !Self::is_empty_backing(backing))
-    }
-
     pub(crate) fn build_entries(&self) -> &package_compilation::PackageBuildEntries {
         &self.custody.build_entries
     }

@@ -36,17 +36,9 @@ use build_recheck::BuildRecheck;
 #[doc(hidden)]
 pub use build_recheck::test_support as build_recheck_test_support;
 pub use build_recheck::{
-    OwedBuildRecheck, PendingProduct, SpeculativeBuildRecheck, rechecks_outlive_caller,
-    with_build_rechecks,
+    OwedBuildRecheck, PendingProduct, rechecks_outlive_caller, with_build_rechecks,
 };
 
-/// Prepared Product import closure, isolated source preparation, and timings
-/// produced concurrently with dependency handoff opening and adopted on match.
-pub struct PreparedProductSyntax {
-    closure: PreparedSyntaxClosure,
-    preparation: SourcePreparation,
-    timings: CompileTimings,
-}
 use diagnostics::Diagnostic;
 use package_compilation::source_assembly::{
     AssembledSyntax, DeferredProductSources, ImmutableSourceParseCheckpoint, PreparedSyntaxClosure,
@@ -490,7 +482,7 @@ impl PlannedProduct {
             evaluated,
             build_profile: _,
             runtime_consents,
-            mut source,
+            source,
             package_inputs,
             suppliers,
             preparation,
@@ -499,58 +491,18 @@ impl PlannedProduct {
             dependency_timings,
             handoff_timings,
         } = self;
-        if worker_budget::current_workers() <= 1 {
-            drop(preparation);
-            drop(source);
-            drop(package_inputs);
-            drop(evaluated);
-            drop(suppliers);
-            drop(query_authors);
-            drop(file_imports);
-            drop(declaration_usage);
-            drop(runtime_consents);
-            drop(timings);
-            drop(dependency_timings);
-            drop(handoff_timings);
-            return;
-        }
-        use worker_budget::prelude::*;
-        let syntax = std::mem::take(&mut source.parsed.syntax);
-        worker_budget::join(
-            || {
-                worker_budget::join(
-                    || preparation.parallel_drop(),
-                    || {
-                        worker_budget::join(|| syntax.parallel_drop(), || drop(source));
-                    },
-                );
-            },
-            || {
-                worker_budget::join(
-                    || {
-                        worker_budget::join(|| drop(package_inputs), || drop(evaluated));
-                    },
-                    || {
-                        worker_budget::join(
-                            || {
-                                suppliers
-                                    .into_par_iter()
-                                    .for_each(|(_, supplier)| supplier.parallel_drop());
-                            },
-                            || {
-                                drop(query_authors);
-                                drop(file_imports);
-                                drop(declaration_usage);
-                                drop(runtime_consents);
-                                drop(timings);
-                                drop(dependency_timings);
-                                drop(handoff_timings);
-                            },
-                        );
-                    },
-                );
-            },
-        );
+        drop(preparation);
+        drop(source);
+        drop(package_inputs);
+        drop(evaluated);
+        drop(suppliers);
+        drop(query_authors);
+        drop(file_imports);
+        drop(declaration_usage);
+        drop(runtime_consents);
+        drop(timings);
+        drop(dependency_timings);
+        drop(handoff_timings);
     }
 
     pub fn release_catalogue(&self) {
@@ -1109,127 +1061,6 @@ impl PlanningSource {
                 product.settle_recheck(Some(owed), Some(checked))
             }
         }
-    }
-
-    /// Start a speculative `BuildRecheck` from `Build`-scope sources only so it
-    /// runs concurrently with dependency handoff waves. Returns `None` if no
-    /// recheck is required or Build-scope assembly cannot proceed early.
-    pub(crate) fn start_speculative_build_recheck(
-        mut self,
-        evaluated: EvaluatedBuild,
-        inputs: Option<&PackageCompilationInputs>,
-    ) -> Option<SpeculativeBuildRecheck> {
-        if !BuildRecheck::required(&evaluated) {
-            return None;
-        }
-        self.preparation = self.preparation.fork_catalogue().ok()?;
-        let mut catalogue = self.preparation.catalogue().ok()?;
-        let stage = self
-            .deferred
-            .assemble_build_scope_only(
-                inputs,
-                &evaluated.interpreter_providers,
-                &mut self.timings,
-                &mut catalogue,
-            )
-            .ok()?;
-        drop(catalogue);
-        let (recheck, token, fingerprint) = BuildRecheck::from_stage_inputs(
-            stage,
-            &evaluated,
-            inputs.cloned(),
-            Some(self.build_frontend.clone()),
-            self.timings.is_enabled(),
-        );
-        let validation = recheck.subject_validation();
-        let pending = recheck.start();
-        Some(SpeculativeBuildRecheck::new(
-            fingerprint,
-            validation,
-            token,
-            pending,
-        ))
-    }
-
-    /// Populate shared operator-family inventories and parsed syntax units for
-    /// this Product's base closure concurrently with dependency handoff waves.
-    pub(crate) fn prepare_product_syntax_closure(
-        mut self,
-        evaluated: &EvaluatedBuild,
-        inputs: &PackageCompilationInputs,
-    ) -> Option<PreparedProductSyntax> {
-        if !evaluated.configuration.generated_sources.is_empty() {
-            return None;
-        }
-        self.preparation = self.preparation.fork_catalogue().ok()?;
-        let mut timings = if self.timings.is_enabled() {
-            CompileTimings::enabled()
-        } else {
-            CompileTimings::default()
-        };
-        let closure = {
-            let mut catalogue = self.preparation.catalogue().ok()?;
-            self.deferred
-                .prepare_syntax_closure(
-                    inputs,
-                    ProductEntrySources {
-                        bindings: &evaluated.configuration.root_binding_requests,
-                        has_registered_tests: evaluated
-                            .configuration
-                            .entry_schema
-                            .has_registered_tests,
-                        exclude_product_subject: false,
-                        is_shared_library: evaluated.configuration.entry_schema.shared_library(),
-                    },
-                    &evaluated.configuration.generated_sources,
-                    &evaluated.configuration.declared_product_selections,
-                    &mut timings,
-                    &mut catalogue,
-                )
-                .ok()?
-        };
-        Some(PreparedProductSyntax {
-            closure,
-            preparation: self.preparation,
-            timings,
-        })
-    }
-
-    /// Open the Product and adopt `speculative` if its canonical Build-scope
-    /// fingerprint matches the opened Product's `BuildScopeStageInputs`;
-    /// otherwise discard it and start a fresh recheck fail-closed.
-    pub(crate) fn open_pending_with_speculative(
-        mut self,
-        evaluated: EvaluatedBuild,
-        inputs: Option<&PackageCompilationInputs>,
-        speculative: Option<SpeculativeBuildRecheck>,
-        prepared_syntax: Option<PreparedProductSyntax>,
-    ) -> Result<PendingProduct, CompileFailure> {
-        let prepared_closure = if let Some(prepared) = prepared_syntax {
-            if prepared.timings.is_enabled() {
-                self.timings.extend(&prepared.timings);
-            }
-            self.preparation = prepared.preparation;
-            Some(prepared.closure)
-        } else {
-            None
-        };
-        let product = self.open_unchecked_with_prepared_closure(
-            evaluated,
-            inputs,
-            false,
-            true,
-            prepared_closure,
-        )?;
-        let owed = BuildRecheck::owed_by(&product).map(|(recheck, owed)| {
-            if let Some(adopted) = speculative.and_then(|spec| spec.into_owed_if_matches(&recheck))
-            {
-                adopted
-            } else {
-                (owed, recheck.start())
-            }
-        });
-        Ok(PendingProduct::new(product, owed))
     }
 
     /// Open the Product and start checking its returned Build again on the

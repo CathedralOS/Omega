@@ -19,7 +19,6 @@
 use diagnostics::Diagnostic;
 use source_admission::SourceFile;
 use source_admission::SourceOrigin;
-use worker_budget::prelude::*;
 
 mod checked_sources;
 pub use checked_sources::{BuildSourceCustody, CheckedSourceCustody};
@@ -156,18 +155,10 @@ fn derive_consumed_source_units_with<'source>(
     // Only fan out across worker threads when we must compute fresh BLAKE3 digests
     // (`admitted.is_none()`) for at least 16 files; cached `SourceMap` lookups are
     // cheap enough that parallel dispatch overhead would dominate.
-    let computed: Vec<(Option<usize>, ConsumedSourceUnit)> =
-        if admitted.is_none() && source_refs.len() >= 16 && worker_budget::current_workers() > 1 {
-            source_refs
-                .par_iter()
-                .map(compute_unit)
-                .collect::<Result<Vec<_>, _>>()?
-        } else {
-            source_refs
-                .iter()
-                .map(compute_unit)
-                .collect::<Result<Vec<_>, _>>()?
-        };
+    let computed: Vec<(Option<usize>, ConsumedSourceUnit)> = source_refs
+        .iter()
+        .map(compute_unit)
+        .collect::<Result<Vec<_>, _>>()?;
     let mut units = Vec::with_capacity(computed.len());
     for (position, unit) in computed {
         if let Some(position) = position {

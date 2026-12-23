@@ -403,7 +403,6 @@ pub(super) fn prepopulate_shared_inventories_batch(
     shared: &crate::source_assembly::SharedLogicalInventories,
     catalogue: &mut CompilationSources,
 ) {
-    use worker_budget::prelude::*;
     if pending.is_empty() {
         return;
     }
@@ -471,12 +470,7 @@ pub(super) fn prepopulate_shared_inventories_batch(
         })
     };
 
-    let mut prepared: Vec<PreparedRoot> =
-        if pending.len() >= 2 && worker_budget::current_workers() > 1 {
-            pending.into_par_iter().filter_map(prepare_root).collect()
-        } else {
-            pending.into_iter().filter_map(prepare_root).collect()
-        };
+    let mut prepared: Vec<PreparedRoot> = pending.into_iter().filter_map(prepare_root).collect();
     if prepared.is_empty() {
         return;
     }
@@ -536,21 +530,10 @@ pub(super) fn prepopulate_shared_inventories_batch(
         if parsed_batch.len() != build_targets.len() {
             return;
         }
-        let flags: Vec<(bool, bool)> =
-            if parsed_batch.len() >= 4 && worker_budget::current_workers() > 1 {
-                parsed_batch
-                    .par_iter()
-                    .map(|unit| {
-                        let _ = unit.declares_operator_family();
-                        (unit.free_machines("build").next().is_some(), true)
-                    })
-                    .collect()
-            } else {
-                parsed_batch
-                    .iter()
-                    .map(|unit| (unit.free_machines("build").next().is_some(), true))
-                    .collect()
-            };
+        let flags: Vec<(bool, bool)> = parsed_batch
+            .iter()
+            .map(|unit| (unit.free_machines("build").next().is_some(), true))
+            .collect();
         let mut parsed_slots: Vec<Vec<(usize, Arc<RetainedSourceParse>, bool)>> =
             vec![Vec::new(); prepared.len()];
         for (((root_index, path_index), unit), (is_boundary, _)) in
@@ -652,12 +635,7 @@ pub(super) fn prepopulate_shared_inventories_batch(
         })
     };
 
-    let mut scanned: Vec<ScannedRoot> =
-        if prepared.len() >= 2 && worker_budget::current_workers() > 1 {
-            prepared.into_par_iter().filter_map(scan_root).collect()
-        } else {
-            prepared.into_iter().filter_map(scan_root).collect()
-        };
+    let mut scanned: Vec<ScannedRoot> = prepared.into_iter().filter_map(scan_root).collect();
     if scanned.is_empty() {
         return;
     }
@@ -695,10 +673,8 @@ pub(super) fn prepopulate_shared_inventories_batch(
         if parsed_candidates.len() != all_candidate_targets.len() {
             return;
         }
-        if parsed_candidates.len() >= 4 && worker_budget::current_workers() > 1 {
-            parsed_candidates.par_iter().for_each(|unit| {
-                let _ = unit.declares_operator_family();
-            });
+        for unit in &parsed_candidates {
+            let _ = unit.declares_operator_family();
         }
         for ((root_index, unit_index), unit) in
             all_candidate_targets.into_iter().zip(parsed_candidates)
@@ -747,11 +723,7 @@ pub(super) fn prepopulate_shared_inventories_batch(
                 operator_family_indices,
             })
         };
-    let records: Vec<_> = if scanned.len() >= 16 && worker_budget::current_workers() > 1 {
-        scanned.into_par_iter().filter_map(build_record).collect()
-    } else {
-        scanned.into_iter().filter_map(build_record).collect()
-    };
+    let records: Vec<_> = scanned.into_iter().filter_map(build_record).collect();
 
     let mut entries = shared.write().unwrap_or_else(|error| error.into_inner());
     let mut appended = false;

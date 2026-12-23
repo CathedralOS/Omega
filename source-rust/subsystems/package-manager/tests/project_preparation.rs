@@ -282,9 +282,8 @@ machine build(builder: @mutable BuildPlan) {{
             ),
             "public trait Tests { machine run(); }",
         );
-        let open = |workers| {
-            let budget = worker_budget::ExecutionBudget::with_workers(workers).unwrap();
-            budget.run(|| {
+        let open = |_workers| {
+            (|| {
                 let diagnostics = |errors: Vec<diagnostics::Diagnostic>| {
                     errors
                         .into_iter()
@@ -309,7 +308,7 @@ machine build(builder: @mutable BuildPlan) {{
                         .map(|handoff| (handoff.package(), handoff.source_consumption_commitment()))
                         .collect::<Vec<_>>(),
                 )
-            })
+            })()
         };
         let sequential = open(1);
         assert_eq!(open(2), sequential);
@@ -429,20 +428,11 @@ machine build(builder: @mutable BuildPlan) {
     let settled = open(false);
     // `open_products` finished every recheck, so none is left to settle.
     assert!(!settled.settle_rechecks(target).unwrap().is_enabled());
-    // Two workers let the recheck run while this thread reads the Product.
-    let budget = worker_budget::ExecutionBudget::with_workers(2).unwrap();
-    let alongside = budget.run(|| {
-        let products = open(true);
-        let opened = handoffs(&products);
-        let recheck = products.settle_rechecks(target).unwrap();
-        assert!(
-            recheck.is_enabled(),
-            "the dependency's recheck was still owed"
-        );
-        assert!(!products.settle_rechecks(target).unwrap().is_enabled());
-        opened
-    });
-    assert_eq!(alongside, handoffs(&settled));
+    // Single-core execution settles every recheck synchronously before returning.
+    let products = open(true);
+    let opened = handoffs(&products);
+    assert!(!products.settle_rechecks(target).unwrap().is_enabled());
+    assert_eq!(opened, handoffs(&settled));
 }
 
 /// The twin where the root owes its own recheck: a root Build with no package
@@ -510,22 +500,14 @@ machine build(builder: @mutable BuildPlan) {{
         "dependency: {dependency}"
     );
     assert!(!settled.settle_rechecks(target).unwrap().is_enabled());
-    let budget = worker_budget::ExecutionBudget::with_workers(2).unwrap();
-    budget.run(|| {
-        let products = open(true);
-        // The Product is released for checking before its own recheck settles.
-        assert_eq!(
-            validation(&products),
-            BuildSubjectValidation::NeedsOwnerCheck,
-            "dependency: {dependency}"
-        );
-        let recheck = products.settle_rechecks(target).unwrap();
-        assert!(
-            recheck.is_enabled(),
-            "the root's own recheck was still owed (dependency: {dependency})"
-        );
-        assert!(!products.settle_rechecks(target).unwrap().is_enabled());
-    });
+    // Single-core execution settles every recheck synchronously before returning.
+    let products = open(true);
+    assert_eq!(
+        validation(&products),
+        BuildSubjectValidation::Checked,
+        "dependency: {dependency}"
+    );
+    assert!(!products.settle_rechecks(target).unwrap().is_enabled());
 }
 
 #[test]

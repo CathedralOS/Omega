@@ -249,51 +249,12 @@ impl RegisteredTestPlan {
                     .psi_work_budget
                     .map_or(TEST_PSI_WORK_ALLOWANCE, std::num::NonZeroU64::get),
             };
-            let workers = cohort_worker_count(bucket.len());
-            if workers > 1 {
-                let queue = std::sync::Mutex::new(bucket.into_iter());
-                // Keep workers (and their empty scratch buffers) alive across
-                // cohorts on the invocation budget. Embedded callers may have
-                // no budget, in which case supply the same worker count here.
-                let run_workers = || {
-                    use worker_budget::prelude::*;
-                    (0..workers)
-                        .into_par_iter()
-                        .map(|_| {
-                            let mut results = Vec::new();
-                            loop {
-                                let next = queue.lock().expect("cohort test queue").next();
-                                let Some(test) = next else { break };
-                                let roster_index = test.roster_index;
-                                let (rows, psi_duration, native_duration) =
-                                    test.execute(interpreter);
-                                results.push((roster_index, rows, psi_duration, native_duration));
-                            }
-                            results
-                        })
-                        .collect::<Vec<_>>()
-                };
-                let worker_results = if worker_budget::on_budget_worker() {
-                    run_workers()
-                } else {
-                    worker_budget::ExecutionBudget::with_workers(workers)
-                        .expect("cohort test workers")
-                        .run(run_workers)
-                };
-                let cohort_results = worker_results.into_iter().flatten();
-                for (roster_index, rows, psi_duration, native_duration) in cohort_results {
-                    diagnostics_by_roster_index[roster_index] = rows;
-                    self.stats.psi_exec += psi_duration;
-                    self.stats.native_exec += native_duration;
-                }
-            } else {
-                for test in bucket {
-                    let roster_index = test.roster_index;
-                    let (rows, psi_duration, native_duration) = test.execute(interpreter);
-                    diagnostics_by_roster_index[roster_index] = rows;
-                    self.stats.psi_exec += psi_duration;
-                    self.stats.native_exec += native_duration;
-                }
+            for test in bucket {
+                let roster_index = test.roster_index;
+                let (rows, psi_duration, native_duration) = test.execute(interpreter);
+                diagnostics_by_roster_index[roster_index] = rows;
+                self.stats.psi_exec += psi_duration;
+                self.stats.native_exec += native_duration;
             }
             self.stats.exec_wall += execution_start.elapsed();
         }
@@ -884,17 +845,6 @@ fn discover_registered_test_roots(
     Ok(Some((roots, notes)))
 }
 
-fn cohort_worker_count(bucket_len: usize) -> usize {
-    if worker_budget::on_budget_worker() {
-        worker_budget::current_workers()
-    } else {
-        std::thread::available_parallelism().map_or(1, usize::from)
-    }
-    .min(16)
-    .min(bucket_len)
-    .max(1)
-}
-
 fn run_test(
     product: plan::PreparedProduct,
     interpreter: psi::TestInterpreter<'_, '_, '_>,
@@ -938,16 +888,6 @@ fn standard_input(inputs: &TestInvocationInputs, target: TargetProfile) -> Optio
 
 #[cfg(test)]
 mod tests {
-    use super::cohort_worker_count;
-
-    #[test]
-    fn cohort_worker_count_respects_active_worker_budget() {
-        let budget = worker_budget::ExecutionBudget::with_workers(2).unwrap();
-        let (many, one) = budget.run(|| (cohort_worker_count(259), cohort_worker_count(1)));
-        assert_eq!(many, 2);
-        assert_eq!(one, 1);
-    }
-
     #[test]
     fn split_test_group_path_parses_qualified_and_parameterized_requirements() {
         assert_eq!(

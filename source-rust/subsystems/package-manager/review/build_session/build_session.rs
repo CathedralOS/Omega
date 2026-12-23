@@ -160,21 +160,6 @@ impl PackageBuildSession {
         })
     }
 
-    /// Clone this session's sponsor handles into a thread-safe reserver that
-    /// allocates strictly disjoint `speculative.<seq>` paths so speculative
-    /// pre-execution can overlap with live successor Build execution.
-    pub(crate) fn spawn_speculative_reserver(
-        &self,
-    ) -> Result<SpeculativeOccurrenceReserver, CompileResolvedPackageReviewsError> {
-        self.require_open()?;
-        Ok(SpeculativeOccurrenceReserver {
-            root: self.root.clone(),
-            filesystem_sponsor: self.filesystem_sponsor.clone(),
-            evaluation_sponsor: self.evaluation_sponsor.clone(),
-            next_sequence: AtomicU64::new(0),
-        })
-    }
-
     /// Run an acquired Build under this command's retained resource grants.
     pub fn source_build_inputs(
         &mut self,
@@ -260,32 +245,6 @@ fn staging_sponsor(
     CompileResolvedPackageReviewsError::new(
         crate::review::CompileResolvedPackageReviewCause::BuildStagingSponsor { path, error },
     )
-}
-
-/// Reserved per-Build staging directory slot whose sponsored directory creation
-/// can execute concurrently on worker threads under the session's shared grants.
-pub(crate) struct SpeculativeOccurrenceReserver {
-    root: PathBuf,
-    filesystem_sponsor: FilesystemSponsor,
-    evaluation_sponsor: BuildEvaluationSponsor,
-    next_sequence: AtomicU64,
-}
-
-impl SpeculativeOccurrenceReserver {
-    pub(crate) fn reserve(
-        &self,
-    ) -> Result<ReservedBuildOccurrence, CompileResolvedPackageReviewsError> {
-        let sequence = self.next_sequence.fetch_add(1, Ordering::Relaxed);
-        let directory = self
-            .root
-            .join("speculative")
-            .with_extension(sequence.to_string());
-        Ok(ReservedBuildOccurrence {
-            directory,
-            filesystem_sponsor: self.filesystem_sponsor.clone(),
-            evaluation_sponsor: self.evaluation_sponsor.clone(),
-        })
-    }
 }
 
 pub(crate) struct ReservedBuildOccurrence {

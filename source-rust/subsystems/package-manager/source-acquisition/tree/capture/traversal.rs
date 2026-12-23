@@ -2,8 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
 
 use platform_custody::capability::fs::Dir as CapabilityDirectory;
 
@@ -20,201 +19,6 @@ use crate::source_acquisition::tree::filesystem::{IoResultAt, io_error, open_cap
 /// Cap retained capability directory handles so deep or wide trees never press
 /// against host file-descriptor limits while still avoiding per-file root walks.
 pub(super) const MAX_OPEN_DIRECTORIES: usize = 256;
-
-/// Cap parallel filesystem workers. On Windows (NT file-object creation) and
-/// macOS (APFS VFS inode locks), throughput peaks at 4 workers and regresses
-/// past 4 threads due to kernel lock contention.
-#[cfg(any(windows, target_os = "macos"))]
-pub(super) const MAX_CAPTURE_WORKERS: usize = 4;
-#[cfg(not(any(windows, target_os = "macos")))]
-pub(super) const MAX_CAPTURE_WORKERS: usize = 8;
-
-pub(super) fn capture_worker_count(work_items: usize) -> usize {
-    if work_items < 2 || worker_budget::on_budget_worker() {
-        return 1;
-    }
-    std::thread::available_parallelism()
-        .map(usize::from)
-        .unwrap_or(1)
-        .clamp(1, MAX_CAPTURE_WORKERS)
-        .min(work_items)
-}
-
-/// Non-blocking work stack shared by up to `worker_limit` `worker_budget::scope`
-/// workers. Workers never block on a condvar; if the stack drains, a helper
-/// exits and decrements `active_workers`, and any worker pushing fresh tasks
-/// spawns replacements up to `worker_limit`.
-pub(super) struct BoundedBudgetStack<T> {
-    items: Mutex<Vec<T>>,
-    active_workers: AtomicUsize,
-    worker_limit: usize,
-}
-
-impl<T> BoundedBudgetStack<T> {
-    pub(super) fn new(initial: Vec<T>, worker_limit: usize) -> Self {
-        Self {
-            items: Mutex::new(initial),
-            active_workers: AtomicUsize::new(1),
-            worker_limit: worker_limit.max(1),
-        }
-    }
-
-    pub(super) fn pop(&self) -> Option<T> {
-        self.items
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .pop()
-    }
-
-    pub(super) fn push_many(&self, incoming: impl IntoIterator<Item = T>) -> usize {
-        let mut guard = self
-            .items
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.extend(incoming);
-        guard.len()
-    }
-
-    pub(super) fn clear(&self) {
-        self.items
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clear();
-    }
-
-    pub(super) fn claim_helpers(&self, queued_items: usize) -> usize {
-        let mut claimed = 0;
-        while claimed < queued_items {
-            let current = self.active_workers.load(Ordering::Relaxed);
-            if current >= self.worker_limit {
-                break;
-            }
-            if self
-                .active_workers
-                .compare_exchange_weak(current, current + 1, Ordering::AcqRel, Ordering::Relaxed)
-                .is_ok()
-            {
-                claimed += 1;
-            }
-        }
-        claimed
-    }
-
-    pub(super) fn release_worker(&self) {
-        self.active_workers.fetch_sub(1, Ordering::Release);
-    }
-}
-
-pub(super) struct BudgetHelperGuard<'a, T>(pub(super) &'a BoundedBudgetStack<T>);
-
-impl<T> Drop for BudgetHelperGuard<'_, T> {
-    fn drop(&mut self) {
-        self.0.release_worker();
-    }
-}
-
-/// Shared dynamic work stack for single-scope parallel tree traversal.
-/// Workers pop work, push newly discovered children, and exit once no items
-/// remain and no other worker is active.
-pub(super) struct WorkQueue<T> {
-    state: Mutex<QueueState<T>>,
-    ready: Condvar,
-}
-
-struct QueueState<T> {
-    items: Vec<T>,
-    active: usize, // Number of popped items currently held by `WorkGuard`s.
-    closed: bool,  // Set once all work drains or any worker cancels/panics.
-}
-
-impl<T> WorkQueue<T> {
-    pub(super) fn new(initial: Vec<T>) -> Self {
-        Self {
-            state: Mutex::new(QueueState {
-                items: initial,
-                active: 0,
-                closed: false,
-            }),
-            ready: Condvar::new(),
-        }
-    }
-
-    pub(super) fn push(&self, item: T) {
-        let mut state = self.state.lock().expect("work queue lock poisoned");
-        if !state.closed {
-            state.items.push(item);
-            self.ready.notify_one();
-        }
-    }
-
-    pub(super) fn push_many(&self, items: impl IntoIterator<Item = T>) {
-        let mut state = self.state.lock().expect("work queue lock poisoned");
-        if !state.closed {
-            let before = state.items.len();
-            state.items.extend(items);
-            let added = state.items.len() - before;
-            if added == 1 {
-                self.ready.notify_one();
-            } else if added > 1 {
-                self.ready.notify_all();
-            }
-        }
-    }
-
-    pub(super) fn cancel(&self) {
-        let mut state = self.state.lock().expect("work queue lock poisoned");
-        state.closed = true;
-        state.items.clear();
-        self.ready.notify_all();
-    }
-
-    pub(super) fn pop(&self) -> Option<(T, WorkGuard<'_, T>)> {
-        let mut state = self.state.lock().expect("work queue lock poisoned");
-        loop {
-            if state.closed {
-                return None;
-            }
-            if let Some(item) = state.items.pop() {
-                state.active += 1;
-                return Some((item, WorkGuard { queue: self }));
-            }
-            if state.active == 0 {
-                state.closed = true;
-                self.ready.notify_all();
-                return None;
-            }
-            state = self.ready.wait(state).expect("work queue lock poisoned");
-        }
-    }
-
-    fn finish_one(&self, panicked: bool) {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.active = state.active.saturating_sub(1);
-        if panicked {
-            state.closed = true;
-            state.items.clear();
-            self.ready.notify_all();
-        } else if state.active == 0 && state.items.is_empty() {
-            state.closed = true;
-            self.ready.notify_all();
-        }
-    }
-}
-
-/// Decrements `WorkQueue::active` on drop (including unwind) so a panicking
-/// worker cannot leave sibling threads blocked forever in `WorkQueue::pop`.
-pub(super) struct WorkGuard<'a, T> {
-    queue: &'a WorkQueue<T>,
-}
-
-impl<T> Drop for WorkGuard<'_, T> {
-    fn drop(&mut self) {
-        self.queue.finish_one(std::thread::panicking());
-    }
-}
 
 // Bounded cache of open capability directory handles keyed by sorted relative path.
 // Clears on reaching `MAX_OPEN_DIRECTORIES` so deep trees stay below host FD limits.
@@ -440,28 +244,18 @@ pub(super) fn close_captured_directory(
     Ok(())
 }
 
-enum VerifyTask<'a, 'b> {
+enum VerifyTask<'a> {
     Directory {
         parent_directory: Option<Arc<CapabilityDirectory>>,
         record: &'a CapturedDirectoryObservation,
     },
-    MemberBatch {
-        directory: Arc<CapabilityDirectory>,
-        members: &'b [&'a CapturedMemberObservation],
-    },
 }
 
-enum VerifySink<'a, 'b, 'q> {
-    Local(&'q mut Vec<VerifyTask<'a, 'b>>),
-    Shared(&'q WorkQueue<VerifyTask<'a, 'b>>),
-}
+struct VerifySink<'a, 'q>(&'q mut Vec<VerifyTask<'a>>);
 
-impl<'a, 'b> VerifySink<'a, 'b, '_> {
-    fn push_many(&mut self, items: impl IntoIterator<Item = VerifyTask<'a, 'b>>) {
-        match self {
-            Self::Local(stack) => stack.extend(items),
-            Self::Shared(queue) => queue.push_many(items),
-        }
+impl<'a> VerifySink<'a, '_> {
+    fn push_many(&mut self, items: impl IntoIterator<Item = VerifyTask<'a>>) {
+        self.0.extend(items);
     }
 }
 
@@ -571,7 +365,7 @@ pub(super) fn verify_captured_tree(
     let children_by_parent = group_by_parent(child_rows);
 
     let root_arc = Arc::new(root_directory.try_clone().at(root)?);
-    let mut initial_tasks: Vec<VerifyTask<'_, '_>> = roots
+    let mut initial_tasks: Vec<VerifyTask<'_>> = roots
         .into_iter()
         .map(|record| VerifyTask::Directory {
             parent_directory: None,
@@ -593,82 +387,17 @@ pub(super) fn verify_captured_tree(
         }
     }
 
-    let total_work = observations.directories.len() + observations.members.len();
-    let use_budget_scope = total_work >= 32
-        && worker_budget::on_budget_worker()
-        && worker_budget::current_workers() > 1;
-    let workers = if total_work < 32 || use_budget_scope {
-        1
-    } else {
-        capture_worker_count(total_work)
-    };
-
     let context = VerifyContext {
         root_directory,
         root_arc: &root_arc,
         root,
         children_by_parent: &children_by_parent,
         members_by_parent: &members_by_parent,
-        parallel_members: use_budget_scope || workers > 1,
         policy,
     };
-
-    if use_budget_scope {
-        let failed = AtomicBool::new(false);
-        let errors: Mutex<Vec<SourceResolveError>> = Mutex::new(Vec::new());
-        let worker_limit = MAX_CAPTURE_WORKERS.min(worker_budget::current_workers());
-        let initial_len = initial_tasks.len();
-        let stack = BoundedBudgetStack::new(initial_tasks, worker_limit);
-        worker_budget::scope(|scope| {
-            let helpers = stack.claim_helpers(initial_len.saturating_sub(1));
-            for _ in 0..helpers {
-                let guard = BudgetHelperGuard(&stack);
-                let stack_ref = &stack;
-                let context_ref = &context;
-                let failed_ref = &failed;
-                let errors_ref = &errors;
-                scope.spawn(move |inner_scope| {
-                    let _guard = guard;
-                    run_budget_verify(inner_scope, stack_ref, context_ref, failed_ref, errors_ref);
-                });
-            }
-            run_budget_verify(scope, &stack, &context, &failed, &errors);
-        });
-        let mut errors = errors.into_inner().expect("error lock poisoned");
-        if !errors.is_empty() {
-            return Err(errors.remove(0));
-        }
-    } else if workers <= 1 {
-        while let Some(task) = initial_tasks.pop() {
-            let mut sink = VerifySink::Local(&mut initial_tasks);
-            process_verify_task(task, &mut sink, &context)?;
-        }
-    } else {
-        // Reversing keeps the first root at the top of the Vec stack.
-        initial_tasks.reverse();
-        let queue = WorkQueue::new(initial_tasks);
-        let failed = AtomicBool::new(false);
-        let errors: Mutex<Vec<SourceResolveError>> = Mutex::new(Vec::new());
-        std::thread::scope(|scope| {
-            for _ in 0..workers {
-                scope.spawn(|| {
-                    while let Some((task, _guard)) = queue.pop() {
-                        let mut sink = VerifySink::Shared(&queue);
-                        if !failed.load(Ordering::Relaxed)
-                            && let Err(error) = process_verify_task(task, &mut sink, &context)
-                        {
-                            failed.store(true, Ordering::Relaxed);
-                            queue.cancel();
-                            errors.lock().expect("error lock poisoned").push(error);
-                        }
-                    }
-                });
-            }
-        });
-        let mut errors = errors.into_inner().expect("error lock poisoned");
-        if !errors.is_empty() {
-            return Err(errors.remove(0));
-        }
+    while let Some(task) = initial_tasks.pop() {
+        let mut sink = VerifySink(&mut initial_tasks);
+        process_verify_task(task, &mut sink, &context)?;
     }
 
     if !orphan_members.is_empty() {
@@ -687,52 +416,12 @@ struct VerifyContext<'a, 'b> {
     root: &'b Path,
     children_by_parent: &'b [(&'a Path, Vec<&'a CapturedDirectoryObservation>)],
     members_by_parent: &'b [(&'a Path, Vec<&'a CapturedMemberObservation>)],
-    parallel_members: bool,
     policy: SourceTreePolicy,
 }
 
-fn run_budget_verify<'scope, 'a: 'scope, 'b: 'scope>(
-    scope: &worker_budget::Scope<'scope>,
-    stack: &'scope BoundedBudgetStack<VerifyTask<'a, 'b>>,
-    context: &'scope VerifyContext<'a, 'b>,
-    failed: &'scope AtomicBool,
-    errors: &'scope Mutex<Vec<SourceResolveError>>,
-) {
-    let mut spawned = Vec::new();
-    let mut current_task = stack.pop();
-    while let Some(task) = current_task.take() {
-        if failed.load(Ordering::Relaxed) {
-            return;
-        }
-        spawned.clear();
-        let mut sink = VerifySink::Local(&mut spawned);
-        if let Err(error) = process_verify_task(task, &mut sink, context) {
-            failed.store(true, Ordering::Relaxed);
-            stack.clear();
-            errors.lock().expect("error lock poisoned").push(error);
-            return;
-        }
-        current_task = spawned.pop();
-        if !spawned.is_empty() {
-            let queued = stack.push_many(spawned.drain(..));
-            let helpers = stack.claim_helpers(queued);
-            for _ in 0..helpers {
-                let guard = BudgetHelperGuard(stack);
-                scope.spawn(move |inner_scope| {
-                    let _guard = guard;
-                    run_budget_verify(inner_scope, stack, context, failed, errors);
-                });
-            }
-        }
-        if current_task.is_none() {
-            current_task = stack.pop();
-        }
-    }
-}
-
 fn process_verify_task<'a, 'b>(
-    task: VerifyTask<'a, 'b>,
-    sink: &mut VerifySink<'a, 'b, '_>,
+    task: VerifyTask<'a>,
+    sink: &mut VerifySink<'a, '_>,
     context: &VerifyContext<'a, 'b>,
 ) -> Result<(), SourceResolveError> {
     match task {
@@ -865,19 +554,11 @@ fn process_verify_task<'a, 'b>(
                         listings,
                         context.policy,
                     )?;
-                } else if context.parallel_members && members.len() >= 32 {
-                    sink.push_many(members.chunks(16).map(|batch| VerifyTask::MemberBatch {
-                        directory: Arc::clone(&directory),
-                        members: batch,
-                    }));
                 } else {
                     verify_member_slice(&directory, context.root, members, context.policy)?;
                 }
             }
             Ok(())
-        }
-        VerifyTask::MemberBatch { directory, members } => {
-            verify_member_slice(&directory, context.root, members, context.policy)
         }
     }
 }
@@ -1281,34 +962,5 @@ mod tree_tests {
             fixture.verify(&observations),
             Err(SourceResolveError::LocalSourceChanged { .. })
         ));
-    }
-
-    #[test]
-    fn capture_worker_count_stays_inline_on_budget_workers() {
-        let budget = worker_budget::ExecutionBudget::with_workers(4).expect("create budget");
-        let on_worker_count = budget.run(|| super::capture_worker_count(1024));
-        assert_eq!(on_worker_count, 1);
-    }
-
-    #[test]
-    fn panicking_work_queue_worker_unblocks_waiting_siblings() {
-        let queue = super::WorkQueue::new(vec![1_u32]);
-        let sibling_exited = std::sync::atomic::AtomicBool::new(false);
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            std::thread::scope(|scope| {
-                let first = scope.spawn(|| {
-                    let (item, _guard) = queue.pop().expect("initial work");
-                    assert_eq!(item, 1);
-                    panic!("simulated worker panic");
-                });
-                let second = scope.spawn(|| {
-                    while let Some((_item, _guard)) = queue.pop() {}
-                    sibling_exited.store(true, std::sync::atomic::Ordering::SeqCst);
-                });
-                let _ = first.join();
-                second.join().expect("sibling worker should exit cleanly");
-            });
-        }));
-        assert!(sibling_exited.load(std::sync::atomic::Ordering::SeqCst));
     }
 }
