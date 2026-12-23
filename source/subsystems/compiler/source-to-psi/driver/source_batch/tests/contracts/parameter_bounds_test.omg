@@ -1213,6 +1213,44 @@ public machine test_count_limited_calls_use_the_same_bound_as_reads()
     );
 }
 
+public machine test_record_inputs_keep_their_integer_fields_across_effects()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let index: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
+    expect(
+        "data Row [copy] { pos: u64; } machine reset(r: @mutable Row) { r.pos = 42; } machine read(a: Row, b: @mutable Row, flag: bool8, xs: @[u8; 8]) -> u8 { transition a.pos < 8 { true -> { match flag { true -> reset(b), false -> {} }; xs[a.pos] }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { pos: u64; } machine reset(r: @mutable Row) { r.pos = 42; } machine read(a: @mutable Row, flag: bool8, xs: @[u8; 8]) -> u8 { transition a.pos < 8 { true -> { match flag { true -> reset(a), false -> {} }; xs[a.pos] }, false -> 0 } }",
+        index,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { pos: u64; } machine read(a: Row, b: Row, xs: @[u8; 8]) -> u8 { transition a.pos < 8 { true -> xs[b.pos], false -> 0 } }",
+        index,
+        @mutable workspace
+    );
+}
+
+public machine test_payload_guard_belongs_to_one_record_result()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data Pick { case None; case Some(pos: u64); } machine pick(n: u64) -> Pick { Pick::Some { pos: n } } machine read(n: u64, xs: @[u8; 8]) -> u8 { match pick(n) { Pick::Some { pos } -> match pos < 8 { true -> xs[pos], false -> 0 }, _ -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Pick { case None; case Some(pos: u64); } machine pick(n: u64) -> Pick { Pick::Some { pos: n } } machine read(n: u64, m: u64, xs: @[u8; 8]) -> u8 { match pick(n) { Pick::Some { pos } -> match pos < 8 { true -> match pick(m) { Pick::Some { pos as other } -> xs[other], _ -> 0 }, false -> 0 }, _ -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+}
+
 public machine test_guarded_widened_projections()
     satisfies ParameterBoundsTests::run
     crashes? Trap {

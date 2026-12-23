@@ -435,6 +435,31 @@ public machine selected_element(
     }
 }
 
+// A scalar field of an immutable record parameter or a single record
+// result cannot change across a call or join. An immutable reference
+// binding makes no such guarantee about the pointee.
+machine fixed_field(
+    program: @|ir|::LoweredProgram,
+    left: |ir|::LoweredInst,
+    right: |ir|::LoweredInst
+) -> bool8 {
+    let id: u64 = left.arg_a as u64;
+    transition {
+        id == 0 || id > program.insts.length || |types|::type_kind(@program.types.pool, left.type_id) != |types|::TY_KIND_INT -> false,
+        _ -> {
+            let producer: |ir|::LoweredInst = program.insts[id - 1];
+            let kind: u8 = |types|::type_kind(@program.types.pool, producer.type_id);
+            let local: u64 = |bounds|::loaded_local(program, left.arg_a) as u64;
+            transition {
+                kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE -> false,
+                producer.op == |ir|::OP_CALL || producer.op == |ir|::OP_STRUCT_INIT || producer.op == |ir|::OP_CASE_INIT -> left.arg_a == right.arg_a,
+                local == 0 || local > program.locals.length || local != (|bounds|::loaded_local(program, right.arg_a) as u64) -> false,
+                _ -> program.locals[local - 1].is_param && !program.locals[local - 1].is_mutable
+            }
+        }
+    }
+}
+
 // Compare the entire path, including the owning case and each selector.
 // field is the outermost ordinary field ordinal plus one, or zero.
 machine same_path(
@@ -477,7 +502,10 @@ machine same_path(
                         true -> (x.arg_b as u64) + 1,
                         false -> 0
                     };
-                    same_path(program, history, x.arg_a, y.arg_a, ordinal, remaining - 1)
+                    transition fixed_field(program, x, y) {
+                        true -> true,
+                        false -> same_path(program, history, x.arg_a, y.arg_a, ordinal, remaining - 1)
+                    }
                 },
                 x.op == |ir|::OP_INDEX_READ && same_index(program, x.arg_b, y.arg_b) -> same_path(program, history, x.arg_a, y.arg_a, 0, remaining - 1),
                 x.op == |ir|::OP_DEREF -> same_path(program, history, x.arg_a, y.arg_a, 0, remaining - 1),
