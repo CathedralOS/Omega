@@ -245,6 +245,25 @@ pub(crate) fn compact_and_fill_kinds(
     );
 
     #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2")
+        && std::is_x86_feature_detected!("bmi1")
+        && std::is_x86_feature_detected!("bmi2")
+        && std::is_x86_feature_detected!("popcnt")
+    {
+        // SAFETY: AVX2, BMI1, BMI2, and POPCNT verified at runtime.
+        return unsafe {
+            crate::simd_avx2_pass2::fill_kinds_avx2(
+                bytes,
+                starts,
+                token_count,
+                kinds,
+                resolve_fast,
+                resolve_special,
+            )
+        };
+    }
+
+    #[cfg(target_arch = "x86_64")]
     if std::is_x86_feature_detected!("bmi2") {
         // SAFETY: BMI2 verified at runtime.
         return unsafe {
@@ -4788,6 +4807,12 @@ mod x86_64_impl {
         if std::is_x86_feature_detected!("avx512f") {
             // SAFETY: AVX-512F verified at runtime; caller reserved `token_count + 17` slots.
             unsafe { compact_masks_raw_avx512(masks, base_offset, out) }
+        } else if std::is_x86_feature_detected!("avx2")
+            && std::is_x86_feature_detected!("bmi1")
+            && std::is_x86_feature_detected!("popcnt")
+        {
+            // SAFETY: AVX2, BMI1, and POPCNT verified at runtime; caller reserved `token_count + 17` slots.
+            unsafe { crate::simd_avx2_pass2::compact_masks_raw_avx2(masks, base_offset, out) }
         } else if std::is_x86_feature_detected!("ssse3") {
             // SAFETY: SSSE3 verified at runtime; caller reserved `token_count + 17` slots.
             unsafe { compact_masks_raw_ssse3(masks, base_offset, out) }

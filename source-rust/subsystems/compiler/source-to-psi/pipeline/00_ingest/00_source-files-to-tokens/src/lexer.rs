@@ -36,6 +36,8 @@ mod pull_cursor;
 
 #[allow(unsafe_code)]
 mod simd;
+#[cfg(target_arch = "x86_64")]
+mod simd_avx2_pass2;
 mod simd_compact;
 
 pub use bitmask_index::{
