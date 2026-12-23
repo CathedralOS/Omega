@@ -212,7 +212,6 @@
 84 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/references_and_descriptors/references_and_descriptors_lowering.omg
 84 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/scalar_array_and_value_transport/scalar_array_lowering.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/scalars_and_bitfields/packed/packed_f32x8_lowering.omg
-136 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/scalars_and_bitfields/packed/packed_int256_lowering.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/scalars_and_bitfields/packed/packed_integer_lowering.omg
 96 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/scalars_and_bitfields/scalars/fragmented_and_scalar_lowering.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/storage_aliasing_and_leaf_copy/leaf_copy_lowering.omg
