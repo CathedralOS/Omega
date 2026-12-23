@@ -1781,8 +1781,8 @@ machine step_block_promo(
                 flushed_before: false
             };
 
-            match op.kind == OP_PACKED_STORE256 {
-                true -> {
+            match {
+                op.kind == OP_PACKED_STORE256 -> {
                     let c_idx: u64 = find_chunk(chunks, op.slot_id, op.offset, 0u64);
                     match c_idx < chunks.length && c_idx < 64u64 && c_idx < cached_vec.length && c_idx < qword_valid_mask.length {
                         true -> {
@@ -1844,329 +1844,253 @@ machine step_block_promo(
                         }
                     };
                 },
-                false -> {
-                    match op.kind == OP_PACKED_LOAD256 {
+                op.kind == OP_PACKED_LOAD256 -> {
+                    invalidate_vreg_half_refs(op.dst, half_vec, half_q0, 0u64);
+                    let c_idx: u64 = find_chunk(chunks, op.slot_id, op.offset, 0u64);
+                    match c_idx < chunks.length && c_idx < cached_vec.length && c_idx < qword_valid_mask.length {
                         true -> {
-                            invalidate_vreg_half_refs(op.dst, half_vec, half_q0, 0u64);
-                            let c_idx: u64 = find_chunk(chunks, op.slot_id, op.offset, 0u64);
-                            match c_idx < chunks.length && c_idx < cached_vec.length && c_idx < qword_valid_mask.length {
+                            let cv: u32 = cached_vec[c_idx];
+                            match cv != NO_VREG {
                                 true -> {
-                                    let cv: u32 = cached_vec[c_idx];
-                                    match cv != NO_VREG {
+                                    next_fwd = safe_add_u32(next_fwd, 1u32);
+                                    outcome = RewriteOutcome {
+                                        action: ACTION_FORWARD_COPY256,
+                                        forwarded_vreg: cv,
+                                        flushed_before: false
+                                    };
+                                },
+                                false -> {
+                                    match qword_valid_mask[c_idx] == 15u32 {
                                         true -> {
-                                            next_fwd = safe_add_u32(next_fwd, 1u32);
+                                            next_reasm = safe_add_u32(next_reasm, 1u32);
+                                            cached_vec[c_idx] = op.dst;
+                                            set_chunk_qword_vecs(qword_vecs, c_idx, op.dst);
                                             outcome = RewriteOutcome {
-                                                action: ACTION_FORWARD_COPY256,
-                                                forwarded_vreg: cv,
+                                                action: ACTION_REASSEMBLE_QWORDS,
+                                                forwarded_vreg: op.dst,
                                                 flushed_before: false
                                             };
                                         },
                                         false -> {
-                                            match qword_valid_mask[c_idx] == 15u32 {
-                                                true -> {
-                                                    next_reasm = safe_add_u32(next_reasm, 1u32);
-                                                    cached_vec[c_idx] = op.dst;
-                                                    set_chunk_qword_vecs(qword_vecs, c_idx, op.dst);
-                                                    outcome = RewriteOutcome {
-                                                        action: ACTION_REASSEMBLE_QWORDS,
-                                                        forwarded_vreg: op.dst,
-                                                        flushed_before: false
-                                                    };
-                                                },
-                                                false -> {
-                                                    cached_vec[c_idx] = op.dst;
-                                                    set_chunk_qword_vecs(qword_vecs, c_idx, op.dst);
-                                                }
-                                            };
+                                            cached_vec[c_idx] = op.dst;
+                                            set_chunk_qword_vecs(qword_vecs, c_idx, op.dst);
                                         }
-                                    };
-                                },
-                                false -> {
-                                    let load_bytes: u32 = match op.access_bytes > 0u32 {
-                                        true -> op.access_bytes,
-                                        false -> 32u32
-                                    };
-                                    let needed: u32 = count_overlapping_pending(chunks, op.slot_id, op.offset, load_bytes, 0u64, next_pending, 0u32);
-                                    next_flushes = safe_add_u32(next_flushes, needed);
-                                    next_pending = invalidate_overlapping_chunks(
-                                        chunks,
-                                        op.slot_id,
-                                        op.offset,
-                                        load_bytes,
-                                        0u64,
-                                        cached_vec,
-                                        qword_valid_mask,
-                                        qword_vecs,
-                                        next_pending,
-                                        needed
-                                    );
-                                    match needed > 0u32 {
-                                        true -> {
-                                            outcome = RewriteOutcome {
-                                                action: ACTION_FLUSH_AND_KEEP,
-                                                forwarded_vreg: NO_VREG,
-                                                flushed_before: true
-                                            };
-                                        },
-                                        false -> {}
                                     };
                                 }
                             };
                         },
                         false -> {
-                            match op.kind == OP_STORE64 {
+                            let load_bytes: u32 = match op.access_bytes > 0u32 {
+                                true -> op.access_bytes,
+                                false -> 32u32
+                            };
+                            let needed: u32 = count_overlapping_pending(chunks, op.slot_id, op.offset, load_bytes, 0u64, next_pending, 0u32);
+                            next_flushes = safe_add_u32(next_flushes, needed);
+                            next_pending = invalidate_overlapping_chunks(
+                                chunks,
+                                op.slot_id,
+                                op.offset,
+                                load_bytes,
+                                0u64,
+                                cached_vec,
+                                qword_valid_mask,
+                                qword_vecs,
+                                next_pending,
+                                needed
+                            );
+                            match needed > 0u32 {
                                 true -> {
-                                    // Aligned 8-byte store inside a 32-byte chunk updates its qword lane.
-                                    let rem: u32 = op.offset % 32u32;
-                                    let chunk_off: u32 = match op.offset >= rem {
-                                        true -> op.offset - rem,
-                                        false -> 0u32
-                                    };
-                                    let lane: u32 = rem / 8u32;
-                                    let is_aligned_qword: bool8 = (op.offset % 8u32) == 0u32 && op.access_bytes == 8u32 && lane < 4u32;
-                                    let c_idx: u64 = find_chunk(chunks, op.slot_id, chunk_off, 0u64);
-                                    match is_aligned_qword && c_idx < chunks.length && c_idx < 64u64 && c_idx < cached_vec.length && c_idx < qword_valid_mask.length {
-                                        true -> {
-                                            let c_bit: u64 = bit_u64(c_idx as u32);
-                                            let had_pending: bool8 = (next_pending & c_bit) != 0u64;
-                                            match had_pending {
-                                                true -> {
-                                                    next_flushes = safe_add_u32(next_flushes, 1u32);
-                                                    next_pending = next_pending & (18446744073709551615u64 ^ c_bit);
-                                                    outcome = RewriteOutcome {
-                                                        action: ACTION_FLUSH_AND_KEEP,
-                                                        forwarded_vreg: NO_VREG,
-                                                        flushed_before: true
-                                                    };
-                                                },
-                                                false -> {}
-                                            };
-                                            cached_vec[c_idx] = NO_VREG;
-                                            qword_valid_mask[c_idx] = qword_valid_mask[c_idx] | bit_u32(lane);
-                                            let lane_idx: u64 = c_idx * 4u64 + (lane as u64);
-                                            match lane_idx < qword_vecs.length {
-                                                true -> {
-                                                    qword_vecs[lane_idx] = NO_VREG;
-                                                },
-                                                false -> {}
-                                            };
-                                        },
-                                        false -> {
-                                            let needed: u32 = count_overlapping_pending(
-                                                chunks,
-                                                op.slot_id,
-                                                op.offset,
-                                                op.access_bytes,
-                                                0u64,
-                                                next_pending,
-                                                0u32
-                                            );
-                                            next_flushes = safe_add_u32(next_flushes, needed);
-                                            next_pending = invalidate_overlapping_chunks(
-                                                chunks,
-                                                op.slot_id,
-                                                op.offset,
-                                                op.access_bytes,
-                                                0u64,
-                                                cached_vec,
-                                                qword_valid_mask,
-                                                qword_vecs,
-                                                next_pending,
-                                                needed
-                                            );
-                                            match needed > 0u32 {
-                                                true -> {
-                                                    outcome = RewriteOutcome {
-                                                        action: ACTION_FLUSH_AND_KEEP,
-                                                        forwarded_vreg: NO_VREG,
-                                                        flushed_before: true
-                                                    };
-                                                },
-                                                false -> {}
-                                            };
-                                        }
+                                    outcome = RewriteOutcome {
+                                        action: ACTION_FLUSH_AND_KEEP,
+                                        forwarded_vreg: NO_VREG,
+                                        flushed_before: true
                                     };
                                 },
-                                false -> {
-                                    match op.kind == OP_PACKED_COPY128 {
-                                        true -> {
-                                            let dst_idx: u64 = op.dst as u64;
-                                            let src_idx: u64 = op.src0 as u64;
-                                            invalidate_vreg_half_refs(op.dst, half_vec, half_q0, 0u64);
-                                            match dst_idx < half_vec.length && dst_idx < half_q0.length && src_idx < half_vec.length && src_idx < half_q0.length
-                                                    && half_vec[src_idx] != NO_VREG {
-                                                true -> {
-                                                    half_vec[dst_idx] = half_vec[src_idx];
-                                                    half_q0[dst_idx] = half_q0[src_idx];
-                                                },
-                                                false -> {}
-                                            };
-                                        },
-                                        false -> {
-                                            match op.kind == OP_PACKED_LOAD128 {
-                                                true -> {
-                                                    let dst_idx: u64 = op.dst as u64;
-                                                    invalidate_vreg_half_refs(op.dst, half_vec, half_q0, 0u64);
-                                                    let hit: CoveringVectorQwordMatch = find_cached_half_for_load128(
-                                                        chunks,
-                                                        @cached_vec[..],
-                                                        op.slot_id,
-                                                        op.offset,
-                                                        0u64
-                                                    );
-                                                    match hit.matched && dst_idx < half_vec.length && dst_idx < half_q0.length {
-                                                        true -> {
-                                                            half_vec[dst_idx] = hit.vector_vreg;
-                                                            half_q0[dst_idx] = hit.qword_index;
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                    let load_bytes: u32 = match op.access_bytes > 0u32 {
-                                                        true -> op.access_bytes,
-                                                        false -> 16u32
-                                                    };
-                                                    let needed: u32 = count_overlapping_pending(
-                                                        chunks,
-                                                        op.slot_id,
-                                                        op.offset,
-                                                        load_bytes,
-                                                        0u64,
-                                                        next_pending,
-                                                        0u32
-                                                    );
-                                                    next_flushes = safe_add_u32(next_flushes, needed);
-                                                    next_pending = clear_overlapping_pending(chunks, op.slot_id, op.offset, load_bytes, 0u64, next_pending);
-                                                    match needed > 0u32 {
-                                                        true -> {
-                                                            outcome = RewriteOutcome {
-                                                                action: ACTION_FLUSH_AND_KEEP,
-                                                                forwarded_vreg: NO_VREG,
-                                                                flushed_before: true
-                                                            };
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                },
-                                                false -> {
-                                                    match op.kind == OP_PACKED_STORE128 {
-                                                        true -> {
-                                                            let store_bytes: u32 = match op.access_bytes > 0u32 {
-                                                                true -> op.access_bytes,
-                                                                false -> 16u32
-                                                            };
-                                                            let needed: u32 = count_overlapping_pending(
-                                                                chunks,
-                                                                op.slot_id,
-                                                                op.offset,
-                                                                store_bytes,
-                                                                0u64,
-                                                                next_pending,
-                                                                0u32
-                                                            );
-                                                            next_flushes = safe_add_u32(next_flushes, needed);
-                                                            next_pending = apply_packed_store128(
-                                                                op,
-                                                                chunks,
-                                                                cached_vec,
-                                                                qword_valid_mask,
-                                                                qword_vecs,
-                                                                @half_vec[..],
-                                                                @half_q0[..],
-                                                                next_pending
-                                                            );
-                                                            match needed > 0u32 {
-                                                                true -> {
-                                                                    outcome = RewriteOutcome {
-                                                                        action: ACTION_FLUSH_AND_KEEP,
-                                                                        forwarded_vreg: NO_VREG,
-                                                                        flushed_before: true
-                                                                    };
-                                                                },
-                                                                false -> {}
-                                                            };
-                                                        },
-                                                        false -> {
-                                                            match op.kind == OP_LOAD64 || op.kind == OP_SCALAR_CLOBBER {
-                                                                true -> {
-                                                                    match op.kind == OP_LOAD64 {
-                                                                        true -> {
-                                                                            invalidate_vreg_half_refs(op.dst, half_vec, half_q0, 0u64);
-                                                                        },
-                                                                        false -> {}
-                                                                    };
-                                                                    let needed: u32 = count_overlapping_pending(
-                                                                        chunks,
-                                                                        op.slot_id,
-                                                                        op.offset,
-                                                                        op.access_bytes,
-                                                                        0u64,
-                                                                        next_pending,
-                                                                        0u32
-                                                                    );
-                                                                    next_flushes = safe_add_u32(next_flushes, needed);
-                                                                    next_pending = invalidate_overlapping_chunks(
-                                                                        chunks,
-                                                                        op.slot_id,
-                                                                        op.offset,
-                                                                        op.access_bytes,
-                                                                        0u64,
-                                                                        cached_vec,
-                                                                        qword_valid_mask,
-                                                                        qword_vecs,
-                                                                        next_pending,
-                                                                        needed
-                                                                    );
-                                                                    match needed > 0u32 {
-                                                                        true -> {
-                                                                            outcome = RewriteOutcome {
-                                                                                action: ACTION_FLUSH_AND_KEEP,
-                                                                                forwarded_vreg: NO_VREG,
-                                                                                flushed_before: true
-                                                                            };
-                                                                        },
-                                                                        false -> {}
-                                                                    };
-                                                                },
-                                                                false -> {
-                                                                    match op.kind > OP_PACKED_STORE128 {
-                                                                        true -> {
-                                                                            let needed: u32 = count_all_pending(chunks, 0u64, next_pending, 0u32);
-                                                                            next_flushes = safe_add_u32(next_flushes, needed);
-                                                                            invalidate_all_chunks(chunks, 0u64, cached_vec, qword_valid_mask, qword_vecs);
-                                                                            init_u32_slice(half_vec, 0u64, NO_VREG);
-                                                                            init_u8_slice(half_q0, 0u64, 0u8);
-                                                                            next_pending = 0u64;
-                                                                            match needed > 0u32 {
-                                                                                true -> {
-                                                                                    outcome = RewriteOutcome {
-                                                                                        action: ACTION_FLUSH_AND_KEEP,
-                                                                                        forwarded_vreg: NO_VREG,
-                                                                                        flushed_before: true
-                                                                                    };
-                                                                                },
-                                                                                false -> {}
-                                                                            };
-                                                                        },
-                                                                        false -> {
-                                                                            match op.kind == OP_LOCAL_ADDR || op.kind == OP_COPY || op.kind == OP_ADDR_OFFSET {
-                                                                                true -> {
-                                                                                    invalidate_vreg_half_refs(op.dst, half_vec, half_q0, 0u64);
-                                                                                },
-                                                                                false -> {}
-                                                                            };
-                                                                        }
-                                                                    };
-                                                                }
-                                                            };
-                                                        }
-                                                    };
-                                                }
-                                            };
-                                        }
-                                    };
-                                }
+                                false -> {}
                             };
                         }
+                    };
+                },
+                op.kind == OP_STORE64 -> {
+                    // Aligned 8-byte store inside a 32-byte chunk updates its qword lane.
+                    let rem: u32 = op.offset % 32u32;
+                    let chunk_off: u32 = match op.offset >= rem {
+                        true -> op.offset - rem,
+                        false -> 0u32
+                    };
+                    let lane: u32 = rem / 8u32;
+                    let is_aligned_qword: bool8 = (op.offset % 8u32) == 0u32 && op.access_bytes == 8u32 && lane < 4u32;
+                    let c_idx: u64 = find_chunk(chunks, op.slot_id, chunk_off, 0u64);
+                    match is_aligned_qword && c_idx < chunks.length && c_idx < 64u64 && c_idx < cached_vec.length && c_idx < qword_valid_mask.length {
+                        true -> {
+                            let c_bit: u64 = bit_u64(c_idx as u32);
+                            let had_pending: bool8 = (next_pending & c_bit) != 0u64;
+                            match had_pending {
+                                true -> {
+                                    next_flushes = safe_add_u32(next_flushes, 1u32);
+                                    next_pending = next_pending & (18446744073709551615u64 ^ c_bit);
+                                    outcome = RewriteOutcome {
+                                        action: ACTION_FLUSH_AND_KEEP,
+                                        forwarded_vreg: NO_VREG,
+                                        flushed_before: true
+                                    };
+                                },
+                                false -> {}
+                            };
+                            cached_vec[c_idx] = NO_VREG;
+                            qword_valid_mask[c_idx] = qword_valid_mask[c_idx] | bit_u32(lane);
+                            let lane_idx: u64 = c_idx * 4u64 + (lane as u64);
+                            match lane_idx < qword_vecs.length {
+                                true -> {
+                                    qword_vecs[lane_idx] = NO_VREG;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {
+                            let needed: u32 = count_overlapping_pending(chunks, op.slot_id, op.offset, op.access_bytes, 0u64, next_pending, 0u32);
+                            next_flushes = safe_add_u32(next_flushes, needed);
+                            next_pending = invalidate_overlapping_chunks(
+                                chunks,
+                                op.slot_id,
+                                op.offset,
+                                op.access_bytes,
+                                0u64,
+                                cached_vec,
+                                qword_valid_mask,
+                                qword_vecs,
+                                next_pending,
+                                needed
+                            );
+                            match needed > 0u32 {
+                                true -> {
+                                    outcome = RewriteOutcome {
+                                        action: ACTION_FLUSH_AND_KEEP,
+                                        forwarded_vreg: NO_VREG,
+                                        flushed_before: true
+                                    };
+                                },
+                                false -> {}
+                            };
+                        }
+                    };
+                },
+                op.kind == OP_PACKED_COPY128 -> {
+                    let dst_idx: u64 = op.dst as u64;
+                    let src_idx: u64 = op.src0 as u64;
+                    invalidate_vreg_half_refs(op.dst, half_vec, half_q0, 0u64);
+                    match dst_idx < half_vec.length && dst_idx < half_q0.length && src_idx < half_vec.length && src_idx < half_q0.length && half_vec[src_idx] != NO_VREG {
+                        true -> {
+                            half_vec[dst_idx] = half_vec[src_idx];
+                            half_q0[dst_idx] = half_q0[src_idx];
+                        },
+                        false -> {}
+                    };
+                },
+                op.kind == OP_PACKED_LOAD128 -> {
+                    let dst_idx: u64 = op.dst as u64;
+                    invalidate_vreg_half_refs(op.dst, half_vec, half_q0, 0u64);
+                    let hit: CoveringVectorQwordMatch = find_cached_half_for_load128(chunks, @cached_vec[..], op.slot_id, op.offset, 0u64);
+                    match hit.matched && dst_idx < half_vec.length && dst_idx < half_q0.length {
+                        true -> {
+                            half_vec[dst_idx] = hit.vector_vreg;
+                            half_q0[dst_idx] = hit.qword_index;
+                        },
+                        false -> {}
+                    };
+                    let load_bytes: u32 = match op.access_bytes > 0u32 {
+                        true -> op.access_bytes,
+                        false -> 16u32
+                    };
+                    let needed: u32 = count_overlapping_pending(chunks, op.slot_id, op.offset, load_bytes, 0u64, next_pending, 0u32);
+                    next_flushes = safe_add_u32(next_flushes, needed);
+                    next_pending = clear_overlapping_pending(chunks, op.slot_id, op.offset, load_bytes, 0u64, next_pending);
+                    match needed > 0u32 {
+                        true -> {
+                            outcome = RewriteOutcome {
+                                action: ACTION_FLUSH_AND_KEEP,
+                                forwarded_vreg: NO_VREG,
+                                flushed_before: true
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                op.kind == OP_PACKED_STORE128 -> {
+                    let store_bytes: u32 = match op.access_bytes > 0u32 {
+                        true -> op.access_bytes,
+                        false -> 16u32
+                    };
+                    let needed: u32 = count_overlapping_pending(chunks, op.slot_id, op.offset, store_bytes, 0u64, next_pending, 0u32);
+                    next_flushes = safe_add_u32(next_flushes, needed);
+                    next_pending = apply_packed_store128(op, chunks, cached_vec, qword_valid_mask, qword_vecs, @half_vec[..], @half_q0[..], next_pending);
+                    match needed > 0u32 {
+                        true -> {
+                            outcome = RewriteOutcome {
+                                action: ACTION_FLUSH_AND_KEEP,
+                                forwarded_vreg: NO_VREG,
+                                flushed_before: true
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                op.kind == OP_LOAD64 || op.kind == OP_SCALAR_CLOBBER -> {
+                    match op.kind == OP_LOAD64 {
+                        true -> {
+                            invalidate_vreg_half_refs(op.dst, half_vec, half_q0, 0u64);
+                        },
+                        false -> {}
+                    };
+                    let needed: u32 = count_overlapping_pending(chunks, op.slot_id, op.offset, op.access_bytes, 0u64, next_pending, 0u32);
+                    next_flushes = safe_add_u32(next_flushes, needed);
+                    next_pending = invalidate_overlapping_chunks(
+                        chunks,
+                        op.slot_id,
+                        op.offset,
+                        op.access_bytes,
+                        0u64,
+                        cached_vec,
+                        qword_valid_mask,
+                        qword_vecs,
+                        next_pending,
+                        needed
+                    );
+                    match needed > 0u32 {
+                        true -> {
+                            outcome = RewriteOutcome {
+                                action: ACTION_FLUSH_AND_KEEP,
+                                forwarded_vreg: NO_VREG,
+                                flushed_before: true
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                op.kind > OP_PACKED_STORE128 -> {
+                    let needed: u32 = count_all_pending(chunks, 0u64, next_pending, 0u32);
+                    next_flushes = safe_add_u32(next_flushes, needed);
+                    invalidate_all_chunks(chunks, 0u64, cached_vec, qword_valid_mask, qword_vecs);
+                    init_u32_slice(half_vec, 0u64, NO_VREG);
+                    init_u8_slice(half_q0, 0u64, 0u8);
+                    next_pending = 0u64;
+                    match needed > 0u32 {
+                        true -> {
+                            outcome = RewriteOutcome {
+                                action: ACTION_FLUSH_AND_KEEP,
+                                forwarded_vreg: NO_VREG,
+                                flushed_before: true
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                _ -> {
+                    match op.kind == OP_LOCAL_ADDR || op.kind == OP_COPY || op.kind == OP_ADDR_OFFSET {
+                        true -> {
+                            invalidate_vreg_half_refs(op.dst, half_vec, half_q0, 0u64);
+                        },
+                        false -> {}
                     };
                 }
             };

@@ -342,7 +342,7 @@
 68 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/slot-analysis/slot_analysis.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/vectors/packed-inst-promotion/aarch64_bitops_pack.omg
 96 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/vectors/packed-inst-promotion/packed_inst_promotion.omg
-64 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/vectors/vec256-promotion/vec256_promotion.omg
+52 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/vectors/vec256-promotion/vec256_promotion.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_bound_frame.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline/allocate_pipeline.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/cold-call-split/cold_call_split.omg
@@ -1281,7 +1281,7 @@
 56 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/effects/effects_check/operational.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/effects/static_reach.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/index_bounds.omg
-68 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/instruction_shapes.omg
+64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/instruction_shapes.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/layout_queries.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/local_states.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/machine_checks.omg
