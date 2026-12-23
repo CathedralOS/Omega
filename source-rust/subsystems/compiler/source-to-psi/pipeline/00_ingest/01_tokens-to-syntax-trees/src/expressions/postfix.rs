@@ -59,32 +59,29 @@ pub(crate) fn finish_argument_lanes<'tokens, 'source>(
     Ok(((evidence, input.current_source_span()), rest))
 }
 
+#[inline]
 pub(crate) fn parse_member_suffix<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     mut expression: ExpressionHandle,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, ExpressionHandle> {
-    let mut access_source_span = input
-        .first_source_span()
-        .expect("recognized member punctuation has a source token");
-    let after_dot = input.take_punctuation(PunctuationKind::Dot, ".")?;
+    let mut access_source_span = input.current_source_span();
+    let after_dot = input.after_raw_prefix(1);
     let (qualifier, member, rest) = after_dot.take_field_name(FieldSite::Member)?;
     access_source_span.span.end = member.source_span().span.end;
 
     let member_span = member.source_span();
-    expression = syntax_trees
-        .expressions
-        .insert(ExpressionNode::Member(TableMemberExpression {
+    expression = syntax_trees.expressions.insert_spanned(
+        ExpressionNode::Member(TableMemberExpression {
             receiver: expression,
             access_source_span,
             qualifier: qualifier.map(Box::new),
             member,
             position: None,
             case_variant: None,
-        }));
-    syntax_trees
-        .expressions
-        .set_source_span(expression, member_span);
+        }),
+        member_span,
+    );
     Ok((expression, rest))
 }
 
@@ -140,9 +137,8 @@ pub(crate) fn parse_cast_suffix<'tokens, 'source>(
             .append_identifier_path_member_to_span(&mut semantic_domain, domain_name);
         (semantic_domain_arguments, input) = parse_domain_argument_handles(syntax_trees, rest)?;
     }
-    expression = syntax_trees
-        .expressions
-        .insert(ExpressionNode::Cast(TableCastExpression {
+    expression = syntax_trees.expressions.insert_spanned(
+        ExpressionNode::Cast(TableCastExpression {
             value: expression,
             target_type,
             target_label,
@@ -150,10 +146,9 @@ pub(crate) fn parse_cast_suffix<'tokens, 'source>(
             semantic_domain,
             semantic_domain_arguments,
             form,
-        }));
-    syntax_trees
-        .expressions
-        .set_source_span(expression, cast_source);
+        }),
+        cast_source,
+    );
     if let Some(kind) = cast_entry_kind(input) {
         if form.is_recast() {
             return Err(

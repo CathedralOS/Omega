@@ -37,16 +37,13 @@ pub(crate) fn try_uninvoked_application<'tokens, 'source>(
     accepted
 }
 
+#[inline(always)]
 pub(crate) fn spanned(
     syntax_trees: &mut SyntaxTrees,
     node: ExpressionNode,
     source_span: SourceSpan,
 ) -> ExpressionHandle {
-    let expression = syntax_trees.expressions.insert(node);
-    syntax_trees
-        .expressions
-        .set_source_span(expression, source_span);
-    expression
+    syntax_trees.expressions.insert_spanned(node, source_span)
 }
 
 pub(crate) enum RequirementHead<'tokens, 'source> {

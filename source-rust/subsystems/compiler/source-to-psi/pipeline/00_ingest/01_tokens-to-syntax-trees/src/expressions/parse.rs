@@ -24,9 +24,9 @@ use crate::errors::parse_error::ParseError;
 use crate::expressions::context::ExpressionContext;
 use crate::expressions::membership::extend_membership;
 use crate::expressions::operators::{
-    EQUALITY_PRECEDENCE, SHIFT_PRECEDENCE, UnaryPrefix, apply_unary_prefix,
-    insert_binary_expression, lookup_arithmetic_operator, lookup_logical_operator,
-    punctuation_label, take_right_shift, take_unary_prefix,
+    INFIX_TABLE, InfixTag, PREC_ARITH_MIN, PREC_EQUALITY, PREC_ORDERING, PREC_SHIFT, UnaryPrefix,
+    apply_unary_prefix, insert_binary_expression, may_start_unary_prefix, take_right_shift,
+    take_unary_prefix,
 };
 use crate::expressions::postfix::{
     StaticCallArguments, build_call_expression_handle, finish_argument_lanes, parse_cast_suffix,
@@ -55,7 +55,7 @@ use syntax_trees::expression::{
 use syntax_trees::identifier::Identifier;
 use syntax_trees::statement::{DispatchPattern, TableOutcomeProofSelector};
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
-use tokens::{KeywordKind, PunctuationKind};
+use tokens::{CompactTokenKind, KeywordKind, PunctuationKind};
 
 pub(crate) fn parse_expression_handle<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
@@ -103,12 +103,44 @@ pub(crate) fn parse_const_integer_expression_handle<'tokens, 'source>(
     run_expression(syntax_trees, input, Goal::ConstInteger)
 }
 
+#[inline]
 pub(crate) fn parse_expression_handle_in<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
     context: ExpressionContext,
 ) -> ParseResult<'tokens, 'source, ExpressionHandle> {
-    run_expression(syntax_trees, input, Goal::Expression(context))
+    let outer_call_depth = input.call_depth();
+    let input = input.deepen_call()?;
+    let (expression, rest) = with_machine(input, |machine| {
+        let depth = input.depth();
+        let mut cursor = input.deepen()?;
+        let boolean_context = context.boolean();
+        match machine.parse_expr_inline(
+            syntax_trees,
+            ExprMode::Full,
+            boolean_context,
+            0,
+            depth,
+            &mut cursor,
+        ) {
+            InlineStep::Value(expr) => {
+                debug_assert!(machine.frames.is_empty());
+                Ok((expr, cursor))
+            }
+            InlineStep::Descend(descent) => {
+                let (parsed, rest) =
+                    run_machine_loop(machine, syntax_trees, Step::Descend(descent, cursor))?;
+                match parsed {
+                    Parsed::Expression(expr) => Ok((expr, rest)),
+                    Parsed::DestructureFields(_) => {
+                        unreachable!("an expression goal finishes with an expression")
+                    }
+                }
+            }
+            InlineStep::Error => Err(machine.take_error()),
+        }
+    })?;
+    Ok((expression, rest.with_call_depth(outer_call_depth)))
 }
 
 /// The grammar rule a caller outside the loop asks for.
@@ -126,22 +158,31 @@ pub(crate) enum Parsed {
 
 fn with_machine<'tokens, 'source, Output>(
     input: Input<'tokens, 'source>,
-    parse: impl FnOnce(&mut Machine<'tokens, 'source>) -> ParseResult<'tokens, 'source, Output>,
+    parse: impl FnOnce(&mut Machine) -> ParseResult<'tokens, 'source, Output>,
 ) -> ParseResult<'tokens, 'source, Output> {
     let mut machine = input
         .file
-        .map(|file| file.expression.take())
-        .unwrap_or_default();
+        .and_then(|file| file.expression.take())
+        .unwrap_or_else(|| Box::new(Machine::default()));
+    machine.inline_parent = InlineParent::None;
     let result = parse(&mut machine)?;
     if let Some(file) = input.file {
+        debug_assert!(machine.frames.is_empty() && machine.inline_parent == InlineParent::None);
         debug_assert!(machine.operators.is_empty() && machine.prefixes.is_empty());
         debug_assert!(machine.pending_subjects.is_empty() && machine.pending_arms.is_empty());
         debug_assert!(machine.pending_patterns.is_empty() && machine.pending_fields.is_empty());
         debug_assert!(
             machine.pending_match_fields.is_empty() && machine.pending_bindings.is_empty()
         );
-        debug_assert!(machine.pending_values.is_empty() && machine.pending_calls.is_empty());
-        file.expression.set(machine);
+        debug_assert!(
+            machine.pending_values.is_empty()
+                && machine.pending_calls.is_empty()
+                && machine.pending_indexes.is_empty()
+                && machine.pending_structs.is_empty()
+                && machine.pending_matches.is_empty()
+                && machine.pending_destructure_members.is_empty()
+        );
+        file.expression.set(Some(machine));
     }
     Ok(result)
 }
@@ -249,8 +290,9 @@ pub(crate) fn parse_expression_list<'tokens, 'source>(
     })
 }
 
+#[inline]
 fn run_with_machine<'tokens, 'source>(
-    machine: &mut Machine<'tokens, 'source>,
+    machine: &mut Machine,
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
     goal: Goal,
@@ -260,7 +302,14 @@ fn run_with_machine<'tokens, 'source>(
         Goal::ConstInteger => Descent::ConstInteger,
         Goal::DestructureFields => Descent::DestructureFields,
     };
-    let mut step = Step::Descend(descent, input);
+    run_machine_loop(machine, syntax_trees, Step::Descend(descent, input))
+}
+
+fn run_machine_loop<'tokens, 'source>(
+    machine: &mut Machine,
+    syntax_trees: &mut SyntaxTrees,
+    mut step: Step<'tokens, 'source>,
+) -> ParseResult<'tokens, 'source, Parsed> {
     loop {
         step = match step {
             Step::Descend(descent, input) => machine.descend(syntax_trees, descent, input)?,
@@ -305,13 +354,32 @@ struct PostfixContext {
 
 #[derive(Clone, Copy)]
 enum Descent {
-    /// `parse_expression_handle_in`: one nesting level, then the logical chain.
+    /// `parse_expression_handle_in`: one nesting level, then unified Pratt chain.
     Expression(ExpressionContext),
-    /// A constant integer: one nesting level, then the arithmetic chain.
+    /// A constant integer: one nesting level, then static-argument arithmetic chain.
     ConstInteger,
-    Membership(ExpressionContext),
-    Unary(ExpressionContext),
     DestructureFields,
+}
+
+/// Guards O(1)-stack inline parsing of one level of flat `(expr)`, `arr[expr]`,
+/// `f(a, b)`, or `S { a: 1, b: 2 }` without touching `frames` / `run_machine_loop`.
+/// Also carries exact enclosing context for `is_equality_operand`.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum InlineParent {
+    #[default]
+    None,
+    Group {
+        outer_op_base: usize,
+    },
+    Isolated,
+}
+
+/// Compact 12-byte return value for hot expression methods taking `&mut Input`,
+/// avoiding 80-byte `Result<Step<Input>, ParseError>` stack return traffic on ARM64.
+enum InlineStep {
+    Value(ExpressionHandle),
+    Descend(Descent),
+    Error,
 }
 
 enum Step<'tokens, 'source> {
@@ -323,72 +391,62 @@ enum Step<'tokens, 'source> {
 type StepResult<'tokens, 'source> = Result<Step<'tokens, 'source>, ParseError>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ChainKind {
-    /// `||`, `&&`, equality and comparison over membership operands.
-    Logical,
-    /// Bitwise, shift, additive and multiplicative operators over unary operands.
-    Arithmetic,
-    /// The arithmetic chain of a static argument, written between `<` and
-    /// `>`. There a `>` closes the list, so two touching `>` close two lists
-    /// and a right shift is written in parentheses.
-    StaticArgument,
+#[repr(u8)]
+enum ExprMode {
+    /// Full expression: logical, comparison, membership, bitwise, shift, arithmetic.
+    Full,
+    /// Constant integer inside static `<...>`: bitwise, `<<`, additive, multiplicative only.
+    ConstInteger,
 }
 
 /// An operator whose right operand is still being parsed, kept on the
-/// machine's shared operator stack above its chain's base.
+/// machine's shared operator stack above its expression's base.
 struct PendingOperator {
     left: ExpressionHandle,
     operator: BinaryOperator,
-    precedence: u8, // Higher binds tighter; compared only within the same `ChainKind`.
+    precedence: u8, // Higher binds tighter (unified 0..=10 Pratt ladder).
     span: SourceSpan,
     policy: ArithmeticDomain,
 }
 
+#[derive(Clone, Copy)]
 enum Frame {
-    /// Restores the caller's nesting depth (and constant position) when the
-    /// expression it entered is finished.
-    RestoreDepth {
+    /// Unified expression continuation: combines depth/constant restoration,
+    /// logical/comparison/arithmetic precedence chain, and membership state
+    /// into one 16-byte frame so suspending never splices multiple frames.
+    Expr {
+        mode: ExprMode,
+        context: ExpressionContext,
+        flags: u8, // bit 0: restore_constant, bit 1: saved_constant_position, bit 2: only_logical
         depth: u16,
-        constant_position: Option<bool>,
-    },
-    /// A precedence chain waiting for its next operand; its pending
-    /// operators sit on the shared operator stack from `base` upward.
-    Chain {
-        kind: ChainKind,
-        context: ExpressionContext,
-        base: usize,
-    },
-    /// Domain membership tests applied after the arithmetic operand.
-    Membership {
-        context: ExpressionContext,
+        base: u32,
     },
     /// Unary prefixes, on the shared prefix stack from `base` upward, applied
     /// to the finished postfix operand innermost first.
     Unary {
-        base: usize,
+        base: u32,
         context: ExpressionContext,
-        source_start: SourceSpan,
+        source_start_token: u32,
     },
     /// Postfix calls, indexes, members and casts after a primary operand.
     Suffixes {
         context: PostfixContext,
-        source_start: SourceSpan,
+        source_start_token: u32,
     },
     Arguments(ExpressionContext),
-    IndexStart(IndexSite),
+    IndexStart,
     IndexEnd {
-        site: IndexSite,
         start: ExpressionHandle,
         end_inclusive: bool,
     },
     Group,
     ArrayLiteral {
-        byte_start: usize,
-        value_base: usize,
+        byte_start: u32,
+        value_base: u32,
     },
-    StructLiteral(StructLiteralFrame),
-    Match(MatchFrame),
-    DestructureField(Identifier),
+    StructLiteral,
+    Match,
+    DestructureField,
 }
 
 /// The collection an index applies to, its `[` and the suffix context.
@@ -448,14 +506,19 @@ enum MatchPhase {
 }
 
 #[derive(Default)]
-pub(crate) struct Machine<'tokens, 'source> {
+pub(crate) struct Machine {
     frames: Vec<Frame>,
     operators: Vec<PendingOperator>,
-    prefixes: Vec<UnaryPrefix<'tokens, 'source>>,
+    prefixes: Vec<UnaryPrefix>,
     // Calls and arrays share a stack of handles. Closing a list publishes
     // only its suffix. Keep large call records off the common frame stack.
     pending_values: Vec<ExpressionHandle>,
     pending_calls: Vec<ArgumentsFrame>,
+    pending_indexes: Vec<IndexSite>,
+    pending_structs: Vec<StructLiteralFrame>,
+    pending_matches: Vec<MatchFrame>,
+    pending_destructure_members: Vec<Identifier>,
+    inline_op_base: usize,
     // An unfinished field stays below any fields of its nested initializer.
     pending_fields: Vec<TableStructLiteralField>,
     // DestructureFields is a root goal. Nested dispatches enter their own
@@ -468,10 +531,65 @@ pub(crate) struct Machine<'tokens, 'source> {
     pending_patterns: Vec<DispatchPattern>,
     pending_bindings: Vec<BoundField>,
     pending_arms: Vec<TableMatchArm>,
+    error: Option<ParseError>,
+    inline_parent: InlineParent,
 }
 
-impl<'tokens, 'source> Machine<'tokens, 'source> {
-    fn descend(
+const FLAG_RESTORE_CONSTANT: u8 = 1 << 0;
+const FLAG_SAVED_CONSTANT: u8 = 1 << 1;
+const FLAG_ONLY_LOGICAL: u8 = 1 << 2;
+
+impl Machine {
+    #[cold]
+    #[inline(never)]
+    fn fail(&mut self, error: ParseError) -> InlineStep {
+        self.error = Some(error);
+        InlineStep::Error
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn take_error(&mut self) -> ParseError {
+        self.error
+            .take()
+            .expect("failed inline step must record error")
+    }
+
+    #[inline]
+    fn insert_frame_at(&mut self, index: usize, frame: Frame) {
+        let len = self.frames.len();
+        self.frames.push(frame);
+        if index < len {
+            self.frames[index..=len].rotate_right(1);
+        }
+    }
+
+    #[inline]
+    fn reduce_operators_above(
+        &mut self,
+        syntax_trees: &mut SyntaxTrees,
+        base: usize,
+        min_precedence: u8,
+        mut expression: ExpressionHandle,
+    ) -> ExpressionHandle {
+        while self.operators.len() > base {
+            if self.operators.last().expect("pending operator").precedence < min_precedence {
+                break;
+            }
+            let pending = self.operators.pop().expect("pending operator");
+            expression = insert_binary_expression(
+                syntax_trees,
+                pending.left,
+                pending.operator,
+                pending.policy,
+                expression,
+                pending.span,
+            );
+        }
+        expression
+    }
+
+    fn descend<'tokens, 'source>(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         descent: Descent,
@@ -480,39 +598,44 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         match descent {
             Descent::Expression(context) => {
                 let depth = input.depth();
-                let input = input.deepen()?;
-                self.frames.push(Frame::RestoreDepth {
-                    depth,
-                    constant_position: None,
-                });
+                let mut cursor = input.deepen()?;
                 let context = context.boolean();
-                self.push_chain(ChainKind::Logical, context);
-                if context.allows_membership() {
-                    self.frames.push(Frame::Membership { context });
+                match self.parse_expr_inline(
+                    syntax_trees,
+                    ExprMode::Full,
+                    context,
+                    0,
+                    depth,
+                    &mut cursor,
+                ) {
+                    InlineStep::Value(expression) => Ok(Step::Value(expression, cursor)),
+                    InlineStep::Descend(descent) => Ok(Step::Descend(descent, cursor)),
+                    InlineStep::Error => Err(self.take_error()),
                 }
-                self.push_chain(ChainKind::Arithmetic, context);
-                self.descend_unary(syntax_trees, context, input)
             }
             Descent::ConstInteger => {
                 let depth = input.depth();
-                let constant_position = input.constant_position();
-                let input = input.with_constant_position(true).deepen()?;
-                self.frames.push(Frame::RestoreDepth {
+                let saved_constant = input.constant_position();
+                let mut cursor = input.with_constant_position(true).deepen()?;
+                let flags = FLAG_RESTORE_CONSTANT
+                    | if saved_constant {
+                        FLAG_SAVED_CONSTANT
+                    } else {
+                        0
+                    };
+                match self.parse_expr_inline(
+                    syntax_trees,
+                    ExprMode::ConstInteger,
+                    ExpressionContext::NoStructLiteral,
+                    flags,
                     depth,
-                    constant_position: Some(constant_position),
-                });
-                let context = ExpressionContext::NoStructLiteral;
-                self.push_chain(ChainKind::StaticArgument, context);
-                self.descend_unary(syntax_trees, context, input)
-            }
-            Descent::Membership(context) => {
-                if context.allows_membership() {
-                    self.frames.push(Frame::Membership { context });
+                    &mut cursor,
+                ) {
+                    InlineStep::Value(expression) => Ok(Step::Value(expression, cursor)),
+                    InlineStep::Descend(descent) => Ok(Step::Descend(descent, cursor)),
+                    InlineStep::Error => Err(self.take_error()),
                 }
-                self.push_chain(ChainKind::Arithmetic, context);
-                self.descend_unary(syntax_trees, context, input)
             }
-            Descent::Unary(context) => self.descend_unary(syntax_trees, context, input),
             Descent::DestructureFields => {
                 let input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
                 self.match_has_rest = false;
@@ -521,15 +644,416 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         }
     }
 
-    fn descend_unary(
+    /// Unified iterative Pratt expression parser: handles logical, comparison,
+    /// membership (`in`), bitwise, shift (`<<`, `>>`), and arithmetic chains in
+    /// one tight loop backed by a 256-entry `INFIX_TABLE`, passing `&mut Input`
+    /// and returning 12-byte `InlineStep` in registers.
+    fn parse_expr_inline<'tokens, 'source>(
+        &mut self,
+        syntax_trees: &mut SyntaxTrees,
+        mode: ExprMode,
+        context: ExpressionContext,
+        flags: u8,
+        depth: u16,
+        input: &mut Input<'tokens, 'source>,
+    ) -> InlineStep {
+        let base = self.operators.len();
+        let frame_base = self.frames.len();
+        let prev_inline_base = self.inline_op_base;
+        self.inline_op_base = base;
+
+        match self.parse_operand_inline(syntax_trees, context, input) {
+            InlineStep::Value(expr) => {
+                let result = self.continue_expr_inline(
+                    syntax_trees,
+                    mode,
+                    context,
+                    flags,
+                    depth,
+                    base,
+                    expr,
+                    input,
+                );
+                self.inline_op_base = prev_inline_base;
+                result
+            }
+            InlineStep::Descend(descent) => {
+                self.inline_op_base = prev_inline_base;
+                self.insert_frame_at(
+                    frame_base,
+                    Frame::Expr {
+                        mode,
+                        context,
+                        flags,
+                        depth,
+                        base: base as u32,
+                    },
+                );
+                InlineStep::Descend(descent)
+            }
+            InlineStep::Error => {
+                self.inline_op_base = prev_inline_base;
+                InlineStep::Error
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn continue_expr_inline<'tokens, 'source>(
+        &mut self,
+        syntax_trees: &mut SyntaxTrees,
+        mode: ExprMode,
+        context: ExpressionContext,
+        mut flags: u8,
+        depth: u16,
+        base: usize,
+        mut expression: ExpressionHandle,
+        input: &mut Input<'tokens, 'source>,
+    ) -> InlineStep {
+        let prev_inline_base = self.inline_op_base;
+        self.inline_op_base = base;
+
+        while let Some(code) = input.first_compact_kind() {
+            let entry = INFIX_TABLE[code.0 as usize];
+            let (operator, precedence, operator_span, policy, after_operator) = match entry.tag {
+                InfixTag::None => break,
+                InfixTag::Regular => {
+                    let precedence = entry.precedence;
+                    if mode == ExprMode::ConstInteger && precedence < PREC_ARITH_MIN {
+                        break;
+                    }
+                    if (flags & FLAG_ONLY_LOGICAL) != 0 && precedence >= PREC_ARITH_MIN {
+                        break;
+                    }
+                    (
+                        entry.operator,
+                        precedence,
+                        input.current_source_span(),
+                        entry.policy,
+                        input.after_raw_prefix(1),
+                    )
+                }
+                InfixTag::Greater => {
+                    if mode == ExprMode::ConstInteger {
+                        break;
+                    }
+                    if (flags & FLAG_ONLY_LOGICAL) == 0
+                        && let Some((right_shift_span, policy, after_shift)) =
+                            take_right_shift(*input)
+                    {
+                        (
+                            BinaryOperator::ShiftRight,
+                            PREC_SHIFT,
+                            right_shift_span,
+                            policy,
+                            after_shift,
+                        )
+                    } else {
+                        (
+                            BinaryOperator::Greater,
+                            PREC_ORDERING,
+                            input.current_source_span(),
+                            ArithmeticDomain::Exact,
+                            input.after_raw_prefix(1),
+                        )
+                    }
+                }
+                InfixTag::Identifier => {
+                    if mode != ExprMode::Full
+                        || !context.allows_membership()
+                        || (flags & FLAG_ONLY_LOGICAL) != 0
+                        || input.first_spelling_bytes() != Some(b"in")
+                    {
+                        break;
+                    }
+                    expression =
+                        self.reduce_operators_above(syntax_trees, base, PREC_ARITH_MIN, expression);
+                    match extend_membership(syntax_trees, expression, *input, context) {
+                        Ok((membership_expression, after_membership)) => {
+                            expression = membership_expression;
+                            *input = after_membership;
+                        }
+                        Err(error) => {
+                            self.inline_op_base = prev_inline_base;
+                            return self.fail(error);
+                        }
+                    }
+                    flags |= FLAG_ONLY_LOGICAL;
+                    continue;
+                }
+            };
+
+            if precedence == PREC_EQUALITY || precedence == PREC_ORDERING {
+                expression =
+                    self.reduce_operators_above(syntax_trees, base, PREC_ARITH_MIN, expression);
+                if let Some(pending) = self.operators[base..].last()
+                    && pending.precedence >= PREC_EQUALITY
+                {
+                    self.inline_op_base = prev_inline_base;
+                    let message = if pending.operator == BinaryOperator::Less
+                        && operator == BinaryOperator::Greater
+                        && after_operator.at_punctuation(PunctuationKind::LeftParen)
+                    {
+                        "comparison operators cannot be chained without parentheses; use `name::<T>(...)` for a generic call"
+                    } else {
+                        "comparison operators cannot be chained without parentheses"
+                    };
+                    return self.fail(input.error_here(message));
+                }
+            }
+
+            expression = self.reduce_operators_above(syntax_trees, base, precedence, expression);
+
+            if policy != ArithmeticDomain::Exact && after_operator.constant_position() {
+                self.inline_op_base = prev_inline_base;
+                return self.fail(ParseError::at_source_span(
+                    format!(
+                        "the policy operator `{}{}` is not available in a constant expression yet; use it in executable machine code",
+                        operator.display_name(),
+                        policy.operator_suffix(),
+                    ),
+                    operator_span,
+                ));
+            }
+
+            if precedence < PREC_ARITH_MIN {
+                flags &= !FLAG_ONLY_LOGICAL;
+            }
+
+            self.operators.push(PendingOperator {
+                left: expression,
+                operator,
+                precedence,
+                span: operator_span,
+                policy,
+            });
+
+            *input = after_operator;
+            let frame_base = self.frames.len();
+            match self.parse_operand_inline(syntax_trees, context, input) {
+                InlineStep::Value(next_expression) => {
+                    expression = next_expression;
+                }
+                InlineStep::Descend(descent) => {
+                    self.inline_op_base = prev_inline_base;
+                    self.insert_frame_at(
+                        frame_base,
+                        Frame::Expr {
+                            mode,
+                            context,
+                            flags,
+                            depth,
+                            base: base as u32,
+                        },
+                    );
+                    return InlineStep::Descend(descent);
+                }
+                InlineStep::Error => {
+                    self.inline_op_base = prev_inline_base;
+                    return InlineStep::Error;
+                }
+            }
+        }
+
+        self.inline_op_base = prev_inline_base;
+        expression = self.reduce_operators_above(syntax_trees, base, 0, expression);
+        let mut finished = input.with_depth(depth);
+        if (flags & FLAG_RESTORE_CONSTANT) != 0 {
+            finished = finished.with_constant_position((flags & FLAG_SAVED_CONSTANT) != 0);
+        }
+        *input = finished;
+        InlineStep::Value(expression)
+    }
+
+    /// Hot-path operand parser: inlines the 1-byte unary-prefix pre-filter,
+    /// bare identifier / integer / boolean primaries, and `.member` / non-postfix
+    /// fast exits without copying 48B `Input` or 80B `Result<Step, ParseError>`.
+    #[inline]
+    fn parse_operand_inline<'tokens, 'source>(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         context: ExpressionContext,
-        input: Input<'tokens, 'source>,
-    ) -> StepResult<'tokens, 'source> {
-        let prefix_start = input;
-        let Some((first, mut input)) = take_unary_prefix(input, context)? else {
-            return self.descend_postfix(
+        input: &mut Input<'tokens, 'source>,
+    ) -> InlineStep {
+        const COLON_COLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::ColonColon);
+        const LEFT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftParen);
+        const LEFT_BRACKET: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBracket);
+        const LEFT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBrace);
+        const LESS: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Less);
+        const DOT: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Dot);
+        const AS: u8 = CompactTokenKind::encode_keyword(KeywordKind::As);
+        const TRUE: u8 = CompactTokenKind::encode_keyword(KeywordKind::True);
+        const FALSE: u8 = CompactTokenKind::encode_keyword(KeywordKind::False);
+
+        let Some(code) = input.first_compact_kind() else {
+            return self.fail(input.error_here("expected expression"));
+        };
+
+        if may_start_unary_prefix(code, input) {
+            return self.descend_unary_with_prefix(syntax_trees, context, input);
+        }
+
+        let start_input = *input;
+        let mut expression = if code.0 == CompactTokenKind::IDENTIFIER {
+            let bytes = start_input.first_spelling_bytes().unwrap_or_default();
+            if matches!(
+                (bytes.len(), bytes.first().copied()),
+                (10, Some(b'z')) | (5, Some(b'u' | b's'))
+            ) {
+                return self.descend_postfix_slow(
+                    syntax_trees,
+                    PostfixContext {
+                        expression: context,
+                        stage: SuffixStage::AfterPrefixes,
+                    },
+                    input,
+                );
+            }
+            let after_first = start_input.restarted_after_first();
+            let next_code = after_first.first_compact_kind().map(|kind| kind.0);
+            if next_code == Some(COLON_COLON)
+                || (context.allows_struct_literal() && next_code == Some(LEFT_BRACE))
+                || (context.allows_type_expression()
+                    && (next_code == Some(LESS)
+                        || (next_code == Some(CompactTokenKind::IDENTIFIER)
+                            && after_first.first_spelling_bytes() == Some(b"in"))))
+            {
+                return self.descend_postfix_slow(
+                    syntax_trees,
+                    PostfixContext {
+                        expression: context,
+                        stage: SuffixStage::AfterPrefixes,
+                    },
+                    input,
+                );
+            }
+            let source_span = start_input.current_source_span();
+            let name = start_input.identifier_at(source_span);
+            let member = syntax_trees.expressions.append_identifier_path_member(name);
+            let expression = syntax_trees.expressions.insert_spanned(
+                ExpressionNode::Name {
+                    members: HandleSpan::from_parts(member, 1),
+                    application: None,
+                },
+                source_span,
+            );
+            *input = after_first;
+            // Fast exit when no postfix token follows (most identifiers in expressions/calls).
+            if !matches!(next_code, Some(DOT | LEFT_PAREN | LEFT_BRACKET | AS)) {
+                return InlineStep::Value(expression);
+            }
+            expression
+        } else if code.0 == TRUE || code.0 == FALSE {
+            let source_span = start_input.current_source_span();
+            let expression = syntax_trees
+                .expressions
+                .insert_spanned(ExpressionNode::Boolean(code.0 == TRUE), source_span);
+            *input = start_input.after_raw_prefix(1);
+            let next_code = input.first_compact_kind().map(|kind| kind.0);
+            if !matches!(
+                next_code,
+                Some(DOT | LEFT_PAREN | LEFT_BRACKET | COLON_COLON | AS)
+            ) {
+                return InlineStep::Value(expression);
+            }
+            expression
+        } else if let Some(integer_kind) = code.decode_integer_literal_kind() {
+            let source_span = start_input.current_source_span();
+            let spelling = start_input.first_spelling_str();
+            match crate::literals::numbers::parse_integer_literal(spelling, integer_kind) {
+                Ok(literal) => {
+                    let expression = syntax_trees
+                        .expressions
+                        .insert_spanned(ExpressionNode::Integer(literal), source_span);
+                    *input = start_input.after_raw_prefix(1);
+                    let next_code = input.first_compact_kind().map(|kind| kind.0);
+                    if !matches!(
+                        next_code,
+                        Some(DOT | LEFT_PAREN | LEFT_BRACKET | COLON_COLON | AS)
+                    ) {
+                        return InlineStep::Value(expression);
+                    }
+                    expression
+                }
+                Err(message) => {
+                    return self.fail(ParseError::with_kind(
+                        crate::ParseRefusalKind::InvalidIntegerLiteral,
+                        message,
+                        source_span,
+                    ));
+                }
+            }
+        } else if code.0 == LEFT_PAREN && self.inline_parent == InlineParent::None {
+            // O(1)-stack inline fast path for flat parenthesized expressions `(a + b)`.
+            let inner = start_input.after_raw_prefix(1);
+            let inner_depth = inner.depth();
+            let mut deepened = match inner.deepen() {
+                Ok(deepened_input) => deepened_input,
+                Err(error) => return self.fail(error),
+            };
+            let frame_base = self.frames.len();
+            self.inline_parent = InlineParent::Group {
+                outer_op_base: self.inline_op_base,
+            };
+            let step = self.parse_expr_inline(
+                syntax_trees,
+                ExprMode::Full,
+                context.grouped().boolean(),
+                0,
+                inner_depth,
+                &mut deepened,
+            );
+            self.inline_parent = InlineParent::None;
+            match step {
+                InlineStep::Value(inner_expr) => {
+                    const RIGHT_PAREN: u8 =
+                        CompactTokenKind::encode_punctuation(PunctuationKind::RightParen);
+                    if deepened.first_compact_kind().map(|kind| kind.0) == Some(RIGHT_PAREN) {
+                        *input = deepened.after_raw_prefix(1);
+                        let next_code = input.first_compact_kind().map(|kind| kind.0);
+                        if !matches!(
+                            next_code,
+                            Some(DOT | LEFT_PAREN | LEFT_BRACKET | COLON_COLON | AS)
+                        ) {
+                            return InlineStep::Value(inner_expr);
+                        }
+                        inner_expr
+                    } else {
+                        // `(expr satisfies Trait::req)` or syntax error: resume Frame::Group.
+                        match self.resume(syntax_trees, Frame::Group, inner_expr, deepened) {
+                            Ok(Step::Value(expression, rest)) => {
+                                *input = rest;
+                                expression
+                            }
+                            Ok(Step::Descend(descent, rest)) => {
+                                *input = rest;
+                                return InlineStep::Descend(descent);
+                            }
+                            Ok(Step::Fields(..)) => unreachable!("group never returns fields"),
+                            Err(error) => return self.fail(error),
+                        }
+                    }
+                }
+                InlineStep::Descend(descent) => {
+                    // Inner expression suspended: place `Suffixes` then `Group` under its frames.
+                    self.insert_frame_at(frame_base, Frame::Group);
+                    self.insert_frame_at(
+                        frame_base,
+                        Frame::Suffixes {
+                            context: PostfixContext {
+                                expression: context,
+                                stage: SuffixStage::AfterPrefixes,
+                            },
+                            source_start_token: start_input.token_position(),
+                        },
+                    );
+                    *input = deepened;
+                    return InlineStep::Descend(descent);
+                }
+                InlineStep::Error => return InlineStep::Error,
+            }
+        } else {
+            return self.descend_postfix_slow(
                 syntax_trees,
                 PostfixContext {
                     expression: context,
@@ -538,45 +1062,196 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 input,
             );
         };
+
+        // Fast inline `.member` loop before falling back to full `suffixes` for calls/indexes/casts.
+        while input.first_compact_kind().map(|kind| kind.0) == Some(DOT) {
+            match parse_member_suffix(syntax_trees, expression, *input) {
+                Ok((next_expression, rest)) => {
+                    expression = next_expression;
+                    *input = rest;
+                }
+                Err(error) => return self.fail(error),
+            }
+        }
+
+        let next_code = input.first_compact_kind().map(|kind| kind.0);
+        if !matches!(
+            next_code,
+            Some(LEFT_PAREN | LEFT_BRACKET | COLON_COLON | AS)
+        ) {
+            return InlineStep::Value(expression);
+        }
+
+        let source_start = start_input.current_source_span();
+        match self.suffixes(
+            syntax_trees,
+            PostfixContext {
+                expression: context,
+                stage: SuffixStage::AfterPrefixes,
+            },
+            expression,
+            *input,
+            source_start,
+        ) {
+            Ok(Step::Value(expression, rest)) => {
+                *input = rest;
+                InlineStep::Value(expression)
+            }
+            Ok(Step::Descend(descent, rest)) => {
+                *input = rest;
+                InlineStep::Descend(descent)
+            }
+            Ok(Step::Fields(..)) => unreachable!("suffixes never returns fields"),
+            Err(error) => self.fail(error),
+        }
+    }
+
+    #[inline(never)]
+    fn descend_postfix_slow<'tokens, 'source>(
+        &mut self,
+        syntax_trees: &mut SyntaxTrees,
+        context: PostfixContext,
+        input: &mut Input<'tokens, 'source>,
+    ) -> InlineStep {
+        match self.descend_postfix(syntax_trees, context, *input) {
+            Ok(Step::Value(expression, rest)) => {
+                *input = rest;
+                InlineStep::Value(expression)
+            }
+            Ok(Step::Descend(descent, rest)) => {
+                *input = rest;
+                InlineStep::Descend(descent)
+            }
+            Ok(Step::Fields(..)) => unreachable!("postfix never returns fields"),
+            Err(error) => self.fail(error),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn descend_unary_with_prefix<'tokens, 'source>(
+        &mut self,
+        syntax_trees: &mut SyntaxTrees,
+        context: ExpressionContext,
+        input: &mut Input<'tokens, 'source>,
+    ) -> InlineStep {
+        let prefix_start = *input;
+        let first_prefix = match take_unary_prefix(prefix_start, context) {
+            Ok(prefix_entry) => prefix_entry,
+            Err(error) => return self.fail(error),
+        };
+        let Some((first, mut cursor)) = first_prefix else {
+            return self.descend_postfix_slow(
+                syntax_trees,
+                PostfixContext {
+                    expression: context,
+                    stage: SuffixStage::AfterPrefixes,
+                },
+                input,
+            );
+        };
+        let source_start_token = prefix_start.token_position();
         let source_start = prefix_start.current_source_span();
         let base = self.prefixes.len();
         self.prefixes.push(first);
-        while let Some((prefix, rest)) = take_unary_prefix(input, context)? {
-            self.prefixes.push(prefix);
-            input = rest;
+        while let Some(code) = cursor.first_compact_kind()
+            && may_start_unary_prefix(code, &cursor)
+        {
+            match take_unary_prefix(cursor, context) {
+                Ok(Some((prefix, rest))) => {
+                    self.prefixes.push(prefix);
+                    cursor = rest;
+                }
+                Ok(None) => break,
+                Err(error) => return self.fail(error),
+            }
         }
-        self.frames.push(Frame::Unary {
-            base,
-            context,
-            source_start,
-        });
-        self.descend_postfix(
+        let frame_base = self.frames.len();
+        match self.descend_postfix(
             syntax_trees,
             PostfixContext {
                 expression: context,
                 stage: SuffixStage::BeforePrefixes,
             },
-            input,
-        )
+            cursor,
+        ) {
+            Ok(Step::Value(mut expression, rest)) => {
+                while self.prefixes.len() > base {
+                    let prefix = self.prefixes.pop().expect("prefix above its base");
+                    match apply_unary_prefix(syntax_trees, expression, prefix) {
+                        Ok(applied) => expression = applied,
+                        Err(error) => return self.fail(error),
+                    }
+                }
+                match self.suffixes(
+                    syntax_trees,
+                    PostfixContext {
+                        expression: context,
+                        stage: SuffixStage::AfterPrefixes,
+                    },
+                    expression,
+                    rest,
+                    source_start,
+                ) {
+                    Ok(Step::Value(expression, rest)) => {
+                        *input = rest;
+                        InlineStep::Value(expression)
+                    }
+                    Ok(Step::Descend(descent, rest)) => {
+                        *input = rest;
+                        InlineStep::Descend(descent)
+                    }
+                    Ok(Step::Fields(..)) => unreachable!("suffixes never returns fields"),
+                    Err(error) => self.fail(error),
+                }
+            }
+            Ok(Step::Descend(descent, next)) => {
+                self.insert_frame_at(
+                    frame_base,
+                    Frame::Unary {
+                        base: base as u32,
+                        context,
+                        source_start_token,
+                    },
+                );
+                *input = next;
+                InlineStep::Descend(descent)
+            }
+            Ok(Step::Fields(..)) => unreachable!("postfix never returns fields"),
+            Err(error) => self.fail(error),
+        }
     }
 
-    fn descend_postfix(
+    fn descend_postfix<'tokens, 'source>(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         context: PostfixContext,
         input: Input<'tokens, 'source>,
     ) -> StepResult<'tokens, 'source> {
-        let Some(first) = input.first_token() else {
+        let Some(first_span) = input.first_source_span() else {
             return self.primary(syntax_trees, input, context.expression);
         };
-        self.frames.push(Frame::Suffixes {
-            context,
-            source_start: input.source_span(first),
-        });
-        self.primary(syntax_trees, input, context.expression)
+        let source_start_token = input.token_position();
+        let frame_base = self.frames.len();
+        match self.primary(syntax_trees, input, context.expression)? {
+            Step::Value(expression, rest) => {
+                self.suffixes(syntax_trees, context, expression, rest, first_span)
+            }
+            Step::Descend(descent, next) => {
+                self.insert_frame_at(
+                    frame_base,
+                    Frame::Suffixes {
+                        context,
+                        source_start_token,
+                    },
+                );
+                Ok(Step::Descend(descent, next))
+            }
+            Step::Fields(..) => unreachable!("primary never returns fields"),
+        }
     }
 
-    fn resume(
+    fn resume<'tokens, 'source>(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         frame: Frame,
@@ -584,35 +1259,40 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         input: Input<'tokens, 'source>,
     ) -> StepResult<'tokens, 'source> {
         match frame {
-            Frame::RestoreDepth {
-                depth,
-                constant_position,
-            } => {
-                let mut rest = input.with_depth(depth);
-                if let Some(constant_position) = constant_position {
-                    rest = rest.with_constant_position(constant_position);
-                }
-                Ok(Step::Value(value, rest))
-            }
-            Frame::Chain {
-                kind,
+            Frame::Expr {
+                mode,
                 context,
+                flags,
+                depth,
                 base,
-            } => self.chain_operand(syntax_trees, kind, context, base, value, input),
-            Frame::Membership { context } => {
-                let (expression, rest) = extend_membership(syntax_trees, value, input, context)?;
-                Ok(Step::Value(expression, rest))
+            } => {
+                let mut cursor = input;
+                match self.continue_expr_inline(
+                    syntax_trees,
+                    mode,
+                    context,
+                    flags,
+                    depth,
+                    base as usize,
+                    value,
+                    &mut cursor,
+                ) {
+                    InlineStep::Value(expression) => Ok(Step::Value(expression, cursor)),
+                    InlineStep::Descend(descent) => Ok(Step::Descend(descent, cursor)),
+                    InlineStep::Error => Err(self.take_error()),
+                }
             }
             Frame::Unary {
                 base,
                 context,
-                source_start,
+                source_start_token,
             } => {
                 let mut expression = value;
-                while self.prefixes.len() > base {
+                while self.prefixes.len() > base as usize {
                     let prefix = self.prefixes.pop().expect("prefix above its base");
                     expression = apply_unary_prefix(syntax_trees, expression, prefix)?;
                 }
+                let source_start = input.token_source_span(source_start_token);
                 self.suffixes(
                     syntax_trees,
                     PostfixContext {
@@ -626,8 +1306,11 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             }
             Frame::Suffixes {
                 context,
-                source_start,
-            } => self.suffixes(syntax_trees, context, value, input, source_start),
+                source_start_token,
+            } => {
+                let source_start = input.token_source_span(source_start_token);
+                self.suffixes(syntax_trees, context, value, input, source_start)
+            }
             Frame::Arguments(context) => {
                 self.pending_values.push(value);
                 let mut input = input;
@@ -641,17 +1324,18 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 let call = self.pending_calls.pop().expect("pending call");
                 self.finish_arguments(syntax_trees, call, input)
             }
-            Frame::IndexStart(site) => {
+            Frame::IndexStart => {
+                let site = self.pending_indexes.pop().expect("pending index");
                 let Some(end_inclusive) = range_separator(&input) else {
                     return self.finish_index(syntax_trees, site, value, input);
                 };
                 self.range_end(syntax_trees, site, value, end_inclusive, input)
             }
             Frame::IndexEnd {
-                site,
                 start,
                 end_inclusive,
             } => {
+                let site = self.pending_indexes.pop().expect("pending index");
                 let range =
                     syntax_trees
                         .expressions
@@ -715,9 +1399,15 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                         next,
                     ));
                 }
-                self.finish_array_literal(syntax_trees, byte_start, value_base, input)
+                self.finish_array_literal(
+                    syntax_trees,
+                    byte_start as usize,
+                    value_base as usize,
+                    input,
+                )
             }
-            Frame::StructLiteral(frame) => {
+            Frame::StructLiteral => {
+                let frame = self.pending_structs.pop().expect("pending struct");
                 debug_assert!(self.pending_fields.len() > frame.field_base);
                 let field = self
                     .pending_fields
@@ -728,152 +1418,25 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 let input = input.take_comma()?.unwrap_or(input);
                 self.struct_literal_fields(syntax_trees, frame, input)
             }
-            Frame::Match(state) => self.match_value(syntax_trees, state, value, input),
-            Frame::DestructureField(member) => {
+            Frame::Match => {
+                let state = self.pending_matches.pop().expect("pending match");
+                self.match_value(syntax_trees, state, value, input)
+            }
+            Frame::DestructureField => {
+                let member = self
+                    .pending_destructure_members
+                    .pop()
+                    .expect("pending destructure member");
                 self.push_destructure_field(syntax_trees, member, MatchFieldAction::Equal(value))?;
                 self.destructure_fields(syntax_trees, input, true)
             }
         }
     }
 
-    fn push_chain(&mut self, kind: ChainKind, context: ExpressionContext) {
-        self.frames.push(Frame::Chain {
-            kind,
-            context,
-            base: self.operators.len(),
-        });
-    }
-
-    /// One operand of a precedence chain is finished: reduce the pending
-    /// operators that bind at least as tightly as the next one, then wait for
-    /// the next operand, or close the chain when no operator follows.
-    fn chain_operand(
-        &mut self,
-        syntax_trees: &mut SyntaxTrees,
-        kind: ChainKind,
-        context: ExpressionContext,
-        base: usize,
-        mut expression: ExpressionHandle,
-        input: Input<'tokens, 'source>,
-    ) -> StepResult<'tokens, 'source> {
-        // The lexer has no `>>` token. Two `>` that touch are a right shift
-        // wherever an arithmetic operator may follow an operand.
-        let right_shift = match kind {
-            ChainKind::Arithmetic => take_right_shift(input),
-            ChainKind::Logical | ChainKind::StaticArgument => None,
-        };
-        let next_operator = if let Some((right_shift_span, policy, rest)) = right_shift {
-            Some((
-                BinaryOperator::ShiftRight,
-                SHIFT_PRECEDENCE,
-                right_shift_span,
-                policy,
-                rest,
-            ))
-        } else if let Some(punctuation) = input.first_punctuation() {
-            let operator_metadata = match kind {
-                ChainKind::Logical => lookup_logical_operator(punctuation)
-                    .map(|(operator, precedence)| (operator, precedence, ArithmeticDomain::Exact)),
-                ChainKind::Arithmetic | ChainKind::StaticArgument => {
-                    lookup_arithmetic_operator(punctuation)
-                }
-            };
-            match operator_metadata {
-                Some((operator, precedence, policy)) => Some((
-                    operator,
-                    precedence,
-                    input.current_source_span(),
-                    policy,
-                    input.take_punctuation(punctuation, punctuation_label(punctuation))?,
-                )),
-                None => None,
-            }
-        } else {
-            None
-        };
-        let Some((operator, precedence, operator_span, policy, after_operator)) = next_operator
-        else {
-            while self.operators.len() > base {
-                let pending = self.operators.pop().expect("operator above its base");
-                expression = insert_binary_expression(
-                    syntax_trees,
-                    pending.left,
-                    pending.operator,
-                    pending.policy,
-                    expression,
-                    pending.span,
-                );
-            }
-            return Ok(Step::Value(expression, input));
-        };
-        // A group starts its own chain. Within this one, a second comparison
-        // needs parentheses even when equality and ordering have different precedences.
-        if kind == ChainKind::Logical
-            && precedence >= EQUALITY_PRECEDENCE
-            && let Some(pending) = self.operators[base..].last()
-            && pending.precedence >= EQUALITY_PRECEDENCE
-        {
-            let message = if pending.operator == BinaryOperator::Less
-                && operator == BinaryOperator::Greater
-                && after_operator.at_punctuation(PunctuationKind::LeftParen)
-            {
-                "comparison operators cannot be chained without parentheses; use `name::<T>(...)` for a generic call"
-            } else {
-                "comparison operators cannot be chained without parentheses"
-            };
-            return Err(input.error_here(message));
-        }
-        while self.operators.len() > base {
-            if self.operators.last().expect("pending operator").precedence < precedence {
-                break;
-            }
-            let pending = self.operators.pop().expect("pending operator");
-            expression = insert_binary_expression(
-                syntax_trees,
-                pending.left,
-                pending.operator,
-                pending.policy,
-                expression,
-                pending.span,
-            );
-        }
-        let input = after_operator;
-        // A constant position is folded before any operand is typed, and
-        // folding a suffixed operator as the bare Exact one would drop its
-        // policy without a word. Reject it at the operator, however deeply
-        // the constant nests it.
-        if policy != ArithmeticDomain::Exact && input.constant_position() {
-            return Err(ParseError::at_source_span(
-                format!(
-                    "the policy operator `{}{}` is not available in a constant expression yet; use it in executable machine code",
-                    operator.display_name(),
-                    policy.operator_suffix(),
-                ),
-                operator_span,
-            ));
-        }
-        self.operators.push(PendingOperator {
-            left: expression,
-            operator,
-            precedence,
-            span: operator_span,
-            policy,
-        });
-        self.frames.push(Frame::Chain {
-            kind,
-            context,
-            base,
-        });
-        let lower = match kind {
-            ChainKind::Logical => Descent::Membership(context),
-            ChainKind::Arithmetic | ChainKind::StaticArgument => Descent::Unary(context),
-        };
-        Ok(Step::Descend(lower, input))
-    }
-
     /// Postfix calls, indexes, member projections and casts, applied left
     /// to right to the operand parsed so far.
-    fn suffixes(
+    #[inline]
+    fn suffixes<'tokens, 'source>(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         context: PostfixContext,
@@ -881,11 +1444,15 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         mut input: Input<'tokens, 'source>,
         source_start: SourceSpan,
     ) -> StepResult<'tokens, 'source> {
-        while let Some(token) = input.first_token() {
-            match token.kind {
-                tokens::TokenKind::Punctuation(PunctuationKind::ColonColon)
-                    if input.at_expression_arguments() =>
-                {
+        const COLON_COLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::ColonColon);
+        const LEFT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftParen);
+        const LEFT_BRACKET: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBracket);
+        const DOT: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Dot);
+        const AS: u8 = CompactTokenKind::encode_keyword(KeywordKind::As);
+
+        while let Some(code) = input.first_compact_kind() {
+            match code.0 {
+                COLON_COLON if input.at_expression_arguments() => {
                     let (machine_arguments, rest) = try_parse_static_machine_arguments(
                         syntax_trees,
                         input,
@@ -906,8 +1473,8 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                         source_start,
                     );
                 }
-                tokens::TokenKind::Punctuation(PunctuationKind::LeftParen) => {
-                    let after_open = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
+                LEFT_PAREN => {
+                    let after_open = input.after_raw_prefix(1);
                     return self.begin_arguments(
                         syntax_trees,
                         context.expression,
@@ -920,9 +1487,9 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                         source_start,
                     );
                 }
-                tokens::TokenKind::Punctuation(PunctuationKind::LeftBracket) => {
-                    let operator_span = input.source_span(token);
-                    let input = input.take_punctuation(PunctuationKind::LeftBracket, "[")?;
+                LEFT_BRACKET => {
+                    let operator_span = input.current_source_span();
+                    let input = input.after_raw_prefix(1);
                     let site = IndexSite {
                         source_start,
                         collection: expression,
@@ -938,31 +1505,60 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                             input,
                         );
                     }
-                    self.frames.push(Frame::IndexStart(site));
+                    if self.inline_parent == InlineParent::None {
+                        let index_depth = input.depth();
+                        let mut cursor = input.deepen()?;
+                        let frame_base = self.frames.len();
+                        let index_base = self.pending_indexes.len();
+                        self.inline_parent = InlineParent::Isolated;
+                        let step = self.parse_expr_inline(
+                            syntax_trees,
+                            ExprMode::Full,
+                            context.expression.value().boolean(),
+                            0,
+                            index_depth,
+                            &mut cursor,
+                        );
+                        self.inline_parent = InlineParent::None;
+                        match step {
+                            InlineStep::Value(index_value) => {
+                                if let Some(end_inclusive) = range_separator(&cursor) {
+                                    return self.range_end(
+                                        syntax_trees,
+                                        site,
+                                        index_value,
+                                        end_inclusive,
+                                        cursor,
+                                    );
+                                }
+                                return self.finish_index(syntax_trees, site, index_value, cursor);
+                            }
+                            InlineStep::Descend(descent) => {
+                                self.pending_indexes.insert(index_base, site);
+                                self.insert_frame_at(frame_base, Frame::IndexStart);
+                                return Ok(Step::Descend(descent, cursor));
+                            }
+                            InlineStep::Error => return Err(self.take_error()),
+                        }
+                    }
+                    self.pending_indexes.push(site);
+                    self.frames.push(Frame::IndexStart);
                     return Ok(Step::Descend(
                         Descent::Expression(context.expression.value()),
                         input,
                     ));
                 }
-                tokens::TokenKind::Punctuation(PunctuationKind::Dot) => {
+                DOT => {
                     (expression, input) = parse_member_suffix(syntax_trees, expression, input)?;
                     continue;
                 }
                 // Accesses form the operand before its prefixes. A cast then
                 // applies to that completed operand, including a formed borrow.
-                tokens::TokenKind::Keyword(KeywordKind::As)
-                    if context.stage == SuffixStage::AfterPrefixes =>
-                {
+                AS if context.stage == SuffixStage::AfterPrefixes => {
                     (expression, input) = parse_cast_suffix(syntax_trees, expression, input)?;
                     continue;
                 }
-                tokens::TokenKind::Identifier
-                | tokens::TokenKind::NumericLiteral(_)
-                | tokens::TokenKind::StringLiteral
-                | tokens::TokenKind::Keyword(_)
-                | tokens::TokenKind::Punctuation(_)
-                | tokens::TokenKind::Whitespace
-                | tokens::TokenKind::Comment(_) => break,
+                _ => break,
             }
         }
         Ok(Step::Value(expression, input))
@@ -970,7 +1566,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
 
     /// The separator after an index start (or right after `[`) makes the
     /// index a range; parse its optional end.
-    fn range_end(
+    fn range_end<'tokens, 'source>(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         site: IndexSite,
@@ -997,8 +1593,8 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     }));
             return self.finish_index(syntax_trees, site, range, input);
         }
+        self.pending_indexes.push(site);
         self.frames.push(Frame::IndexEnd {
-            site,
             start,
             end_inclusive,
         });
@@ -1008,7 +1604,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         ))
     }
 
-    fn finish_index(
+    fn finish_index<'tokens, 'source>(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         site: IndexSite,
@@ -1016,16 +1612,13 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         input: Input<'tokens, 'source>,
     ) -> StepResult<'tokens, 'source> {
         let input = input.take_punctuation(PunctuationKind::RightBracket, "]")?;
-        let expression =
-            syntax_trees
-                .expressions
-                .insert(ExpressionNode::Indexed(TableIndexedExpression {
-                    collection: site.collection,
-                    index,
-                }));
-        syntax_trees
-            .expressions
-            .set_source_span(expression, site.operator_span);
+        let expression = syntax_trees.expressions.insert_spanned(
+            ExpressionNode::Indexed(TableIndexedExpression {
+                collection: site.collection,
+                index,
+            }),
+            site.operator_span,
+        );
         self.suffixes(
             syntax_trees,
             site.context,
@@ -1049,7 +1642,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             .insert_expression_handles(self.pending_values.drain(value_base..))
     }
 
-    fn finish_array_literal(
+    fn finish_array_literal<'tokens, 'source>(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         byte_start: usize,
@@ -1065,31 +1658,79 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
     }
 
     /// Starts a call's argument list just after its `(`.
-    fn begin_arguments(
+    fn begin_arguments<'tokens, 'source>(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         context: ExpressionContext,
         purpose: ArgumentsPurpose,
-        input: Input<'tokens, 'source>,
+        mut input: Input<'tokens, 'source>,
         source_start: SourceSpan,
     ) -> StepResult<'tokens, 'source> {
+        const RIGHT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::RightParen);
+        const SEMICOLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Semicolon);
+        const COMMA: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Comma);
+
         let frame = ArgumentsFrame {
             source_start,
             value_base: self.pending_values.len(),
             purpose,
         };
-        if !input.at_punctuation(PunctuationKind::RightParen)
-            && !input.at_punctuation(PunctuationKind::Semicolon)
-        {
-            let context = context.value();
-            self.pending_calls.push(frame);
-            self.frames.push(Frame::Arguments(context));
-            return Ok(Step::Descend(Descent::Expression(context), input));
+        if matches!(
+            input.first_compact_kind().map(|kind| kind.0),
+            Some(RIGHT_PAREN | SEMICOLON)
+        ) {
+            return self.finish_arguments(syntax_trees, frame, input);
         }
-        self.finish_arguments(syntax_trees, frame, input)
+
+        let context = context.value();
+        // O(1)-stack inline fast path for flat calls `foo(a, b, c)` whose arguments
+        // do not suspend onto the heap frame stack.
+        if self.inline_parent == InlineParent::None {
+            let argument_context = context.boolean();
+            loop {
+                let argument_depth = input.depth();
+                let mut cursor = input.deepen()?;
+                let frame_base = self.frames.len();
+                let call_base = self.pending_calls.len();
+                self.inline_parent = InlineParent::Isolated;
+                let step = self.parse_expr_inline(
+                    syntax_trees,
+                    ExprMode::Full,
+                    argument_context,
+                    0,
+                    argument_depth,
+                    &mut cursor,
+                );
+                self.inline_parent = InlineParent::None;
+                match step {
+                    InlineStep::Value(argument_value) => {
+                        self.pending_values.push(argument_value);
+                        if cursor.first_compact_kind().map(|kind| kind.0) == Some(COMMA) {
+                            let next = cursor.after_raw_prefix(1);
+                            if next.first_compact_kind().map(|kind| kind.0) != Some(RIGHT_PAREN) {
+                                input = next;
+                                continue;
+                            }
+                            cursor = next;
+                        }
+                        return self.finish_arguments(syntax_trees, frame, cursor);
+                    }
+                    InlineStep::Descend(descent) => {
+                        self.pending_calls.insert(call_base, frame);
+                        self.insert_frame_at(frame_base, Frame::Arguments(context));
+                        return Ok(Step::Descend(descent, cursor));
+                    }
+                    InlineStep::Error => return Err(self.take_error()),
+                }
+            }
+        }
+
+        self.pending_calls.push(frame);
+        self.frames.push(Frame::Arguments(context));
+        Ok(Step::Descend(Descent::Expression(context), input))
     }
 
-    fn finish_arguments(
+    fn finish_arguments<'tokens, 'source>(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         frame: ArgumentsFrame,
@@ -1147,17 +1788,50 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
 
     /// A bare type application can be a side of an equality. Parentheses may
     /// enclose that side; a call's arguments or an index start a separate operand.
-    fn is_equality_operand(&self, mut rest: Input<'tokens, 'source>) -> bool {
+    fn is_equality_operand<'tokens, 'source>(&self, mut rest: Input<'tokens, 'source>) -> bool {
         let equality_follows = |input: Input<'_, '_>| {
             input.at_punctuation(PunctuationKind::EqualEqual)
                 || input.at_punctuation(PunctuationKind::ExclamationEqual)
         };
+        if equality_follows(rest) {
+            return true;
+        }
+        if self.operators.len() > self.inline_op_base {
+            return self.operators.last().is_some_and(|pending| {
+                matches!(
+                    pending.operator,
+                    BinaryOperator::Equal | BinaryOperator::NotEqual
+                )
+            });
+        }
+        match self.inline_parent {
+            InlineParent::None => {}
+            InlineParent::Isolated => return false,
+            InlineParent::Group { outer_op_base } => {
+                if rest.at_punctuation(PunctuationKind::RightParen) {
+                    rest = rest
+                        .take_punctuation(PunctuationKind::RightParen, ")")
+                        .expect("group closer");
+                }
+                if equality_follows(rest) {
+                    return true;
+                }
+                if self.operators.len() > outer_op_base {
+                    return self.operators.last().is_some_and(|pending| {
+                        matches!(
+                            pending.operator,
+                            BinaryOperator::Equal | BinaryOperator::NotEqual
+                        )
+                    });
+                }
+            }
+        }
         for frame in self.frames.iter().rev() {
             if equality_follows(rest) {
                 return true;
             }
             match frame {
-                Frame::Chain { base, .. } if self.operators.len() > *base => {
+                Frame::Expr { base, .. } if self.operators.len() > *base as usize => {
                     return self.operators.last().is_some_and(|pending| {
                         matches!(
                             pending.operator,
@@ -1171,15 +1845,13 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                         .expect("group closer");
                 }
                 Frame::Arguments(_)
-                | Frame::IndexStart(_)
+                | Frame::IndexStart
                 | Frame::IndexEnd { .. }
                 | Frame::ArrayLiteral { .. }
-                | Frame::StructLiteral(_)
-                | Frame::Match(_)
-                | Frame::DestructureField(_) => return false,
-                Frame::RestoreDepth { .. }
-                | Frame::Chain { .. }
-                | Frame::Membership { .. }
+                | Frame::StructLiteral
+                | Frame::Match
+                | Frame::DestructureField => return false,
+                Frame::Expr { .. }
                 | Frame::Unary { .. }
                 | Frame::Suffixes { .. }
                 | Frame::Group => {}
@@ -1188,7 +1860,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         equality_follows(rest)
     }
 
-    fn primary(
+    fn primary<'tokens, 'source>(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         input: Input<'tokens, 'source>,
@@ -1199,59 +1871,67 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         };
         match first.kind {
             tokens::TokenKind::Identifier => {
-                match input.spelling(first) {
-                    "zero_value" => {
-                        let after_name = input.take_contextual("zero_value")?;
-                        if after_name.at_expression_arguments() {
-                            let after_separator =
-                                after_name.take_punctuation(PunctuationKind::ColonColon, "::")?;
-                            let after_less =
-                                after_separator.take_punctuation(PunctuationKind::Less, "<")?;
-                            let (type_reference, rest) =
-                                parse_type_reference_handle(syntax_trees, after_less)?;
-                            let rest = rest.take_punctuation(PunctuationKind::Greater, ">")?;
-                            let rest = rest.take_punctuation(PunctuationKind::LeftParen, "(")?;
-                            let rest = rest.take_punctuation(PunctuationKind::RightParen, ")")?;
-                            return Ok(Step::Value(
-                                syntax_trees
+                let bytes = input.spelling(first).as_bytes();
+                if matches!(
+                    (bytes.len(), bytes.first().copied()),
+                    (10, Some(b'z')) | (5, Some(b'u' | b's'))
+                ) {
+                    match input.spelling(first) {
+                        "zero_value" => {
+                            let after_name = input.take_contextual("zero_value")?;
+                            if after_name.at_expression_arguments() {
+                                let after_separator = after_name
+                                    .take_punctuation(PunctuationKind::ColonColon, "::")?;
+                                let after_less =
+                                    after_separator.take_punctuation(PunctuationKind::Less, "<")?;
+                                let (type_reference, rest) =
+                                    parse_type_reference_handle(syntax_trees, after_less)?;
+                                let rest = rest.take_punctuation(PunctuationKind::Greater, ">")?;
+                                let rest =
+                                    rest.take_punctuation(PunctuationKind::LeftParen, "(")?;
+                                let rest =
+                                    rest.take_punctuation(PunctuationKind::RightParen, ")")?;
+                                return Ok(Step::Value(
+                                    syntax_trees
+                                        .expressions
+                                        .insert(ExpressionNode::ZeroValue(type_reference)),
+                                    rest,
+                                ));
+                            }
+                        }
+                        "utf16" if input.at_contextual_then_string("utf16") => {
+                            let literal_start = input;
+                            let input = input.take_contextual("utf16")?;
+                            let (literal_text, input) = input.take_string()?;
+                            let mut elements = HandleSpan::empty();
+                            for unit in literal_text.encode_utf16() {
+                                let value = IntegerLiteral::from_value(i64::from(unit));
+                                let element = syntax_trees
                                     .expressions
-                                    .insert(ExpressionNode::ZeroValue(type_reference)),
-                                rest,
-                            ));
-                        }
-                    }
-                    "utf16" if input.at_contextual_then_string("utf16") => {
-                        let literal_start = input;
-                        let input = input.take_contextual("utf16")?;
-                        let (literal_text, input) = input.take_string()?;
-                        let mut elements = HandleSpan::empty();
-                        for unit in literal_text.encode_utf16() {
-                            let value = IntegerLiteral::from_value(i64::from(unit));
-                            let element = syntax_trees
-                                .expressions
-                                .insert(ExpressionNode::Integer(value));
-                            elements.push_contiguous(
-                                syntax_trees.expressions.append_expression_handle(element),
+                                    .insert(ExpressionNode::Integer(value));
+                                elements.push_contiguous(
+                                    syntax_trees.expressions.append_expression_handle(element),
+                                );
+                            }
+                            let expression = spanned(
+                                syntax_trees,
+                                ExpressionNode::ArrayLiteral(elements),
+                                literal_start.source_span_until(input),
                             );
+                            return Ok(Step::Value(expression, input));
                         }
-                        let expression = spanned(
-                            syntax_trees,
-                            ExpressionNode::ArrayLiteral(elements),
-                            literal_start.source_span_until(input),
-                        );
-                        return Ok(Step::Value(expression, input));
-                    }
-                    "spawn"
-                        if context.allows_struct_literal()
-                            && input
-                                .restarted_after_first()
-                                .at_punctuation(PunctuationKind::LeftBrace) =>
-                    {
-                        return Err(input.error_here(
+                        "spawn"
+                            if context.allows_struct_literal()
+                                && input
+                                    .restarted_after_first()
+                                    .at_punctuation(PunctuationKind::LeftBrace) =>
+                        {
+                            return Err(input.error_here(
                             "`spawn { ... }` has been removed; start a named machine via a task runtime (`runtime.start::<Worker::run>(...)`) and keep the returned `Task<T>`",
                         ));
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
                 self.primary_identifier_head(syntax_trees, input, input.source_span(first), context)
             }
@@ -1337,7 +2017,8 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     } else {
                         input
                     };
-                    self.frames.push(Frame::Match(state));
+                    self.pending_matches.push(state);
+                    self.frames.push(Frame::Match);
                     Ok(Step::Descend(
                         Descent::Expression(ExpressionContext::NoStructLiteral),
                         input,
@@ -1414,8 +2095,8 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                         );
                     }
                     self.frames.push(Frame::ArrayLiteral {
-                        byte_start,
-                        value_base,
+                        byte_start: byte_start as u32,
+                        value_base: value_base as u32,
                     });
                     Ok(Step::Descend(
                         Descent::Expression(ExpressionContext::Default),
@@ -1494,57 +2175,64 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
     /// not followed by `::`, skip the multi-segment path and static-application
     /// probes completely and emit bare names and single-segment struct literals
     /// without leaking an identifier-path arena entry or allocating a joined string.
-    fn primary_identifier_head(
+    #[inline]
+    fn primary_identifier_head<'tokens, 'source>(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         input: Input<'tokens, 'source>,
         source_span: SourceSpan,
         context: ExpressionContext,
     ) -> StepResult<'tokens, 'source> {
+        const COLON_COLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::ColonColon);
+        const LESS: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Less);
+        const LEFT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBrace);
+
         let after_first = input.restarted_after_first();
-        if after_first.at_path_member() || after_first.at_expression_arguments() {
+        let next_code = after_first.first_compact_kind().map(|kind| kind.0);
+        if next_code == Some(COLON_COLON)
+            && (after_first.at_path_member() || after_first.at_expression_arguments())
+        {
             return self.primary_path_head(syntax_trees, input, context);
         }
-        let start = input;
-        let (name, rest) = input.take_identifier()?;
+        let name = input.identifier_at(source_span);
         if context.allows_type_expression()
-            && (rest.at_punctuation(PunctuationKind::Less) || rest.at_contextual("in"))
+            && (next_code == Some(LESS)
+                || (next_code == Some(CompactTokenKind::IDENTIFIER)
+                    && after_first.first_spelling_bytes() == Some(b"in")))
             && let Some((type_reference, after_type)) = try_generic_type_operand(
                 syntax_trees,
-                start,
+                input,
                 !context.allows_struct_literal(),
                 |after_type| self.is_equality_operand(after_type),
             )
         {
-            let expression = syntax_trees
-                .expressions
-                .insert(ExpressionNode::TypeExpression(type_reference));
-            syntax_trees
-                .expressions
-                .set_source_span(expression, start.source_span_until(after_type));
+            let expression = syntax_trees.expressions.insert_spanned(
+                ExpressionNode::TypeExpression(type_reference),
+                input.source_span_until(after_type),
+            );
             return Ok(Step::Value(expression, after_type));
         }
-        if context.allows_struct_literal() && rest.at_punctuation(PunctuationKind::LeftBrace) {
+        if context.allows_struct_literal() && next_code == Some(LEFT_BRACE) {
             return self.begin_struct_literal(
                 syntax_trees,
                 context,
-                rest,
+                after_first,
                 name,
                 TypeReferenceHandle::invalid(),
             );
         }
         let member = syntax_trees.expressions.append_identifier_path_member(name);
-        let expression = syntax_trees.expressions.insert(ExpressionNode::Name {
-            members: HandleSpan::from_parts(member, 1),
-            application: None,
-        });
-        syntax_trees
-            .expressions
-            .set_source_span(expression, source_span);
-        Ok(Step::Value(expression, rest))
+        let expression = syntax_trees.expressions.insert_spanned(
+            ExpressionNode::Name {
+                members: HandleSpan::from_parts(member, 1),
+                application: None,
+            },
+            source_span,
+        );
+        Ok(Step::Value(expression, after_first))
     }
 
-    fn primary_path_head(
+    fn primary_path_head<'tokens, 'source>(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         input: Input<'tokens, 'source>,
@@ -1639,17 +2327,17 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             );
         }
 
-        let expression = syntax_trees.expressions.insert(ExpressionNode::Name {
-            members: path,
-            application: None,
-        });
-        syntax_trees
-            .expressions
-            .set_source_span(expression, start.source_span_until(input));
+        let expression = syntax_trees.expressions.insert_spanned(
+            ExpressionNode::Name {
+                members: path,
+                application: None,
+            },
+            start.source_span_until(input),
+        );
         Ok(Step::Value(expression, input))
     }
 
-    fn begin_struct_literal(
+    fn begin_struct_literal<'tokens, 'source>(
         &mut self,
         syntax: &mut SyntaxTrees,
         context: ExpressionContext,
@@ -1668,7 +2356,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
     }
 
     /// The next `name: value` field of a struct literal, or its closing `}`.
-    fn struct_literal_fields(
+    fn struct_literal_fields<'tokens, 'source>(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         frame: StructLiteralFrame,
@@ -1684,16 +2372,74 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 );
             }
         } else if !input.at_punctuation(PunctuationKind::RightBrace) {
-            let (qualifier, name, rest) = input.take_field_name(FieldSite::Literal)?;
-            let input = rest.take_punctuation(PunctuationKind::Colon, ":")?;
-            self.pending_fields.push(TableStructLiteralField {
-                qualifier,
-                name,
-                value: ExpressionHandle::invalid(),
-            });
-            let context = frame.context;
-            self.frames.push(Frame::StructLiteral(frame));
-            return Ok(Step::Descend(Descent::Expression(context), input));
+            const DOT_DOT: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::DotDot);
+            const RIGHT_BRACE: u8 =
+                CompactTokenKind::encode_punctuation(PunctuationKind::RightBrace);
+            const COMMA: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Comma);
+
+            if self.inline_parent == InlineParent::None {
+                let field_context = frame.context.boolean();
+                loop {
+                    let (qualifier, name, rest) = input.take_field_name(FieldSite::Literal)?;
+                    let value_start = rest.take_punctuation(PunctuationKind::Colon, ":")?;
+                    let value_depth = value_start.depth();
+                    let mut cursor = value_start.deepen()?;
+                    let field_index = self.pending_fields.len();
+                    self.pending_fields.push(TableStructLiteralField {
+                        qualifier,
+                        name,
+                        value: ExpressionHandle::invalid(),
+                    });
+                    let frame_base = self.frames.len();
+                    let struct_base = self.pending_structs.len();
+                    self.inline_parent = InlineParent::Isolated;
+                    let step = self.parse_expr_inline(
+                        syntax_trees,
+                        ExprMode::Full,
+                        field_context,
+                        0,
+                        value_depth,
+                        &mut cursor,
+                    );
+                    self.inline_parent = InlineParent::None;
+                    match step {
+                        InlineStep::Value(field_value) => {
+                            debug_assert_eq!(self.pending_fields.len(), field_index + 1);
+                            self.pending_fields[field_index].value = field_value;
+                            if cursor.first_compact_kind().map(|kind| kind.0) == Some(COMMA) {
+                                cursor = cursor.after_raw_prefix(1);
+                            }
+                            let next_code = cursor.first_compact_kind().map(|kind| kind.0);
+                            if next_code == Some(RIGHT_BRACE) {
+                                input = cursor;
+                                break;
+                            }
+                            if next_code == Some(DOT_DOT) {
+                                return self.struct_literal_fields(syntax_trees, frame, cursor);
+                            }
+                            input = cursor;
+                        }
+                        InlineStep::Descend(descent) => {
+                            self.pending_structs.insert(struct_base, frame);
+                            self.insert_frame_at(frame_base, Frame::StructLiteral);
+                            return Ok(Step::Descend(descent, cursor));
+                        }
+                        InlineStep::Error => return Err(self.take_error()),
+                    }
+                }
+            } else {
+                let (qualifier, name, rest) = input.take_field_name(FieldSite::Literal)?;
+                let input = rest.take_punctuation(PunctuationKind::Colon, ":")?;
+                self.pending_fields.push(TableStructLiteralField {
+                    qualifier,
+                    name,
+                    value: ExpressionHandle::invalid(),
+                });
+                let context = frame.context;
+                self.pending_structs.push(frame);
+                self.frames.push(Frame::StructLiteral);
+                return Ok(Step::Descend(Descent::Expression(context), input));
+            }
         }
 
         let closing = input.current_source_span();
@@ -1717,7 +2463,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         Ok(Step::Value(expression, input.after_raw_prefix(1)))
     }
 
-    fn match_value(
+    fn match_value<'tokens, 'source>(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         state: MatchFrame,
@@ -1733,7 +2479,8 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     if input.at_punctuation(PunctuationKind::Comma) {
                         input = input.take_punctuation(PunctuationKind::Comma, ",")?;
                         if !input.at_punctuation(PunctuationKind::RightParen) {
-                            self.frames.push(Frame::Match(state));
+                            self.pending_matches.push(state);
+                            self.frames.push(Frame::Match);
                             return Ok(Step::Descend(
                                 Descent::Expression(ExpressionContext::NoStructLiteral),
                                 input,
@@ -1750,7 +2497,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         }
     }
 
-    fn match_arms(
+    fn match_arms<'tokens, 'source>(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         mut state: MatchFrame,
@@ -1769,7 +2516,8 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     );
                 }
                 state.phase = MatchPhase::Condition;
-                self.frames.push(Frame::Match(state));
+                self.pending_matches.push(state);
+                self.frames.push(Frame::Match);
                 return Ok(Step::Descend(
                     Descent::Expression(ExpressionContext::NoStructLiteral),
                     input,
@@ -1812,7 +2560,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         Ok(Step::Value(expression, input))
     }
 
-    fn match_after_pattern(
+    fn match_after_pattern<'tokens, 'source>(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         mut state: MatchFrame,
@@ -1825,14 +2573,15 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             return self.match_arm(syntax_trees, state, guard, block, rest);
         }
         state.phase = MatchPhase::Value(guard);
-        self.frames.push(Frame::Match(state));
+        self.pending_matches.push(state);
+        self.frames.push(Frame::Match);
         Ok(Step::Descend(
             Descent::Expression(ExpressionContext::Default),
             rest,
         ))
     }
 
-    fn match_arm(
+    fn match_arm<'tokens, 'source>(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         state: MatchFrame,
@@ -1864,7 +2613,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
     /// `member as binding`, `member: value` and `..`, then outcome proof
     /// selectors after `;`. `after_field` is set when a field was just
     /// finished and its separating comma has not been read yet.
-    fn destructure_fields(
+    fn destructure_fields<'tokens, 'source>(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         mut input: Input<'tokens, 'source>,
@@ -1892,7 +2641,8 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             let (member, rest) = input.take_identifier()?;
             let (action, rest) = if rest.at_punctuation(PunctuationKind::Colon) {
                 let rest = rest.take_punctuation(PunctuationKind::Colon, ":")?;
-                self.frames.push(Frame::DestructureField(member));
+                self.pending_destructure_members.push(member);
+                self.frames.push(Frame::DestructureField);
                 return Ok(Step::Descend(
                     Descent::Expression(ExpressionContext::NoStructLiteral),
                     rest,

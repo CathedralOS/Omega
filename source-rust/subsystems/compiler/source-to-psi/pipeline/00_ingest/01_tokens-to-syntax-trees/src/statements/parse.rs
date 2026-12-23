@@ -34,35 +34,71 @@ use syntax_trees::statement::{
     StatementHandle, StatementNode, TableAssignment, TableTransition, TransitionExit,
     TransitionGuardNode, TransitionTargetHandle, TransitionTargetNode,
 };
-use tokens::PunctuationKind;
+use tokens::{CompactTokenKind, KeywordKind, PunctuationKind};
 
 pub(crate) fn parse_statement_handles<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, HandleSpan<StatementHandle>> {
-    let leading_word = match input.current_word_spelling() {
-        Some("transition") => return parse_transition_block_handles(syntax_trees, input),
-        Some("asm") => {
-            return Err(input.error_here_with_kind(
-                diagnostics::ParseRefusalKind::RetiredSyntax,
-                "assembly statements have been retired. Declare an `asm machine` and call it with explicit arguments",
-            ));
+    const TRANSITION: u8 = CompactTokenKind::encode_keyword(KeywordKind::Transition);
+    const LET: u8 = CompactTokenKind::encode_keyword(KeywordKind::Let);
+    const IF: u8 = CompactTokenKind::encode_keyword(KeywordKind::If);
+
+    let leading_word = if let Some(code) = input.first_compact_kind() {
+        match code.0 {
+            TRANSITION => return parse_transition_block_handles(syntax_trees, input),
+            LET => {
+                if let Some(parsed) = parse_data_pattern_let(syntax_trees, input)? {
+                    return Ok(parsed);
+                }
+                if let Some((binding, rest)) = parse_local_data(syntax_trees, input)? {
+                    let statement = syntax_trees
+                        .statements
+                        .insert(StatementNode::LocalData(binding));
+                    let handle = syntax_trees.items.append_statement_handle(statement);
+                    return Ok((HandleSpan::from_parts(handle, 1), rest));
+                }
+                Some("let")
+            }
+            IF => {
+                let (statement, rest) = parse_if_transition_statement_handle(syntax_trees, input)?;
+                let handle = syntax_trees.items.append_statement_handle(statement);
+                return Ok((HandleSpan::from_parts(handle, 1), rest));
+            }
+            CompactTokenKind::IDENTIFIER => {
+                let bytes = input.first_spelling_bytes().unwrap_or_default();
+                match (bytes.len(), bytes.first().copied()) {
+                    (3, Some(b'a')) if bytes == b"asm" => {
+                        return Err(input.error_here_with_kind(
+                            diagnostics::ParseRefusalKind::RetiredSyntax,
+                            "assembly statements have been retired. Declare an `asm machine` and call it with explicit arguments",
+                        ));
+                    }
+                    (7, Some(b'm')) if bytes == b"mutable" => {
+                        if let Some((binding, rest)) = parse_local_data(syntax_trees, input)? {
+                            let statement = syntax_trees
+                                .statements
+                                .insert(StatementNode::LocalData(binding));
+                            let handle = syntax_trees.items.append_statement_handle(statement);
+                            return Ok((HandleSpan::from_parts(handle, 1), rest));
+                        }
+                        None
+                    }
+                    (1, Some(b'_')) | (4, Some(b't')) | (5, Some(b'r' | b's' | b'c')) => {
+                        input.current_word_spelling()
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
         }
-        word => word,
-    };
-    if let Some(parsed) = parse_data_pattern_let(syntax_trees, input)? {
-        Ok(parsed)
-    } else if let Some((binding, rest)) = parse_local_data(syntax_trees, input)? {
-        let statement = syntax_trees
-            .statements
-            .insert(StatementNode::LocalData(binding));
-        let handle = syntax_trees.items.append_statement_handle(statement);
-        Ok((HandleSpan::from_parts(handle, 1), rest))
     } else {
-        let (statement, rest) = parse_statement_handle(syntax_trees, input, leading_word)?;
-        let handle = syntax_trees.items.append_statement_handle(statement);
-        Ok((HandleSpan::from_parts(handle, 1), rest))
-    }
+        None
+    };
+
+    let (statement, rest) = parse_statement_handle(syntax_trees, input, leading_word)?;
+    let handle = syntax_trees.items.append_statement_handle(statement);
+    Ok((HandleSpan::from_parts(handle, 1), rest))
 }
 
 fn finish_semicolon_statement<'tokens, 'source>(
