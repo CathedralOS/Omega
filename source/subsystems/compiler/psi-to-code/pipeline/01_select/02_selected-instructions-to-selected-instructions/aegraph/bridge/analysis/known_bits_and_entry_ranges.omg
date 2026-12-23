@@ -849,21 +849,69 @@ machine lookup_parameter_range_loop(
     parameter_ranges: @[EntryParameterRange],
     entry_index: u64
 ) -> EntryRangeLookup
-    requires entry_index <= parameter_ranges.length
-    terminates by parameter_ranges.length - entry_index {
-    match entry_index < parameter_ranges.length {
+    requires entry_index <= parameter_ranges.length {
+    transition entry_index == 0u64 && parameter_ranges.length > 0u64 {
         true -> {
-            let entry: EntryParameterRange = parameter_ranges[entry_index];
-            match entry.source_value == source_value {
-                true -> EntryRangeLookup {
+            let key: u64 = source_value as u64;
+            let first_id: u64 = parameter_ranges[0u64].source_value as u64;
+            transition {
+                key > 0u64 && key <= parameter_ranges.length && parameter_ranges[key - 1u64].source_value == source_value -> {
+                    let entry: EntryParameterRange = parameter_ranges[key - 1u64];
+                    EntryRangeLookup {
                         found: true,
                         min_value: entry.min_value,
                         max_value: entry.max_value
-                    },
-                false -> lookup_parameter_range_loop(source_value, parameter_ranges, entry_index + 1u64)
+                    }
+                },
+                key < parameter_ranges.length && parameter_ranges[key].source_value == source_value -> {
+                    let entry: EntryParameterRange = parameter_ranges[key];
+                    EntryRangeLookup {
+                        found: true,
+                        min_value: entry.min_value,
+                        max_value: entry.max_value
+                    }
+                },
+                key >= first_id -> {
+                    let delta: u64 = key - first_id;
+                    transition delta < parameter_ranges.length && parameter_ranges[delta].source_value == source_value {
+                        true -> {
+                            let entry: EntryParameterRange = parameter_ranges[delta];
+                            EntryRangeLookup {
+                                found: true,
+                                min_value: entry.min_value,
+                                max_value: entry.max_value
+                            }
+                        },
+                        false -> scan(source_value, parameter_ranges, 0u64)
+                    }
+                },
+                _ -> scan(source_value, parameter_ranges, 0u64)
             }
         },
-        false -> EntryRangeLookup { found: false, min_value: 0i64, max_value: 0i64 }
+        false -> scan(source_value, parameter_ranges, entry_index)
+    }
+
+    machine scan(
+        source_value: u32,
+        parameter_ranges: @[EntryParameterRange],
+        cursor: u64
+    ) -> EntryRangeLookup
+        requires cursor <= parameter_ranges.length
+        terminates by parameter_ranges.length - cursor {
+        transition cursor < parameter_ranges.length {
+            true -> {
+                let entry: EntryParameterRange = parameter_ranges[cursor];
+                match entry.source_value == source_value {
+                    true -> EntryRangeLookup {
+                            found: true,
+                            min_value: entry.min_value,
+                            max_value: entry.max_value
+                        },
+                    false -> scan(source_value, parameter_ranges, cursor + 1u64)
+                }
+            },
+            false -> EntryRangeLookup { found: false, min_value: 0i64, max_value: 0i64 }
+        }
     }
 }
 
@@ -891,15 +939,42 @@ machine find_virtual_register_index_loop(
     virtual_registers: @[EntryVirtualRegister],
     register_index: u64
 ) -> u64
-    requires register_index <= virtual_registers.length
-    terminates by virtual_registers.length - register_index {
-    match register_index < virtual_registers.length {
-        true ->
-            match virtual_registers[register_index].register_id == register_id {
-                true -> register_index,
-                false -> find_virtual_register_index_loop(register_id, virtual_registers, register_index + 1u64)
-            },
-        false -> virtual_registers.length
+    requires register_index <= virtual_registers.length {
+    transition register_index == 0u64 && virtual_registers.length > 0u64 {
+        true -> {
+            let key: u64 = register_id as u64;
+            let first_id: u64 = virtual_registers[0u64].register_id as u64;
+            transition {
+                key > 0u64 && key <= virtual_registers.length && virtual_registers[key - 1u64].register_id == register_id -> key - 1u64,
+                key < virtual_registers.length && virtual_registers[key].register_id == register_id -> key,
+                key >= first_id -> {
+                    let delta: u64 = key - first_id;
+                    transition delta < virtual_registers.length && virtual_registers[delta].register_id == register_id {
+                        true -> delta,
+                        false -> scan(register_id, virtual_registers, 0u64)
+                    }
+                },
+                _ -> scan(register_id, virtual_registers, 0u64)
+            }
+        },
+        false -> scan(register_id, virtual_registers, register_index)
+    }
+
+    machine scan(
+        register_id: u32,
+        virtual_registers: @[EntryVirtualRegister],
+        cursor: u64
+    ) -> u64
+        requires cursor <= virtual_registers.length
+        terminates by virtual_registers.length - cursor {
+        transition cursor < virtual_registers.length {
+            true ->
+                match virtual_registers[cursor].register_id == register_id {
+                    true -> cursor,
+                    false -> scan(register_id, virtual_registers, cursor + 1u64)
+                },
+            false -> virtual_registers.length
+        }
     }
 }
 

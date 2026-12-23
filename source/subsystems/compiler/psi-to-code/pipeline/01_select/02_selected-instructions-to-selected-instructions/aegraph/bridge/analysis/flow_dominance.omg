@@ -723,15 +723,74 @@ machine find_block_of_pos_loop(
     requires block_count <= 4294967295u64
     requires block_count + 1u64 <= block_starts.length
     requires idx <= block_count
-    ensures !result.valid || result.block < block_count
-    terminates by block_count - idx {
-    transition idx < block_count {
-        false -> BlockOfPosResult { valid: false, block: 0u64 },
-        true ->
-            match block_starts[idx] <= pos && pos < block_starts[idx + 1u64] {
-                true -> BlockOfPosResult { valid: true, block: idx },
-                false -> find_block_of_pos_loop(block_starts, block_count, pos, idx + 1u64)
+    ensures !result.valid || result.block < block_count {
+    transition idx == 0u64 && block_count > 0u64 {
+        true -> {
+            let hit: BlockOfPosResult = bsearch(block_starts, block_count, pos, 0u64, block_count);
+            transition hit.valid {
+                true -> hit,
+                false -> scan(block_starts, block_count, pos, 0u64)
             }
+        },
+        false -> scan(block_starts, block_count, pos, idx)
+    }
+
+    machine bsearch(
+        block_starts: @[u64],
+        block_count: u64,
+        pos: u64,
+        lo: u64,
+        span: u64
+    ) -> BlockOfPosResult
+        requires block_count <= 4294967295u64
+        requires block_count + 1u64 <= block_starts.length
+        requires lo <= block_count && span <= block_count - lo
+        ensures !result.valid || result.block < block_count
+        terminates by span {
+        transition span == 0u64 {
+            true -> BlockOfPosResult { valid: false, block: 0u64 },
+            false -> {
+                let last: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                transition half <= last && half < block_count - lo {
+                    false -> BlockOfPosResult { valid: false, block: 0u64 },
+                    true -> {
+                        let mid: u64 = lo + half;
+                        transition mid + 1u64 < block_starts.length {
+                            false -> BlockOfPosResult { valid: false, block: 0u64 },
+                            true -> {
+                                transition {
+                                    pos < block_starts[mid] -> bsearch(block_starts, block_count, pos, lo, half),
+                                    pos < block_starts[mid + 1u64] -> BlockOfPosResult { valid: true, block: mid },
+                                    _ -> bsearch(block_starts, block_count, pos, mid + 1u64, last - half)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan(
+        block_starts: @[u64],
+        block_count: u64,
+        pos: u64,
+        cursor: u64
+    ) -> BlockOfPosResult
+        requires block_count <= 4294967295u64
+        requires block_count + 1u64 <= block_starts.length
+        requires cursor <= block_count
+        ensures !result.valid || result.block < block_count
+        terminates by block_count - cursor {
+        transition cursor < block_count {
+            false -> BlockOfPosResult { valid: false, block: 0u64 },
+            true ->
+                match block_starts[cursor] <= pos && pos < block_starts[cursor + 1u64] {
+                    true -> BlockOfPosResult { valid: true, block: cursor },
+                    false -> scan(block_starts, block_count, pos, cursor + 1u64)
+                }
+        }
     }
 }
 

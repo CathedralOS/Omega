@@ -957,15 +957,42 @@ machine find_node_by_id_loop(
     node_cursor: u64,
     target_node_id: u32
 ) -> u64
-    requires node_cursor <= nodes.length
-    terminates by nodes.length - node_cursor {
-    match node_cursor >= nodes.length {
-        true -> nodes.length,
-        false ->
-            match nodes[node_cursor].node_id == target_node_id {
-                true -> node_cursor,
-                false -> find_node_by_id_loop(nodes, node_cursor + 1u64, target_node_id)
+    requires node_cursor <= nodes.length {
+    transition node_cursor == 0u64 && nodes.length > 0u64 {
+        true -> {
+            let key: u64 = target_node_id as u64;
+            let first_id: u64 = nodes[0u64].node_id as u64;
+            transition {
+                key < nodes.length && nodes[key].node_id == target_node_id -> key,
+                key > 0u64 && key <= nodes.length && nodes[key - 1u64].node_id == target_node_id -> key - 1u64,
+                key >= first_id -> {
+                    let delta: u64 = key - first_id;
+                    transition delta < nodes.length && nodes[delta].node_id == target_node_id {
+                        true -> delta,
+                        false -> scan(nodes, 0u64, target_node_id)
+                    }
+                },
+                _ -> scan(nodes, 0u64, target_node_id)
             }
+        },
+        false -> scan(nodes, node_cursor, target_node_id)
+    }
+
+    machine scan(
+        nodes: @[CaptureNode],
+        cursor: u64,
+        target_node_id: u32
+    ) -> u64
+        requires cursor <= nodes.length
+        terminates by nodes.length - cursor {
+        transition cursor >= nodes.length {
+            true -> nodes.length,
+            false ->
+                match nodes[cursor].node_id == target_node_id {
+                    true -> cursor,
+                    false -> scan(nodes, cursor + 1u64, target_node_id)
+                }
+        }
     }
 }
 
