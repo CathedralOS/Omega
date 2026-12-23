@@ -226,6 +226,79 @@ impl TerminalExecution<'_> {
         Ok(())
     }
 
+    pub(crate) fn bind_byte_sequence_argument(
+        &self,
+        parameter: &StructuralParameterDeclaration,
+        argument: &StructuralArgument,
+        resolved: &TerminalStructuralValue,
+        arrival: Option<EdgeId>,
+    ) -> Result<Option<ByteSequenceBinding>, TerminalInterpretError> {
+        let types = self.structural_types();
+        let declaration = types.declaration(&parameter.structural_type)?;
+        let StructuralTypeShape::ByteSequence(carrier) = &declaration.shape else {
+            return Ok(None);
+        };
+        if terminal_semantics::borrowed_storage_parameter(parameter, types)
+            && terminal_semantics::stored_reference_access(&declaration.shape).is_some()
+            && terminal_semantics::borrowed_storage_reference_ceiling(parameter, types).is_none()
+        {
+            return Ok(None);
+        }
+        if let Some((value, binding)) =
+            self.prepare_owned_byte_descriptor_argument(parameter, argument, resolved, arrival)?
+        {
+            if value != *resolved {
+                return Err(malformed());
+            }
+            return Ok(Some(binding));
+        }
+        if let Some((value, binding)) =
+            self.prepare_byte_descriptor_argument(parameter, argument)?
+        {
+            if value != *resolved {
+                return Err(malformed());
+            }
+            return Ok(Some(binding));
+        }
+        if let terminal_psi::ByteSequenceCarrier::BoundedOwned { capacity } = carrier
+            && parameter.access == StructuralAccess::Owned
+            && argument.access == StructuralAccess::Owned
+            && parameter.multiplicity == StructuralMultiplicity::Unrestricted
+            && parameter.structural_type == resolved.structural_type
+            && parameter.projected_qualifications.is_empty()
+            && argument.path.is_empty()
+        {
+            let bytes = crate::engine::custody::verified_structural_place(
+                &self.byte_sequence_values,
+                argument.place,
+            )?;
+            let ByteSequenceBinding::Immutable(snapshot) = self.reborrow_byte_sequence_binding(
+                bytes,
+                resolved,
+                StructuralAccess::SharedBorrow,
+            )?
+            else {
+                return Err(malformed());
+            };
+            if u64::try_from(snapshot.len()).map_or(true, |length| length > *capacity)
+                || !terminal_semantics::byte_literal_qualifications_hold_in(
+                    self.program.catalogs.types.structural_domains.iter(),
+                    parameter.structural_type,
+                    &parameter.qualifications,
+                    snapshot.bytes(),
+                )
+            {
+                return Err(malformed());
+            }
+            return Ok(Some(ByteSequenceBinding::Immutable(
+                snapshot
+                    .owned_snapshot()
+                    .with_descriptor_home(resolved.clone()),
+            )));
+        }
+        Err(malformed())
+    }
+
     pub(crate) fn bind_byte_sequence_arguments(
         &self,
         parameters: &[StructuralParameterDeclaration],
@@ -237,83 +310,84 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let mut values = RuntimeRows::new(self.account.as_ref());
-        let types = self.structural_types();
         for ((parameter, argument), resolved) in
             parameters.iter().zip(arguments).zip(resolved_arguments)
         {
-            let declaration = types.declaration(&parameter.structural_type)?;
-            let StructuralTypeShape::ByteSequence(carrier) = &declaration.shape else {
-                continue;
-            };
-            if terminal_semantics::borrowed_storage_parameter(parameter, types)
-                && terminal_semantics::stored_reference_access(&declaration.shape).is_some()
-                && terminal_semantics::borrowed_storage_reference_ceiling(parameter, types)
-                    .is_none()
+            if let Some(binding) =
+                self.bind_byte_sequence_argument(parameter, argument, resolved, arrival)?
+                && values.insert(parameter.place, binding)?.is_some()
             {
-                continue;
+                return Err(malformed());
             }
-            if let Some((value, binding)) =
-                self.prepare_owned_byte_descriptor_argument(parameter, argument, resolved, arrival)?
-            {
-                if value != *resolved || values.insert(parameter.place, binding)?.is_some() {
-                    return Err(malformed());
-                }
-                continue;
-            }
-            if let Some((value, binding)) =
-                self.prepare_byte_descriptor_argument(parameter, argument)?
-            {
-                if value != *resolved || values.insert(parameter.place, binding)?.is_some() {
-                    return Err(malformed());
-                }
-                continue;
-            }
-            if let terminal_psi::ByteSequenceCarrier::BoundedOwned { capacity } = carrier
-                && parameter.access == StructuralAccess::Owned
-                && argument.access == StructuralAccess::Owned
-                && parameter.multiplicity == StructuralMultiplicity::Unrestricted
-                && parameter.structural_type == resolved.structural_type
-                && parameter.projected_qualifications.is_empty()
-                && argument.path.is_empty()
-            {
-                let bytes = crate::engine::custody::verified_structural_place(
-                    &self.byte_sequence_values,
-                    argument.place,
-                )?;
-                let ByteSequenceBinding::Immutable(snapshot) = self
-                    .reborrow_byte_sequence_binding(
-                        bytes,
-                        resolved,
-                        StructuralAccess::SharedBorrow,
-                    )?
-                else {
-                    return Err(malformed());
-                };
-                if u64::try_from(snapshot.len()).map_or(true, |length| length > *capacity)
-                    || !terminal_semantics::byte_literal_qualifications_hold_in(
-                        self.program.catalogs.types.structural_domains.iter(),
-                        parameter.structural_type,
-                        &parameter.qualifications,
-                        snapshot.bytes(),
-                    )
-                    || values
-                        .insert(
-                            parameter.place,
-                            ByteSequenceBinding::Immutable(
-                                snapshot
-                                    .owned_snapshot()
-                                    .with_descriptor_home(resolved.clone()),
-                            ),
-                        )?
-                        .is_some()
-                {
-                    return Err(malformed());
-                }
-                continue;
-            }
-            return Err(malformed());
         }
         Ok(values)
+    }
+
+    pub(crate) fn bind_element_view_argument(
+        &self,
+        parameter: &StructuralParameterDeclaration,
+        argument: &StructuralArgument,
+        resolved: &TerminalStructuralValue,
+    ) -> Result<Option<crate::storage::element_views::ElementView>, TerminalInterpretError> {
+        let types = self.structural_types();
+        let declaration = types.declaration(&parameter.structural_type)?;
+        if !matches!(declaration.shape, StructuralTypeShape::ElementView { .. }) {
+            return Ok(None);
+        }
+        let is_borrowed_storage = terminal_semantics::borrowed_storage_parameter(parameter, types);
+        let borrowed_ceiling = if is_borrowed_storage {
+            let ceiling = terminal_semantics::borrowed_storage_reference_ceiling(parameter, types);
+            if ceiling.is_none() {
+                return Ok(None);
+            }
+            ceiling
+        } else {
+            None
+        };
+        let stored =
+            self.resolve_live_projection(argument.place, &argument.path, argument.access)?;
+        if stored.opaque_identity != resolved.opaque_identity
+            || stored.path != resolved.path
+            || !terminal_semantics::borrowed_referent_matches(
+                types,
+                stored.structural_type,
+                resolved.structural_type,
+            )
+        {
+            return Err(malformed());
+        }
+        let view = self.element_view_argument(argument, &stored)?;
+        let access = if parameter.access == StructuralAccess::Owned {
+            if argument.access != StructuralAccess::Owned
+                || parameter.structural_type != resolved.structural_type
+                || view.owned_multiplicity(declaration) != Some(parameter.multiplicity)
+            {
+                return Err(malformed());
+            }
+            view.access()
+        } else if is_borrowed_storage {
+            if argument.access != parameter.access {
+                return Err(malformed());
+            }
+            self.validate_descriptor_borrow(argument, parameter.access)?;
+            borrowed_ceiling.ok_or(malformed())?
+        } else {
+            if !is_direct_borrowed_rebinding(parameter, argument, resolved, &types) {
+                return Err(TerminalInterpretError::StructuralArgumentPreparation {
+                    stage: "rebind borrowed element view",
+                    detail: format!(
+                        "formal={parameter:?}, source={resolved:?}, access={:?}, producer={:?}",
+                        view.access(),
+                        self.program
+                            .verified_machine(self.current_machine)?
+                            .producing_operation(argument.place)
+                    ),
+                });
+            }
+            parameter.access
+        };
+        let presented = view.subslice(0, view.len(), access).ok_or(malformed())?;
+        Ok(Some(presented.with_descriptor_home(resolved.clone())))
     }
 
     pub(crate) fn bind_element_view_arguments(
@@ -329,71 +403,13 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let mut values = RuntimeRows::new(self.account.as_ref());
-        let types = self.structural_types();
         for ((parameter, argument), resolved) in
             parameters.iter().zip(arguments).zip(resolved_arguments)
         {
-            let declaration = types.declaration(&parameter.structural_type)?;
-            if !matches!(declaration.shape, StructuralTypeShape::ElementView { .. }) {
-                continue;
-            }
-            let is_borrowed_storage =
-                terminal_semantics::borrowed_storage_parameter(parameter, types);
-            let borrowed_ceiling = if is_borrowed_storage {
-                let ceiling =
-                    terminal_semantics::borrowed_storage_reference_ceiling(parameter, types);
-                if ceiling.is_none() {
-                    continue;
-                }
-                ceiling
-            } else {
-                None
-            };
-            let stored =
-                self.resolve_live_projection(argument.place, &argument.path, argument.access)?;
-            if stored.opaque_identity != resolved.opaque_identity
-                || stored.path != resolved.path
-                || !terminal_semantics::borrowed_referent_matches(
-                    types,
-                    stored.structural_type,
-                    resolved.structural_type,
-                )
+            if let Some(presented) =
+                self.bind_element_view_argument(parameter, argument, resolved)?
+                && values.insert(parameter.place, presented)?.is_some()
             {
-                return Err(malformed());
-            }
-            let view = self.element_view_argument(argument, &stored)?;
-            let access = if parameter.access == StructuralAccess::Owned {
-                if argument.access != StructuralAccess::Owned
-                    || parameter.structural_type != resolved.structural_type
-                    || view.owned_multiplicity(declaration) != Some(parameter.multiplicity)
-                {
-                    return Err(malformed());
-                }
-                view.access()
-            } else if is_borrowed_storage {
-                if argument.access != parameter.access {
-                    return Err(malformed());
-                }
-                self.validate_descriptor_borrow(argument, parameter.access)?;
-                borrowed_ceiling.ok_or(malformed())?
-            } else {
-                if !is_direct_borrowed_rebinding(parameter, argument, resolved, &types) {
-                    return Err(TerminalInterpretError::StructuralArgumentPreparation {
-                        stage: "rebind borrowed element view",
-                        detail: format!(
-                            "formal={parameter:?}, source={resolved:?}, access={:?}, producer={:?}",
-                            view.access(),
-                            self.program
-                                .verified_machine(self.current_machine)?
-                                .producing_operation(argument.place)
-                        ),
-                    });
-                }
-                parameter.access
-            };
-            let presented = view.subslice(0, view.len(), access).ok_or(malformed())?;
-            let presented = presented.with_descriptor_home(resolved.clone());
-            if values.insert(parameter.place, presented)?.is_some() {
                 return Err(malformed());
             }
         }

@@ -747,12 +747,11 @@ impl TerminalExecution<'_> {
         }
         let mut presentations = vec![presentation];
         presentations.extend(self.resolve_reference_call_arguments(operands)?);
-        crate::engine::custody::bind_active_structural_arguments(
+        crate::engine::custody::validate_active_structural_arguments(
             &declaration.structural_parameters,
             &presentations,
             &self.structural_types(),
             &self.array_initialization.cases(&self.structural_cases),
-            self.account.as_ref(),
         )?;
         crate::engine::custody::validate_boundary_requirements(declaration, |index| {
             presentations.get(index)

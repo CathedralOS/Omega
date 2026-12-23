@@ -23,27 +23,47 @@ use crate::contracts::{
 };
 pub use invocation::*;
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+// Isolate hot contended counters on their own 64-byte lines so concurrent Build
+// invocations updating work and live storage do not false-share with peaks or
+// with each other.
+#[repr(align(64))]
+#[derive(Debug, Default)]
+pub(crate) struct PaddedCounter(pub(crate) AtomicU64);
+
+impl PaddedCounter {
+    #[inline]
+    pub(crate) fn load(&self, ordering: Ordering) -> u64 {
+        self.0.load(ordering)
+    }
+
+    #[inline]
+    pub(crate) fn atomic(&self) -> &AtomicU64 {
+        &self.0
+    }
+}
 
 #[derive(Debug)]
 pub(crate) struct BuildEvaluationSponsorAccount {
     pub(crate) limits: BuildEvaluationSponsorLimits,
     pub(crate) measurement: EvaluationMeasurementIdentity, // Checked on every `begin_invocation`.
-    pub(crate) consumed: Mutex<BuildEvaluationSponsorConsumption>, // Always locked before any invocation mutex (:LockOrder).
+    pub(crate) consumed: BuildEvaluationSponsorConsumption,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct BuildEvaluationSponsorConsumption {
-    pub(crate) work_units: u64, // Monotonic across all invocations in this session.
-    pub(crate) build_log_bytes: u64, // Monotonic BuildLog bytes emitted across the session.
-    pub(crate) filesystem_operation_attempts: u64, // Monotonic canonical filesystem attempts.
-    pub(crate) peak_live_filesystem_handles: u64, // High-water mark of concurrent filesystem handles.
-    pub(crate) live_storage_cells: u64,           // Current live cells; drops when leases release.
-    pub(crate) peak_live_storage_cells: u64,      // High-water mark of `live_storage_cells`.
-    pub(crate) live_payload_bytes: u64, // Current live payload bytes; drops when leases release.
-    pub(crate) peak_live_payload_bytes: u64, // High-water mark of `live_payload_bytes`.
-    pub(crate) result_storage_cells: u64, // Monotonic admitted result cells; never refunded on retry.
-    pub(crate) result_payload_bytes: u64, // Monotonic admitted result payload bytes; never refunded.
+    pub(crate) work_units: PaddedCounter, // Monotonic across all invocations in this session.
+    pub(crate) live_storage_cells: PaddedCounter, // Current live cells; drops when leases release.
+    pub(crate) live_payload_bytes: PaddedCounter, // Current live payload bytes; drops when leases release.
+    pub(crate) peak_live_storage_cells: PaddedCounter, // High-water mark of `live_storage_cells`.
+    pub(crate) peak_live_payload_bytes: PaddedCounter, // High-water mark of `live_payload_bytes`.
+    pub(crate) build_log_bytes: AtomicU64, // Monotonic BuildLog bytes emitted across the session.
+    pub(crate) filesystem_operation_attempts: AtomicU64, // Monotonic canonical filesystem attempts.
+    pub(crate) peak_live_filesystem_handles: AtomicU64, // High-water mark of concurrent filesystem handles.
+    pub(crate) result_storage_cells: AtomicU64, // Monotonic admitted result cells; never refunded on retry.
+    pub(crate) result_payload_bytes: AtomicU64, // Monotonic admitted result payload bytes; never refunded.
 }
 
 #[derive(Debug, Clone)]
@@ -68,7 +88,7 @@ impl BuildEvaluationSponsor {
             account: Arc::new(BuildEvaluationSponsorAccount {
                 limits,
                 measurement,
-                consumed: Mutex::new(BuildEvaluationSponsorConsumption::default()),
+                consumed: BuildEvaluationSponsorConsumption::default(),
             }),
         })
     }
@@ -81,41 +101,50 @@ impl BuildEvaluationSponsor {
         self.account.limits
     }
 
-    // Recover from mutex poisoning on read-only telemetry queries so callers
-    // still observe the last recorded counters after an unrelated panic.
-    fn consumption(&self) -> MutexGuard<'_, BuildEvaluationSponsorConsumption> {
-        self.account
-            .consumed
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     pub fn consumed_work_units(&self) -> u64 {
-        self.consumption().work_units
+        self.account.consumed.work_units.load(Ordering::Acquire)
     }
 
     pub fn live_storage_cells(&self) -> u64 {
-        self.consumption().live_storage_cells
+        self.account
+            .consumed
+            .live_storage_cells
+            .load(Ordering::Acquire)
     }
 
     pub fn peak_live_storage_cells(&self) -> u64 {
-        self.consumption().peak_live_storage_cells
+        self.account
+            .consumed
+            .peak_live_storage_cells
+            .load(Ordering::Acquire)
     }
 
     pub fn live_payload_bytes(&self) -> u64 {
-        self.consumption().live_payload_bytes
+        self.account
+            .consumed
+            .live_payload_bytes
+            .load(Ordering::Acquire)
     }
 
     pub fn peak_live_payload_bytes(&self) -> u64 {
-        self.consumption().peak_live_payload_bytes
+        self.account
+            .consumed
+            .peak_live_payload_bytes
+            .load(Ordering::Acquire)
     }
 
     pub fn consumed_result_storage_cells(&self) -> u64 {
-        self.consumption().result_storage_cells
+        self.account
+            .consumed
+            .result_storage_cells
+            .load(Ordering::Acquire)
     }
 
     pub fn consumed_result_payload_bytes(&self) -> u64 {
-        self.consumption().result_payload_bytes
+        self.account
+            .consumed
+            .result_payload_bytes
+            .load(Ordering::Acquire)
     }
 
     pub fn peak_live_cells(&self) -> u64 {
