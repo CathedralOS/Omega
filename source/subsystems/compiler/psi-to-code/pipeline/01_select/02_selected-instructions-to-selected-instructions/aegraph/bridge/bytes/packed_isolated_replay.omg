@@ -221,6 +221,65 @@ machine i64_bits_fits_i8(
     }
 }
 
+machine mixed_cost_unsupported(
+) -> MixedCostResult {
+    MixedCostResult { supported: false, bytes: 0u32, latency: 0u32 }
+}
+
+machine mixed_cost_ok(
+    bytes: u32,
+    latency: u32
+) -> MixedCostResult {
+    MixedCostResult { supported: true, bytes: bytes, latency: latency }
+}
+
+machine arm_addsub_imm_fits(
+    mag: u64
+) -> bool8 {
+    mag <= 4095u64 || (mag <= 16773120u64 && (mag & 4095u64) == 0u64)
+}
+
+machine mixed_imm_cost(
+    op_kind: u8,
+    imm_bits: u64,
+    imm_is_signed: bool8,
+    is_arm: bool8
+) -> MixedCostResult {
+    let mag: u64 = match imm_is_signed {
+        true -> i64_bits_abs(imm_bits),
+        false -> imm_bits
+    };
+    let is_neg: bool8 = i64_bits_is_neg(imm_bits);
+    let max_shift: u64 = match is_arm {
+        true -> 63u64,
+        false -> 3u64
+    };
+    let max_mask: u64 = match is_arm {
+        true -> 63u64,
+        false -> 31u64
+    };
+    match {
+        op_kind == MIX_OP_MATERIALIZE_I64 && is_arm && imm_bits <= 65535u64 -> mixed_cost_ok(4u32, 1u32),
+        op_kind == MIX_OP_MATERIALIZE_I64 && !is_arm && imm_bits <= 4294967295u64 -> mixed_cost_ok(5u32, 1u32),
+        op_kind == MIX_OP_SUB_IMM && is_arm && arm_addsub_imm_fits(mag) -> mixed_cost_ok(4u32, 1u32),
+        op_kind == MIX_OP_EXACT_SUB_IMM && is_arm && !is_neg && arm_addsub_imm_fits(mag) -> mixed_cost_ok(4u32, 1u32),
+        op_kind == MIX_OP_ADD_IMM && is_arm && arm_addsub_imm_fits(mag) -> mixed_cost_ok(4u32, 1u32),
+        op_kind == MIX_OP_EXACT_ADD_IMM && is_arm && !is_neg && arm_addsub_imm_fits(imm_bits) -> mixed_cost_ok(4u32, 1u32),
+        (op_kind == MIX_OP_ADD_IMM || op_kind == MIX_OP_EXACT_ADD_IMM) && !is_arm && !is_neg && imm_bits <= 127u64 -> mixed_cost_ok(4u32, 1u32),
+        (op_kind == MIX_OP_ADD_IMM || op_kind == MIX_OP_EXACT_ADD_IMM) && !is_arm && !is_neg && imm_bits <= 2147483647u64 -> mixed_cost_ok(7u32, 1u32),
+        op_kind == MIX_OP_ADD_SHIFTED_LEFT && !is_neg && imm_bits >= 1u64 && imm_bits <= max_shift -> mixed_cost_ok(4u32, 1u32),
+        op_kind == MIX_OP_MUL_IMM && !is_arm && i64_bits_fits_i32(imm_bits) && i64_bits_fits_i8(imm_bits) -> mixed_cost_ok(4u32, 3u32),
+        op_kind == MIX_OP_MUL_IMM && !is_arm && i64_bits_fits_i32(imm_bits) -> mixed_cost_ok(7u32, 3u32),
+        op_kind == MIX_OP_AND_MASK && !is_neg && imm_bits >= 1u64 && imm_bits <= max_mask && is_arm -> mixed_cost_ok(4u32, 1u32),
+        op_kind == MIX_OP_AND_MASK && !is_neg && imm_bits >= 1u64 && imm_bits <= max_mask && imm_bits <= 7u64 -> mixed_cost_ok(5u32, 1u32),
+        op_kind == MIX_OP_AND_MASK && !is_neg && imm_bits >= 1u64 && imm_bits <= max_mask -> mixed_cost_ok(8u32, 1u32),
+        (op_kind == MIX_OP_SHL_IMM || op_kind == MIX_OP_SHR_U_IMM) && !is_neg && imm_bits >= 1u64 && imm_bits < 64u64 && is_arm -> mixed_cost_ok(4u32, 1u32),
+        (op_kind == MIX_OP_SHL_IMM || op_kind == MIX_OP_SHR_U_IMM) && !is_neg && imm_bits == 1u64 -> mixed_cost_ok(6u32, 1u32),
+        (op_kind == MIX_OP_SHL_IMM || op_kind == MIX_OP_SHR_U_IMM) && !is_neg && imm_bits >= 1u64 && imm_bits < 64u64 -> mixed_cost_ok(7u32, 1u32),
+        _ -> mixed_cost_unsupported()
+    }
+}
+
 // 1:1 port of `isolated/prices.rs::cost` + `correspondence.rs::small_literal_bytes`.
 public machine mixed_op_cost(
     op_kind: u8,
@@ -228,357 +287,26 @@ public machine mixed_op_cost(
     imm_is_signed: bool8,
     is_arm: bool8
 ) -> MixedCostResult {
-    let normal_bytes: u32 = match is_arm {
-        true -> 4u32,
-        false -> 0u32
-    };
-    match op_kind == MIX_OP_INPUT {
-        true -> MixedCostResult { supported: true, bytes: 0u32, latency: 0u32 },
-        false ->
-            match op_kind == MIX_OP_VECTOR_INPUT {
-                true ->
-                    match is_arm {
-                        true -> MixedCostResult { supported: true, bytes: 0u32, latency: 0u32 },
-                        false -> MixedCostResult { supported: false, bytes: 0u32, latency: 0u32 }
-                    },
-                false ->
-                    match op_kind == MIX_OP_PACKED_COPY {
-                        true ->
-                            match is_arm {
-                                true -> MixedCostResult { supported: true, bytes: 4u32, latency: 1u32 },
-                                false -> MixedCostResult { supported: false, bytes: 0u32, latency: 0u32 }
-                            },
-                        false ->
-                            match op_kind == MIX_OP_EXACT_ADD {
-                                true ->
-                                    match is_arm {
-                                        true -> MixedCostResult { supported: true, bytes: 4u32, latency: 1u32 },
-                                        false -> MixedCostResult { supported: false, bytes: 0u32, latency: 0u32 }
-                                    },
-                                false ->
-                                    match op_kind == MIX_OP_PACKED_ZERO {
-                                        true -> MixedCostResult { supported: true, bytes: 4u32, latency: 1u32 },
-                                        false ->
-                                            match op_kind == MIX_OP_COPY_I64 {
-                                                true ->
-                                                    MixedCostResult {
-                                                        supported: true,
-                                                        bytes: match is_arm {
-                                                            true -> 4u32,
-                                                            false -> 3u32
-                                                        },
-                                                        latency: 1u32
-                                                    },
-                                                false ->
-                                                    match op_kind == MIX_OP_ZERO_EXTEND_U32 {
-                                                        true ->
-                                                            MixedCostResult {
-                                                                supported: true,
-                                                                bytes: match is_arm {
-                                                                    true -> 4u32,
-                                                                    false -> 2u32
-                                                                },
-                                                                latency: 1u32
-                                                            },
-                                                        false ->
-                                                            match op_kind == MIX_OP_MUL {
-                                                                true ->
-                                                                    MixedCostResult {
-                                                                        supported: true,
-                                                                        bytes: match is_arm {
-                                                                            true -> 4u32,
-                                                                            false -> 7u32
-                                                                        },
-                                                                        latency: 3u32
-                                                                    },
-                                                                false ->
-                                                                    match op_kind == MIX_OP_MADD {
-                                                                        true ->
-                                                                            match is_arm {
-                                                                                true -> MixedCostResult { supported: true, bytes: 4u32, latency: 3u32 },
-                                                                                false -> MixedCostResult { supported: false, bytes: 0u32, latency: 0u32 }
-                                                                            },
-                                                                        false ->
-                                                                            match op_kind == MIX_OP_SUB || op_kind == MIX_OP_EXACT_SUB {
-                                                                                true ->
-                                                                                    MixedCostResult {
-                                                                                        supported: true,
-                                                                                        bytes: match is_arm {
-                                                                                            true -> 4u32,
-                                                                                            false -> 6u32
-                                                                                        },
-                                                                                        latency: 1u32
-                                                                                    },
-                                                                                false ->
-                                                                                    match op_kind == MIX_OP_ADD {
-                                                                                        true -> MixedCostResult { supported: true, bytes: 4u32, latency: 1u32 },
-                                                                                        false ->
-                                                                                            match op_kind == MIX_OP_MATERIALIZE_I64 {
-                                                                                                true ->
-                                                                                                    match is_arm {
-                                                                                                        true ->
-                                                                                                            match imm_bits <= 65535u64 {
-                                                                                                                true ->
-                                                                                                                    MixedCostResult {
-                                                                                                                        supported: true,
-                                                                                                                        bytes: 4u32,
-                                                                                                                        latency: 1u32
-                                                                                                                    },
-                                                                                                                false ->
-                                                                                                                    MixedCostResult {
-                                                                                                                        supported: false,
-                                                                                                                        bytes: 0u32,
-                                                                                                                        latency: 0u32
-                                                                                                                    }
-                                                                                                            },
-                                                                                                        false ->
-                                                                                                            match imm_bits <= 4294967295u64 {
-                                                                                                                true ->
-                                                                                                                    MixedCostResult {
-                                                                                                                        supported: true,
-                                                                                                                        bytes: 5u32,
-                                                                                                                        latency: 1u32
-                                                                                                                    },
-                                                                                                                false ->
-                                                                                                                    MixedCostResult {
-                                                                                                                        supported: false,
-                                                                                                                        bytes: 0u32,
-                                                                                                                        latency: 0u32
-                                                                                                                    }
-                                                                                                            }
-                                                                                                    },
-                                                                                                false ->
-                                                                                                    match op_kind == MIX_OP_SUB_IMM || op_kind == MIX_OP_EXACT_SUB_IMM {
-                                                                                                        true ->
-                                                                                                            match !is_arm || (op_kind == MIX_OP_EXACT_SUB_IMM
-                                                                                                                    && i64_bits_is_neg(imm_bits)) {
-                                                                                                                true ->
-                                                                                                                    MixedCostResult {
-                                                                                                                        supported: false,
-                                                                                                                        bytes: 0u32,
-                                                                                                                        latency: 0u32
-                                                                                                                    },
-                                                                                                                false -> {
-                                                                                                                    let mag: u64 = match imm_is_signed {
-                                                                                                                        true -> i64_bits_abs(imm_bits),
-                                                                                                                        false -> imm_bits
-                                                                                                                    };
-                                                                                                                    let fits: bool8 = mag <= 4095u64
-                                                                                                                        || (mag <= 16773120u64
-                                                                                                                        && (mag & 4095u64) == 0u64);
-                                                                                                                    match fits {
-                                                                                                                        true ->
-                                                                                                                            MixedCostResult {
-                                                                                                                                supported: true,
-                                                                                                                                bytes: 4u32,
-                                                                                                                                latency: 1u32
-                                                                                                                            },
-                                                                                                                        false ->
-                                                                                                                            MixedCostResult {
-                                                                                                                                supported: false,
-                                                                                                                                bytes: 0u32,
-                                                                                                                                latency: 0u32
-                                                                                                                            }
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            },
-                                                                                                        false ->
-                                                                                                            match op_kind == MIX_OP_ADD_IMM || op_kind == MIX_OP_EXACT_ADD_IMM {
-                                                                                                                true ->
-                                                                                                                    match is_arm {
-                                                                                                                        true -> {
-                                                                                                                            let fits: bool8 = match op_kind == MIX_OP_ADD_IMM {
-                                                                                                                                true -> {
-                                                                                                                                    let mag: u64 = match imm_is_signed {
-                                                                                                                                        true ->
-                                                                                                                                            i64_bits_abs(imm_bits),
-                                                                                                                                        false -> imm_bits
-                                                                                                                                    };
-                                                                                                                                    mag <= 4095u64
-                                                                                                                                        || (mag <= 16773120u64
-                                                                                                                                        && (mag & 4095u64) == 0u64)
-                                                                                                                                },
-                                                                                                                                false ->
-                                                                                                                                    !i64_bits_is_neg(imm_bits)
-                                                                                                                                        && (imm_bits <= 4095u64
-                                                                                                                                        || (imm_bits <= 16773120u64
-                                                                                                                                        && (imm_bits & 4095u64) == 0u64))
-                                                                                                                            };
-                                                                                                                            match fits {
-                                                                                                                                true ->
-                                                                                                                                    MixedCostResult {
-                                                                                                                                        supported: true,
-                                                                                                                                        bytes: 4u32,
-                                                                                                                                        latency: 1u32
-                                                                                                                                    },
-                                                                                                                                false ->
-                                                                                                                                    MixedCostResult {
-                                                                                                                                        supported: false,
-                                                                                                                                        bytes: 0u32,
-                                                                                                                                        latency: 0u32
-                                                                                                                                    }
-                                                                                                                            }
-                                                                                                                        },
-                                                                                                                        false ->
-                                                                                                                            match !i64_bits_is_neg(imm_bits)
-                                                                                                                                    && imm_bits <= 127u64 {
-                                                                                                                                true ->
-                                                                                                                                    MixedCostResult {
-                                                                                                                                        supported: true,
-                                                                                                                                        bytes: 4u32,
-                                                                                                                                        latency: 1u32
-                                                                                                                                    },
-                                                                                                                                false ->
-                                                                                                                                    match !i64_bits_is_neg(imm_bits)
-                                                                                                                                            && imm_bits <= 2147483647u64 {
-                                                                                                                                        true ->
-                                                                                                                                            MixedCostResult {
-                                                                                                                                                supported: true,
-                                                                                                                                                bytes: 7u32,
-                                                                                                                                                latency: 1u32
-                                                                                                                                            },
-                                                                                                                                        false ->
-                                                                                                                                            MixedCostResult {
-                                                                                                                                                supported: false,
-                                                                                                                                                bytes: 0u32,
-                                                                                                                                                latency: 0u32
-                                                                                                                                            }
-                                                                                                                                    }
-                                                                                                                            }
-                                                                                                                    },
-                                                                                                                false ->
-                                                                                                                    match op_kind == MIX_OP_ADD_SHIFTED_LEFT {
-                                                                                                                        true -> {
-                                                                                                                            let max_shift: u64 = match is_arm {
-                                                                                                                                true -> 63u64,
-                                                                                                                                false -> 3u64
-                                                                                                                            };
-                                                                                                                            match !i64_bits_is_neg(imm_bits)
-                                                                                                                                    && imm_bits >= 1u64
-                                                                                                                                    && imm_bits <= max_shift {
-                                                                                                                                true ->
-                                                                                                                                    MixedCostResult {
-                                                                                                                                        supported: true,
-                                                                                                                                        bytes: 4u32,
-                                                                                                                                        latency: 1u32
-                                                                                                                                    },
-                                                                                                                                false ->
-                                                                                                                                    MixedCostResult {
-                                                                                                                                        supported: false,
-                                                                                                                                        bytes: 0u32,
-                                                                                                                                        latency: 0u32
-                                                                                                                                    }
-                                                                                                                            }
-                                                                                                                        },
-                                                                                                                        false ->
-                                                                                                                            match op_kind == MIX_OP_MUL_IMM {
-                                                                                                                                true ->
-                                                                                                                                    match !is_arm
-                                                                                                                                            && i64_bits_fits_i32(imm_bits) {
-                                                                                                                                        true ->
-                                                                                                                                            MixedCostResult {
-                                                                                                                                                supported: true,
-                                                                                                                                                bytes: match i64_bits_fits_i8(imm_bits) {
-                                                                                                                                                    true -> 4u32,
-                                                                                                                                                    false ->
-                                                                                                                                                        7u32
-                                                                                                                                                },
-                                                                                                                                                latency: 3u32
-                                                                                                                                            },
-                                                                                                                                        false ->
-                                                                                                                                            MixedCostResult {
-                                                                                                                                                supported: false,
-                                                                                                                                                bytes: 0u32,
-                                                                                                                                                latency: 0u32
-                                                                                                                                            }
-                                                                                                                                    },
-                                                                                                                                false ->
-                                                                                                                                    match op_kind == MIX_OP_AND_MASK {
-                                                                                                                                        true -> {
-                                                                                                                                            let max_w: u64 = match is_arm {
-                                                                                                                                                true -> 63u64,
-                                                                                                                                                false -> 31u64
-                                                                                                                                            };
-                                                                                                                                            match !i64_bits_is_neg(imm_bits)
-                                                                                                                                                    && imm_bits >= 1u64
-                                                                                                                                                    && imm_bits <= max_w {
-                                                                                                                                                true ->
-                                                                                                                                                    MixedCostResult {
-                                                                                                                                                        supported: true,
-                                                                                                                                                        bytes: match is_arm {
-                                                                                                                                                            true ->
-                                                                                                                                                                normal_bytes,
-                                                                                                                                                            false ->
-                                                                                                                                                                match imm_bits <= 7u64 {
-                                                                                                                                                                    true ->
-                                                                                                                                                                        5u32,
-                                                                                                                                                                    false ->
-                                                                                                                                                                        8u32
-                                                                                                                                                                }
-                                                                                                                                                        },
-                                                                                                                                                        latency: 1u32
-                                                                                                                                                    },
-                                                                                                                                                false ->
-                                                                                                                                                    MixedCostResult {
-                                                                                                                                                        supported: false,
-                                                                                                                                                        bytes: 0u32,
-                                                                                                                                                        latency: 0u32
-                                                                                                                                                    }
-                                                                                                                                            }
-                                                                                                                                        },
-                                                                                                                                        false ->
-                                                                                                                                            match op_kind == MIX_OP_SHL_IMM
-                                                                                                                                                    || op_kind == MIX_OP_SHR_U_IMM {
-                                                                                                                                                true ->
-                                                                                                                                                    match !i64_bits_is_neg(imm_bits)
-                                                                                                                                                            && imm_bits >= 1u64
-                                                                                                                                                            && imm_bits < 64u64 {
-                                                                                                                                                        true ->
-                                                                                                                                                            MixedCostResult {
-                                                                                                                                                                supported: true,
-                                                                                                                                                                bytes: match is_arm {
-                                                                                                                                                                    true ->
-                                                                                                                                                                        normal_bytes,
-                                                                                                                                                                    false ->
-                                                                                                                                                                        match imm_bits == 1u64 {
-                                                                                                                                                                            true ->
-                                                                                                                                                                                6u32,
-                                                                                                                                                                            false ->
-                                                                                                                                                                                7u32
-                                                                                                                                                                        }
-                                                                                                                                                                },
-                                                                                                                                                                latency: 1u32
-                                                                                                                                                            },
-                                                                                                                                                        false ->
-                                                                                                                                                            MixedCostResult {
-                                                                                                                                                                supported: false,
-                                                                                                                                                                bytes: 0u32,
-                                                                                                                                                                latency: 0u32
-                                                                                                                                                            }
-                                                                                                                                                    },
-                                                                                                                                                false ->
-                                                                                                                                                    MixedCostResult {
-                                                                                                                                                        supported: false,
-                                                                                                                                                        bytes: 0u32,
-                                                                                                                                                        latency: 0u32
-                                                                                                                                                    }
-                                                                                                                                            }
-                                                                                                                                    }
-                                                                                                                            }
-                                                                                                                    }
-                                                                                                            }
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        op_kind == MIX_OP_INPUT -> mixed_cost_ok(0u32, 0u32),
+        op_kind == MIX_OP_VECTOR_INPUT && is_arm -> mixed_cost_ok(0u32, 0u32),
+        op_kind == MIX_OP_VECTOR_INPUT -> mixed_cost_unsupported(),
+        op_kind == MIX_OP_PACKED_COPY && is_arm -> mixed_cost_ok(4u32, 1u32),
+        op_kind == MIX_OP_PACKED_COPY -> mixed_cost_unsupported(),
+        op_kind == MIX_OP_EXACT_ADD && is_arm -> mixed_cost_ok(4u32, 1u32),
+        op_kind == MIX_OP_EXACT_ADD -> mixed_cost_unsupported(),
+        op_kind == MIX_OP_PACKED_ZERO || op_kind == MIX_OP_ADD -> mixed_cost_ok(4u32, 1u32),
+        op_kind == MIX_OP_COPY_I64 && is_arm -> mixed_cost_ok(4u32, 1u32),
+        op_kind == MIX_OP_COPY_I64 -> mixed_cost_ok(3u32, 1u32),
+        op_kind == MIX_OP_ZERO_EXTEND_U32 && is_arm -> mixed_cost_ok(4u32, 1u32),
+        op_kind == MIX_OP_ZERO_EXTEND_U32 -> mixed_cost_ok(2u32, 1u32),
+        op_kind == MIX_OP_MUL && is_arm -> mixed_cost_ok(4u32, 3u32),
+        op_kind == MIX_OP_MUL -> mixed_cost_ok(7u32, 3u32),
+        op_kind == MIX_OP_MADD && is_arm -> mixed_cost_ok(4u32, 3u32),
+        op_kind == MIX_OP_MADD -> mixed_cost_unsupported(),
+        (op_kind == MIX_OP_SUB || op_kind == MIX_OP_EXACT_SUB) && is_arm -> mixed_cost_ok(4u32, 1u32),
+        op_kind == MIX_OP_SUB || op_kind == MIX_OP_EXACT_SUB -> mixed_cost_ok(6u32, 1u32),
+        _ -> mixed_imm_cost(op_kind, imm_bits, imm_is_signed, is_arm)
     }
 }
 
@@ -647,48 +375,26 @@ machine validate_mixed_rows_loop(
             let row: MixedInstRow = rows[cursor];
             let is_packed: bool8 = row.op_kind == MIX_OP_PACKED_ZERO || row.op_kind == MIX_OP_PACKED_COPY;
             let arity: u8 = scalar_row_arity(row.op_kind);
-            match !is_packed && arity > 3u8 {
-                true -> MIX_STATUS_UNSUPPORTED,
-                false ->
-                    match !is_packed && row.read_count != arity {
-                        true -> MIX_STATUS_INVALID_ARITY,
-                        false -> {
-                            let expect_clobber: bool8 = op_is_scalar_clobber(row.op_kind) && !is_arm;
-                            let clobber_ok: bool8 = row.clobbers_flags == expect_clobber && (!expect_clobber || row.clobber_unit == 96u32);
-                            match row.has_implicit_uses || row.has_implicit_defs || !clobber_ok {
-                                true -> MIX_STATUS_INVALID_EFFECTS,
-                                false -> {
-                                    let expected_bank: u16 = match is_packed {
-                                        true -> vector_bank,
-                                        false -> scalar_bank
-                                    };
-                                    match !row_banks_match(row, expected_bank) {
-                                        true -> MIX_STATUS_INVALID_BANKS,
-                                        false -> {
-                                            let expected_reads: u8 = match row.op_kind == MIX_OP_PACKED_COPY {
-                                                true -> 1u8,
-                                                false -> 0u8
-                                            };
-                                            match is_packed && (row.read_count != expected_reads || !row.has_bytes || row.encoded_bytes != 4u32) {
-                                                true -> MIX_STATUS_INVALID_PACKED_OP,
-                                                false -> {
-                                                    let cost: MixedCostResult = mixed_op_cost(row.op_kind, row.imm_bits, row.imm_is_signed, is_arm);
-                                                    match !cost.supported {
-                                                        true -> MIX_STATUS_UNSUPPORTED,
-                                                        false ->
-                                                            match !row.has_bytes || row.encoded_bytes != cost.bytes {
-                                                                true -> MIX_STATUS_WRONG_INST_PRICE,
-                                                                false -> validate_mixed_rows_loop(rows, cursor + 1u64, scalar_bank, vector_bank, is_arm)
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+            let expect_clobber: bool8 = op_is_scalar_clobber(row.op_kind) && !is_arm;
+            let clobber_ok: bool8 = row.clobbers_flags == expect_clobber && (!expect_clobber || row.clobber_unit == 96u32);
+            let expected_bank: u16 = match is_packed {
+                true -> vector_bank,
+                false -> scalar_bank
+            };
+            let expected_reads: u8 = match row.op_kind == MIX_OP_PACKED_COPY {
+                true -> 1u8,
+                false -> 0u8
+            };
+            let cost: MixedCostResult = mixed_op_cost(row.op_kind, row.imm_bits, row.imm_is_signed, is_arm);
+            match {
+                !is_packed && arity > 3u8 -> MIX_STATUS_UNSUPPORTED,
+                !is_packed && row.read_count != arity -> MIX_STATUS_INVALID_ARITY,
+                row.has_implicit_uses || row.has_implicit_defs || !clobber_ok -> MIX_STATUS_INVALID_EFFECTS,
+                !row_banks_match(row, expected_bank) -> MIX_STATUS_INVALID_BANKS,
+                is_packed && (row.read_count != expected_reads || !row.has_bytes || row.encoded_bytes != 4u32) -> MIX_STATUS_INVALID_PACKED_OP,
+                !cost.supported -> MIX_STATUS_UNSUPPORTED,
+                !row.has_bytes || row.encoded_bytes != cost.bytes -> MIX_STATUS_WRONG_INST_PRICE,
+                _ -> validate_mixed_rows_loop(rows, cursor + 1u64, scalar_bank, vector_bank, is_arm)
             }
         }
     }
@@ -1300,34 +1006,24 @@ machine collect_copy_vector_classes_loop(
         false -> {
             let cls: MixedGraphClass = classes[cursor];
             let has_vec: bool8 = class_has_vector_form_loop(forms, cls.forms_start as u64, cls.forms_len as u64, 0u64);
-            match !has_vec {
-                true -> collect_copy_vector_classes_loop(classes, forms, picks, cursor + 1u64, vector_classes, vector_class_count),
-                false ->
-                    match cls.forms_len != 1u32 {
-                        true -> MIX_STATUS_EXTRA_PACKED_FORM,
-                        false -> {
-                            let f_idx: u64 = cls.forms_start as u64;
-                            match f_idx >= forms.length || cursor >= picks.length {
-                                true -> MIX_STATUS_BAD_PACKED_INPUT_ACTION,
-                                false -> {
-                                    let leaf: MixedGraphForm = forms[f_idx];
-                                    match leaf.op_kind != MIX_OP_VECTOR_INPUT || leaf.child_count != 0u8 || picks[cursor] != 0u32 {
-                                        true -> MIX_STATUS_BAD_PACKED_INPUT_ACTION,
-                                        false ->
-                                            match $vector_class_count >= vector_classes.length || cursor > 4294967295u64 {
-                                                true -> MIX_STATUS_CAPACITY_EXCEEDED,
-                                                false -> {
-                                                    let vc_idx: u64 = $vector_class_count;
-                                                    vector_classes[vc_idx] = cursor as u32;
-                                                    $vector_class_count = vc_idx + 1u64;
-                                                    collect_copy_vector_classes_loop(classes, forms, picks, cursor + 1u64, vector_classes, vector_class_count)
-                                                }
-                                            }
-                                    }
-                                }
-                            }
+            let f_idx: u64 = cls.forms_start as u64;
+            match {
+                !has_vec -> collect_copy_vector_classes_loop(classes, forms, picks, cursor + 1u64, vector_classes, vector_class_count),
+                cls.forms_len != 1u32 -> MIX_STATUS_EXTRA_PACKED_FORM,
+                f_idx >= forms.length || cursor >= picks.length -> MIX_STATUS_BAD_PACKED_INPUT_ACTION,
+                _ -> {
+                    let leaf: MixedGraphForm = forms[f_idx];
+                    match {
+                        leaf.op_kind != MIX_OP_VECTOR_INPUT || leaf.child_count != 0u8 || picks[cursor] != 0u32 -> MIX_STATUS_BAD_PACKED_INPUT_ACTION,
+                        $vector_class_count >= vector_classes.length || cursor > 4294967295u64 -> MIX_STATUS_CAPACITY_EXCEEDED,
+                        _ -> {
+                            let vc_idx: u64 = $vector_class_count;
+                            vector_classes[vc_idx] = cursor as u32;
+                            $vector_class_count = vc_idx + 1u64;
+                            collect_copy_vector_classes_loop(classes, forms, picks, cursor + 1u64, vector_classes, vector_class_count)
                         }
                     }
+                }
             }
         }
     }
@@ -2097,6 +1793,64 @@ machine exact_occurrences_match(
     }
 }
 
+machine verify_packed_zero_isolation(
+    original: @[MixedInstRow],
+    retained: @[MixedInstRow],
+    demand_regs: @[u32],
+    classes: @[MixedGraphClass],
+    forms: @[MixedGraphForm],
+    roots: @[u32],
+    vector_classes: @mutable [u32],
+    vector_class_count: @mutable u64,
+    orig_zeros: @mutable [u32],
+    orig_zero_count: @mutable u64,
+    ret_zeros: @mutable [u32],
+    ret_zero_count: @mutable u64
+) -> u8 {
+    $orig_zero_count = 0u64;
+    $ret_zero_count = 0u64;
+    let s_o: u8 = collect_sorted_zero_outputs_loop(original, 0u64, orig_zeros, orig_zero_count);
+    let s_r: u8 = match s_o != MIX_STATUS_OK {
+        true -> s_o,
+        false -> collect_sorted_zero_outputs_loop(retained, 0u64, ret_zeros, ret_zero_count)
+    };
+    match s_r != MIX_STATUS_OK {
+        true -> s_r,
+        false -> {
+            let same_zeros: bool8 = $orig_zero_count == $ret_zero_count && sorted_u32_slices_equal_loop(@orig_zeros[..], @ret_zeros[..], $orig_zero_count, 0u64);
+            let read_zero: bool8 = any_row_reads_set_loop(original, @orig_zeros[..], $orig_zero_count, 0u64) || any_row_reads_set_loop(
+                retained,
+                @orig_zeros[..],
+                $orig_zero_count,
+                0u64
+            );
+            match !same_zeros || read_zero {
+                true -> MIX_STATUS_VECTOR_OUTPUT_CHANGED,
+                false -> {
+                    mutable found_flag: bool8 = false;
+                    mutable found_class: u32 = 0u32;
+                    let s_vc: u8 = find_sole_zero_vector_class_loop(classes, forms, 0u64, @mutable found_flag, @mutable found_class);
+                    match {
+                        s_vc != MIX_STATUS_OK -> s_vc,
+                        vector_classes.length == 0u64 -> MIX_STATUS_CAPACITY_EXCEEDED,
+                        _ -> {
+                            vector_classes[0u64] = found_class;
+                            $vector_class_count = 1u64;
+                            let child_alias: bool8 = any_form_references_set_loop(forms, @vector_classes[..], 1u64, 0u64);
+                            let roots_ok: bool8 = check_zero_roots_loop(roots, demand_regs, roots.length, 0u64, found_class, @orig_zeros[..], $orig_zero_count);
+                            let has_root: bool8 = count_u32_occurrences_loop(roots, found_class, 0u64, 0u64) > 0u64;
+                            match child_alias || !roots_ok || !has_root {
+                                true -> MIX_STATUS_SCALAR_VECTOR_ALIAS,
+                                false -> MIX_STATUS_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine verify_packed_isolated_counts(
     original: @[MixedInstRow],
     retained: @[MixedInstRow],
@@ -2153,68 +1907,21 @@ machine verify_packed_isolated_counts(
                         vector_classes,
                         vector_class_count
                     ),
-                false -> {
-                    $orig_zero_count = 0u64;
-                    $ret_zero_count = 0u64;
-                    let s_o: u8 = collect_sorted_zero_outputs_loop(original, 0u64, orig_zeros, orig_zero_count);
-                    match s_o != MIX_STATUS_OK {
-                        true -> s_o,
-                        false -> {
-                            let s_r: u8 = collect_sorted_zero_outputs_loop(retained, 0u64, ret_zeros, ret_zero_count);
-                            match s_r != MIX_STATUS_OK {
-                                true -> s_r,
-                                false -> {
-                                    let same_zeros: bool8 = $orig_zero_count == $ret_zero_count && sorted_u32_slices_equal_loop(
-                                        @orig_zeros[..],
-                                        @ret_zeros[..],
-                                        $orig_zero_count,
-                                        0u64
-                                    );
-                                    let read_zero: bool8 = any_row_reads_set_loop(original, @orig_zeros[..], $orig_zero_count, 0u64) || any_row_reads_set_loop(
-                                        retained,
-                                        @orig_zeros[..],
-                                        $orig_zero_count,
-                                        0u64
-                                    );
-                                    match !same_zeros || read_zero {
-                                        true -> MIX_STATUS_VECTOR_OUTPUT_CHANGED,
-                                        false -> {
-                                            mutable found_flag: bool8 = false;
-                                            mutable found_class: u32 = 0u32;
-                                            let s_vc: u8 = find_sole_zero_vector_class_loop(classes, forms, 0u64, @mutable found_flag, @mutable found_class);
-                                            match s_vc != MIX_STATUS_OK {
-                                                true -> s_vc,
-                                                false ->
-                                                    match vector_classes.length == 0u64 {
-                                                        true -> MIX_STATUS_CAPACITY_EXCEEDED,
-                                                        false -> {
-                                                            vector_classes[0u64] = found_class;
-                                                            $vector_class_count = 1u64;
-                                                            let child_alias: bool8 = any_form_references_set_loop(forms, @vector_classes[..], 1u64, 0u64);
-                                                            let roots_ok: bool8 = check_zero_roots_loop(
-                                                                roots,
-                                                                demand_regs,
-                                                                roots.length,
-                                                                0u64,
-                                                                found_class,
-                                                                @orig_zeros[..],
-                                                                $orig_zero_count
-                                                            );
-                                                            let has_root: bool8 = count_u32_occurrences_loop(roots, found_class, 0u64, 0u64) > 0u64;
-                                                            match child_alias || !roots_ok || !has_root {
-                                                                true -> MIX_STATUS_SCALAR_VECTOR_ALIAS,
-                                                                false -> MIX_STATUS_OK
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                false ->
+                    verify_packed_zero_isolation(
+                        original,
+                        retained,
+                        demand_regs,
+                        classes,
+                        forms,
+                        roots,
+                        vector_classes,
+                        vector_class_count,
+                        orig_zeros,
+                        orig_zero_count,
+                        ret_zeros,
+                        ret_zero_count
+                    )
             }
     };
     match isolation != MIX_STATUS_OK {

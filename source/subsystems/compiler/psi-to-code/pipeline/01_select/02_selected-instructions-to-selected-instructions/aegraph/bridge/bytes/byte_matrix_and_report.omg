@@ -469,125 +469,74 @@ machine eval_matrix_instruction(
     v2: u64,
     out_result: @mutable u64
 ) -> u8 {
-    match inst.kind == MATRIX_INST_MATERIALIZE_I64 {
-        true -> {
+    let shift_bits: u64 = inst.shift_amount as u64;
+    match {
+        inst.kind == MATRIX_INST_MATERIALIZE_I64 -> {
             $out_result = inst.immediate;
             MATRIX_STATUS_OK
         },
-        false ->
-            match inst.kind == MATRIX_INST_COPY_I64 {
-                true -> {
-                    $out_result = v0;
-                    MATRIX_STATUS_OK
-                },
-                false ->
-                    match inst.kind == MATRIX_INST_WRAP_ADD_I64 {
-                        true -> {
-                            $out_result = v0 +% v1;
-                            MATRIX_STATUS_OK
-                        },
-                        false ->
-                            match inst.kind == MATRIX_INST_WRAP_SUB_I64 {
-                                true -> {
-                                    $out_result = v0 -% v1;
-                                    MATRIX_STATUS_OK
-                                },
-                                false ->
-                                    match inst.kind == MATRIX_INST_WRAP_MUL_I64 {
-                                        true -> {
-                                            $out_result = v0 *% v1;
-                                            MATRIX_STATUS_OK
-                                        },
-                                        false ->
-                                            match inst.kind == MATRIX_INST_WRAP_MUL_I64_IMM {
-                                                true -> {
-                                                    $out_result = v0 *% inst.immediate;
-                                                    MATRIX_STATUS_OK
-                                                },
-                                                false ->
-                                                    match inst.kind == MATRIX_INST_BIT_AND_I64 {
-                                                        true -> {
-                                                            $out_result = v0 & v1;
-                                                            MATRIX_STATUS_OK
-                                                        },
-                                                        false ->
-                                                            match inst.kind == MATRIX_INST_BIT_OR_I64 {
-                                                                true -> {
-                                                                    $out_result = v0 | v1;
-                                                                    MATRIX_STATUS_OK
-                                                                },
-                                                                false ->
-                                                                    match inst.kind == MATRIX_INST_BIT_XOR_I64 {
-                                                                        true -> {
-                                                                            $out_result = v0 ^ v1;
-                                                                            MATRIX_STATUS_OK
-                                                                        },
-                                                                        false ->
-                                                                            match inst.kind == MATRIX_INST_MUL_ADD_I64 {
-                                                                                true -> {
-                                                                                    $out_result = (v0 *% v1) +% v2;
-                                                                                    MATRIX_STATUS_OK
-                                                                                },
-                                                                                false -> {
-                                                                                    let shift_bits: u64 = inst.shift_amount as u64;
-                                                                                    match shift_bits < 64u64 {
-                                                                                        false -> MATRIX_STATUS_UNSUPPORTED_OP,
-                                                                                        true ->
-                                                                                            match inst.kind == MATRIX_INST_SHL_I64_IMM {
-                                                                                                true -> {
-                                                                                                    $out_result = v0 <<% shift_bits;
-                                                                                                    MATRIX_STATUS_OK
-                                                                                                },
-                                                                                                false ->
-                                                                                                    match inst.kind == MATRIX_INST_ADD_SHL_I64
-                                                                                                            || inst.kind == MATRIX_INST_SHIFTED_ALU_LEFT_ADD {
-                                                                                                        true -> {
-                                                                                                            $out_result = v0 +% (v1 <<% shift_bits);
-                                                                                                            MATRIX_STATUS_OK
-                                                                                                        },
-                                                                                                        false ->
-                                                                                                            match inst.kind == MATRIX_INST_SHIFTED_ALU_LEFT_SUB {
-                                                                                                                true -> {
-                                                                                                                    $out_result = v0 -% (v1 <<% shift_bits);
-                                                                                                                    MATRIX_STATUS_OK
-                                                                                                                },
-                                                                                                                false ->
-                                                                                                                    match inst.kind == MATRIX_INST_SHIFTED_ALU_LEFT_AND {
-                                                                                                                        true -> {
-                                                                                                                            $out_result = v0 & (v1 <<% shift_bits);
-                                                                                                                            MATRIX_STATUS_OK
-                                                                                                                        },
-                                                                                                                        false ->
-                                                                                                                            match inst.kind == MATRIX_INST_SHIFTED_ALU_LEFT_OR {
-                                                                                                                                true -> {
-                                                                                                                                    $out_result = v0 | (v1 <<% shift_bits);
-                                                                                                                                    MATRIX_STATUS_OK
-                                                                                                                                },
-                                                                                                                                false ->
-                                                                                                                                    match inst.kind == MATRIX_INST_SHIFTED_ALU_LEFT_XOR {
-                                                                                                                                        true -> {
-                                                                                                                                            $out_result = v0 ^ (v1 <<% shift_bits);
-                                                                                                                                            MATRIX_STATUS_OK
-                                                                                                                                        },
-                                                                                                                                        false ->
-                                                                                                                                            MATRIX_STATUS_UNSUPPORTED_OP
-                                                                                                                                    }
-                                                                                                                            }
-                                                                                                                    }
-                                                                                                            }
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+        inst.kind == MATRIX_INST_COPY_I64 -> {
+            $out_result = v0;
+            MATRIX_STATUS_OK
+        },
+        inst.kind == MATRIX_INST_WRAP_ADD_I64 -> {
+            $out_result = v0 +% v1;
+            MATRIX_STATUS_OK
+        },
+        inst.kind == MATRIX_INST_WRAP_SUB_I64 -> {
+            $out_result = v0 -% v1;
+            MATRIX_STATUS_OK
+        },
+        inst.kind == MATRIX_INST_WRAP_MUL_I64 -> {
+            $out_result = v0 *% v1;
+            MATRIX_STATUS_OK
+        },
+        inst.kind == MATRIX_INST_WRAP_MUL_I64_IMM -> {
+            $out_result = v0 *% inst.immediate;
+            MATRIX_STATUS_OK
+        },
+        inst.kind == MATRIX_INST_BIT_AND_I64 -> {
+            $out_result = v0 & v1;
+            MATRIX_STATUS_OK
+        },
+        inst.kind == MATRIX_INST_BIT_OR_I64 -> {
+            $out_result = v0 | v1;
+            MATRIX_STATUS_OK
+        },
+        inst.kind == MATRIX_INST_BIT_XOR_I64 -> {
+            $out_result = v0 ^ v1;
+            MATRIX_STATUS_OK
+        },
+        inst.kind == MATRIX_INST_MUL_ADD_I64 -> {
+            $out_result = (v0 *% v1) +% v2;
+            MATRIX_STATUS_OK
+        },
+        shift_bits >= 64u64 -> MATRIX_STATUS_UNSUPPORTED_OP,
+        inst.kind == MATRIX_INST_SHL_I64_IMM -> {
+            $out_result = v0 <<% shift_bits;
+            MATRIX_STATUS_OK
+        },
+        inst.kind == MATRIX_INST_ADD_SHL_I64 || inst.kind == MATRIX_INST_SHIFTED_ALU_LEFT_ADD -> {
+            $out_result = v0 +% (v1 <<% shift_bits);
+            MATRIX_STATUS_OK
+        },
+        inst.kind == MATRIX_INST_SHIFTED_ALU_LEFT_SUB -> {
+            $out_result = v0 -% (v1 <<% shift_bits);
+            MATRIX_STATUS_OK
+        },
+        inst.kind == MATRIX_INST_SHIFTED_ALU_LEFT_AND -> {
+            $out_result = v0 & (v1 <<% shift_bits);
+            MATRIX_STATUS_OK
+        },
+        inst.kind == MATRIX_INST_SHIFTED_ALU_LEFT_OR -> {
+            $out_result = v0 | (v1 <<% shift_bits);
+            MATRIX_STATUS_OK
+        },
+        inst.kind == MATRIX_INST_SHIFTED_ALU_LEFT_XOR -> {
+            $out_result = v0 ^ (v1 <<% shift_bits);
+            MATRIX_STATUS_OK
+        },
+        _ -> MATRIX_STATUS_UNSUPPORTED_OP
     }
 }
 
@@ -785,53 +734,32 @@ machine fill_sample_inputs_loop(
     match position >= MATRIX_INPUT_COUNT {
         true -> position,
         false -> {
-            let value: u64 = match sample_index == 0u64 {
-                true -> 0u64,
-                false ->
-                    match sample_index == 1u64 {
-                        true -> 0xFFFFFFFFFFFFFFFFu64,
-                        false ->
-                            match sample_index == 2u64 {
-                                true -> 1u64,
-                                false ->
-                                    match sample_index == 3u64 {
-                                        true -> 0x8000000000000000u64,
-                                        false ->
-                                            match sample_index == 4u64 {
-                                                true -> 0x7FFFFFFFFFFFFFFFu64,
-                                                false ->
-                                                    match sample_index == 5u64 {
-                                                        true ->
-                                                            match (position % 2u64) == 0u64 {
-                                                                true -> 0xAAAAAAAAAAAAAAAAu64,
-                                                                false -> 0x5555555555555555u64
-                                                            },
-                                                        false ->
-                                                            match sample_index == 6u64 {
-                                                                true ->
-                                                                    match position % 4u64 {
-                                                                        0u64 -> 0xFFFFFFFFFFFFFFFFu64,
-                                                                        1u64 -> 1u64,
-                                                                        2u64 -> 0u64,
-                                                                        _ -> 0x8000000000000000u64
-                                                                    },
-                                                                false ->
-                                                                    match sample_index == 7u64 {
-                                                                        true -> sample_7_bit_value(position),
-                                                                        false -> {
-                                                                            let s1: u64 = $xorshift_state ^ ($xorshift_state <<% 13u64);
-                                                                            let s2: u64 = s1 ^ (s1 >> 7u64);
-                                                                            let s3: u64 = s2 ^ (s2 <<% 17u64);
-                                                                            $xorshift_state = s3;
-                                                                            s3
-                                                                        }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
+            let value: u64 = match sample_index {
+                0u64 -> 0u64,
+                1u64 -> 0xFFFFFFFFFFFFFFFFu64,
+                2u64 -> 1u64,
+                3u64 -> 0x8000000000000000u64,
+                4u64 -> 0x7FFFFFFFFFFFFFFFu64,
+                5u64 ->
+                    match (position % 2u64) == 0u64 {
+                        true -> 0xAAAAAAAAAAAAAAAAu64,
+                        false -> 0x5555555555555555u64
+                    },
+                6u64 ->
+                    match position % 4u64 {
+                        0u64 -> 0xFFFFFFFFFFFFFFFFu64,
+                        1u64 -> 1u64,
+                        2u64 -> 0u64,
+                        _ -> 0x8000000000000000u64
+                    },
+                7u64 -> sample_7_bit_value(position),
+                _ -> {
+                    let s1: u64 = $xorshift_state ^ ($xorshift_state <<% 13u64);
+                    let s2: u64 = s1 ^ (s1 >> 7u64);
+                    let s3: u64 = s2 ^ (s2 <<% 17u64);
+                    $xorshift_state = s3;
+                    s3
+                }
             };
             out_inputs[position] = value;
             fill_sample_inputs_loop(sample_index, position + 1u64, xorshift_state, out_inputs)
