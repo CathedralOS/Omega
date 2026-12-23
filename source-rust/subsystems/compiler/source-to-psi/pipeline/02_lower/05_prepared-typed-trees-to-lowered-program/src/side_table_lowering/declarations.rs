@@ -77,8 +77,11 @@ pub(super) use self::boundary_specializations::{
 pub(super) use self::callback_dependencies::CallbackDependencies;
 use self::data_and_indexing::*;
 pub(super) use self::data_and_indexing::{index_item_tree, lower_monomorphic_data_topological};
+pub(super) use self::positivity::check as positivity_check_prelude;
 use self::providers_and_policies::*;
+pub(super) use self::reachability::preregister_builtin_atomic_in_type_ref;
 use self::reachability::*;
+pub(super) use self::signatures::data_references_any_symbol;
 pub(super) use self::signatures::lower_machine_signature;
 use self::signatures::*;
 
@@ -118,6 +121,29 @@ pub(crate) fn lower_declarations_and_signatures(
     closed_native_specializations: &[super::ClosedNativeSpecialization],
     seed_primary_file: bool,
 ) -> Checked<IdTable<MachineId, Signature>> {
+    lower_declarations_and_signatures_with_prelude(
+        context,
+        entry_specialization,
+        extra_root_symbols,
+        provider_conformance_symbols,
+        calling_policy_specs,
+        closed_native_specializations,
+        seed_primary_file,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lower_declarations_and_signatures_with_prelude(
+    context: &mut SideTableContext<'_>,
+    entry_specialization: Option<SpecId>,
+    extra_root_symbols: &[u32],
+    provider_conformance_symbols: &[(u32, bool)],
+    calling_policy_specs: &[super::SideTableCallingPolicySpec],
+    closed_native_specializations: &[super::ClosedNativeSpecialization],
+    seed_primary_file: bool,
+    prelude_snapshot: Option<&super::prelude_declarations::BuildPreludeDeclarations>,
+) -> Checked<IdTable<MachineId, Signature>> {
     let bootstrap_machine = MachineId::new(1).expect("entry machine id");
     context.explicit_entry_spec = entry_specialization;
 
@@ -129,123 +155,179 @@ pub(crate) fn lower_declarations_and_signatures(
     let mut nested_in_conformance: Vec<ItemHandle> = Vec::new();
 
     let root_items: Vec<ItemHandle> = context.syntax.roots.items.clone();
-    for &item_handle in &root_items {
-        index_item_tree(
-            context,
-            item_handle,
-            None,
-            false,
-            &mut data_items,
-            &mut machine_sources,
-            &mut boundary_items,
-            &mut nested_in_conformance,
+    let mut skipped_data_symbols: Vec<u32>;
+
+    if let Some(snapshot) = prelude_snapshot {
+        context.restore_prelude_pass1_bindings(snapshot);
+        data_items
+            .reserve(snapshot.prefix_root_data_items.len() + snapshot.default_data_items.len());
+        data_items.extend_from_slice(&snapshot.prefix_root_data_items);
+        machine_sources.reserve(
+            snapshot.prefix_root_machine_sources.len()
+                + snapshot.default_machine_sources.len()
+                + (root_items.len() - snapshot.prefix_root_count()),
         );
-    }
+        machine_sources.extend_from_slice(&snapshot.prefix_root_machine_sources);
+        boundary_items.reserve(
+            snapshot.prefix_root_boundary_items.len() + snapshot.default_boundary_items.len(),
+        );
+        boundary_items.extend_from_slice(&snapshot.prefix_root_boundary_items);
+        nested_in_conformance.reserve(
+            snapshot.prefix_root_nested_in_conformance.len()
+                + snapshot.default_nested_in_conformance.len(),
+        );
+        nested_in_conformance.extend_from_slice(&snapshot.prefix_root_nested_in_conformance);
 
-    for default in context.defaults {
-        if let Some(source) = context.machine_source_for_symbol(default.symbol) {
-            machine_sources.push((default.symbol, source));
-            for nested in default.machine.nested_machines.handles() {
-                index_item_tree(
-                    context,
-                    nested,
-                    Some(default.machine.type_parameters),
-                    true,
-                    &mut data_items,
-                    &mut machine_sources,
-                    &mut boundary_items,
-                    &mut nested_in_conformance,
-                );
+        for &item_handle in &root_items[snapshot.prefix_root_count()..] {
+            index_item_tree(
+                context,
+                item_handle,
+                None,
+                false,
+                &mut data_items,
+                &mut machine_sources,
+                &mut boundary_items,
+                &mut nested_in_conformance,
+            );
+        }
+        data_items.extend_from_slice(&snapshot.default_data_items);
+        machine_sources.extend_from_slice(&snapshot.default_machine_sources);
+        boundary_items.extend_from_slice(&snapshot.default_boundary_items);
+        nested_in_conformance.extend_from_slice(&snapshot.default_nested_in_conformance);
+
+        context.callback_dependencies = CallbackDependencies::collect(context);
+
+        super::prelude_declarations::preregister_appended_builtin_atomics(context, snapshot);
+        if !snapshot.indexed_records.is_empty() {
+            context
+                .indexed
+                .records
+                .extend(snapshot.indexed_records.iter().cloned());
+            context
+                .indexed
+                .names
+                .extend(snapshot.indexed_names.iter().cloned());
+        }
+        skipped_data_symbols = snapshot.skipped_data_symbols.clone();
+    } else {
+        for &item_handle in &root_items {
+            index_item_tree(
+                context,
+                item_handle,
+                None,
+                false,
+                &mut data_items,
+                &mut machine_sources,
+                &mut boundary_items,
+                &mut nested_in_conformance,
+            );
+        }
+
+        for default in context.defaults {
+            if let Some(source) = context.machine_source_for_symbol(default.symbol) {
+                machine_sources.push((default.symbol, source));
+                for nested in default.machine.nested_machines.handles() {
+                    index_item_tree(
+                        context,
+                        nested,
+                        Some(default.machine.type_parameters),
+                        true,
+                        &mut data_items,
+                        &mut machine_sources,
+                        &mut boundary_items,
+                        &mut nested_in_conformance,
+                    );
+                }
             }
         }
-    }
 
-    context.callback_dependencies = CallbackDependencies::collect(context);
+        context.callback_dependencies = CallbackDependencies::collect(context);
 
-    // Pass 1b: Pre-register compiler-builtin shorthand atomic cell types (`AtomicBool`,
-    // `AtomicI8`..`AtomicI64`, `AtomicU8`..`AtomicU128`) from all typed references so
-    // every placement lowers with canonical `StorageShape::AtomicCell`.
-    preregister_builtin_atomic_records(context);
-    for &(symbol, handle) in &data_items {
-        if let Item::Data(data) = context.syntax.items.item(handle) {
-            super::indexed::declare(context, bootstrap_machine, symbol, data)?;
+        // Pass 1b: Pre-register compiler-builtin shorthand atomic cell types (`AtomicBool`,
+        // `AtomicI8`..`AtomicI64`, `AtomicU8`..`AtomicU128`) from all typed references so
+        // every placement lowers with canonical `StorageShape::AtomicCell`.
+        preregister_builtin_atomic_records(context);
+        for &(symbol, handle) in &data_items {
+            if let Item::Data(data) = context.syntax.items.item(handle) {
+                super::indexed::declare(context, bootstrap_machine, symbol, data)?;
+            }
         }
-    }
 
-    // Pass 2: Identify proof-only data before selecting runtime roots.
-    let mut skipped_data_symbols: Vec<u32> = Vec::new();
-    for &(symbol_id, item_handle) in &data_items {
-        let Item::Data(definition) = context.syntax.items.item(item_handle) else {
-            continue;
-        };
-        let recursive_result =
-            positivity::check(context, bootstrap_machine, symbol_id, definition)?;
-        if !definition.type_parameters.is_empty() {
-            continue;
-        }
-        let has_universe_witness_field = context
-            .syntax
-            .items
-            .data_members(definition.members)
-            .iter()
-            .any(|member| {
-                let syntax_trees::item::DataMember::Field(field) = member else {
-                    return false;
-                };
-                context
-                    .type_reference_type(field.type_reference)
-                    .and_then(|ty| context.typed.type_pool.row(ty))
-                    .is_some_and(|row| {
-                        row.kind == typed_trees::side_table::TypeKind::GenericInstance
-                            && matches!(
-                                context.resolved.intrinsic(row.data_first),
-                                Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::TypeWitness)
-                            )
-                    })
-            });
-        if recursive_result
-            || is_directly_recursive_proof_data(context, symbol_id, definition)
-            || has_universe_witness_field
-        {
-            skipped_data_symbols.push(symbol_id);
-        }
-    }
-    // Fixed-point: any monomorphic data whose fields depend on a skipped proof-only
-    // inductive type (e.g. `core/math/nat.omg`'s `data Division { quotient: Nat; ... }`)
-    // is also proof-only and skipped from runtime Terminal Psi layout lowering.
-    loop {
-        let before = skipped_data_symbols.len();
+        // Pass 2: Identify proof-only data before selecting runtime roots.
+        skipped_data_symbols = Vec::new();
         for &(symbol_id, item_handle) in &data_items {
-            if skipped_data_symbols.contains(&symbol_id) {
-                continue;
-            }
             let Item::Data(definition) = context.syntax.items.item(item_handle) else {
                 continue;
             };
+            let recursive_result =
+                positivity::check(context, bootstrap_machine, symbol_id, definition)?;
             if !definition.type_parameters.is_empty() {
                 continue;
             }
-            if data_references_any_symbol(context, definition, &skipped_data_symbols) {
+            let has_universe_witness_field = context
+                .syntax
+                .items
+                .data_members(definition.members)
+                .iter()
+                .any(|member| {
+                    let syntax_trees::item::DataMember::Field(field) = member else {
+                        return false;
+                    };
+                    context
+                        .type_reference_type(field.type_reference)
+                        .and_then(|ty| context.typed.type_pool.row(ty))
+                        .is_some_and(|row| {
+                            row.kind == typed_trees::side_table::TypeKind::GenericInstance
+                                && matches!(
+                                    context.resolved.intrinsic(row.data_first),
+                                    Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::TypeWitness)
+                                )
+                        })
+                });
+            if recursive_result
+                || is_directly_recursive_proof_data(context, symbol_id, definition)
+                || has_universe_witness_field
+            {
                 skipped_data_symbols.push(symbol_id);
             }
         }
-        if skipped_data_symbols.len() == before {
-            break;
+        // Fixed-point: any monomorphic data whose fields depend on a skipped proof-only
+        // inductive type (e.g. `core/math/nat.omg`'s `data Division { quotient: Nat; ... }`)
+        // is also proof-only and skipped from runtime Terminal Psi layout lowering.
+        loop {
+            let before = skipped_data_symbols.len();
+            for &(symbol_id, item_handle) in &data_items {
+                if skipped_data_symbols.contains(&symbol_id) {
+                    continue;
+                }
+                let Item::Data(definition) = context.syntax.items.item(item_handle) else {
+                    continue;
+                };
+                if !definition.type_parameters.is_empty() {
+                    continue;
+                }
+                if data_references_any_symbol(context, definition, &skipped_data_symbols) {
+                    skipped_data_symbols.push(symbol_id);
+                }
+            }
+            if skipped_data_symbols.len() == before {
+                break;
+            }
         }
-    }
-    for &(symbol_id, item_handle) in &data_items {
-        let Item::Data(definition) = context.syntax.items.item(item_handle) else {
-            continue;
-        };
-        if let Some(quotient) = &definition.quotient {
-            super::structural_laws::quotient_contracts::formation(
-                context,
-                bootstrap_machine,
-                symbol_id,
-                definition,
-                quotient,
-                &skipped_data_symbols,
-            )?;
+        for &(symbol_id, item_handle) in &data_items {
+            let Item::Data(definition) = context.syntax.items.item(item_handle) else {
+                continue;
+            };
+            if let Some(quotient) = &definition.quotient {
+                super::structural_laws::quotient_contracts::formation(
+                    context,
+                    bootstrap_machine,
+                    symbol_id,
+                    definition,
+                    quotient,
+                    &skipped_data_symbols,
+                )?;
+            }
         }
     }
     let skipped_proof_data = !skipped_data_symbols.is_empty();
@@ -353,7 +435,18 @@ pub(crate) fn lower_declarations_and_signatures(
     // Pre-register concrete scalar domains used in generic arguments or data fields
     // before Pass 3/4 so earlier machine signatures and later record/body bindings
     // share the exact same `ScalarApplication`.
-    context.preregister_resident_generic_scalar_applications(bootstrap_machine);
+    if let Some(snapshot) = prelude_snapshot {
+        let candidates = super::prelude_declarations::collect_appended_resident_candidates(
+            context,
+            snapshot,
+            bootstrap_machine,
+        );
+        for (scalar, arg_ref) in candidates {
+            let _ = context.resident_qualification(bootstrap_machine, scalar, arg_ref, &[]);
+        }
+    } else {
+        context.preregister_resident_generic_scalar_applications(bootstrap_machine);
+    }
 
     // Pass 3: Declare primary layouts and their dependencies in field order.
     // For an executable, cleanup owners must exist before pass 5. Other
@@ -650,7 +743,11 @@ pub(crate) fn lower_declarations_and_signatures(
     // Pass 3c: Register monomorphic `boundary trait` methods into `context.boundaries` so
     // static boundary calls (`Io::acquire(...)`, `Journal::note(...)`, `ProcessExit::exit_process(...)`)
     // resolve with their authored `requires`/`ensures`/`reaches`/`crashes` contracts.
-    for item_handle in &root_items {
+    let trait_scan_slice: &[ItemHandle] = match prelude_snapshot {
+        Some(snapshot) => &snapshot.trait_root_items,
+        None => &root_items,
+    };
+    for item_handle in trait_scan_slice {
         let Item::Trait(trait_def) = context.syntax.items.item(*item_handle) else {
             continue;
         };

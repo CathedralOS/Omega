@@ -58,9 +58,11 @@ pub mod side_table_lowering;
 mod sum_disposal;
 mod unserved;
 
+pub use elaboration::prelude_storage::FinishedPreludeStorageLedger;
 pub use side_table_lowering::{
-    SideTableCallSite, SideTableEntryContractInput, SideTableLoweredConformanceMember,
-    SideTableLoweringInput, SideTableOpaqueRepresentationInput, SideTableProviderMethodInput,
+    BuildPreludeDeclarations, BuildPreludeLoweringReuse, SideTableCallSite,
+    SideTableEntryContractInput, SideTableLoweredConformanceMember, SideTableLoweringInput,
+    SideTableOpaqueRepresentationInput, SideTableProviderMethodInput,
     SideTableProviderSelectionInput, SideTableScratchStats, SideTableTarget,
     attach_side_table_program_entry_contracts, attach_side_table_provider_selections,
     build_side_table_entry_arrival_witnesses, lower_from_side_tables,
@@ -72,6 +74,7 @@ pub use side_table_lowering::{
     lower_from_side_tables_with_metrics, lower_from_side_tables_with_metrics_and_publication,
     lower_from_side_tables_with_providers_and_publication,
     lower_from_side_tables_with_providers_publication_and_calls,
+    lower_from_side_tables_with_providers_publication_calls_and_prelude,
     lower_from_side_tables_with_publication, lower_side_table_declaration_forms,
     lower_side_table_declaration_forms_for_sources,
 };

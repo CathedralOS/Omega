@@ -12,23 +12,40 @@ use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
 /// `further` receives every machine whose storage plan is refused as not
 /// supported after the first, which is the refusal returned; the plan of
 /// each later machine is still made, so one compilation names them all.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn finish_storage(
     diagnostic: MachineId,
     elaboration: &mut Elaboration,
     further: &mut Vec<Refusal>,
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
+    finished_slots: &[bool],
+    spliced_origins: &[(MachineId, semantic_vocabulary::OperationId, u32, u32)],
+    spliced_contract_updates: &[((terminal_psi::TerminalIdentityIndex, [u8; 32]), [u8; 32])],
     parallel: bool,
 ) -> Checked<()> {
     elaboration.with_provisional_provider_candidates(|elaboration| {
-        finish_storage_inner(diagnostic, elaboration, further, carried, parallel)
+        finish_storage_inner(
+            diagnostic,
+            elaboration,
+            further,
+            carried,
+            finished_slots,
+            spliced_origins,
+            spliced_contract_updates,
+            parallel,
+        )
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn finish_storage_inner(
     diagnostic: MachineId,
     elaboration: &mut Elaboration,
     further: &mut Vec<Refusal>,
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
+    finished_slots: &[bool],
+    spliced_origins: &[(MachineId, semantic_vocabulary::OperationId, u32, u32)],
+    spliced_contract_updates: &[((terminal_psi::TerminalIdentityIndex, [u8; 32]), [u8; 32])],
     parallel: bool,
 ) -> Checked<()> {
     let mut unsupported: Vec<Refusal> = Vec::new();
@@ -36,6 +53,30 @@ fn finish_storage_inner(
     let module = &mut elaboration.module;
     let tables = &mut elaboration.tables;
     let sources = &mut elaboration.sources;
+    let has_finished = finished_slots.iter().any(|&done| done);
+    let unfinished_slots: Vec<usize> = if has_finished {
+        (0..module.machines.len())
+            .filter(|&slot| !finished_slots.get(slot).copied().unwrap_or(false))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let unfinished_machine_ids: Vec<MachineId> = if has_finished {
+        unfinished_slots
+            .iter()
+            .map(|&slot| module.machines[slot].id)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut finished_machine_ids = arena::IdSet::<MachineId>::new();
+    if has_finished {
+        for (slot, machine) in module.machines.iter().enumerate() {
+            if finished_slots.get(slot).copied().unwrap_or(false) {
+                finished_machine_ids.insert(machine.id);
+            }
+        }
+    }
     let (carried, dirty) = sum_disposal::expand_unmatched_sums(
         module,
         &elaboration.nominal_calls,
@@ -43,7 +84,7 @@ fn finish_storage_inner(
         sources,
         carried,
         Vec::new(),
-        None,
+        has_finished.then_some(unfinished_slots.as_slice()),
         parallel,
     )?;
     let (carried, ends_dirty) = references::ends::install(
@@ -54,7 +95,11 @@ fn finish_storage_inner(
         further,
         carried,
         &dirty,
-        references::ends::ReferenceEndScope::All,
+        if has_finished {
+            references::ends::ReferenceEndScope::Only(&unfinished_machine_ids)
+        } else {
+            references::ends::ReferenceEndScope::All
+        },
         parallel,
     )?;
     // `default_obligations::install` flushes `ends_dirty` into `carried`
@@ -67,6 +112,8 @@ fn finish_storage_inner(
         sources,
         carried,
         &ends_dirty,
+        finished_slots,
+        spliced_origins,
         parallel,
     )?;
     elaboration.data_requires_origins = data_requires_origins;
@@ -77,6 +124,7 @@ fn finish_storage_inner(
         sources,
         carried,
         &[],
+        finished_slots,
         parallel,
     )?;
     let mut summary_changed_machines: Vec<MachineId> = displaced_dirty
@@ -161,10 +209,24 @@ fn finish_storage_inner(
     // further local work unless follow-up reference-end installation edits the
     // machine or one of its graph inputs changes. Keep only its read set so
     // wave ordering and within-round invalidation still see every edge.
-    let mut settled: IdTable<MachineId, Option<Vec<MachineId>>> = IdTable::default();
+    let mut settled: IdTable<MachineId, Option<Vec<MachineId>>> = if has_finished {
+        let mut table = IdTable::default();
+        for (slot, _) in module.machines.iter().enumerate() {
+            table.push(
+                finished_slots
+                    .get(slot)
+                    .copied()
+                    .unwrap_or(false)
+                    .then(Vec::new),
+            );
+        }
+        table
+    } else {
+        IdTable::default()
+    };
     for _ in 0..MAX_STORAGE_CONVERGENCE_ROUNDS {
         let mut rosters_changed_machines: Vec<MachineId> = Vec::new();
-        let mut unchanged = if parallel {
+        let mut unchanged = if parallel || has_finished {
             sources.map(|_, _| None)
         } else {
             IdTable::default()
@@ -191,37 +253,45 @@ fn finish_storage_inner(
                     Ok(Ok(plan)) => Some(plan.graphed_machines.as_slice()),
                     _ => None,
                 },
-                |machine, plan| match plan? {
-                    Ok(plan) => {
-                        let (mut outcome, changed_rosters) =
-                            install_storage_plan_outcome(machine, &plan)?;
-                        let has_borrowed =
-                            machine_has_borrowed_storage.get(machine.id) != Some(&false);
-                        if outcome == lower::machine_order::ApplyOutcome::AffectsCallers {
-                            summary_changed_machines.push(machine.id);
-                        } else if changed_rosters {
-                            if has_borrowed {
-                                rosters_changed_machines.push(machine.id);
-                            } else if !module_tracks_native_addresses
-                                && outcome == lower::machine_order::ApplyOutcome::LocalOnly
-                            {
-                                outcome = lower::machine_order::ApplyOutcome::AnalysisInvariant;
+                |machine, plan| {
+                    if has_finished && finished_machine_ids.contains(machine.id) {
+                        if let Some(reads) = unchanged.get_mut(machine.id) {
+                            *reads = Some(Vec::new());
+                        }
+                        return Ok(lower::machine_order::ApplyOutcome::Unchanged);
+                    }
+                    match plan? {
+                        Ok(plan) => {
+                            let (mut outcome, changed_rosters) =
+                                install_storage_plan_outcome(machine, &plan)?;
+                            let has_borrowed =
+                                machine_has_borrowed_storage.get(machine.id) != Some(&false);
+                            if outcome == lower::machine_order::ApplyOutcome::AffectsCallers {
+                                summary_changed_machines.push(machine.id);
+                            } else if changed_rosters {
+                                if has_borrowed {
+                                    rosters_changed_machines.push(machine.id);
+                                } else if !module_tracks_native_addresses
+                                    && outcome == lower::machine_order::ApplyOutcome::LocalOnly
+                                {
+                                    outcome = lower::machine_order::ApplyOutcome::AnalysisInvariant;
+                                }
                             }
+                            if outcome != lower::machine_order::ApplyOutcome::AffectsCallers
+                                && let Some(reads) = unchanged.get_mut(machine.id)
+                            {
+                                *reads = Some(plan.graphed_machines);
+                            }
+                            Ok(outcome)
                         }
-                        if outcome != lower::machine_order::ApplyOutcome::AffectsCallers
-                            && let Some(reads) = unchanged.get_mut(machine.id)
-                        {
-                            *reads = Some(plan.graphed_machines);
+                        // An unsupported walk is reported beside the first one and
+                        // the next machine is planned; any other refusal ends the loop.
+                        Err(refused) if refused.reason == RefusalReason::Unsupported => {
+                            unsupported.push(refused);
+                            Ok(lower::machine_order::ApplyOutcome::Unchanged)
                         }
-                        Ok(outcome)
+                        Err(refused) => Err(refused),
                     }
-                    // An unsupported walk is reported beside the first one and
-                    // the next machine is planned; any other refusal ends the loop.
-                    Err(refused) if refused.reason == RefusalReason::Unsupported => {
-                        unsupported.push(refused);
-                        Ok(lower::machine_order::ApplyOutcome::Unchanged)
-                    }
-                    Err(refused) => Err(refused),
                 },
             )?
         };
@@ -342,6 +412,7 @@ fn finish_storage_inner(
         &elaboration.nominal_calls,
         carried,
         &dirty,
+        finished_slots,
         parallel,
     )?;
     // Reuse already-built module analyses for write-frame inference, then
@@ -354,6 +425,8 @@ fn finish_storage_inner(
         &mut elaboration.generic_callable_declarations,
         carried,
         &dirty,
+        finished_slots,
+        spliced_contract_updates,
     )?;
     let finish_tail = |module: &mut terminal_psi::TerminalModule| -> Checked<()> {
         lower::suspension::publish_crossings(module).map_err(|detail| Refusal {
@@ -601,6 +674,7 @@ fn install_storage_plan_detail(
 /// on the following edge (where `sum_disposal::expand_unmatched_sums` expands
 /// runtime-selected sum cleanup). Un-droppable linear values are not expanded
 /// so `validate_structural_store_values` still rejects them.
+#[allow(clippy::too_many_arguments)]
 fn expand_displaced_stores(
     module: &mut terminal_psi::TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
@@ -608,6 +682,7 @@ fn expand_displaced_stores(
     sources: &mut IdTable<MachineId, MachineSources>,
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
     dirty_in: &[usize],
+    finished_slots: &[bool],
     parallel: bool,
 ) -> Checked<(
     Option<terminal_semantics::ReusableModuleAnalyses>,
@@ -650,6 +725,9 @@ fn expand_displaced_stores(
     );
     let mut candidate_machines: Vec<(usize, Vec<Displacement>)> = Vec::new();
     for (machine_index, machine) in module.machines.iter().enumerate() {
+        if finished_slots.get(machine_index).copied().unwrap_or(false) {
+            continue;
+        }
         let mut candidates = Vec::new();
         for op in machine.operations() {
             let OperationKind::StoreStructuralField {

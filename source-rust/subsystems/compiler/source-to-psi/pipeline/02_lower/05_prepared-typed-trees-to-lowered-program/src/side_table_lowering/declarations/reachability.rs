@@ -1325,37 +1325,31 @@ pub(super) fn builtin_atomic_cell_for_name(name: &str) -> Option<AtomicCellType>
     }
 }
 
-pub(super) fn preregister_builtin_atomic_in_type_ref(
+pub(in super::super) fn preregister_builtin_atomic_in_type_ref(
     context: &mut SideTableContext<'_>,
     type_ref: syntax_trees::types::TypeReferenceHandle,
-) {
+) -> Option<(u32, String, AtomicCellType)> {
     if !type_ref.is_valid() {
-        return;
+        return None;
     }
     let syntax_trees::types::TypeReferenceNode::Named(ident) =
         context.syntax.type_references.type_reference(type_ref)
     else {
-        return;
+        return None;
     };
     let name = ident.as_str(context.syntax);
-    let Some(cell) = builtin_atomic_cell_for_name(name) else {
-        return;
-    };
-    let Some(type_id) = context.type_reference_type(type_ref) else {
-        return;
-    };
-    let Some(row) = context.typed.type_pool.row(type_id) else {
-        return;
-    };
+    let cell = builtin_atomic_cell_for_name(name)?;
+    let type_id = context.type_reference_type(type_ref)?;
+    let row = context.typed.type_pool.row(type_id)?;
     if row.kind != typed_trees::side_table::TypeKind::Data {
-        return;
+        return None;
     }
     let symbol_id = row.data_first;
     if symbol_id == 0
         || context.record_for_symbol(symbol_id).is_some()
         || context.item_for_symbol(symbol_id).is_some()
     {
-        return;
+        return None;
     }
     let record_id = context.push_derived_record(
         RecordType {
@@ -1377,6 +1371,7 @@ pub(super) fn preregister_builtin_atomic_in_type_ref(
         },
     );
     context.bind_symbol_record(symbol_id, record_id);
+    Some((symbol_id, name.to_owned(), cell))
 }
 
 pub(super) fn preregister_builtin_atomic_records(context: &mut SideTableContext<'_>) {
@@ -1385,7 +1380,7 @@ pub(super) fn preregister_builtin_atomic_records(context: &mut SideTableContext<
     // signatures, aliases, arrays, slices, references, and generic arguments.
     let dense_index = context.dense_index;
     for (_, type_ref) in dense_index.type_references.handles() {
-        preregister_builtin_atomic_in_type_ref(context, type_ref);
+        let _ = preregister_builtin_atomic_in_type_ref(context, type_ref);
     }
     // Also record builtin generic owner symbols (`Atomic<T>`, `u<N>`, `i<N>`)
     // that have no user `Item::Data` declaration.

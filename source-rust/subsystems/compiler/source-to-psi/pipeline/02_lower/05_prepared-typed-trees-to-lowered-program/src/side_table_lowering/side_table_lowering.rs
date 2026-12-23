@@ -37,6 +37,8 @@ mod contracts;
 pub mod declaration_identities;
 mod declarations;
 mod native_services;
+mod prelude_declarations;
+pub use prelude_declarations::BuildPreludeDeclarations;
 mod wasm_providers;
 pub use native_services::complete_receiver;
 pub use native_services::{
@@ -1668,6 +1670,7 @@ pub struct SideTableProviderSelectionInput<'a> {
     pub methods: &'a [SideTableProviderMethodInput<'a>], // Lowered method realizations for this conformance.
 }
 
+#[allow(clippy::too_many_arguments)]
 fn attach_prepared_providers(
     entry: MachineId,
     elaboration: &mut Elaboration,
@@ -1677,6 +1680,9 @@ fn attach_prepared_providers(
     native_services: &[NativeServiceInput<'_>],
     roots: &SideTableLoweredRoots,
     sources: Option<&source_symbol_table::source_inputs::SourceMap>,
+    finished_prelude_storage: Option<
+        &crate::elaboration::prelude_storage::FinishedPreludeStorageLedger,
+    >,
 ) -> Checked<()> {
     let param_slices: Vec<Vec<Vec<&str>>> = prepared_provider_selections
         .iter()
@@ -1836,7 +1842,12 @@ fn attach_prepared_providers(
         prepared_provider_selections,
         lowered_requirements,
     );
-    crate::elaboration::finish_side_table_storage(entry, elaboration)?;
+    crate::elaboration::finish_side_table_storage_with_prelude(
+        entry,
+        elaboration,
+        sources,
+        finished_prelude_storage,
+    )?;
     if !roots.policy_machines.is_empty() {
         populate_side_table_proof_scope(
             elaboration,
@@ -3304,6 +3315,7 @@ pub fn lower_from_side_tables_with_extra_roots(
         terminal_codec::TerminalPublication::Portable,
         None,
         EntryScope::PrimaryFile,
+        BuildPreludeLoweringReuse::default(),
     )?;
     Ok((elaboration, extra_roots.into_machines()))
 }
@@ -3674,6 +3686,7 @@ pub fn lower_from_side_tables_with_extra_roots_conformances_and_calls(
         terminal_codec::TerminalPublication::Portable,
         Some(&mut mathematics),
         scope,
+        BuildPreludeLoweringReuse::default(),
     )?;
     Ok((elaboration, mathematics, extra_roots, requirements, calls))
 }
@@ -3792,6 +3805,7 @@ fn lower_invocation_with_providers(
         terminal_codec::TerminalPublication::Portable,
         None,
         scope,
+        BuildPreludeLoweringReuse::default(),
     )?;
     Ok(elaboration)
 }
@@ -3833,8 +3847,18 @@ pub fn lower_from_side_tables_with_providers_and_publication(
         publication,
         None,
         scope,
+        BuildPreludeLoweringReuse::default(),
     )?;
     Ok(elaboration)
+}
+
+/// Optional Stage 05 Build-prelude reuse handles supplied by activations that
+/// share one immutable `BuildPrelude`.
+#[derive(Clone, Copy, Default)]
+pub struct BuildPreludeLoweringReuse<'a> {
+    pub declarations: Option<&'a BuildPreludeDeclarations>,
+    pub finished_storage:
+        Option<&'a crate::elaboration::prelude_storage::FinishedPreludeStorageLedger>,
 }
 
 pub fn lower_from_side_tables_with_providers_publication_and_calls(
@@ -3844,6 +3868,26 @@ pub fn lower_from_side_tables_with_providers_publication_and_calls(
     calling_policy_specs: &[SideTableCallingPolicySpec],
     prepared_provider_selections: &[PreparedProviderSelection],
     publication: terminal_codec::TerminalPublication,
+) -> Checked<(Elaboration, Vec<SideTableCallSite>)> {
+    lower_from_side_tables_with_providers_publication_calls_and_prelude(
+        input,
+        sources,
+        provider_conformance_symbols,
+        calling_policy_specs,
+        prepared_provider_selections,
+        publication,
+        BuildPreludeLoweringReuse::default(),
+    )
+}
+
+pub fn lower_from_side_tables_with_providers_publication_calls_and_prelude(
+    input: SideTableLoweringInput<'_>,
+    sources: &source_symbol_table::source_inputs::SourceMap,
+    provider_conformance_symbols: &[(u32, bool)],
+    calling_policy_specs: &[SideTableCallingPolicySpec],
+    prepared_provider_selections: &[PreparedProviderSelection],
+    publication: terminal_codec::TerminalPublication,
+    prelude_reuse: BuildPreludeLoweringReuse<'_>,
 ) -> Checked<(Elaboration, Vec<SideTableCallSite>)> {
     let scope = input.entry_scope();
     let (elaboration, calls, ..) = lower_from_side_tables_internal(
@@ -3858,6 +3902,7 @@ pub fn lower_from_side_tables_with_providers_publication_and_calls(
         publication,
         None,
         scope,
+        prelude_reuse,
     )?;
     Ok((elaboration, calls))
 }
@@ -3904,6 +3949,7 @@ pub fn lower_from_side_tables_with_metrics_and_publication(
         publication,
         None,
         scope,
+        BuildPreludeLoweringReuse::default(),
     )?;
     Ok((elaboration, calls, stats))
 }
@@ -3952,6 +3998,7 @@ fn lower_with_scoped_mathematics(
         terminal_codec::TerminalPublication::Portable,
         Some(&mut mathematics),
         scope,
+        BuildPreludeLoweringReuse::default(),
     )?;
     Ok((elaboration, mathematics))
 }
@@ -4140,6 +4187,7 @@ fn boundary_method_operands(
     Some(operands)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn lower_from_side_tables_internal(
     input: SideTableLoweringInput<'_>,
     sources: Option<&source_symbol_table::source_inputs::SourceMap>,
@@ -4152,6 +4200,7 @@ fn lower_from_side_tables_internal(
     publication: terminal_codec::TerminalPublication,
     mathematics: Option<&mut MathematicalSignature>,
     scope: EntryScope,
+    prelude_reuse: BuildPreludeLoweringReuse<'_>,
 ) -> Checked<(
     Elaboration,
     Vec<SideTableCallSite>,
@@ -4184,16 +4233,36 @@ fn lower_from_side_tables_internal(
         ));
     }
 
-    let defaults =
-        self::context::trait_defaults(input.syntax, input.dense_index, input.resolved, input.typed);
-    let mut context = SideTableContext::new(
-        input.syntax,
-        input.dense_index,
-        input.resolved,
-        input.typed,
-        input.prepared,
-    );
-    context.defaults = &defaults;
+    let matched_prelude_declarations = prelude_reuse.declarations.filter(|snapshot| {
+        snapshot.matches_appended_prefix(input.syntax, input.dense_index, input.resolved)
+    });
+    let owned_defaults;
+    let mut context = if let Some(snapshot) = matched_prelude_declarations {
+        SideTableContext::from_prelude_snapshot(
+            input.syntax,
+            input.dense_index,
+            input.resolved,
+            input.typed,
+            input.prepared,
+            snapshot,
+        )
+    } else {
+        owned_defaults = self::context::trait_defaults(
+            input.syntax,
+            input.dense_index,
+            input.resolved,
+            input.typed,
+        );
+        let mut ctx = SideTableContext::new(
+            input.syntax,
+            input.dense_index,
+            input.resolved,
+            input.typed,
+            input.prepared,
+        );
+        ctx.defaults = &owned_defaults;
+        ctx
+    };
     context.prepared_provider_selections = prepared_provider_selections;
     context.target = target;
     context.publication = publication;
@@ -4220,7 +4289,7 @@ fn lower_from_side_tables_internal(
         }
     }
 
-    let mut signatures = lower_declarations_and_signatures(
+    let mut signatures = declarations::lower_declarations_and_signatures_with_prelude(
         &mut context,
         input.entry_specialization,
         extra_root_symbols,
@@ -4228,6 +4297,7 @@ fn lower_from_side_tables_internal(
         calling_policy_specs,
         closed_native_specializations,
         matches!(scope, EntryScope::PrimaryFile),
+        matched_prelude_declarations,
     )?;
     let wasm_members =
         wasm_providers::lower_members(&mut context, entry_fallback, prepared_provider_selections)?;
@@ -4442,7 +4512,11 @@ fn lower_from_side_tables_internal(
     }
     access::separate_boundary_grants(&context, &domains, &mut signatures)?;
     let mut unused_domain_checks: Vec<(MachineId, &str, source_text::SourceSpan)> = Vec::new();
-    for &item_handle in input.syntax.root_item_handles() {
+    let domain_check_slice: &[syntax_trees::item::ItemHandle] = match matched_prelude_declarations {
+        Some(snapshot) => &snapshot.domain_root_items,
+        None => input.syntax.root_item_handles(),
+    };
+    for &item_handle in domain_check_slice {
         let syntax_trees::item::Item::Domain(domain_def) = input.syntax.items.item(item_handle)
         else {
             continue;
@@ -7289,6 +7363,7 @@ fn lower_from_side_tables_internal(
         target.native_services,
         &roots,
         sources,
+        prelude_reuse.finished_storage,
     )?;
     wasm_providers::attach(
         &mut elaboration,

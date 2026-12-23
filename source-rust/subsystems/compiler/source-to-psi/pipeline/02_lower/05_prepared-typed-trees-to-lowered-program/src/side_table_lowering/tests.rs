@@ -8637,6 +8637,7 @@ fn boundary_opaque_data_lowers_selected_carrier_or_stays_opaque() {
             terminal_codec::TerminalPublication::Portable,
             None,
             super::EntryScope::PrimaryFile,
+            super::BuildPreludeLoweringReuse::default(),
         )
         .expect("boundary opaque lowering must succeed")
         .0

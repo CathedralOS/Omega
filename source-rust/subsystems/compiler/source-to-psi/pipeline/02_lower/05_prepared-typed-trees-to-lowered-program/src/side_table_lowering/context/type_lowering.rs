@@ -1234,8 +1234,34 @@ impl<'a> SideTableContext<'a> {
         &mut self,
         machine_id: MachineId,
     ) {
-        let mut candidates = Vec::new();
-        for (_, node) in self.syntax.type_references.iter_type_references() {
+        let (generic_candidates, data_field_candidates, mutable_candidates) =
+            self.collect_resident_generic_scalar_candidates(0, 0, 0);
+        for (scalar, arg_ref) in generic_candidates
+            .into_iter()
+            .chain(data_field_candidates)
+            .chain(mutable_candidates)
+        {
+            let _ = self.resident_qualification(machine_id, scalar, arg_ref, &[]);
+        }
+    }
+
+    pub(in super::super) fn collect_resident_generic_scalar_candidates(
+        &self,
+        start_type_ref: usize,
+        start_root_item: usize,
+        start_expression: usize,
+    ) -> (
+        Vec<(ScalarType, TypeReferenceHandle)>,
+        Vec<(ScalarType, TypeReferenceHandle)>,
+        Vec<(ScalarType, TypeReferenceHandle)>,
+    ) {
+        let mut generic_candidates = Vec::new();
+        let type_ref_dense = &self.dense_index.type_references;
+        for index in start_type_ref..type_ref_dense.len() {
+            let Some(handle) = type_ref_dense.handle_at(index) else {
+                continue;
+            };
+            let node = self.syntax.type_references.type_reference(handle);
             let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } = node else {
                 continue;
             };
@@ -1275,12 +1301,13 @@ impl<'a> SideTableContext<'a> {
                         })
                 });
                 if concrete_scalar_domain {
-                    candidates.push((scalar, arg_ref));
+                    generic_candidates.push((scalar, arg_ref));
                 }
             }
         }
+        let mut data_field_candidates = Vec::new();
         let mut field_refs = Vec::new();
-        for &item_handle in self.syntax.root_item_handles() {
+        for &item_handle in &self.syntax.root_item_handles()[start_root_item..] {
             if let Item::Data(data) = self.syntax.items.item(item_handle) {
                 for member in self.syntax.items.data_members(data.members) {
                     match member {
@@ -1332,12 +1359,15 @@ impl<'a> SideTableContext<'a> {
                     })
             });
             if concrete_scalar_domain {
-                candidates.push((scalar, arg_ref));
+                data_field_candidates.push((scalar, arg_ref));
             }
         }
         let mut mutable_refs = Vec::new();
-        for (_, node) in self.syntax.type_references.iter_type_references() {
-            match node {
+        for index in start_type_ref..type_ref_dense.len() {
+            let Some(handle) = type_ref_dense.handle_at(index) else {
+                continue;
+            };
+            match self.syntax.type_references.type_reference(handle) {
                 syntax_trees::types::TypeReferenceNode::Reference {
                     access:
                         language_core::ReferenceAccess::Mutable
@@ -1353,7 +1383,7 @@ impl<'a> SideTableContext<'a> {
             }
         }
         let mut stmt_worklist: Vec<syntax_trees::statement::StatementHandle> = Vec::new();
-        for &item_handle in self.syntax.root_item_handles() {
+        for &item_handle in &self.syntax.root_item_handles()[start_root_item..] {
             if let Item::Machine(machine) = self.syntax.items.item(item_handle) {
                 for &state_handle in self.syntax.items.state_handles(machine.states) {
                     let state = self.syntax.items.state(state_handle);
@@ -1361,8 +1391,14 @@ impl<'a> SideTableContext<'a> {
                 }
             }
         }
-        for (_, expr) in self.syntax.expressions.iter_expressions() {
-            if let syntax_trees::expression::ExpressionNode::Block(block) = expr {
+        let expr_dense = &self.dense_index.expressions;
+        for index in start_expression..expr_dense.len() {
+            let Some(handle) = expr_dense.handle_at(index) else {
+                continue;
+            };
+            if let syntax_trees::expression::ExpressionNode::Block(block) =
+                self.syntax.expressions.expression(handle)
+            {
                 stmt_worklist
                     .extend_from_slice(self.syntax.statements.block_statements(block.statements));
             }
@@ -1377,6 +1413,7 @@ impl<'a> SideTableContext<'a> {
                 }
             }
         }
+        let mut mutable_candidates = Vec::new();
         for arg_ref in mutable_refs {
             if !arg_ref.is_valid() {
                 continue;
@@ -1420,12 +1457,14 @@ impl<'a> SideTableContext<'a> {
                     })
             });
             if has_predicate && all_plain_scalar {
-                candidates.push((scalar, arg_ref));
+                mutable_candidates.push((scalar, arg_ref));
             }
         }
-        for (scalar, arg_ref) in candidates {
-            let _ = self.resident_qualification(machine_id, scalar, arg_ref, &[]);
-        }
+        (
+            generic_candidates,
+            data_field_candidates,
+            mutable_candidates,
+        )
     }
 
     pub(in super::super) fn resident_qualification(

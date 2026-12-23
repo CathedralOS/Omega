@@ -30,6 +30,7 @@ fn build_defaults<'a>(
         })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn install(
     module: &TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
@@ -38,34 +39,45 @@ pub(crate) fn install(
     sources: &mut IdTable<MachineId, MachineSources>,
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
     dirty: &[usize],
+    finished_slots: &[bool],
+    spliced_origins: &[(MachineId, semantic_vocabulary::OperationId, u32, u32)],
     parallel: bool,
 ) -> Checked<(
     Option<terminal_semantics::ReusableModuleAnalyses>,
     Vec<(MachineId, semantic_vocabulary::OperationId, u32, u32)>,
 )> {
     let type_index = StructuralTypeIndex::new(&module.types.structural_types);
+    let is_finished = |slot: usize| finished_slots.get(slot).copied().unwrap_or(false);
     let defaults = if parallel && module.machines.len() >= 2 {
         use worker_budget::prelude::*;
         module
             .machines
             .par_iter()
+            .enumerate()
             .with_max_len(1)
-            .map(|machine| {
+            .map(|(slot, machine)| {
+                if is_finished(slot) {
+                    return Ok(None);
+                }
                 let required = build_defaults(module, machine, &type_index)?;
                 let needs_borrowed = required.needs_borrowed_storage();
                 let has_borrowed_read = required.has_borrowed_read_source();
-                Ok((required, needs_borrowed, has_borrowed_read))
+                Ok(Some((required, needs_borrowed, has_borrowed_read)))
             })
             .collect::<Checked<Vec<_>>>()?
     } else {
         module
             .machines
             .iter()
-            .map(|machine| {
+            .enumerate()
+            .map(|(slot, machine)| {
+                if is_finished(slot) {
+                    return Ok(None);
+                }
                 let required = build_defaults(module, machine, &type_index)?;
                 let needs_borrowed = required.needs_borrowed_storage();
                 let has_borrowed_read = required.has_borrowed_read_source();
-                Ok((required, needs_borrowed, has_borrowed_read))
+                Ok(Some((required, needs_borrowed, has_borrowed_read)))
             })
             .collect::<Checked<Vec<_>>>()?
     };
@@ -73,7 +85,13 @@ pub(crate) fn install(
         .machines
         .iter()
         .zip(&defaults)
-        .filter(|(_, (_, needs_borrowed, has_borrowed_read))| *needs_borrowed || *has_borrowed_read)
+        .filter(|(_, entry)| {
+            entry
+                .as_ref()
+                .is_some_and(|(_, needs_borrowed, has_borrowed_read)| {
+                    *needs_borrowed || *has_borrowed_read
+                })
+        })
         .map(|(machine, _)| machine.id);
     let no_graph = |error: terminal_semantics::descriptor_results::DescriptorGraphError| {
         if matches!(
@@ -287,33 +305,60 @@ pub(crate) fn install(
                     .zip(sources.iter_mut().map(|(_, source)| source)),
             )
             .collect();
-        let results: Vec<Checked<(MachineId, Vec<(semantic_vocabulary::OperationId, u32, u32)>)>> =
-            work.into_par_iter()
-                .with_max_len(1)
-                .map_init(
-                    || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
-                    |references, ((machine, (required, _, has_borrowed_read)), (machine_tables, source))| {
-                        install_machine(
-                            machine,
-                            required,
-                            has_borrowed_read,
-                            machine_tables,
-                            source,
-                            references,
-                        )
-                        .map(|origins| (machine.id, origins))
-                    },
-                )
-                .collect();
+        let results: Vec<
+            Checked<(
+                MachineId,
+                Option<Vec<(semantic_vocabulary::OperationId, u32, u32)>>,
+            )>,
+        > = work
+            .into_par_iter()
+            .with_max_len(1)
+            .map_init(
+                || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
+                |references, ((machine, entry), (machine_tables, source))| {
+                    let Some((required, _, has_borrowed_read)) = entry else {
+                        return Ok((machine.id, None));
+                    };
+                    install_machine(
+                        machine,
+                        required,
+                        has_borrowed_read,
+                        machine_tables,
+                        source,
+                        references,
+                    )
+                    .map(|origins| (machine.id, Some(origins)))
+                },
+            )
+            .collect();
         for result in results {
             let (machine_id, origins) = result?;
-            for (operation_id, clause, authored) in origins {
-                data_requires_origins.push((machine_id, operation_id, clause, authored));
+            match origins {
+                Some(origins) => {
+                    for (operation_id, clause, authored) in origins {
+                        data_requires_origins.push((machine_id, operation_id, clause, authored));
+                    }
+                }
+                None => {
+                    for &(owner, operation_id, clause, authored) in spliced_origins {
+                        if owner == machine_id {
+                            data_requires_origins.push((owner, operation_id, clause, authored));
+                        }
+                    }
+                }
             }
         }
     } else {
         let mut references = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
-        for (machine, (required, _, has_borrowed_read)) in module.machines.iter().zip(defaults) {
+        for (machine, entry) in module.machines.iter().zip(defaults) {
+            let Some((required, _, has_borrowed_read)) = entry else {
+                for &(owner, operation_id, clause, authored) in spliced_origins {
+                    if owner == machine.id {
+                        data_requires_origins.push((owner, operation_id, clause, authored));
+                    }
+                }
+                continue;
+            };
             let machine_tables = tables
                 .machines
                 .get_mut(machine.id)
@@ -460,6 +505,8 @@ mod tests {
             &mut tables,
             &mut sources,
             None,
+            &[],
+            &[],
             &[],
             false,
         ) {

@@ -19,6 +19,8 @@ pub(crate) struct BuildPrelude {
     node_count: u64,
     declarations: symbol_resolved_trees_to_typed_trees::BuildTypeDeclarations,
     prepared: typed_trees_to_prepared_typed_trees::PreparedBuildPrelude,
+    lowered_declarations: Option<prepared_typed_trees_to_lowered_program::BuildPreludeDeclarations>,
+    finished_prelude_storage: prepared_typed_trees_to_lowered_program::FinishedPreludeStorageLedger,
     verified_prelude: lowered_program_to_checked_program::VerifiedPreludeLedger,
 }
 
@@ -43,6 +45,15 @@ fn type_counts(program: &TypedSyntaxProgram, base: Option<&BuildPrelude>) -> Bou
 }
 
 impl BuildPrelude {
+    pub(super) fn prelude_lowering_reuse(
+        &self,
+    ) -> prepared_typed_trees_to_lowered_program::BuildPreludeLoweringReuse<'_> {
+        prepared_typed_trees_to_lowered_program::BuildPreludeLoweringReuse {
+            declarations: self.lowered_declarations.as_ref(),
+            finished_storage: Some(&self.finished_prelude_storage),
+        }
+    }
+
     pub(super) fn verified_prelude(
         &self,
     ) -> &lowered_program_to_checked_program::VerifiedPreludeLedger {
@@ -120,7 +131,17 @@ impl BuildPrelude {
                 )
             },
         );
-        prepared.is_ok().then_some(Self {
+        if !prepared.is_ok() {
+            return None;
+        }
+        let lowered_declarations =
+            prepared_typed_trees_to_lowered_program::BuildPreludeDeclarations::prepare(
+                &program.ast,
+                &program.dense_index,
+                &program.resolved,
+                &program.typed,
+            );
+        Some(Self {
             files,
             imports,
             symbols: index,
@@ -130,6 +151,9 @@ impl BuildPrelude {
             ast: program.ast,
             tables: storage::BuildTables::new(program.resolved, program.typed),
             prepared,
+            lowered_declarations,
+            finished_prelude_storage:
+                prepared_typed_trees_to_lowered_program::FinishedPreludeStorageLedger::new(),
             verified_prelude: lowered_program_to_checked_program::VerifiedPreludeLedger::new(),
         })
     }

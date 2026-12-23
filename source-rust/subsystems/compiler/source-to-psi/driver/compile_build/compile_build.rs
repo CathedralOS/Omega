@@ -373,9 +373,7 @@ impl SideTableBuildInterval {
             ProofWorkPolicy, judge_publication, judge_publication_with_verified_prelude,
         };
         use prepared_source::side_table::SpecId;
-        use prepared_typed_trees_to_lowered_program::{
-            SideTableLoweringInput, lower_from_side_tables_with_providers_publication_and_calls,
-        };
+        use prepared_typed_trees_to_lowered_program::SideTableLoweringInput;
         use syntax_trees::item::Item;
 
         let entry_item = match entry {
@@ -608,13 +606,20 @@ impl SideTableBuildInterval {
                         prepared: &prepared,
                         entry_specialization: Some(entry_specialization),
                     };
-                    lower_from_side_tables_with_providers_publication_and_calls(
+                    let prelude_reuse = frontend
+                        .as_ref()
+                        .and_then(|shared| shared.build.get())
+                        .and_then(Option::as_ref)
+                        .map(|prefix| prefix.prelude_lowering_reuse())
+                        .unwrap_or_default();
+                    prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_providers_publication_calls_and_prelude(
                         input,
                         files.as_ref(),
                         &provider_conformance_symbols,
                         &[],
                         &prepared_provider_selections,
                         publication,
+                        prelude_reuse,
                     )
                     .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
                 },

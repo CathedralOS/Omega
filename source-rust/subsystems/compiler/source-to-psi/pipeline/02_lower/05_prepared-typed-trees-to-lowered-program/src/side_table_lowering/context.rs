@@ -1210,8 +1210,6 @@ impl<'a> SideTableContext<'a> {
         typed: &'a TypedSideTable,
         prepared: &'a PreparedSideTable,
     ) -> Self {
-        let initial_symbol_capacity = typed.symbol_types.len().max(64);
-        let initial_type_capacity = typed.type_pool.rows.len().max(32);
         let mut member_parameters = Vec::new();
         let mut local_aliases = Vec::new();
         for item in syntax.root_items() {
@@ -1251,6 +1249,70 @@ impl<'a> SideTableContext<'a> {
         local_aliases.sort_by_key(|&(key, _)| key);
         member_parameters.sort_by_key(|&(span, _)| span);
         member_parameters.dedup_by_key(|row| row.0);
+        Self::with_prescanned(
+            syntax,
+            dense_index,
+            resolved,
+            typed,
+            prepared,
+            member_parameters,
+            local_aliases,
+        )
+    }
+
+    pub(super) fn from_prelude_snapshot(
+        syntax: &'a SyntaxTrees,
+        dense_index: &'a DenseSyntaxIndex,
+        resolved: &'a ResolvedSideTable,
+        typed: &'a TypedSideTable,
+        prepared: &'a PreparedSideTable,
+        snapshot: &'a super::prelude_declarations::BuildPreludeDeclarations,
+    ) -> Self {
+        let mut local_aliases = Vec::with_capacity(snapshot.local_alias_items.len());
+        for &item_handle in &snapshot.local_alias_items {
+            if let Item::TypeAlias(alias) = syntax.items.item(item_handle) {
+                let target = if alias.expansion.is_valid() {
+                    alias.expansion
+                } else {
+                    alias.authored_expansion
+                };
+                if target.is_valid() {
+                    let key = (
+                        alias.name.source_span().source_id.0,
+                        alias.name.as_str(syntax),
+                    );
+                    local_aliases.push((key, target));
+                }
+            }
+        }
+        local_aliases.sort_by_key(|&(key, _)| key);
+        let mut context = Self::with_prescanned(
+            syntax,
+            dense_index,
+            resolved,
+            typed,
+            prepared,
+            snapshot.member_parameters.clone(),
+            local_aliases,
+        );
+        context.defaults = &snapshot.defaults;
+        context
+    }
+
+    fn with_prescanned(
+        syntax: &'a SyntaxTrees,
+        dense_index: &'a DenseSyntaxIndex,
+        resolved: &'a ResolvedSideTable,
+        typed: &'a TypedSideTable,
+        prepared: &'a PreparedSideTable,
+        member_parameters: Vec<(
+            (usize, usize, usize),
+            arena::HandleSpan<syntax_trees::item::TypeParameter>,
+        )>,
+        local_aliases: Vec<((usize, &'a str), syntax_trees::types::TypeReferenceHandle)>,
+    ) -> Self {
+        let initial_symbol_capacity = typed.symbol_types.len().max(64);
+        let initial_type_capacity = typed.type_pool.rows.len().max(32);
         Self {
             member_parameters,
             local_aliases,
@@ -1650,6 +1712,121 @@ impl<'a> SideTableContext<'a> {
     pub(crate) fn register_builtin_signed_width_symbol(&mut self, symbol_id: u32) {
         if symbol_id != 0 && !self.builtin_signed_width_symbols.contains(&symbol_id) {
             self.builtin_signed_width_symbols.push(symbol_id);
+        }
+    }
+
+    pub(super) fn register_preindexed_builtin_atomic_record(
+        &mut self,
+        symbol_id: u32,
+        name: &str,
+        cell: semantic_vocabulary::AtomicCellType,
+    ) {
+        if symbol_id == 0
+            || self.record_for_symbol(symbol_id).is_some()
+            || self.item_for_symbol(symbol_id).is_some()
+        {
+            return;
+        }
+        let record_id = self.push_derived_record(
+            crate::body::RecordType {
+                declaration_identity: crate::body::RecordIdentity::Structural,
+                multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+                cleanup: None,
+                identity: name.to_owned(),
+                shape: crate::body::StorageShape::AtomicCell(
+                    cell,
+                    crate::body::Qualification::NONE,
+                ),
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            LoweredRecordMetadata {
+                owner: None,
+                field_names: Vec::new(),
+                case_names: Vec::new(),
+                case_field_names: Default::default(),
+            },
+        );
+        self.bind_symbol_record(symbol_id, record_id);
+    }
+
+    pub(super) fn export_symbol_item_bindings(&self) -> Vec<(u32, ItemHandle)> {
+        self.symbol_to_item
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, item)| item.map(|handle| ((slot + 1) as u32, handle)))
+            .collect()
+    }
+
+    pub(super) fn export_conformance_member_bindings(&self) -> Vec<(u32, ItemHandle, usize)> {
+        self.symbol_to_conformance_member
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, entry)| {
+                entry.map(|(handle, index)| ((slot + 1) as u32, handle, index))
+            })
+            .collect()
+    }
+
+    pub(super) fn export_enclosing_parameter_bindings(
+        &self,
+    ) -> Vec<(usize, arena::HandleSpan<syntax_trees::item::TypeParameter>)> {
+        self.enclosing_parameters
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, span)| span.map(|s| (slot, s)))
+            .collect()
+    }
+
+    pub(super) fn export_callable_signature_bindings(&self) -> Vec<(u32, StateSignatureHandle)> {
+        self.type_to_callable_signature.clone()
+    }
+
+    pub(super) fn export_builtin_atomic_generic_symbols(&self) -> Vec<u32> {
+        self.builtin_atomic_generic_symbols.clone()
+    }
+
+    pub(super) fn export_builtin_unsigned_width_symbols(&self) -> Vec<u32> {
+        self.builtin_unsigned_width_symbols.clone()
+    }
+
+    pub(super) fn export_builtin_signed_width_symbols(&self) -> Vec<u32> {
+        self.builtin_signed_width_symbols.clone()
+    }
+
+    pub(super) fn restore_prelude_pass1_bindings(
+        &mut self,
+        snapshot: &super::prelude_declarations::BuildPreludeDeclarations,
+    ) {
+        for &(symbol_id, handle) in &snapshot.symbol_item_bindings {
+            self.bind_symbol_item(symbol_id, handle);
+        }
+        for &(symbol_id, handle, member_index) in &snapshot.conformance_member_bindings {
+            self.bind_conformance_member(symbol_id, handle, member_index);
+        }
+        for &(slot, span) in &snapshot.enclosing_parameter_bindings {
+            if let Some(target) = self.enclosing_parameters.get_mut(slot) {
+                *target = Some(span);
+            }
+        }
+        for &(symbol_id, handle) in &snapshot.domain_bindings {
+            if let Item::Domain(domain_def) = self.syntax.items.item(handle) {
+                let name = domain_def.name.as_str(self.syntax);
+                self.bind_domain(symbol_id, name, handle);
+            }
+        }
+        for &handle in &snapshot.const_item_handles {
+            if let Item::Const(const_def) = self.syntax.items.item(handle) {
+                let name = const_def.name.as_str(self.syntax);
+                self.bind_const_item(name, handle);
+            }
+        }
+        for &(raw_type_id, signature) in &snapshot.callable_signature_bindings {
+            if let Some(type_id) = typed_trees::side_table::TypeId::new(raw_type_id) {
+                self.bind_callable_signature(type_id, signature);
+            }
         }
     }
 }
