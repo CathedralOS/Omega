@@ -1,6 +1,7 @@
 // Pure-Omega allocation-free BLAKE3 256-bit streaming hash.
 // Implements the full BLAKE3 compression function and binary Merkle tree
 // (up to 2^32 chunks = 4 TiB with a fixed 33-entry chaining-value stack).
+use collections/byte_observation.omg as byte_obs;
 use math/nat.omg;
 
 const IV0: u32 = 0x6a09e667u32;
@@ -68,35 +69,15 @@ machine zero_hasher_block(
     hasher: @mutable Hasher
 )
     reaches none {
-    clear_loop(hasher, 0u64)
-
-    machine clear_loop(
-        hasher: @mutable Hasher,
-        idx: u64
-    )
-        requires idx <= 64u64
-        reaches none
-        terminates by idx -> |nat|::Nat::IncreasingTo(64u64) {
-        transition idx < 64u64 {
-            true -> step(hasher, idx),
-            _ -> done()
-        }
-    }
-
-    machine step(
-        hasher: @mutable Hasher,
-        idx: u64
-    )
-        requires idx < 64u64
-        reaches none
-        terminates by idx -> |nat|::Nat::IncreasingTo(64u64) {
-        hasher.block[idx] = 0u8;
-        clear_loop(hasher, idx + 1u64)
-    }
-
-    machine done()
-        reaches none {
-    }
+    let block_bytes: @mutable [u8] = @mutable hasher.block[..];
+    |byte_obs|::store_u64_le(block_bytes, 0u64, 0u64);
+    |byte_obs|::store_u64_le(block_bytes, 8u64, 0u64);
+    |byte_obs|::store_u64_le(block_bytes, 16u64, 0u64);
+    |byte_obs|::store_u64_le(block_bytes, 24u64, 0u64);
+    |byte_obs|::store_u64_le(block_bytes, 32u64, 0u64);
+    |byte_obs|::store_u64_le(block_bytes, 40u64, 0u64);
+    |byte_obs|::store_u64_le(block_bytes, 48u64, 0u64);
+    |byte_obs|::store_u64_le(block_bytes, 56u64, 0u64);
 }
 
 public machine init(
@@ -122,211 +103,6 @@ public machine reset(
     hasher.blocks_compressed = 0u64;
     hasher.chunk_counter = 0u64;
     hasher.stack_len = 0u64;
-}
-
-machine round_step(
-    state: @mutable [u32; 16],
-    m0: u32,
-    m1: u32,
-    m2: u32,
-    m3: u32,
-    m4: u32,
-    m5: u32,
-    m6: u32,
-    m7: u32,
-    m8: u32,
-    m9: u32,
-    m10: u32,
-    m11: u32,
-    m12: u32,
-    m13: u32,
-    m14: u32,
-    m15: u32
-)
-    reaches none {
-    mutable s0: u32 = state [0];
-    mutable s1: u32 = state [1];
-    mutable s2: u32 = state [2];
-    mutable s3: u32 = state [3];
-    mutable s4: u32 = state [4];
-    mutable s5: u32 = state [5];
-    mutable s6: u32 = state [6];
-    mutable s7: u32 = state [7];
-    mutable s8: u32 = state [8];
-    mutable s9: u32 = state [9];
-    mutable s10: u32 = state [10];
-    mutable s11: u32 = state [11];
-    mutable s12: u32 = state [12];
-    mutable s13: u32 = state [13];
-    mutable s14: u32 = state [14];
-    mutable s15: u32 = state [15];
-
-    // Column 0: (0, 4, 8, 12, m0, m1)
-    s0 = s0 +% s4 +% m0;
-    let r0a: u32 = s12 ^ s0;
-    s12 = (r0a >> 16u32) | (r0a <<% 16u32);
-    s8 = s8 +% s12;
-    let r0b: u32 = s4 ^ s8;
-    s4 = (r0b >> 12u32) | (r0b <<% 20u32);
-    s0 = s0 +% s4 +% m1;
-    let r0c: u32 = s12 ^ s0;
-    s12 = (r0c >> 8u32) | (r0c <<% 24u32);
-    s8 = s8 +% s12;
-    let r0d: u32 = s4 ^ s8;
-    s4 = (r0d >> 7u32) | (r0d <<% 25u32);
-
-    // Column 1: (1, 5, 9, 13, m2, m3)
-    s1 = s1 +% s5 +% m2;
-    let r1a: u32 = s13 ^ s1;
-    s13 = (r1a >> 16u32) | (r1a <<% 16u32);
-    s9 = s9 +% s13;
-    let r1b: u32 = s5 ^ s9;
-    s5 = (r1b >> 12u32) | (r1b <<% 20u32);
-    s1 = s1 +% s5 +% m3;
-    let r1c: u32 = s13 ^ s1;
-    s13 = (r1c >> 8u32) | (r1c <<% 24u32);
-    s9 = s9 +% s13;
-    let r1d: u32 = s5 ^ s9;
-    s5 = (r1d >> 7u32) | (r1d <<% 25u32);
-
-    // Column 2: (2, 6, 10, 14, m4, m5)
-    s2 = s2 +% s6 +% m4;
-    let r2a: u32 = s14 ^ s2;
-    s14 = (r2a >> 16u32) | (r2a <<% 16u32);
-    s10 = s10 +% s14;
-    let r2b: u32 = s6 ^ s10;
-    s6 = (r2b >> 12u32) | (r2b <<% 20u32);
-    s2 = s2 +% s6 +% m5;
-    let r2c: u32 = s14 ^ s2;
-    s14 = (r2c >> 8u32) | (r2c <<% 24u32);
-    s10 = s10 +% s14;
-    let r2d: u32 = s6 ^ s10;
-    s6 = (r2d >> 7u32) | (r2d <<% 25u32);
-
-    // Column 3: (3, 7, 11, 15, m6, m7)
-    s3 = s3 +% s7 +% m6;
-    let r3a: u32 = s15 ^ s3;
-    s15 = (r3a >> 16u32) | (r3a <<% 16u32);
-    s11 = s11 +% s15;
-    let r3b: u32 = s7 ^ s11;
-    s7 = (r3b >> 12u32) | (r3b <<% 20u32);
-    s3 = s3 +% s7 +% m7;
-    let r3c: u32 = s15 ^ s3;
-    s15 = (r3c >> 8u32) | (r3c <<% 24u32);
-    s11 = s11 +% s15;
-    let r3d: u32 = s7 ^ s11;
-    s7 = (r3d >> 7u32) | (r3d <<% 25u32);
-
-    // Diagonal 0: (0, 5, 10, 15, m8, m9)
-    s0 = s0 +% s5 +% m8;
-    let r4a: u32 = s15 ^ s0;
-    s15 = (r4a >> 16u32) | (r4a <<% 16u32);
-    s10 = s10 +% s15;
-    let r4b: u32 = s5 ^ s10;
-    s5 = (r4b >> 12u32) | (r4b <<% 20u32);
-    s0 = s0 +% s5 +% m9;
-    let r4c: u32 = s15 ^ s0;
-    s15 = (r4c >> 8u32) | (r4c <<% 24u32);
-    s10 = s10 +% s15;
-    let r4d: u32 = s5 ^ s10;
-    s5 = (r4d >> 7u32) | (r4d <<% 25u32);
-
-    // Diagonal 1: (1, 6, 11, 12, m10, m11)
-    s1 = s1 +% s6 +% m10;
-    let r5a: u32 = s12 ^ s1;
-    s12 = (r5a >> 16u32) | (r5a <<% 16u32);
-    s11 = s11 +% s12;
-    let r5b: u32 = s6 ^ s11;
-    s6 = (r5b >> 12u32) | (r5b <<% 20u32);
-    s1 = s1 +% s6 +% m11;
-    let r5c: u32 = s12 ^ s1;
-    s12 = (r5c >> 8u32) | (r5c <<% 24u32);
-    s11 = s11 +% s12;
-    let r5d: u32 = s6 ^ s11;
-    s6 = (r5d >> 7u32) | (r5d <<% 25u32);
-
-    // Diagonal 2: (2, 7, 8, 13, m12, m13)
-    s2 = s2 +% s7 +% m12;
-    let r6a: u32 = s13 ^ s2;
-    s13 = (r6a >> 16u32) | (r6a <<% 16u32);
-    s8 = s8 +% s13;
-    let r6b: u32 = s7 ^ s8;
-    s7 = (r6b >> 12u32) | (r6b <<% 20u32);
-    s2 = s2 +% s7 +% m13;
-    let r6c: u32 = s13 ^ s2;
-    s13 = (r6c >> 8u32) | (r6c <<% 24u32);
-    s8 = s8 +% s13;
-    let r6d: u32 = s7 ^ s8;
-    s7 = (r6d >> 7u32) | (r6d <<% 25u32);
-
-    // Diagonal 3: (3, 4, 9, 14, m14, m15)
-    s3 = s3 +% s4 +% m14;
-    let r7a: u32 = s14 ^ s3;
-    s14 = (r7a >> 16u32) | (r7a <<% 16u32);
-    s9 = s9 +% s14;
-    let r7b: u32 = s4 ^ s9;
-    s4 = (r7b >> 12u32) | (r7b <<% 20u32);
-    s3 = s3 +% s4 +% m15;
-    let r7c: u32 = s14 ^ s3;
-    s14 = (r7c >> 8u32) | (r7c <<% 24u32);
-    s9 = s9 +% s14;
-    let r7d: u32 = s4 ^ s9;
-    s4 = (r7d >> 7u32) | (r7d <<% 25u32);
-
-    state [0] = s0;
-    state [1] = s1;
-    state [2] = s2;
-    state [3] = s3;
-    state [4] = s4;
-    state [5] = s5;
-    state [6] = s6;
-    state [7] = s7;
-    state [8] = s8;
-    state [9] = s9;
-    state [10] = s10;
-    state [11] = s11;
-    state [12] = s12;
-    state [13] = s13;
-    state [14] = s14;
-    state [15] = s15;
-}
-
-machine read_le_u32_hasher(
-    hasher: @Hasher,
-    word_index: u64
-) -> u32
-    requires word_index < 16u64
-    reaches none {
-    let base: u64 = word_index * 4u64;
-    let b0: u32 = hasher.block[base] as u32;
-    let b1: u32 = hasher.block[base + 1u64] as u32;
-    let b2: u32 = hasher.block[base + 2u64] as u32;
-    let b3: u32 = hasher.block[base + 3u64] as u32;
-    b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
-}
-
-machine load_slice_block_words(
-    block: @[u8],
-    out: @mutable [u32; 16]
-)
-    requires block.length == BLOCK_LEN
-    reaches none {
-    out[0] = (block[0] as u32) | ((block[1] as u32) << 8u32) | ((block[2] as u32) << 16u32) | ((block[3] as u32) << 24u32);
-    out[1] = (block[4] as u32) | ((block[5] as u32) << 8u32) | ((block[6] as u32) << 16u32) | ((block[7] as u32) << 24u32);
-    out[2] = (block[8] as u32) | ((block[9] as u32) << 8u32) | ((block[10] as u32) << 16u32) | ((block[11] as u32) << 24u32);
-    out[3] = (block[12] as u32) | ((block[13] as u32) << 8u32) | ((block[14] as u32) << 16u32) | ((block[15] as u32) << 24u32);
-    out[4] = (block[16] as u32) | ((block[17] as u32) << 8u32) | ((block[18] as u32) << 16u32) | ((block[19] as u32) << 24u32);
-    out[5] = (block[20] as u32) | ((block[21] as u32) << 8u32) | ((block[22] as u32) << 16u32) | ((block[23] as u32) << 24u32);
-    out[6] = (block[24] as u32) | ((block[25] as u32) << 8u32) | ((block[26] as u32) << 16u32) | ((block[27] as u32) << 24u32);
-    out[7] = (block[28] as u32) | ((block[29] as u32) << 8u32) | ((block[30] as u32) << 16u32) | ((block[31] as u32) << 24u32);
-    out[8] = (block[32] as u32) | ((block[33] as u32) << 8u32) | ((block[34] as u32) << 16u32) | ((block[35] as u32) << 24u32);
-    out[9] = (block[36] as u32) | ((block[37] as u32) << 8u32) | ((block[38] as u32) << 16u32) | ((block[39] as u32) << 24u32);
-    out[10] = (block[40] as u32) | ((block[41] as u32) << 8u32) | ((block[42] as u32) << 16u32) | ((block[43] as u32) << 24u32);
-    out[11] = (block[44] as u32) | ((block[45] as u32) << 8u32) | ((block[46] as u32) << 16u32) | ((block[47] as u32) << 24u32);
-    out[12] = (block[48] as u32) | ((block[49] as u32) << 8u32) | ((block[50] as u32) << 16u32) | ((block[51] as u32) << 24u32);
-    out[13] = (block[52] as u32) | ((block[53] as u32) << 8u32) | ((block[54] as u32) << 16u32) | ((block[55] as u32) << 24u32);
-    out[14] = (block[56] as u32) | ((block[57] as u32) << 8u32) | ((block[58] as u32) << 16u32) | ((block[59] as u32) << 24u32);
-    out[15] = (block[60] as u32) | ((block[61] as u32) << 8u32) | ((block[62] as u32) << 16u32) | ((block[63] as u32) << 24u32);
 }
 
 machine load_padded_block_words_into(
@@ -377,22 +153,23 @@ machine load_block_words_into(
     out: @mutable [u32; 16]
 )
     reaches none {
-    out[0] = read_le_u32_hasher(hasher, 0u64);
-    out[1] = read_le_u32_hasher(hasher, 1u64);
-    out[2] = read_le_u32_hasher(hasher, 2u64);
-    out[3] = read_le_u32_hasher(hasher, 3u64);
-    out[4] = read_le_u32_hasher(hasher, 4u64);
-    out[5] = read_le_u32_hasher(hasher, 5u64);
-    out[6] = read_le_u32_hasher(hasher, 6u64);
-    out[7] = read_le_u32_hasher(hasher, 7u64);
-    out[8] = read_le_u32_hasher(hasher, 8u64);
-    out[9] = read_le_u32_hasher(hasher, 9u64);
-    out[10] = read_le_u32_hasher(hasher, 10u64);
-    out[11] = read_le_u32_hasher(hasher, 11u64);
-    out[12] = read_le_u32_hasher(hasher, 12u64);
-    out[13] = read_le_u32_hasher(hasher, 13u64);
-    out[14] = read_le_u32_hasher(hasher, 14u64);
-    out[15] = read_le_u32_hasher(hasher, 15u64);
+    let block_bytes: @[u8] = @hasher.block[..];
+    out[0] = |byte_obs|::load_u32_le(block_bytes, 0u64);
+    out[1] = |byte_obs|::load_u32_le(block_bytes, 4u64);
+    out[2] = |byte_obs|::load_u32_le(block_bytes, 8u64);
+    out[3] = |byte_obs|::load_u32_le(block_bytes, 12u64);
+    out[4] = |byte_obs|::load_u32_le(block_bytes, 16u64);
+    out[5] = |byte_obs|::load_u32_le(block_bytes, 20u64);
+    out[6] = |byte_obs|::load_u32_le(block_bytes, 24u64);
+    out[7] = |byte_obs|::load_u32_le(block_bytes, 28u64);
+    out[8] = |byte_obs|::load_u32_le(block_bytes, 32u64);
+    out[9] = |byte_obs|::load_u32_le(block_bytes, 36u64);
+    out[10] = |byte_obs|::load_u32_le(block_bytes, 40u64);
+    out[11] = |byte_obs|::load_u32_le(block_bytes, 44u64);
+    out[12] = |byte_obs|::load_u32_le(block_bytes, 48u64);
+    out[13] = |byte_obs|::load_u32_le(block_bytes, 52u64);
+    out[14] = |byte_obs|::load_u32_le(block_bytes, 56u64);
+    out[15] = |byte_obs|::load_u32_le(block_bytes, 60u64);
 }
 
 machine compress_into(
@@ -420,38 +197,710 @@ machine compress_into(
     let w13: u32 = words[13];
     let w14: u32 = words[14];
     let w15: u32 = words[15];
-    mutable s: [u32; 16];
-    s[0] = cv[0];
-    s[1] = cv[1];
-    s[2] = cv[2];
-    s[3] = cv[3];
-    s[4] = cv[4];
-    s[5] = cv[5];
-    s[6] = cv[6];
-    s[7] = cv[7];
-    s[8] = IV0;
-    s[9] = IV1;
-    s[10] = IV2;
-    s[11] = IV3;
-    s[12] = (counter & 0xffffffffu64) as u32;
-    s[13] = ((counter >> 32u64) & 0xffffffffu64) as u32;
-    s[14] = block_len;
-    s[15] = flags;
-    round_step(@mutable s, w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15);
-    round_step(@mutable s, w2, w6, w3, w10, w7, w0, w4, w13, w1, w11, w12, w5, w9, w14, w15, w8);
-    round_step(@mutable s, w3, w4, w10, w12, w13, w2, w7, w14, w6, w5, w9, w0, w11, w15, w8, w1);
-    round_step(@mutable s, w10, w7, w12, w9, w14, w3, w13, w15, w4, w0, w11, w2, w5, w8, w1, w6);
-    round_step(@mutable s, w12, w13, w9, w11, w15, w10, w14, w8, w7, w2, w5, w3, w0, w1, w6, w4);
-    round_step(@mutable s, w9, w14, w11, w5, w8, w12, w15, w1, w13, w3, w0, w10, w2, w6, w4, w7);
-    round_step(@mutable s, w11, w15, w5, w0, w1, w9, w8, w6, w14, w10, w2, w12, w3, w4, w7, w13);
-    out[0] = s[0] ^ s[8];
-    out[1] = s[1] ^ s[9];
-    out[2] = s[2] ^ s[10];
-    out[3] = s[3] ^ s[11];
-    out[4] = s[4] ^ s[12];
-    out[5] = s[5] ^ s[13];
-    out[6] = s[6] ^ s[14];
-    out[7] = s[7] ^ s[15];
+    mutable s0: u32 = cv[0];
+    mutable s1: u32 = cv[1];
+    mutable s2: u32 = cv[2];
+    mutable s3: u32 = cv[3];
+    mutable s4: u32 = cv[4];
+    mutable s5: u32 = cv[5];
+    mutable s6: u32 = cv[6];
+    mutable s7: u32 = cv[7];
+    mutable s8: u32 = IV0;
+    mutable s9: u32 = IV1;
+    mutable s10: u32 = IV2;
+    mutable s11: u32 = IV3;
+    mutable s12: u32 = (counter & 0xffffffffu64) as u32;
+    mutable s13: u32 = ((counter >> 32u64) & 0xffffffffu64) as u32;
+    mutable s14: u32 = block_len;
+    mutable s15: u32 = flags;
+    mutable tmp: u32 = 0u32;
+    // Round 1.
+    s0 = s0 +% s4 +% w0;
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s4 +% w1;
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s5 +% w2;
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s5 +% w3;
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s6 +% w4;
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s6 +% w5;
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s7 +% w6;
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s7 +% w7;
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s0 = s0 +% s5 +% w8;
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s5 +% w9;
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s6 +% w10;
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s6 +% w11;
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s7 +% w12;
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s7 +% w13;
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s4 +% w14;
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s4 +% w15;
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    // Round 2.
+    s0 = s0 +% s4 +% w2;
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s4 +% w6;
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s5 +% w3;
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s5 +% w10;
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s6 +% w7;
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s6 +% w0;
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s7 +% w4;
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s7 +% w13;
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s0 = s0 +% s5 +% w1;
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s5 +% w11;
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s6 +% w12;
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s6 +% w5;
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s7 +% w9;
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s7 +% w14;
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s4 +% w15;
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s4 +% w8;
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    // Round 3.
+    s0 = s0 +% s4 +% w3;
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s4 +% w4;
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s5 +% w10;
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s5 +% w12;
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s6 +% w13;
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s6 +% w2;
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s7 +% w7;
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s7 +% w14;
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s0 = s0 +% s5 +% w6;
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s5 +% w5;
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s6 +% w9;
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s6 +% w0;
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s7 +% w11;
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s7 +% w15;
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s4 +% w8;
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s4 +% w1;
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    // Round 4.
+    s0 = s0 +% s4 +% w10;
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s4 +% w7;
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s5 +% w12;
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s5 +% w9;
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s6 +% w14;
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s6 +% w3;
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s7 +% w13;
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s7 +% w15;
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s0 = s0 +% s5 +% w4;
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s5 +% w0;
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s6 +% w11;
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s6 +% w2;
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s7 +% w5;
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s7 +% w8;
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s4 +% w1;
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s4 +% w6;
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    // Round 5.
+    s0 = s0 +% s4 +% w12;
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s4 +% w13;
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s5 +% w9;
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s5 +% w11;
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s6 +% w15;
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s6 +% w10;
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s7 +% w14;
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s7 +% w8;
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s0 = s0 +% s5 +% w7;
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s5 +% w2;
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s6 +% w5;
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s6 +% w3;
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s7 +% w0;
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s7 +% w1;
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s4 +% w6;
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s4 +% w4;
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    // Round 6.
+    s0 = s0 +% s4 +% w9;
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s4 +% w14;
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s5 +% w11;
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s5 +% w5;
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s6 +% w8;
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s6 +% w12;
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s7 +% w15;
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s7 +% w1;
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s0 = s0 +% s5 +% w13;
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s5 +% w3;
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s6 +% w0;
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s6 +% w10;
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s7 +% w2;
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s7 +% w6;
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s4 +% w4;
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s4 +% w7;
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    // Round 7.
+    s0 = s0 +% s4 +% w11;
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s4 +% w15;
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s5 +% w5;
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s5 +% w0;
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s6 +% w1;
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s6 +% w9;
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s7 +% w8;
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s7 +% w6;
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s0 = s0 +% s5 +% w14;
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s5 +% w10;
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s6 +% w2;
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s6 +% w12;
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s7 +% w3;
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s7 +% w4;
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s4 +% w7;
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s4 +% w13;
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    out[0] = s0 ^ s8;
+    out[1] = s1 ^ s9;
+    out[2] = s2 ^ s10;
+    out[3] = s3 ^ s11;
+    out[4] = s4 ^ s12;
+    out[5] = s5 ^ s13;
+    out[6] = s6 ^ s14;
+    out[7] = s7 ^ s15;
 }
 
 machine compress_parent_into(
@@ -691,6 +1140,720 @@ machine flush_words(
     }
 }
 
+machine compress_slice_in_place(
+    cv: @mutable [u32; 8],
+    block: @[u8],
+    counter: u64,
+    flags: u32
+)
+    requires block.length == BLOCK_LEN
+    reaches none {
+    mutable s0: u32 = cv[0];
+    mutable s1: u32 = cv[1];
+    mutable s2: u32 = cv[2];
+    mutable s3: u32 = cv[3];
+    mutable s4: u32 = cv[4];
+    mutable s5: u32 = cv[5];
+    mutable s6: u32 = cv[6];
+    mutable s7: u32 = cv[7];
+    mutable s8: u32 = IV0;
+    mutable s9: u32 = IV1;
+    mutable s10: u32 = IV2;
+    mutable s11: u32 = IV3;
+    mutable s12: u32 = (counter & 0xffffffffu64) as u32;
+    mutable s13: u32 = ((counter >> 32u64) & 0xffffffffu64) as u32;
+    mutable s14: u32 = 64u32;
+    mutable s15: u32 = flags;
+    mutable tmp: u32 = 0u32;
+    // Round 1.
+    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 0u64);
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 4u64);
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 8u64);
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 12u64);
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 16u64);
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 20u64);
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 24u64);
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 28u64);
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 32u64);
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 36u64);
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 40u64);
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 44u64);
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 48u64);
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 52u64);
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 56u64);
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 60u64);
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    // Round 2.
+    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 8u64);
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 24u64);
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 12u64);
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 40u64);
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 28u64);
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 0u64);
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 16u64);
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 52u64);
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 4u64);
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 44u64);
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 48u64);
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 20u64);
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 36u64);
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 56u64);
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 60u64);
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 32u64);
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    // Round 3.
+    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 12u64);
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 16u64);
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 40u64);
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 48u64);
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 52u64);
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 8u64);
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 28u64);
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 56u64);
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 24u64);
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 20u64);
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 36u64);
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 0u64);
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 44u64);
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 60u64);
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 32u64);
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 4u64);
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    // Round 4.
+    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 40u64);
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 28u64);
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 48u64);
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 36u64);
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 56u64);
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 12u64);
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 52u64);
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 60u64);
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 16u64);
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 0u64);
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 44u64);
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 8u64);
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 20u64);
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 32u64);
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 4u64);
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 24u64);
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    // Round 5.
+    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 48u64);
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 52u64);
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 36u64);
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 44u64);
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 60u64);
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 40u64);
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 56u64);
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 32u64);
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 28u64);
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 8u64);
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 20u64);
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 12u64);
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 0u64);
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 4u64);
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 24u64);
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 16u64);
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    // Round 6.
+    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 36u64);
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 56u64);
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 44u64);
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 20u64);
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 32u64);
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 48u64);
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 60u64);
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 4u64);
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 52u64);
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 12u64);
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 0u64);
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 40u64);
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 8u64);
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 24u64);
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 16u64);
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 28u64);
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    // Round 7.
+    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 44u64);
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 60u64);
+    tmp = s12 ^ s0;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s12;
+    tmp = s4 ^ s8;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 20u64);
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 0u64);
+    tmp = s13 ^ s1;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s13;
+    tmp = s5 ^ s9;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 4u64);
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 36u64);
+    tmp = s14 ^ s2;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s14;
+    tmp = s6 ^ s10;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 32u64);
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 24u64);
+    tmp = s15 ^ s3;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s15;
+    tmp = s7 ^ s11;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 56u64);
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 40u64);
+    tmp = s15 ^ s0;
+    s15 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s10 = s10 +% s15;
+    tmp = s5 ^ s10;
+    s5 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 8u64);
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 48u64);
+    tmp = s12 ^ s1;
+    s12 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s11 = s11 +% s12;
+    tmp = s6 ^ s11;
+    s6 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 12u64);
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 16u64);
+    tmp = s13 ^ s2;
+    s13 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s8 = s8 +% s13;
+    tmp = s7 ^ s8;
+    s7 = (tmp >> 7u32) | (tmp <<% 25u32);
+    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 28u64);
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 16u32) | (tmp <<% 16u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 12u32) | (tmp <<% 20u32);
+    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 52u64);
+    tmp = s14 ^ s3;
+    s14 = (tmp >> 8u32) | (tmp <<% 24u32);
+    s9 = s9 +% s14;
+    tmp = s4 ^ s9;
+    s4 = (tmp >> 7u32) | (tmp <<% 25u32);
+    cv[0] = s0 ^ s8;
+    cv[1] = s1 ^ s9;
+    cv[2] = s2 ^ s10;
+    cv[3] = s3 ^ s11;
+    cv[4] = s4 ^ s12;
+    cv[5] = s5 ^ s13;
+    cv[6] = s6 ^ s14;
+    cv[7] = s7 ^ s15;
+}
+
 machine flush_slice_block(
     hasher: @mutable Hasher,
     block: @[u8]
@@ -699,9 +1862,28 @@ machine flush_slice_block(
     requires hasher.blocks_compressed < CHUNK_BLOCKS && hasher.stack_len < STACK_CAP && hasher.chunk_counter < 0xffffffffu64
     ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
     reaches none {
-    mutable words: [u32; 16];
-    load_slice_block_words(block, @mutable words);
-    flush_words(hasher, @words);
+    let start_flag: u32 = match hasher.blocks_compressed == 0u64 {
+        true -> CHUNK_START,
+        false -> 0u32
+    };
+    transition hasher.blocks_compressed + 1u64 == CHUNK_BLOCKS {
+        false -> {
+            compress_slice_in_place(@mutable hasher.cv, block, hasher.chunk_counter, start_flag);
+            hasher.blocks_compressed = hasher.blocks_compressed + 1u64;
+            hasher.block_len = 0u64;
+        },
+        true -> {
+            mutable chunk_cv: [u32; 8];
+            copy_cv(@hasher.cv, @mutable chunk_cv);
+            compress_slice_in_place(@mutable chunk_cv, block, hasher.chunk_counter, start_flag | CHUNK_END);
+            let next_total: u64 = hasher.chunk_counter + 1u64;
+            push_chunk_cv(hasher, @mutable chunk_cv, next_total);
+            hasher.chunk_counter = next_total;
+            set_hasher_iv(hasher);
+            hasher.blocks_compressed = 0u64;
+            hasher.block_len = 0u64;
+        }
+    }
 }
 
 machine flush_full_block(
@@ -812,14 +1994,24 @@ public machine update_span(
                         stream(hasher, data, pos + BLOCK_LEN, end)
                     },
                     _ -> {
-                        transition hasher.block_len < BLOCK_LEN {
+                        let slot: u64 = hasher.block_len;
+                        transition slot <= BLOCK_LEN - 8u64 && end - pos >= 8u64 {
                             true -> {
-                                let slot: u64 = hasher.block_len;
-                                hasher.block[slot] = data [pos];
-                                hasher.block_len = slot + 1u64;
-                                stream(hasher, data, pos + 1u64, end)
+                                let word: u64 = |byte_obs|::load_u64_le(data, pos);
+                                |byte_obs|::store_u64_le(@mutable hasher.block[..], slot, word);
+                                hasher.block_len = slot + 8u64;
+                                stream(hasher, data, pos + 8u64, end)
                             },
-                            _ -> {}
+                            false -> {
+                                transition slot < BLOCK_LEN {
+                                    true -> {
+                                        hasher.block[slot] = data [pos];
+                                        hasher.block_len = slot + 1u64;
+                                        stream(hasher, data, pos + 1u64, end)
+                                    },
+                                    _ -> {}
+                                }
+                            }
                         }
                     }
                 }
@@ -884,43 +2076,16 @@ machine words_to_digest(
 ) -> [u8; 32]
     reaches none {
     mutable out: [u8; 32];
-    write_loop(words, @mutable out, 0u64);
+    let out_bytes: @mutable [u8] = @mutable out[..];
+    |byte_obs|::store_u32_le(out_bytes, 0u64, words[0]);
+    |byte_obs|::store_u32_le(out_bytes, 4u64, words[1]);
+    |byte_obs|::store_u32_le(out_bytes, 8u64, words[2]);
+    |byte_obs|::store_u32_le(out_bytes, 12u64, words[3]);
+    |byte_obs|::store_u32_le(out_bytes, 16u64, words[4]);
+    |byte_obs|::store_u32_le(out_bytes, 20u64, words[5]);
+    |byte_obs|::store_u32_le(out_bytes, 24u64, words[6]);
+    |byte_obs|::store_u32_le(out_bytes, 28u64, words[7]);
     out
-
-    machine write_loop(
-        words: @[u32; 8],
-        out: @mutable [u8; 32],
-        idx: u64
-    )
-        requires idx <= 8u64
-        reaches none
-        terminates by idx -> |nat|::Nat::IncreasingTo(8u64) {
-        transition idx < 8u64 {
-            true -> write_one(words, out, idx),
-            _ -> done()
-        }
-    }
-
-    machine write_one(
-        words: @[u32; 8],
-        out: @mutable [u8; 32],
-        idx: u64
-    )
-        requires idx < 8u64
-        reaches none
-        terminates by idx -> |nat|::Nat::IncreasingTo(8u64) {
-        let w: u32 = words[idx];
-        let base: u64 = idx * 4u64;
-        out[base] = (w & 0xffu32) as u8;
-        out[base + 1u64] = ((w >> 8u32) & 0xffu32) as u8;
-        out[base + 2u64] = ((w >> 16u32) & 0xffu32) as u8;
-        out[base + 3u64] = ((w >> 24u32) & 0xffu32) as u8;
-        write_loop(words, out, idx + 1u64)
-    }
-
-    machine done()
-        reaches none {
-    }
 }
 
 public machine finalize(
