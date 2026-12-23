@@ -152,6 +152,18 @@ public machine test_int_bit_op_128bit_and_narrow_ctz_clz()
     require_ok(|vals|::int_bit_op(0u8, w70_lo, res_ty).val.lo == 0u64);
     require_ok(|vals|::int_bit_op(1u8, w70_lo, res_ty).val.lo == 69u64);
 
+    // CountOnes (tag 3) across u32, u64, u70, u128, and fail-closed tag 4.
+    let u32_pat: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 32u16, 0x0f0f_55aau64, 0u64);
+    require_ok(|vals|::int_bit_op(3u8, u32_pat, res_ty).val.lo == 16u64);
+    let u64_all: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 64u16, 18446744073709551615u64, 0u64);
+    require_ok(|vals|::int_bit_op(3u8, u64_all, res_ty).val.lo == 64u64);
+    require_ok(|vals|::int_bit_op(3u8, z128, res_ty).val.lo == 0u64);
+    let u128_all: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 128u16, 18446744073709551615u64, 18446744073709551615u64);
+    require_ok(|vals|::int_bit_op(3u8, u128_all, res_ty).val.lo == 128u64);
+    let w70_both: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 70u16, 0x0f0f_55aau64, 63u64);
+    require_ok(|vals|::int_bit_op(3u8, w70_both, res_ty).val.lo == 22u64);
+    require_ok(|vals|::int_bit_op(4u8, u64_all, res_ty).status == |vals|::ARITH_ERR);
+
     // Exhaustive all 128 single-bit positions in u128.
     verify_128bit_ctz_clz_loop(0u64);
 

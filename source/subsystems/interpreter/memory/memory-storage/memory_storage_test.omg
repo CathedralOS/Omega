@@ -1971,120 +1971,30 @@ public machine test_scalar_array_packed_simd_and_clmul()
     assert_true(cm_hi.lo == 0u64 && cm_hi.hi == 1u64);
 
     let t0: [u8; 16] = [
-        10u8,
-        11u8,
-        12u8,
-        13u8,
-        14u8,
-        15u8,
-        16u8,
-        17u8,
-        18u8,
-        19u8,
-        20u8,
-        21u8,
-        22u8,
-        23u8,
-        24u8,
-        25u8
+        10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8
     ];
     let t1: [u8; 16] = [
-        30u8,
-        31u8,
-        32u8,
-        33u8,
-        34u8,
-        35u8,
-        36u8,
-        37u8,
-        38u8,
-        39u8,
-        40u8,
-        41u8,
-        42u8,
-        43u8,
-        44u8,
-        45u8
+        30u8, 31u8, 32u8, 33u8, 34u8, 35u8, 36u8, 37u8, 38u8, 39u8, 40u8, 41u8, 42u8, 43u8, 44u8, 45u8
     ];
     let idxs: [u8; 16] = [
-        0u8,
-        15u8,
-        16u8,
-        31u8,
-        32u8,
-        255u8,
-        1u8,
-        17u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 15u8, 16u8, 31u8, 32u8, 255u8, 1u8, 17u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     let tbl: |sao|::LanesU8x16Outcome = |sao|::packed_table_lookup2_u8x16(t0, t1, idxs);
     assert_true(tbl.status == |sao|::SAO_OK && tbl.lanes[0u64] == 10u8 && tbl.lanes[1u64] == 25u8 && tbl.lanes[2u64] == 30u8 && tbl.lanes[3u64] == 45u8
         && tbl.lanes[4u64] == 0u8 && tbl.lanes[5u64] == 0u8);
 
     let ua: [u8; 16] = [
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        255u8,
-        0u8,
-        0u8,
-        0u8
+        1u8, 2u8, 3u8, 4u8, 10u8, 10u8, 10u8, 10u8, 0u8, 0u8, 0u8, 0u8, 255u8, 0u8, 0u8, 0u8
     ];
     let ub: [u8; 16] = [
-        5u8,
-        6u8,
-        7u8,
-        8u8,
-        2u8,
-        2u8,
-        2u8,
-        2u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        2u8,
-        0u8,
-        0u8,
-        0u8
+        5u8, 6u8, 7u8, 8u8, 2u8, 2u8, 2u8, 2u8, 9u8, 9u8, 9u8, 9u8, 2u8, 0u8, 0u8, 0u8
     ];
     let uacc: [u32; 4] = [100u32, 0u32, 7u32, 0u32];
     let udot: |sao|::LanesU32x4 = |sao|::packed_udot_add_u8x16_to_u32x4(ua, ub, uacc);
     assert_true(udot.lanes[0u64] == 170u32 && udot.lanes[1u64] == 80u32 && udot.lanes[2u64] == 7u32 && udot.lanes[3u64] == 510u32);
 
     let sb: [i8; 16] = [
-        -1i8,
-        2i8,
-        -3i8,
-        4i8,
-        0i8,
-        0i8,
-        0i8,
-        0i8,
-        0i8,
-        0i8,
-        0i8,
-        0i8,
-        0i8,
-        0i8,
-        0i8,
-        0i8
+        -1i8, 2i8, -3i8, 4i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8
     ];
     let sacc: [i32; 4] = [10i32, 0i32, 0i32, 0i32];
     let usdot: |sao|::LanesI32x4 = |sao|::packed_usdot_add_u8_i8x16_to_i32x4(ua, sb, sacc);
@@ -2095,6 +2005,28 @@ public machine test_scalar_array_packed_simd_and_clmul()
     assert_true(uq_ok.status == |sao|::SAO_OK && uq_ok.lanes[0u64] == 0u8 && uq_ok.lanes[1u64] == 1u8 && uq_ok.lanes[2u64] == 1u8 && uq_ok.lanes[3u64] == 2u8
         && uq_ok.lanes[4u64] == 255u8 && uq_ok.lanes[5u64] == 255u8);
     assert_true(|sao|::packed_uqrshrn_u16x8_to_u8x8(uq_in, 9u8).status == |sao|::SAO_ERR_MALFORMED);
+
+    // 3. AVX2 unary kernels (`MovemaskU8x32`, `ShiftRightLogicalI16x16`, `BitcastU8x32ToI16x16`).
+    mutable bytes32: [u8; 32];
+    bytes32[0u64] = 0x80u8;
+    bytes32[1u64] = 0x7fu8;
+    bytes32[2u64] = 0x34u8;
+    bytes32[3u64] = 0x12u8;
+    bytes32[4u64] = 0xffu8;
+    bytes32[5u64] = 0xffu8;
+    bytes32[31u64] = 0x80u8;
+    let mask32: u32 = |sao|::packed_movemask_u8x32(bytes32);
+    assert_true(mask32 == 0x8000_0031u32);
+
+    let words16: [i16; 16] = |sao|::packed_bitcast_u8x32_to_i16x16(bytes32);
+    assert_true(words16[0u64] == 0x7f80i16 && words16[1u64] == 0x1234i16 && words16[2u64] == -1i16 && words16[15u64] == -32768i16);
+
+    let srl4: |sao|::LanesI16x16Outcome = |sao|::packed_shift_right_logical_i16x16(words16, 4u8);
+    assert_true(srl4.status == |sao|::SAO_OK && srl4.lanes[0u64] == 0x07f8i16 && srl4.lanes[1u64] == 0x0123i16 && srl4.lanes[2u64] == 0x0fffi16
+        && srl4.lanes[15u64] == 0x0800i16);
+    let srl15: |sao|::LanesI16x16Outcome = |sao|::packed_shift_right_logical_i16x16(words16, 15u8);
+    assert_true(srl15.status == |sao|::SAO_OK && srl15.lanes[0u64] == 0i16 && srl15.lanes[2u64] == 1i16 && srl15.lanes[15u64] == 1i16);
+    assert_true(|sao|::packed_shift_right_logical_i16x16(words16, 16u8).status == |sao|::SAO_ERR_MALFORMED);
 }
 
 machine insert_140_whole_identities(

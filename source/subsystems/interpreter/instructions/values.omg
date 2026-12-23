@@ -5,6 +5,7 @@
 
 use {compiler_foundation}/numerics/intrinsics.omg as ni;
 use {interpreter_numeric_imports}/numeric_imports.omg as num_imp;
+use {omega}/language/core/numeric/integer.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {psi_declaration_encoding}/declarations/places.omg;
 
@@ -1171,6 +1172,31 @@ machine bswap_bytes(
     }
 }
 
+machine popcount128(
+    v_lo: u64,
+    v_hi: u64,
+    width: u16
+) -> u64
+    requires width <= 128u16
+    ensures result <= 128u64 {
+    let w64: u64 = width as u64;
+    match w64 == 0u64 {
+        true -> 0u64,
+        false ->
+            match w64 <= 64u64 {
+                true -> {
+                    let lo_m: u64 = v_lo & (18446744073709551615u64 >>(64u64 - w64));
+                    |integer|::count_ones_u64(lo_m)
+                },
+                false -> {
+                    let hi_w: u64 = w64 - 64u64;
+                    let hi_m: u64 = v_hi & (18446744073709551615u64 >>(64u64 - hi_w));
+                    |integer|::count_ones_u64(v_lo) + |integer|::count_ones_u64(hi_m)
+                }
+            }
+    }
+}
+
 public machine int_bit_op(
     op: u8,
     v: ScalarVal,
@@ -1204,6 +1230,13 @@ public machine int_bit_op(
                         val: normalize_int(res_ty.sub_tag, rw, sw.lo, sw.hi)
                     }
                 }
+            }
+        },
+        3u8 -> {
+            let c: u64 = popcount128(v.lo, v.hi, w);
+            ArithResult {
+                status: ARITH_OK,
+                val: normalize_int(res_ty.sub_tag, rw, c, 0u64)
             }
         },
         _ -> ArithResult { status: ARITH_ERR, val: zero_val() }
