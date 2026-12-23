@@ -118,14 +118,6 @@ pub(crate) fn discover_imports(
     Ok(imports)
 }
 
-pub(crate) fn resolve_captured_relative_file(
-    root: &std::path::Path,
-    relative: &std::path::Path,
-    filesystem: &build_consent::source_acquisition::capture::SourceFileSystem,
-) -> Result<Option<PathBuf>, Vec<Diagnostic>> {
-    files::captured_file(root, relative, filesystem)
-}
-
 pub(crate) fn discover_package_imports(
     parsed: &ParsedSourceBatch,
     packages: &PackageCompilationInputs,
