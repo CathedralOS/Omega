@@ -502,15 +502,27 @@ fn place_local_slots(
     let mut padding = LocalFramePadding::default();
     let mut local_storage_slots: Vec<machine_code::LocalStorageFrameSlot> =
         Vec::with_capacity(local_storage.len());
+    // Fast O(L log L) duplicate check for functions with many local/spill slots.
+    if local_storage.len() > 8 {
+        let mut ids: Vec<selected_instructions::LocalStorageSlotId> =
+            local_storage.iter().map(|slot| slot.id).collect();
+        if !ids.is_sorted() {
+            ids.sort_unstable();
+        }
+        if ids.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(TargetFrameLayoutError::NonCanonicalLayout);
+        }
+    }
     // Two-pass local placement: first assign offsets to non-overlay owners
     // (reusing alignment gaps recorded in `padding`), then copy each owner's
     // offset to its overlaid members since an owner may appear later in the roster.
     for (index, slot) in local_storage.iter().enumerate() {
         if slot.byte_size == 0
             || !slot.alignment.is_power_of_two()
-            || local_storage[..index]
-                .iter()
-                .any(|earlier| earlier.id == slot.id)
+            || (local_storage.len() <= 8
+                && local_storage[..index]
+                    .iter()
+                    .any(|earlier| earlier.id == slot.id))
         {
             return Err(TargetFrameLayoutError::NonCanonicalLayout);
         }

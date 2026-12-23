@@ -157,7 +157,7 @@ pub struct ResolvedSelectedFormRow {
     pub instruction: SelectedInstructionId,
     pub alternative: MachineAlternativeKey,
     pub offset: u64,
-    pub bytes: Vec<u8>,
+    pub bytes: crate::InstructionBytes,
     pub branch: Option<Box<ResolvedBranchEvidence>>,
     pub internal_machine_fixup: Option<Box<SelectedFormInternalMachineFixup>>, // Owned only by relocation-bearing rows
     pub normalized_foreign_call_fixup: Option<Box<SelectedFormNormalizedForeignCallFixup>>, // Bound to declared import symbol during object construction

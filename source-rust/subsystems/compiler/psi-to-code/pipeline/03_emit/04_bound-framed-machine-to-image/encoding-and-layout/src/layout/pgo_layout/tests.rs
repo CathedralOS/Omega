@@ -61,7 +61,7 @@ fn aarch64_nop_row(id: u32, offset: u64) -> FunctionFragmentInstructionSpan {
             variant: 0,
         },
         offset,
-        bytes: 0xd503_201f_u32.to_le_bytes().to_vec(),
+        bytes: (0xd503_201f_u32.to_le_bytes().to_vec()).into(),
         branch: None,
         internal_machine_fixup: None,
         normalized_foreign_call_fixup: None,
@@ -79,7 +79,7 @@ fn aarch64_ret_row(id: u32, offset: u64, ret_edge: u64) -> FunctionFragmentInstr
             variant: 0,
         },
         offset,
-        bytes: 0xd65f_03c0_u32.to_le_bytes().to_vec(),
+        bytes: (0xd65f_03c0_u32.to_le_bytes().to_vec()).into(),
         branch: None,
         internal_machine_fixup: None,
         normalized_foreign_call_fixup: None,
@@ -99,7 +99,7 @@ fn aarch64_trap_row(id: u32, offset: u64) -> FunctionFragmentInstructionSpan {
             variant: 0,
         },
         offset,
-        bytes: 0xd420_0020_u32.to_le_bytes().to_vec(), // brk #1
+        bytes: 0xd420_0020_u32.to_le_bytes().into(), // brk #1
         branch: None,
         internal_machine_fixup: None,
         normalized_foreign_call_fixup: None,
@@ -316,7 +316,7 @@ fn static_priors_sink_cold_trap_block_to_tail_and_pack_hot_loop_contiguously() {
             variant: 0,
         },
         offset: 0,
-        bytes: Vec::new(), // elided fallthrough to B1
+        bytes: machine_code::InstructionBytes::empty(), // elided fallthrough to B1
         branch: Some(Box::new(FunctionFragmentBranchEvidence::Jump(
             ResolvedJumpEvidence {
                 source_block: b0,
@@ -341,7 +341,7 @@ fn static_priors_sink_cold_trap_block_to_tail_and_pack_hot_loop_contiguously() {
             variant: 0,
         },
         offset: 0,
-        bytes: 0xb400_0000_u32.to_le_bytes().to_vec(),
+        bytes: (0xb400_0000_u32.to_le_bytes().to_vec()).into(),
         branch: Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
             FunctionFragmentConditionalBranchEvidence {
                 predicate: FunctionFragmentConditionalBranchPredicate::BranchIfZeroI64V1,
@@ -371,7 +371,7 @@ fn static_priors_sink_cold_trap_block_to_tail_and_pack_hot_loop_contiguously() {
             variant: 0,
         },
         offset: 0,
-        bytes: 0x1400_0000_u32.to_le_bytes().to_vec(),
+        bytes: (0x1400_0000_u32.to_le_bytes().to_vec()).into(),
         branch: Some(Box::new(FunctionFragmentBranchEvidence::Jump(
             ResolvedJumpEvidence {
                 source_block: b3,
@@ -491,7 +491,7 @@ fn conditional_call_block_stays_warm_statically_and_sinks_with_empirical_profile
             variant: 0,
         },
         offset: 0,
-        bytes: vec![0x0f, 0x84, 0, 0, 0, 0],
+        bytes: (vec![0x0f, 0x84, 0, 0, 0, 0]).into(),
         branch: Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
             FunctionFragmentConditionalBranchEvidence {
                 predicate: FunctionFragmentConditionalBranchPredicate::ZeroV1,
@@ -521,7 +521,7 @@ fn conditional_call_block_stays_warm_statically_and_sinks_with_empirical_profile
             variant: 0,
         },
         offset: 0,
-        bytes: vec![0x90],
+        bytes: (vec![0x90]).into(),
         branch: None,
         internal_machine_fixup: None,
         normalized_foreign_call_fixup: None,
@@ -540,7 +540,7 @@ fn conditional_call_block_stays_warm_statically_and_sinks_with_empirical_profile
             variant: 0,
         },
         offset: 0,
-        bytes: Vec::new(), // originally elided fallthrough to B2
+        bytes: machine_code::InstructionBytes::empty(), // originally elided fallthrough to B2
         branch: Some(Box::new(FunctionFragmentBranchEvidence::Jump(
             ResolvedJumpEvidence {
                 source_block: b1_refill,
@@ -565,7 +565,7 @@ fn conditional_call_block_stays_warm_statically_and_sinks_with_empirical_profile
             variant: 0,
         },
         offset: 0,
-        bytes: vec![0xc3],
+        bytes: (vec![0xc3]).into(),
         branch: None,
         internal_machine_fixup: None,
         normalized_foreign_call_fixup: None,
@@ -672,7 +672,7 @@ fn empirical_pgo_profile_overrides_static_priors_and_inverts_placement() {
                 variant: 0,
             },
             offset: 0,
-            bytes: 0xb400_0000_u32.to_le_bytes().to_vec(),
+            bytes: (0xb400_0000_u32.to_le_bytes().to_vec()).into(),
             branch: Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
                 FunctionFragmentConditionalBranchEvidence {
                     predicate: FunctionFragmentConditionalBranchPredicate::BranchIfZeroI64V1,
@@ -761,7 +761,7 @@ fn negative_soundness_entry_block_never_moves_even_under_hot_backedge() {
             variant: 0,
         },
         offset: 0,
-        bytes: 0xb400_0000_u32.to_le_bytes().to_vec(),
+        bytes: (0xb400_0000_u32.to_le_bytes().to_vec()).into(),
         branch: Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
             FunctionFragmentConditionalBranchEvidence {
                 predicate: FunctionFragmentConditionalBranchPredicate::BranchIfZeroI64V1,
@@ -791,7 +791,7 @@ fn negative_soundness_entry_block_never_moves_even_under_hot_backedge() {
             variant: 0,
         },
         offset: 0,
-        bytes: 0x1400_0000_u32.to_le_bytes().to_vec(),
+        bytes: (0x1400_0000_u32.to_le_bytes().to_vec()).into(),
         branch: Some(Box::new(FunctionFragmentBranchEvidence::Jump(
             ResolvedJumpEvidence {
                 source_block: b1,
@@ -899,7 +899,7 @@ fn preserves_implicit_fallthrough_adjacency_and_rejects_mid_block_branches() {
             variant: 0,
         },
         offset: 0,
-        bytes: vec![0x0f, 0x84, 0, 0, 0, 0],
+        bytes: (vec![0x0f, 0x84, 0, 0, 0, 0]).into(),
         branch: Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
             FunctionFragmentConditionalBranchEvidence {
                 predicate: FunctionFragmentConditionalBranchPredicate::ZeroV1,
@@ -929,7 +929,7 @@ fn preserves_implicit_fallthrough_adjacency_and_rejects_mid_block_branches() {
             variant: 0,
         },
         offset: 0,
-        bytes: vec![0xc3],
+        bytes: (vec![0xc3]).into(),
         branch: None,
         internal_machine_fixup: None,
         normalized_foreign_call_fixup: None,
@@ -1046,7 +1046,7 @@ fn static_loop_refill_falls_out_of_line_on_both_targets() {
         let branch = |id, source_block, when_taken_block, when_fallthrough_block| {
             FunctionFragmentInstructionSpan {
                 alternative: conditional.baseline.alternative,
-                bytes: conditional.baseline.bytes.clone(),
+                bytes: (conditional.baseline.bytes.clone()).into(),
                 branch: Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
                     FunctionFragmentConditionalBranchEvidence {
                         predicate,
@@ -1067,7 +1067,7 @@ fn static_loop_refill_falls_out_of_line_on_both_targets() {
         };
         let join = |id, source_block| FunctionFragmentInstructionSpan {
             alternative: jump.baseline.alternative,
-            bytes: jump.baseline.bytes.clone(),
+            bytes: (jump.baseline.bytes.clone()).into(),
             branch: Some(Box::new(FunctionFragmentBranchEvidence::Jump(
                 ResolvedJumpEvidence {
                     source_block,
@@ -1081,7 +1081,7 @@ fn static_loop_refill_falls_out_of_line_on_both_targets() {
             ..aarch64_nop_row(id, 0)
         };
         let call = FunctionFragmentInstructionSpan {
-            bytes: nop.clone(),
+            bytes: (nop.clone()).into(),
             control: FunctionFragmentControlProvenance::InternalCall {
                 target: SelectedCallTarget::Machine(machine(99)),
                 owner: CallSiteOwner::Operation(op(2)),
@@ -1097,7 +1097,7 @@ fn static_loop_refill_falls_out_of_line_on_both_targets() {
                     body,
                     vec![
                         FunctionFragmentInstructionSpan {
-                            bytes: nop,
+                            bytes: (nop).into(),
                             ..aarch64_nop_row(4, 0)
                         },
                         join(5, body),
@@ -1107,7 +1107,7 @@ fn static_loop_refill_falls_out_of_line_on_both_targets() {
                 (
                     exit,
                     vec![FunctionFragmentInstructionSpan {
-                        bytes: ret,
+                        bytes: (ret).into(),
                         ..aarch64_ret_row(7, 0, 7)
                     }],
                 ),

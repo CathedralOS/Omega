@@ -441,7 +441,7 @@ pub(crate) fn patch_branches(
                     machine,
                 ))?
                 .copy_from_slice(&encoded);
-            row.bytes = encoded;
+            row.bytes = encoded.into();
         }
     }
     Ok(())
@@ -921,7 +921,7 @@ mod loop_header_set_tests {
                     variant: 0,
                 },
                 offset: 12,
-                bytes: vec![0xe9, 0, 0, 0, 0],
+                bytes: (vec![0xe9, 0, 0, 0, 0]).into(),
                 provenance: SelectedInstructionProvenance::default(),
                 control: FunctionFragmentControlProvenance::None,
                 branch: Some(Box::new(FunctionFragmentBranchEvidence::Jump(

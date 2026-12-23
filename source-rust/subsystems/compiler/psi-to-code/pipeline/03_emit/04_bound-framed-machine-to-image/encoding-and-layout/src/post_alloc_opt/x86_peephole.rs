@@ -72,7 +72,7 @@ impl EncodedInsn16 {
         &self.bytes[..usize::from(self.len)]
     }
 
-    fn write_into(&self, dst: &mut Vec<u8>) {
+    fn write_into(&self, dst: &mut machine_code::InstructionBytes) {
         dst.clear();
         dst.extend_from_slice(self.as_slice());
     }
@@ -321,12 +321,14 @@ pub(super) fn optimize_with_branch(
             alternative.family,
             MachineAlternativeFamily::VectorCopyBytes | MachineAlternativeFamily::VectorZeroBytes
         ) {
+            let mut loop_bytes = region[i].bytes.to_vec();
             let preserved = isa_x86_64::specialize_x86_64_vector_byte_loop(
                 alternative,
-                &mut region[i].bytes,
+                &mut loop_bytes,
                 &known_imm,
             )
             .map(|register| (register, known_imm[register]));
+            region[i].bytes = loop_bytes.into();
             known_imm = [None; 16];
             if let Some((register, count)) = preserved {
                 known_imm[register] = count;
@@ -933,7 +935,7 @@ fn match_and64_reg_reg(bytes: &[u8]) -> Option<(u8, u8)> {
 /// Encode `test $imm, %reg` with bit-identical SF/ZF/PF/CF/OF to 64-bit `and $imm, %reg`.
 /// Uses 3–4 byte `testb $imm8, %r8` for `0..=0x7f` (bit 7 == 0 so SF == 0 in both 8-bit
 /// and 64-bit widths) and 7-byte `testq $imm32, %r64` otherwise.
-fn encode_test64_imm(reg: u8, imm: i32, out: &mut Vec<u8>) {
+fn encode_test64_imm(reg: u8, imm: i32, out: &mut machine_code::InstructionBytes) {
     out.clear();
     let low = reg & 7;
     if (0..=0x7f).contains(&imm) {
@@ -951,7 +953,7 @@ fn encode_test64_imm(reg: u8, imm: i32, out: &mut Vec<u8>) {
 }
 
 /// Encode `testq %a, %b` (`REX.W 0x85 /r`).
-fn encode_test64_reg(a: u8, b: u8, out: &mut Vec<u8>) {
+fn encode_test64_reg(a: u8, b: u8, out: &mut machine_code::InstructionBytes) {
     let rex = 0x48 | (((a >> 3) & 1) << 2) | ((b >> 3) & 1);
     let modrm = 0xc0 | ((a & 7) << 3) | (b & 7);
     out.clear();
@@ -1760,7 +1762,7 @@ fn try_fold_mov_r64_into_scalar_mem_op(
     Some((out, overwrites_dst))
 }
 
-fn encode_xor_r32_self(reg: u8, out: &mut Vec<u8>) {
+fn encode_xor_r32_self(reg: u8, out: &mut machine_code::InstructionBytes) {
     let low = reg & 7;
     let modrm = 0xc0 | (low << 3) | low;
     out.clear();
@@ -3575,7 +3577,7 @@ mod vector_tests {
             })
             .collect();
         optimize_x86_64_region(&mut rows, true, 0);
-        rows.into_iter().map(|row| row.bytes).collect()
+        rows.into_iter().map(|row| row.bytes.to_vec()).collect()
     }
 
     #[test]

@@ -689,7 +689,8 @@ fn commit_short_form(
     row.alternative = template.alternative;
     row.bytes = template
         .patch(displacement)
-        .map_err(|_| malformed(row.instruction))?;
+        .map_err(|_| malformed(row.instruction))?
+        .into();
     Ok(())
 }
 
@@ -714,8 +715,8 @@ fn relaxation_action(
         new_offset: new.offset,
         old_displacement,
         new_displacement,
-        old_bytes: old.bytes,
-        new_bytes: new.bytes.clone(),
+        old_bytes: old.bytes.to_vec(),
+        new_bytes: new.bytes.to_vec(),
     })
 }
 
@@ -800,7 +801,8 @@ pub(super) fn reflow_production_function(
                     jump.byte_displacement = displacement;
                     row.bytes = template
                         .patch(checked_delta(target, row.offset)?)
-                        .map_err(|_| malformed(row.instruction))?;
+                        .map_err(|_| malformed(row.instruction))?
+                        .into();
                 }
                 BranchTargets::Conditional { taken, fallthrough } => {
                     let taken_offset = block_offsets.lookup(taken)?;
@@ -830,7 +832,8 @@ pub(super) fn reflow_production_function(
                     }
                     row.bytes = template
                         .patch(checked_delta(branch.when_taken_offset, row.offset)?)
-                        .map_err(|_| malformed(row.instruction))?;
+                        .map_err(|_| malformed(row.instruction))?
+                        .into();
                 }
             }
         }

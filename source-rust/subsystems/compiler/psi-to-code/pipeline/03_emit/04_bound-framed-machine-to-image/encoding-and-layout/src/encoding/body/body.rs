@@ -209,18 +209,10 @@ fn encode_functions(
                     if operation.id != machine_instruction.instruction {
                         return Err(OptimizedSelectedFormEncodingError::InstructionRosterMismatch);
                     }
-                    let address = frame_address::resolve_with_geometry(
+                    let address = frame_address::resolve_and_validate_with_geometry(
                         machine_function,
                         geometry,
                         machine_instruction,
-                    )?;
-                    // The resolved address must satisfy the frame-space equation
-                    // admission states; this is cheap and runs on every build.
-                    frame_address::validate_address_with_geometry(
-                        machine_function,
-                        geometry,
-                        machine_instruction,
-                        address,
                     )?;
                     local_rows.push(row_encoding::encode_row_with_control_forms(
                         target,

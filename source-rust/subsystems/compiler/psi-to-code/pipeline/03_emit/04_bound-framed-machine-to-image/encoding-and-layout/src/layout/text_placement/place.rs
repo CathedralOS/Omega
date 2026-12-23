@@ -297,20 +297,14 @@ pub(crate) fn place_fixed_frame(
         ))
     };
 
-    let placed = fragments
-        .functions
-        .iter()
-        .zip(slots)
-        .enumerate()
-        .map(|(index, (function, slot))| place_one(index, function, slot))
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let mut functions = Vec::with_capacity(placed.len());
+    let mut functions = Vec::with_capacity(fragments.functions.len());
     let mut resolved = Vec::new();
     let mut unresolved_foreign = Vec::new();
     let mut unresolved_addresses = Vec::new();
-    for (function, local_resolved, local_foreign, local_addresses) in placed {
-        functions.push(function);
+    for (index, (function, slot)) in fragments.functions.iter().zip(slots).enumerate() {
+        let (placed_function, local_resolved, local_foreign, local_addresses) =
+            place_one(index, function, slot)?;
+        functions.push(placed_function);
         resolved.extend(local_resolved);
         unresolved_foreign.extend(local_foreign);
         unresolved_addresses.extend(local_addresses);

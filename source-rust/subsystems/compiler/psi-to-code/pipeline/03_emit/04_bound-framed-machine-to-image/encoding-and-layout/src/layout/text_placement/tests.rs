@@ -186,7 +186,7 @@ fn make_call_inst(
         instruction: SelectedInstructionId(id),
         alternative: test_alt_key(),
         offset,
-        bytes,
+        bytes: bytes.into(),
         branch: None,
         internal_machine_fixup: Some(Box::new(FunctionFragmentInternalMachineFixup {
             kind,
@@ -225,7 +225,7 @@ fn make_ret_inst(
         instruction: SelectedInstructionId(id),
         alternative: test_alt_key(),
         offset,
-        bytes,
+        bytes: bytes.into(),
         branch: None,
         internal_machine_fixup: None,
         normalized_foreign_call_fixup: None,
@@ -242,7 +242,7 @@ fn make_empty_inst(id: u32, op: OperationId) -> machine_code::FunctionFragmentIn
         instruction: SelectedInstructionId(id),
         alternative: test_alt_key(),
         offset: 0,
-        bytes: Vec::new(),
+        bytes: (Vec::new()).into(),
         branch: None,
         internal_machine_fixup: None,
         normalized_foreign_call_fixup: None,
@@ -255,7 +255,7 @@ fn make_empty_inst(id: u32, op: OperationId) -> machine_code::FunctionFragmentIn
 fn forwarding_fragment(caller: MachineId, callee: MachineId, tail: bool) -> FunctionFragment {
     let operation = OperationId::new(1).unwrap();
     let mut argument = make_empty_inst(0, operation);
-    argument.bytes = 0xaa01_03e0_u32.to_le_bytes().to_vec(); // mov x0, x1
+    argument.bytes = 0xaa01_03e0_u32.to_le_bytes().into(); // mov x0, x1
     make_fragment(
         caller,
         vec![
@@ -419,7 +419,7 @@ fn byte_literal_address_keeps_its_operation_in_merged_provenance() {
     let merged_operation = OperationId::new(2).unwrap();
     let mut instruction = make_empty_inst(0, literal_operation);
     instruction.alternative.family = selected_instructions::MachineAlternativeFamily::ImageAddress;
-    instruction.bytes = vec![0x48, 0x8d, 0x05, 0, 0, 0, 0];
+    instruction.bytes = (vec![0x48, 0x8d, 0x05, 0, 0, 0, 0]).into();
     instruction.provenance.operations.push(merged_operation);
     instruction.image_address_fixup =
         Some(Box::new(machine_code::FunctionFragmentImageAddressFixup {
@@ -671,7 +671,7 @@ fn fixed_activation_plan_disables_trampoline_threading() {
     let site = semantic_vocabulary::InvocationSite::Operation(op);
 
     let mut fixed_call = make_ret_inst(Architecture::Aarch64, 1, 4, op);
-    fixed_call.bytes = 0x9400_0000_u32.to_le_bytes().to_vec();
+    fixed_call.bytes = (0x9400_0000_u32.to_le_bytes().to_vec()).into();
     fixed_call.control = FunctionFragmentControlProvenance::NormalizedForeignCall {
         invocation_site: site,
         boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),

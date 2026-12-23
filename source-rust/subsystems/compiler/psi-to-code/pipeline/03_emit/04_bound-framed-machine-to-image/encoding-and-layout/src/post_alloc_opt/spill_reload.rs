@@ -1007,7 +1007,7 @@ fn match_x86_64_mov_r64_r64(bytes: &[u8]) -> Option<(u8, u8)> {
     }
 }
 
-fn encode_x86_64_copy(src: u8, dst: u8, size: u8, out: &mut Vec<u8>) {
+fn encode_x86_64_copy(src: u8, dst: u8, size: u8, out: &mut machine_code::InstructionBytes) {
     let rex = 0x40 | (size & 8) | ((src >> 3) << 2) | (dst >> 3);
     let modrm = 0xc0 | ((src & 7) << 3) | (dst & 7);
     out.clear();

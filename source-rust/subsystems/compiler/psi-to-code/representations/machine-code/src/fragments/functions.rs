@@ -46,7 +46,7 @@ pub struct FunctionFragmentInstructionSpan {
     pub instruction: SelectedInstructionId,
     pub alternative: MachineAlternativeKey,
     pub offset: u64,
-    pub bytes: Vec<u8>,
+    pub bytes: crate::InstructionBytes,
     pub branch: Option<Box<super::FunctionFragmentBranchEvidence>>,
     pub internal_machine_fixup: Option<Box<FunctionFragmentInternalMachineFixup>>,
     pub normalized_foreign_call_fixup: Option<Box<FunctionFragmentNormalizedForeignCallFixup>>,

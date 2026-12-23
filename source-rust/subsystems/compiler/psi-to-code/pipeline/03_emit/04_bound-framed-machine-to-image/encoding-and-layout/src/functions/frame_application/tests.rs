@@ -268,7 +268,7 @@ fn source_plan() -> FunctionFragmentEmissionPlan {
             variant: 0,
         },
         offset: 0,
-        bytes: vec![0xe8, 0, 0, 0, 0],
+        bytes: (vec![0xe8, 0, 0, 0, 0]).into(),
         branch: None,
         internal_machine_fixup: Some(Box::new(FunctionFragmentInternalMachineFixup {
             kind: FunctionFragmentInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1,
@@ -297,7 +297,7 @@ fn source_plan() -> FunctionFragmentEmissionPlan {
             variant: 0,
         },
         offset: 5,
-        bytes: vec![0xc3],
+        bytes: (vec![0xc3]).into(),
         branch: None,
         internal_machine_fixup: None,
         normalized_foreign_call_fixup: None,
@@ -624,7 +624,7 @@ fn frame_epilogue_growth_widens_out_of_range_rel8_and_preserves_in_range_rel8() 
             fixup.reference_function_offset += 2;
             let mut branch = function.blocks[0].instructions[0].clone();
             branch.alternative = alternative;
-            branch.bytes = encoded.bytes().to_vec();
+            branch.bytes = (encoded.bytes().to_vec()).into();
             branch.internal_machine_fixup = None;
             branch.control = FunctionFragmentControlProvenance::None;
             branch.branch = Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
@@ -645,7 +645,7 @@ fn frame_epilogue_growth_widens_out_of_range_rel8_and_preserves_in_range_rel8() 
             let mut filler = branch.clone();
             filler.instruction = SelectedInstructionId(3);
             filler.offset = 7;
-            filler.bytes = vec![0x90; padding as usize - 5];
+            filler.bytes = (vec![0x90; padding as usize - 5]).into();
             filler.branch = None;
             let mut first_return = function.blocks[0].instructions[1].clone();
             first_return.offset = (padding + 2) as u64;
@@ -674,7 +674,7 @@ fn frame_epilogue_growth_widens_out_of_range_rel8_and_preserves_in_range_rel8() 
             ];
             function.bytes = function
                 .instructions()
-                .flat_map(|row| row.bytes.clone())
+                .flat_map(|row| row.bytes.to_vec())
                 .collect();
             function.byte_count = function.bytes.len() as u64;
             let protocol = protocol(source.entry);
@@ -790,7 +790,7 @@ fn aarch64_row(
         instruction: SelectedInstructionId(instruction),
         alternative: MachineAlternativeKey { family, variant: 0 },
         offset: 0,
-        bytes,
+        bytes: bytes.into(),
         branch: None,
         internal_machine_fixup: None,
         normalized_foreign_call_fixup: None,
@@ -929,7 +929,7 @@ fn aarch64_source(
         displacement,
     )
     .unwrap();
-    row.bytes = encoded.bytes().to_vec();
+    row.bytes = (encoded.bytes().to_vec()).into();
     row.branch = Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
         FunctionFragmentConditionalBranchEvidence {
             predicate: conditional.predicate,
@@ -947,7 +947,7 @@ fn aarch64_source(
     )));
     function.bytes = function
         .instructions()
-        .flat_map(|row| row.bytes.clone())
+        .flat_map(|row| row.bytes.to_vec())
         .collect();
     function.byte_count = function.bytes.len() as u64;
     source
@@ -1299,7 +1299,7 @@ fn an_elided_jump_falls_into_the_next_blocks_return_epilogue() {
     row.bytes.clear();
     function.blocks[0].byte_count = 0;
     function.byte_count = 1;
-    function.bytes = ret.bytes.clone();
+    function.bytes = ret.bytes.to_vec();
     function.blocks.push(FunctionFragmentBlockSpan {
         block: next,
         offset: 0,
@@ -1352,7 +1352,7 @@ fn check_loop_entry(elide_jump: bool) {
         family: MachineAlternativeFamily::CopyI64,
         variant: 0,
     };
-    entry_row.bytes = vec![0x48, 0x89, 0xc1]; // `mov %rax, %rcx` (3 bytes)
+    entry_row.bytes = vec![0x48, 0x89, 0xc1].into(); // `mov %rax, %rcx` (3 bytes)
     entry_row.offset = 0;
 
     let jump_alt = MachineAlternativeKey {
@@ -1375,7 +1375,7 @@ fn check_loop_entry(elide_jump: bool) {
         instruction: SelectedInstructionId(20),
         alternative: jump_alt,
         offset: 3,
-        bytes: jump_bytes,
+        bytes: (jump_bytes).into(),
         branch: Some(Box::new(FunctionFragmentBranchEvidence::Jump(
             machine_code::ResolvedJumpEvidence {
                 source_block: b1,
@@ -1410,7 +1410,7 @@ fn check_loop_entry(elide_jump: bool) {
             variant: 0,
         },
         offset: header_offset,
-        bytes: vec![0x48, 0x83, 0xe9, 0x01],
+        bytes: (vec![0x48, 0x83, 0xe9, 0x01]).into(),
         branch: None,
         internal_machine_fixup: None,
         normalized_foreign_call_fixup: None,
@@ -1429,7 +1429,7 @@ fn check_loop_entry(elide_jump: bool) {
         instruction: SelectedInstructionId(22),
         alternative: cond_alt,
         offset: header_offset + 4,
-        bytes: cond_enc.bytes().to_vec(),
+        bytes: (cond_enc.bytes().to_vec()).into(),
         branch: Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
             FunctionFragmentConditionalBranchEvidence {
                 predicate: machine_code::FunctionFragmentConditionalBranchPredicate::NonZeroV1,

@@ -721,7 +721,7 @@ fn shorten_x86_64_conditional_branches(
             };
             if short.bytes.len() < row.bytes.len() {
                 row.alternative = short.alternative;
-                row.bytes = short.bytes.clone();
+                row.bytes = short.bytes.clone().into();
                 changed = true;
             }
         }

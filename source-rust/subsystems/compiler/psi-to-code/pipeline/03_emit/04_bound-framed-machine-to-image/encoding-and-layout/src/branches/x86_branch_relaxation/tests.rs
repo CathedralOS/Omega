@@ -424,7 +424,7 @@ fn jump_across_branch_function(fallthrough_arm_bytes: usize) -> ResolvedSelected
                     instruction: SelectedInstructionId(0),
                     alternative: jump_alternative,
                     offset: 0,
-                    bytes: jump.bytes().to_vec(),
+                    bytes: (jump.bytes().to_vec()).into(),
                     branch: Some(Box::new(machine_code::ResolvedBranchEvidence::Jump(
                         machine_code::ResolvedJumpEvidence {
                             source_block: jump_block,
@@ -529,7 +529,7 @@ fn near_conditional_block(
             instruction,
             alternative,
             offset,
-            bytes: near.bytes().to_vec(),
+            bytes: (near.bytes().to_vec()).into(),
             branch: Some(Box::new(machine_code::ResolvedBranchEvidence::Conditional(
                 machine_code::ResolvedConditionalBranchEvidence {
                     predicate,
@@ -564,7 +564,7 @@ fn return_row(
             variant: 0,
         },
         offset,
-        bytes,
+        bytes: bytes.into(),
         branch: None,
         internal_machine_fixup: None,
         normalized_foreign_call_fixup: None,
@@ -591,7 +591,7 @@ fn assert_near_branch_relaxes_to_the_short_form(
         encode_x86_64_selected_short_nonzero_branch_form(physical, alternative(), displacement)
             .unwrap();
     let mut produced = vec![source.clone()];
-    produced[0].blocks[branch_block].instructions[0].bytes = short.bytes().to_vec();
+    produced[0].blocks[branch_block].instructions[0].bytes = (short.bytes().to_vec()).into();
     reflow_production_functions(&mut produced, physical).unwrap();
     assert_eq!(source.byte_count - produced[0].byte_count, 4);
     assert_eq!(
@@ -670,7 +670,7 @@ fn u64_less_than_relaxation_uses_jb_and_changes_only_the_alternative_variant() {
         encode_x86_64_selected_u64_less_than_branch_form(physical, short_alternative, 127).unwrap();
     let mut produced = vec![source.clone()];
     produced[0].blocks[0].instructions[0].alternative = short_alternative;
-    produced[0].blocks[0].instructions[0].bytes = short.bytes().to_vec();
+    produced[0].blocks[0].instructions[0].bytes = (short.bytes().to_vec()).into();
     reflow_production_functions(&mut produced, physical).unwrap();
     assert_eq!(source.byte_count - produced[0].byte_count, 4);
     assert_eq!(produced[0].blocks[0].instructions[0].bytes, [0x72, 0x7f]);
@@ -697,7 +697,7 @@ fn i64_less_than_relaxation_uses_jl() {
         encode_x86_64_selected_i64_less_than_branch_form(physical, short_alternative, 127).unwrap();
     let mut produced = vec![source.clone()];
     produced[0].blocks[0].instructions[0].alternative = short_alternative;
-    produced[0].blocks[0].instructions[0].bytes = short.bytes().to_vec();
+    produced[0].blocks[0].instructions[0].bytes = (short.bytes().to_vec()).into();
     reflow_production_functions(&mut produced, physical).unwrap();
     assert_eq!(source.byte_count - produced[0].byte_count, 4);
     assert_eq!(produced[0].blocks[0].instructions[0].bytes, [0x7c, 0x7f]);
@@ -708,7 +708,7 @@ fn branch_predicate_and_opcode_cannot_be_substituted() {
     let physical = physical();
     let mut less = less_than_function(1);
     less.blocks[0].instructions[0].alternative = alternative();
-    less.blocks[0].instructions[0].bytes = vec![0x0f, 0x85, 1, 0, 0, 0];
+    less.blocks[0].instructions[0].bytes = (vec![0x0f, 0x85, 1, 0, 0, 0]).into();
     assert!(inspect_production_branch(&less, 0, 0, physical).is_err());
 
     let mut nonzero = function(1);
@@ -716,7 +716,7 @@ fn branch_predicate_and_opcode_cannot_be_substituted() {
         family: MachineAlternativeFamily::ConditionalBranchU64LessThan,
         variant: 0,
     };
-    nonzero.blocks[0].instructions[0].bytes = vec![0x0f, 0x82, 1, 0, 0, 0];
+    nonzero.blocks[0].instructions[0].bytes = (vec![0x0f, 0x82, 1, 0, 0, 0]).into();
     assert!(inspect_production_branch(&nonzero, 0, 0, physical).is_err());
 }
 
@@ -737,12 +737,12 @@ fn out_of_range_near_branch_is_no_change_attempt() {
 fn malformed_short_opcode_and_work_overrun_fail_closed() {
     let physical = physical();
     let mut source = function(1);
-    source.blocks[0].instructions[0].bytes = vec![0x74, 1];
+    source.blocks[0].instructions[0].bytes = (vec![0x74, 1]).into();
     assert!(matches!(
         inspect_production_branch(&source, 0, 0, physical),
         Err(OptimizedX86BranchRelaxationError::X86_64(_))
     ));
-    source.blocks[0].instructions[0].bytes = vec![0x0f, 0x85, 1];
+    source.blocks[0].instructions[0].bytes = (vec![0x0f, 0x85, 1]).into();
     assert!(matches!(
         inspect_production_branch(&source, 0, 0, physical),
         Err(OptimizedX86BranchRelaxationError::MalformedBranch(
@@ -899,7 +899,7 @@ fn jump_whose_target_crosses_the_relaxed_branch_is_reencoded_by_reflow() {
     let short =
         encode_x86_64_selected_short_nonzero_branch_form(physical, alternative(), 127).unwrap();
     let mut produced = vec![source.clone()];
-    produced[0].blocks[1].instructions[0].bytes = short.bytes().to_vec();
+    produced[0].blocks[1].instructions[0].bytes = (short.bytes().to_vec()).into();
     reflow_production_functions(&mut produced, physical).unwrap();
     assert_eq!(source.byte_count - produced[0].byte_count, 4);
     let jump = jump_evidence(&produced[0]);

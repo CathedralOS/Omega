@@ -339,7 +339,7 @@ pub(super) fn promote(
         f.blocks[pre].instructions[i].bytes.clear()
     }
     if let Some(loads) = loads {
-        f.blocks[pre].instructions[copies[0]].bytes = loads;
+        f.blocks[pre].instructions[copies[0]].bytes = loads.into();
     }
     let pinned = fields.iter().fold(1 << base, |m, &r| m | (1 << r));
     let live = coalesce(

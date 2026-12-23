@@ -261,7 +261,8 @@ fn thread_one_function(
             charge(&mut usage.commits, budget.commits(), Axis::Commits)?;
             row.bytes = form
                 .patch(delta)
-                .map_err(|_| Error::MalformedBranch(row.instruction))?;
+                .map_err(|_| Error::MalformedBranch(row.instruction))?
+                .into();
             *target = end;
             *offset = end_offset;
             *displacement = delta

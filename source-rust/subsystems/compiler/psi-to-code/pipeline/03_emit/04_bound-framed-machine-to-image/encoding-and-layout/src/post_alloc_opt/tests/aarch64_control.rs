@@ -136,7 +136,7 @@ fn place_with_scratch(blocks: &[(&[u32], Exit)], scratch: u32) -> FunctionFragme
             }));
             let baseline = EncodedBranchAlternative {
                 alternative,
-                bytes: row.bytes.clone(),
+                bytes: row.bytes.to_vec(),
                 field: if predicate.is_some() {
                     Field::Aarch64Conditional19
                 } else {

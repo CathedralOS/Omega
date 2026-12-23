@@ -425,7 +425,7 @@ fn resolve_row(
     encoded: &SelectedFormEncodedRowStore,
 ) -> Result<
     (
-        Vec<u8>,
+        machine_code::InstructionBytes,
         Option<Box<ResolvedBranchEvidence>>,
         Option<Box<SelectedFormInternalMachineFixup>>,
         Option<Box<SelectedFormNormalizedForeignCallFixup>>,
@@ -435,14 +435,18 @@ fn resolve_row(
 > {
     let bytes = encoded.bytes(pre.code);
     match (&pre.machine_disposition, &pre.state) {
-        (SelectedFormMachineDisposition::RetainedV1, SelectedFormEncodingState::Encoded) => {
-            Ok((bytes.to_vec(), None, None, None, None))
-        }
+        (SelectedFormMachineDisposition::RetainedV1, SelectedFormEncodingState::Encoded) => Ok((
+            machine_code::InstructionBytes::from_slice(bytes),
+            None,
+            None,
+            None,
+            None,
+        )),
         (
             SelectedFormMachineDisposition::RetainedV1,
             SelectedFormEncodingState::UnresolvedInternalMachineCall { fixup },
         ) => Ok((
-            bytes.to_vec(),
+            machine_code::InstructionBytes::from_slice(bytes),
             None,
             Some(Box::new(validate_internal_fixup(
                 architecture,
@@ -460,7 +464,7 @@ fn resolve_row(
         ) => {
             validate_foreign_fixup(architecture, instruction, instruction_offset, bytes, fixup)?;
             Ok((
-                bytes.to_vec(),
+                machine_code::InstructionBytes::from_slice(bytes),
                 None,
                 None,
                 Some(Box::new(fixup.as_ref().clone())),
@@ -471,7 +475,7 @@ fn resolve_row(
             SelectedFormMachineDisposition::RetainedV1,
             SelectedFormEncodingState::UnresolvedImageAddress { fixup },
         ) => Ok((
-            bytes.to_vec(),
+            machine_code::InstructionBytes::from_slice(bytes),
             None,
             None,
             None,
@@ -745,7 +749,13 @@ fn resolve_branch(
     machine: &EncodedAlternativeRequirement,
     alternatives: &machine_code::EncodedControlAlternatives,
     widened: bool,
-) -> Result<(Vec<u8>, Option<Box<ResolvedBranchEvidence>>), Error> {
+) -> Result<
+    (
+        machine_code::InstructionBytes,
+        Option<Box<ResolvedBranchEvidence>>,
+    ),
+    Error,
+> {
     if let EncodedLayoutTerminator::Jump {
         instruction: jump,
         successor,
@@ -773,7 +783,7 @@ fn resolve_branch(
                 return Err(Error::BranchFallthroughMismatch(instruction.id));
             }
             return Ok((
-                Vec::new(),
+                machine_code::InstructionBytes::empty(),
                 Some(Box::new(ResolvedBranchEvidence::Jump(
                     ResolvedJumpEvidence {
                         source_block: block.id,
@@ -810,7 +820,7 @@ fn resolve_branch(
             return unexpected(instruction.id);
         }
         return Ok((
-            bytes,
+            machine_code::InstructionBytes::from_vec(bytes),
             Some(Box::new(ResolvedBranchEvidence::Jump(
                 ResolvedJumpEvidence {
                     source_block: block.id,
@@ -890,7 +900,7 @@ fn resolve_branch(
         return Err(Error::BranchSizeMismatch(instruction.id));
     }
     Ok((
-        bytes,
+        machine_code::InstructionBytes::from_vec(bytes),
         Some(Box::new(ResolvedBranchEvidence::Conditional(
             ResolvedConditionalBranchEvidence {
                 predicate,

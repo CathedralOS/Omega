@@ -289,13 +289,6 @@ pub(super) fn emit_functions(
         Ok::<_, FunctionTextLayoutError>((fragment, frame, branch_origins, original))
     };
     let mut scratch = crate::post_alloc_opt::PostAllocScratch::default();
-    let emitted = selected
-        .functions
-        .iter()
-        .zip(&program.control_alternatives[..])
-        .enumerate()
-        .map(|item| emit_one(&mut scratch, item))
-        .collect::<Result<Vec<_>, _>>()?;
     let mut fragments = FunctionFragmentEmissionPlan {
         psi: selected.psi,
         work_schedule: selected.work_schedule,
@@ -311,7 +304,13 @@ pub(super) fn emit_functions(
         0
     });
     let mut frames = Vec::with_capacity(selected.functions.len());
-    for (fragment, frame, branch_origins, original) in emitted {
+    for item in selected
+        .functions
+        .iter()
+        .zip(&program.control_alternatives[..])
+        .enumerate()
+    {
+        let (fragment, frame, branch_origins, original) = emit_one(&mut scratch, item)?;
         if let Some(origins) = branch_origins {
             branches.push(origins);
         }

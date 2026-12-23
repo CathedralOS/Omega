@@ -33,7 +33,9 @@ mod footprint_bucket;
 pub mod hosted_entry;
 pub mod image_addresses;
 pub mod import_code;
+pub mod instruction_bytes;
 pub mod program_context;
+pub use instruction_bytes::InstructionBytes;
 
 use crate::SelectedFormInternalMachineFixup;
 use post_allocation_machine::PostAllocationMachinePlanHandle;

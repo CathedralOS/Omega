@@ -223,7 +223,7 @@ pub(super) fn fold(f: &mut FunctionFragment, c: &SelectedProgramContracts) -> bo
                     for t in &words[end - 5..end - 1] {
                         rows[t.0].bytes.clear();
                     }
-                    rows[words[end - 1].0].bytes = w.to_le_bytes().to_vec();
+                    rows[words[end - 1].0].bytes = w.to_le_bytes().into();
                     let (r, d) = effects(w).unwrap();
                     live = (live & !d) | r;
                     changed = true;
