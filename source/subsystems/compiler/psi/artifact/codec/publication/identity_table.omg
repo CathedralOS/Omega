@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric/numeric_policy.omg;
 use publication/program_interfaces.omg as interfaces;
 use publication/side_table_contract.omg as side_table;
 use {psi_application_identity}/encoding.omg as identity;
@@ -19,13 +20,49 @@ machine identity_bucket(
 ) -> u64
     requires offset <= text.length
     terminates by text.length - offset {
-    transition offset == text.length {
-        true ->
-            match (|canon|::CANONICAL_MAX_IDENTITIES & (|canon|::CANONICAL_MAX_IDENTITIES - 1u64)) == 0u64 {
-                true -> value & (|canon|::CANONICAL_MAX_IDENTITIES - 1u64),
-                false -> value % |canon|::CANONICAL_MAX_IDENTITIES
+    let wrapped: u64 in |numeric_policy|::Wrapping = step_wrap(text, offset, value as + |numeric_policy|::Wrapping);
+    let plain: u64 = wrapped as - |numeric_policy|::Wrapping;
+    match (|canon|::CANONICAL_MAX_IDENTITIES & (|canon|::CANONICAL_MAX_IDENTITIES - 1u64)) == 0u64 {
+        true -> plain & (|canon|::CANONICAL_MAX_IDENTITIES - 1u64),
+        false -> plain % |canon|::CANONICAL_MAX_IDENTITIES
+    }
+
+    machine step_wrap(
+        bytes: @[u8],
+        pos: u64,
+        acc: u64 in |numeric_policy|::Wrapping
+    ) -> u64 in |numeric_policy|::Wrapping
+        requires pos <= bytes.length
+        terminates by bytes.length - pos {
+        transition {
+            bytes.length >= 4u64 && pos <= bytes.length - 4u64 -> {
+                let p4: u64 in |numeric_policy|::Wrapping = 1874161u64 as + |numeric_policy|::Wrapping;
+                let p3: u64 in |numeric_policy|::Wrapping = 50653u64 as + |numeric_policy|::Wrapping;
+                let p2: u64 in |numeric_policy|::Wrapping = 1369u64 as + |numeric_policy|::Wrapping;
+                let p1: u64 in |numeric_policy|::Wrapping = 37u64 as + |numeric_policy|::Wrapping;
+                let b0: u64 in |numeric_policy|::Wrapping = (bytes[pos] as u64) as + |numeric_policy|::Wrapping;
+                let b1: u64 in |numeric_policy|::Wrapping = (bytes[pos + 1u64] as u64) as + |numeric_policy|::Wrapping;
+                let b2: u64 in |numeric_policy|::Wrapping = (bytes[pos + 2u64] as u64) as + |numeric_policy|::Wrapping;
+                let b3: u64 in |numeric_policy|::Wrapping = (bytes[pos + 3u64] as u64) as + |numeric_policy|::Wrapping;
+                let t0: u64 in |numeric_policy|::Wrapping = acc * p4;
+                let t1: u64 in |numeric_policy|::Wrapping = b0 * p3;
+                let t2: u64 in |numeric_policy|::Wrapping = b1 * p2;
+                let t3: u64 in |numeric_policy|::Wrapping = b2 * p1;
+                let s0: u64 in |numeric_policy|::Wrapping = t0 + t1;
+                let s1: u64 in |numeric_policy|::Wrapping = t2 + t3;
+                let s2: u64 in |numeric_policy|::Wrapping = s0 + s1;
+                let next: u64 in |numeric_policy|::Wrapping = s2 + b3;
+                step_wrap(bytes, pos + 4u64, next)
             },
-        false -> identity_bucket(text, offset + 1, value *| 37u64 +| (text[offset] as u64))
+            pos < bytes.length -> {
+                let p1: u64 in |numeric_policy|::Wrapping = 37u64 as + |numeric_policy|::Wrapping;
+                let b0: u64 in |numeric_policy|::Wrapping = (bytes[pos] as u64) as + |numeric_policy|::Wrapping;
+                let prod: u64 in |numeric_policy|::Wrapping = acc * p1;
+                let next: u64 in |numeric_policy|::Wrapping = prod + b0;
+                step_wrap(bytes, pos + 1u64, next)
+            },
+            _ -> acc
+        }
     }
 }
 
