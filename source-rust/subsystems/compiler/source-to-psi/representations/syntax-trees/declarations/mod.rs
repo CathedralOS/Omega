@@ -236,6 +236,22 @@ impl ItemTable {
     pub(crate) fn reserve_for_source_bytes(&mut self, source_bytes: usize) {
         self.items
             .reserve(crate::ParsedRootItems::estimated_count(source_bytes));
+        let statement_handles = source_bytes / 112;
+        if statement_handles > 0 {
+            self.state_storage
+                .statement_handles
+                .reserve(statement_handles);
+        }
+        let parameters = source_bytes / 512;
+        if parameters > 0 {
+            self.state_storage.parameters.reserve(parameters);
+            self.state_storage.parameter_handles.reserve(parameters);
+        }
+        let states = source_bytes / 1024;
+        if states > 0 {
+            self.state_storage.states.reserve(states);
+            self.state_storage.state_handles.reserve(states);
+        }
     }
 
     pub fn item_count(&self) -> usize {
@@ -565,6 +581,7 @@ impl ItemTable {
         self.state_storage.statement_handles.span_or_empty(span)
     }
 
+    #[inline]
     pub fn insert_state_parameter_node(
         &mut self,
         parameter: StateParameterNode,
@@ -572,6 +589,7 @@ impl ItemTable {
         self.state_storage.parameters.append(parameter)
     }
 
+    #[inline]
     pub fn append_state_parameter_handle(
         &mut self,
         handle: StateParameterHandle,
@@ -579,10 +597,12 @@ impl ItemTable {
         self.state_storage.parameter_handles.append(handle)
     }
 
+    #[inline]
     pub fn append_state_handle(&mut self, handle: StateHandle) -> Handle<StateHandle> {
         self.state_storage.state_handles.append(handle)
     }
 
+    #[inline]
     pub fn append_state_signature_handle(
         &mut self,
         handle: StateSignatureHandle,
@@ -590,6 +610,7 @@ impl ItemTable {
         self.state_storage.signature_handles.append(handle)
     }
 
+    #[inline]
     pub fn append_statement_handle(&mut self, handle: StatementHandle) -> Handle<StatementHandle> {
         self.state_storage.statement_handles.append(handle)
     }
@@ -628,6 +649,7 @@ impl ItemTable {
         result
     }
 
+    #[inline]
     pub fn append_item(&mut self, item: Item) -> ItemHandle {
         self.items.append(item)
     }
@@ -660,6 +682,7 @@ impl ItemTable {
             .try_insert_many_with(write)
     }
 
+    #[inline]
     pub fn append_identifier_path_member(&mut self, member: Identifier) -> Handle<Identifier> {
         self.declaration_storage
             .identifier_path_members
@@ -718,6 +741,7 @@ impl ItemTable {
     // Every `append_proof_fact` pushes a matching `None` slot into
     // `proof_fact_source_spans` at the exact same `(arena_index, generation)` so
     // span lookups can reinterpret `Handle<ProofFact>` without a side map.
+    #[inline]
     pub fn append_proof_fact(&mut self, fact: ProofFact) -> Handle<ProofFact> {
         let handle = self.declaration_storage.proof_facts.append(fact);
         let source_span = self

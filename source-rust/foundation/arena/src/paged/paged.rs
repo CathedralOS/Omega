@@ -57,8 +57,10 @@ impl<T> Deref for ArenaPage<T> {
     }
 }
 
-impl<T: Default> DerefMut for ArenaPage<T> {
-    fn deref_mut(&mut self) -> &mut Arena<T> {
+impl<T: Default> ArenaPage<T> {
+    #[cold]
+    #[inline(never)]
+    fn detach_shared(&mut self) {
         if let Self::Shared { arena, copy } = self {
             if Arc::strong_count(arena) > 1 {
                 let detached = copy(arena);
@@ -74,6 +76,15 @@ impl<T: Default> DerefMut for ArenaPage<T> {
                     Err(_) => unreachable!("unique arena page gained an owner"),
                 });
             }
+        }
+    }
+}
+
+impl<T: Default> DerefMut for ArenaPage<T> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Arena<T> {
+        if matches!(self, Self::Shared { .. }) {
+            self.detach_shared();
         }
         match self {
             Self::Owned(arena) => arena,
@@ -225,7 +236,6 @@ pub struct PagedArenaSet<T: Default> {
     page_base: u32, // Generation of `additional_pages[0]`, or `0` when `additional_pages` is empty.
     current_generation: u32, // Active generation receiving new appends (`>= first_generation`).
     active_count: usize, // Sum of live rows across `first_page` and `additional_pages`.
-    dummy: T,       // Shared default returned by `get(Handle::invalid())`.
 }
 
 impl<T: Default + Clone> Clone for PagedArenaSet<T> {
@@ -239,7 +249,6 @@ impl<T: Default + Clone> Clone for PagedArenaSet<T> {
             page_base: self.page_base,
             current_generation: self.current_generation,
             active_count: self.active_count,
-            dummy: self.dummy.clone(),
         }
     }
 
@@ -252,7 +261,6 @@ impl<T: Default + Clone> Clone for PagedArenaSet<T> {
         self.page_base = source.page_base;
         self.current_generation = source.current_generation;
         self.active_count = source.active_count;
-        self.dummy.clone_from(&source.dummy);
         self.revision = source.revision.copy();
     }
 }
@@ -308,14 +316,12 @@ impl<T: Default> PagedArenaSet<T> {
                     left_gen == right_gen
                         && (left_page.shares_storage(right_page) || **left_page == **right_page)
                 })
-            && self.dummy == other.dummy
     }
 
     pub fn equal_by(&self, other: &Self, mut equal: impl FnMut(&T, &T) -> bool) -> bool {
         self.first_generation == other.first_generation
             && self.current_generation == other.current_generation
             && self.active_count == other.active_count
-            && equal(&self.dummy, &other.dummy)
             && self.first_page.equal_by(&other.first_page, &mut equal)
             && self.additional_pages.len() == other.additional_pages.len()
             && self
@@ -327,16 +333,19 @@ impl<T: Default> PagedArenaSet<T> {
                 })
     }
 
+    #[inline]
     pub fn new() -> Self {
         Self::with_generation(1)
     }
 
+    #[inline]
     pub fn with_capacity(capacity: usize) -> Self {
         let mut set = Self::new();
         set.reserve(capacity);
         set
     }
 
+    #[inline]
     pub fn with_generation(generation: u32) -> Self {
         assert!(
             generation != 0,
@@ -351,7 +360,6 @@ impl<T: Default> PagedArenaSet<T> {
             page_base: 0,
             current_generation: generation,
             active_count: 0,
-            dummy: T::default(),
         }
     }
 
@@ -485,10 +493,12 @@ impl<T: Default> PagedArenaSet<T> {
         self.first_generation
     }
 
+    #[inline]
     pub fn reserve(&mut self, additional: usize) {
         self.current_mut().reserve(additional);
     }
 
+    #[inline]
     pub fn insert(&mut self, item: T) -> Handle<T> {
         self.append(item)
     }
@@ -501,6 +511,7 @@ impl<T: Default> PagedArenaSet<T> {
         freed
     }
 
+    #[inline]
     pub fn append(&mut self, item: T) -> Handle<T> {
         let handle = self.current_mut().append(item);
         self.active_count += 1;
@@ -530,6 +541,7 @@ impl<T: Default> PagedArenaSet<T> {
         handle
     }
 
+    #[inline]
     pub fn insert_many(&mut self, items: impl IntoIterator<Item = T>) -> HandleSpan<T> {
         let page = self.current_mut();
         let before = page.len();
@@ -582,7 +594,7 @@ impl<T: Default> PagedArenaSet<T> {
     #[track_caller]
     pub fn get(&self, handle: Handle<T>) -> &T {
         if !handle.is_valid() {
-            return &self.dummy;
+            return self.first_page.dummy();
         }
         match self.page(handle) {
             Some(page) => page.get(handle),
@@ -590,6 +602,7 @@ impl<T: Default> PagedArenaSet<T> {
         }
     }
 
+    #[inline]
     #[track_caller]
     pub fn get_mut(&mut self, handle: Handle<T>) -> &mut T {
         self.revision.invalidate();
@@ -597,6 +610,37 @@ impl<T: Default> PagedArenaSet<T> {
             Some(page) => page.get_mut(handle),
             None => refuse_unresolved("get_mut", handle.arena_index(), handle.generation()),
         }
+    }
+
+    /// Writes `value` to `handle`, updating an owned single page in one lookup
+    /// while skipping copy-on-write detachment on shared pages when unchanged.
+    #[inline]
+    #[track_caller]
+    pub fn set_if_changed(&mut self, handle: Handle<T>, value: T)
+    where
+        T: PartialEq,
+    {
+        if handle.generation() == self.first_generation
+            && let ArenaPage::Owned(arena) = &mut self.first_page
+        {
+            self.revision.invalidate();
+            *arena.get_mut(handle) = value;
+            return;
+        }
+        self.set_if_changed_slow(handle, value);
+    }
+
+    #[cold]
+    #[inline(never)]
+    #[track_caller]
+    fn set_if_changed_slow(&mut self, handle: Handle<T>, value: T)
+    where
+        T: PartialEq,
+    {
+        if *self.get(handle) == value {
+            return;
+        }
+        *self.get_mut(handle) = value;
     }
 
     #[inline]
@@ -671,7 +715,21 @@ impl<T: Default> PagedArenaSet<T> {
         }
     }
 
+    #[inline]
     pub fn rewind_appended(&mut self, frontier: PagedArenaFrontier<T>) {
+        if self.current_generation == frontier.generation
+            && self.current_generation == self.first_generation
+            && self.first_page.append_epoch().is_some()
+            && self.first_page.storage_slice().len() + 1 == frontier.next_arena_index as usize
+        {
+            return;
+        }
+        self.rewind_appended_slow(frontier);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn rewind_appended_slow(&mut self, frontier: PagedArenaFrontier<T>) {
         assert_eq!(
             self.current_generation, frontier.generation,
             "append rewind cannot cross a published page"
@@ -718,6 +776,7 @@ impl<T: Default> PagedArenaSet<T> {
         }
     }
 
+    #[inline]
     pub fn reset_retain_capacity(&mut self) {
         self.revision.invalidate();
         self.first_page.reset_retain_capacity();
@@ -726,7 +785,23 @@ impl<T: Default> PagedArenaSet<T> {
         self.page_base = 0;
         self.current_generation = self.first_generation;
         self.active_count = 0;
-        self.dummy = T::default();
+    }
+
+    #[inline]
+    pub fn reset_retain_capacity_with_generation(&mut self, generation: u32) {
+        assert!(
+            generation != 0,
+            "paged arena set generation must be nonzero"
+        );
+        self.revision.invalidate();
+        self.first_generation = generation;
+        self.first_page
+            .reset_retain_capacity_with_generation(generation);
+        self.additional_pages.clear();
+        self.page_positions.clear();
+        self.page_base = 0;
+        self.current_generation = generation;
+        self.active_count = 0;
     }
 
     #[inline]
@@ -750,10 +825,14 @@ impl<T: Default> PagedArenaSet<T> {
             .expect("paged arena page count overflow")
     }
 
+    #[inline]
     pub fn frontier(&self) -> PagedArenaFrontier<T> {
-        let next_arena_index = self
-            .current()
-            .map_or(0, |page| page.storage_slice().len())
+        let len = if self.current_generation == self.first_generation {
+            self.first_page.storage_slice().len()
+        } else {
+            self.current_additional_len()
+        };
+        let next_arena_index = len
             .checked_add(1)
             .and_then(|index| u32::try_from(index).ok())
             .expect("paged arena frontier index overflow");
@@ -764,16 +843,31 @@ impl<T: Default> PagedArenaSet<T> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
+    fn current_additional_len(&self) -> usize {
+        self.page_for_generation(self.current_generation)
+            .map_or(0, |page| page.storage_slice().len())
+    }
+
+    #[inline]
     fn current(&self) -> Option<&Arena<T>> {
         self.page_for_generation(self.current_generation)
     }
 
+    #[inline]
     fn current_mut(&mut self) -> &mut Arena<T> {
         self.revision.invalidate();
         let generation = self.current_generation;
         if generation == self.first_generation {
             return &mut self.first_page;
         }
+        self.current_additional_mut(generation)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn current_additional_mut(&mut self, generation: u32) -> &mut Arena<T> {
         let page_index = match self.page_index_for_generation(generation) {
             Some(page_index) => page_index,
             None => self.insert_page(generation, Arena::with_generation(generation).into()),
@@ -800,11 +894,18 @@ impl<T: Default> PagedArenaSet<T> {
         Some(&self.additional_pages[page_index].1)
     }
 
+    #[inline]
     fn page_for_generation_mut(&mut self, generation: u32) -> Option<&mut Arena<T>> {
         self.revision.invalidate();
         if generation == self.first_generation {
             return Some(&mut self.first_page);
         }
+        self.page_for_additional_generation_mut(generation)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn page_for_additional_generation_mut(&mut self, generation: u32) -> Option<&mut Arena<T>> {
         let page_index = self.page_index_for_generation(generation)?;
         Some(&mut self.additional_pages[page_index].1)
     }
@@ -979,7 +1080,7 @@ impl<T: Default + Clone + record_storage::Record + 'static> record_storage::Reco
             self.additional_pages.write(output)?;
             self.current_generation.write(output)?;
             self.active_count.write(output)?;
-            self.dummy.write(output)
+            self.first_page.dummy().write(output)
         })
     }
     fn read<Context>(
@@ -995,8 +1096,8 @@ impl<T: Default + Clone + record_storage::Record + 'static> record_storage::Reco
                 page_base: 0,
                 current_generation: u32::read(input)?,
                 active_count: usize::read(input)?,
-                dummy: T::read(input)?,
             };
+            let _dummy = T::read(input)?;
             if result.first_generation == 0
                 || result.current_generation < result.first_generation
                 || result.first_page.storage_view().fresh_generation != result.first_generation

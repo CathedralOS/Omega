@@ -1366,3 +1366,132 @@ fn copying_const_result_preserves_distinct_computation_and_materialized_value() 
         ExpressionNode::Boolean(false)
     ));
 }
+
+#[test]
+fn reset_retain_capacity_recycles_syntax_trees_across_files() {
+    use std::sync::Arc;
+
+    let mut trees = SyntaxTrees::new(SourceId(1));
+    trees.reserve_for_source_bytes(4096);
+    let retained = trees.text.retain(Arc::from("first_name"));
+    let first_expr = trees.expressions.insert(ExpressionNode::Boolean(true));
+    trees
+        .expressions
+        .set_source_span(first_expr, SourceSpan::new(SourceId(1), Span::new(0, 4)));
+    let _root = trees.push_root_item(Item::Package(PackageDeclaration {
+        path: HandleSpan::empty(),
+    }));
+    let first_ident =
+        Identifier::source_backed(retained, SourceSpan::new(SourceId(1), Span::new(0, 10)));
+    assert_eq!(first_ident.as_str(&trees), "first_name");
+    assert_eq!(trees.root_item_count(), 1);
+    assert_eq!(trees.expressions.expression_count(), 1);
+
+    trees.reset_retain_capacity_with_generation(SourceId(2), 5);
+    assert_eq!(trees.source_id, SourceId(2));
+    assert_eq!(trees.root_item_count(), 0);
+    assert_eq!(trees.expressions.expression_count(), 0);
+    assert!(!trees.expressions.contains_expression(first_expr));
+
+    let next_retained = trees.text.retain(Arc::from("second_name"));
+    let next_expr = trees.expressions.insert(ExpressionNode::Boolean(false));
+    assert_eq!(next_expr.generation(), 5);
+    assert_eq!(next_expr.arena_index(), 1);
+    let next_ident = Identifier::source_backed(
+        next_retained,
+        SourceSpan::new(SourceId(2), Span::new(0, 11)),
+    );
+    assert_eq!(next_ident.as_str(&trees), "second_name");
+}
+
+#[test]
+fn compact_identifier_and_float_spelling_roundtrip_all_variants_and_relocation() {
+    use crate::{FloatSpelling, PageRelocation, SyntaxRelocate};
+    use record_storage::{RecordLimits, decode, encode};
+    use std::sync::Arc;
+
+    assert_eq!(std::mem::size_of::<Identifier>(), 24);
+    assert_eq!(std::mem::size_of::<FloatSpelling>(), 24);
+
+    let mut owner = crate::SyntaxTextOwner::default();
+    let source = owner.retain(Arc::from("alpha 3.14159"));
+    let long_generated = "synthesized_identifier_longer_than_twenty_two_bytes";
+    let wide_span = SourceSpan::new(SourceId(usize::MAX), Span::new(0, 5));
+
+    let samples = vec![
+        Identifier::default(),
+        Identifier::generated(""),
+        Identifier::generated("entry"),
+        Identifier::generated(long_generated),
+        Identifier::new("self", SourceSpan::new(SourceId(1), Span::new(0, 4))),
+        Identifier::new(
+            long_generated,
+            SourceSpan::new(SourceId(1), Span::new(0, 5)),
+        ),
+        Identifier::source_backed(source, SourceSpan::new(SourceId(1), Span::new(0, 5))),
+        Identifier::source_backed(source, wide_span),
+    ];
+    let float_samples = vec![
+        FloatSpelling::source_backed(source, SourceSpan::new(SourceId(1), Span::new(6, 13))),
+        FloatSpelling::generated("2.5f64"),
+        FloatSpelling::new("-1.25", SourceSpan::new(SourceId(1), Span::new(6, 13))),
+    ];
+
+    let encoded = encode(
+        &(owner.clone(), samples.clone(), float_samples.clone()),
+        RecordLimits::default(),
+    )
+    .unwrap();
+    let (decoded_owner, decoded_idents, decoded_floats): (
+        crate::SyntaxTextOwner,
+        Vec<Identifier>,
+        Vec<FloatSpelling>,
+    ) = decode(&encoded, RecordLimits::default()).unwrap();
+
+    for (orig, dec) in samples.iter().zip(&decoded_idents) {
+        assert_eq!(orig.as_str(&owner), dec.as_str(&decoded_owner));
+        assert_eq!(orig.source_span(), dec.source_span());
+    }
+    for (orig, dec) in float_samples.iter().zip(&decoded_floats) {
+        assert_eq!(orig.as_str(&owner), dec.as_str(&decoded_owner));
+        assert!(orig.same_syntax(dec, &owner, &decoded_owner));
+    }
+
+    let mut relocated = Identifier::generated("entry");
+    relocated.relocate(&PageRelocation {
+        from_generation: 1,
+        generation: 2,
+        from_source: SourceId(0),
+        source: SourceId(9),
+    });
+    assert_eq!(relocated.as_str(&owner), "entry");
+    assert_eq!(relocated.source_span().source_id, SourceId(9));
+}
+
+#[test]
+fn lazy_assembly_and_type_preparation_preserve_checkpoint_adopt_and_record_roundtrip() {
+    use record_storage::{RecordLimits, decode, encode};
+
+    let mut left = SyntaxTrees::new_with_generation(SourceId(1), 1);
+    let checkpoint = left.append_checkpoint();
+    let _asm = left
+        .statements
+        .insert_authored_assembly(crate::statement::AuthoredAssembly::default());
+    assert!(left.statements.has_authored_assemblies());
+    left.rewind_appended(checkpoint);
+    assert!(!left.statements.has_authored_assemblies());
+
+    let mut right = SyntaxTrees::new_with_generation(SourceId(2), 2);
+    let ty = right
+        .type_references
+        .insert_named(Identifier::generated("Alias"));
+    right.type_references.retain_alias_header_reference(ty);
+    left.adopt_page(right);
+    assert!(left.type_references.is_alias_header_reference(ty));
+
+    let bytes = encode(&left, RecordLimits::default()).unwrap();
+    let decoded: SyntaxTrees = decode(&bytes, RecordLimits::default()).unwrap();
+    assert_eq!(decoded, left);
+    assert!(decoded.type_references.is_alias_header_reference(ty));
+    assert!(!decoded.statements.has_authored_assemblies());
+}

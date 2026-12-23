@@ -561,24 +561,43 @@ impl<T> Arena<T> {
 }
 
 impl<T: Default> Arena<T> {
+    #[cold]
+    #[inline(never)]
+    fn append_slot_metadata_cold(&mut self) {
+        let generation = self.fresh_generation;
+        let metadata = self.slot_metadata_mut();
+        metadata.generations.push(generation);
+        metadata.occupied.push(true);
+    }
+
     #[inline]
     fn append_slot_metadata(&mut self) {
         if !self.implicit_slot_metadata {
-            let generation = self.fresh_generation;
-            let metadata = self.slot_metadata_mut();
-            metadata.generations.push(generation);
-            metadata.occupied.push(true);
+            self.append_slot_metadata_cold();
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn extend_slot_metadata_cold(&mut self, new_len: usize) {
+        let generation = self.fresh_generation;
+        let metadata = self.slot_metadata_mut();
+        metadata.generations.resize(new_len, generation);
+        metadata.occupied.resize(new_len, true);
     }
 
     #[inline]
     fn extend_slot_metadata(&mut self, new_len: usize) {
         if !self.implicit_slot_metadata {
-            let generation = self.fresh_generation;
-            let metadata = self.slot_metadata_mut();
-            metadata.generations.resize(new_len, generation);
-            metadata.occupied.resize(new_len, true);
+            self.extend_slot_metadata_cold(new_len);
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn reserve_slot_metadata_cold(&mut self, additional: usize) {
+        self.slot_metadata_mut().generations.reserve(additional);
+        self.slot_metadata_mut().occupied.reserve(additional);
     }
 
     fn materialize_slot_metadata(&mut self) {
@@ -592,18 +611,22 @@ impl<T: Default> Arena<T> {
         }
     }
 
+    #[inline]
     pub fn new() -> Self {
         Self::with_capacity_and_generation(0, 1)
     }
 
+    #[inline]
     pub fn with_generation(generation: u32) -> Self {
         Self::with_capacity_and_generation(0, generation)
     }
 
+    #[inline]
     pub fn with_capacity(capacity: usize) -> Self {
         Self::with_capacity_and_generation(capacity, 1)
     }
 
+    #[inline]
     pub fn with_capacity_and_generation(capacity: usize, generation: u32) -> Self {
         assert!(generation != 0, "arena fresh generation must be nonzero");
         Self {
@@ -619,15 +642,29 @@ impl<T: Default> Arena<T> {
         }
     }
 
+    #[inline]
     pub fn reserve(&mut self, additional: usize) {
         self.items.reserve(additional);
         if !self.implicit_slot_metadata {
-            self.slot_metadata_mut().generations.reserve(additional);
-            self.slot_metadata_mut().occupied.reserve(additional);
+            self.reserve_slot_metadata_cold(additional);
         }
     }
 
-    pub fn insert(&mut self, item: T) -> Handle<T> {
+    #[inline]
+    fn append_fresh(&mut self, item: T) -> Handle<T> {
+        self.bump_revision();
+        let arena_index = next_arena_index(self.items.len());
+        self.items.push(item);
+        self.active_count = self
+            .active_count
+            .checked_add(1)
+            .expect("arena active count overflow");
+        Handle::from_parts(arena_index, self.fresh_generation)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn insert_with_metadata_cold(&mut self, item: T) -> Handle<T> {
         self.bump_revision();
         if let Some(arena_index) = self
             .slot_metadata
@@ -651,7 +688,6 @@ impl<T: Default> Arena<T> {
         }
 
         let arena_index = next_arena_index(self.items.len());
-
         self.items.push(item);
         self.append_slot_metadata();
         self.active_count = self
@@ -662,18 +698,28 @@ impl<T: Default> Arena<T> {
         Handle::from_parts(arena_index, self.fresh_generation)
     }
 
+    #[inline]
+    pub fn insert(&mut self, item: T) -> Handle<T> {
+        if self.slot_metadata.is_some() {
+            return self.insert_with_metadata_cold(item);
+        }
+        self.append_fresh(item)
+    }
+
+    #[inline]
     pub fn append(&mut self, item: T) -> Handle<T> {
-        self.bump_revision();
-        let arena_index = next_arena_index(self.items.len());
-
-        self.items.push(item);
-        self.append_slot_metadata();
-        self.active_count = self
-            .active_count
-            .checked_add(1)
-            .expect("arena active count overflow");
-
-        Handle::from_parts(arena_index, self.fresh_generation)
+        if !self.implicit_slot_metadata {
+            self.bump_revision();
+            let arena_index = next_arena_index(self.items.len());
+            self.items.push(item);
+            self.append_slot_metadata_cold();
+            self.active_count = self
+                .active_count
+                .checked_add(1)
+                .expect("arena active count overflow");
+            return Handle::from_parts(arena_index, self.fresh_generation);
+        }
+        self.append_fresh(item)
     }
 
     pub fn append_to_span(&mut self, span: &mut HandleSpan<T>, item: T) -> Handle<T>
@@ -732,6 +778,7 @@ impl<T: Default> Arena<T> {
         handle
     }
 
+    #[inline]
     pub fn insert_many(&mut self, items: impl IntoIterator<Item = T>) -> HandleSpan<T> {
         self.bump_revision();
         let start_len = self.items.len();
@@ -1132,6 +1179,7 @@ impl<T: Default> Arena<T> {
         self.fresh_generation = generation;
     }
 
+    #[inline]
     pub fn reset_retain_capacity(&mut self) {
         self.bump_rewrite_revision();
         self.items.clear();
@@ -1143,6 +1191,13 @@ impl<T: Default> Arena<T> {
         self.active_count = 0;
         self.fresh = true;
         self.implicit_slot_metadata = true;
+    }
+
+    #[inline]
+    pub fn reset_retain_capacity_with_generation(&mut self, generation: u32) {
+        assert!(generation != 0, "arena fresh generation must be nonzero");
+        self.reset_retain_capacity();
+        self.fresh_generation = generation;
     }
 
     pub fn map<U: Default>(self, mut map_item: impl FnMut(T) -> U) -> Arena<U> {

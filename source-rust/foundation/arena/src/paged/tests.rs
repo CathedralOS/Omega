@@ -946,3 +946,47 @@ fn parallel_text_interning_publishes_length_before_returning_slots() {
     }
     assert_eq!(interner.len(), keys.len());
 }
+
+#[test]
+fn set_if_changed_preserves_shared_pages_and_updates_owned_pages() {
+    let mut base = PagedArenaSet::<u32>::new();
+    let first = base.append(10);
+    let second = base.append(20);
+    base.set_if_changed(first, 11);
+    assert_eq!(*base.get(first), 11);
+
+    base.share_pages();
+    let mut fork = base.clone();
+    assert!(std::ptr::eq(base.get(first), fork.get(first)));
+
+    // Unchanged write on a shared page keeps the shared Arc intact.
+    fork.set_if_changed(first, 11);
+    assert!(std::ptr::eq(base.get(first), fork.get(first)));
+
+    // Changed write on a shared page detaches only the fork.
+    fork.set_if_changed(second, 25);
+    assert_eq!(*base.get(second), 20);
+    assert_eq!(*fork.get(second), 25);
+    assert!(!std::ptr::eq(base.get(first), fork.get(first)));
+}
+
+#[test]
+fn reset_retain_capacity_with_generation_recycles_storage_and_rejects_old_handles() {
+    let mut set = PagedArenaSet::<u32>::with_generation(1);
+    set.reserve(64);
+    let old = set.append(42);
+    set.begin_page(2);
+    let _page2 = set.append(99);
+    assert_eq!(set.len(), 2);
+
+    set.reset_retain_capacity_with_generation(7);
+    assert!(set.is_empty());
+    assert_eq!(set.first_generation(), 7);
+    assert_eq!(set.current_generation(), 7);
+    assert!(!set.is_valid(old));
+
+    let fresh = set.append(100);
+    assert_eq!(fresh.generation(), 7);
+    assert_eq!(fresh.arena_index(), 1);
+    assert_eq!(*set.get(fresh), 100);
+}

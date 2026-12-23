@@ -114,6 +114,13 @@ impl SyntaxTextOwner {
         }
     }
 
+    /// Clears retained source handles while keeping the backing `Vec` allocations
+    /// for callers that recycle a `SyntaxTrees` across independent files.
+    pub fn clear_retain_capacity(&mut self) {
+        self.sources.clear();
+        self.generation_buckets.clear();
+    }
+
     pub fn retain(&mut self, text: Arc<str>) -> Handle<RetainedSource> {
         let generation = NEXT_SOURCE_GENERATION
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
