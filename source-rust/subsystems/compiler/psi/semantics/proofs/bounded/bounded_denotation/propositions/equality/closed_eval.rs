@@ -31,16 +31,16 @@ impl Denotation {
         memo: &mut ReplacementTable,
     ) -> Result<Option<(TermHandle, Vec<Replacement>)>, BoundedDenotationError> {
         let mut reps = Vec::new();
-        let mut last_epoch = self.transport_theory_epoch();
+        let mut last_mask = self.transport_theory_mask();
         loop {
-            let current_epoch = self.transport_theory_epoch();
-            if current_epoch != last_epoch {
+            let current_mask = self.transport_theory_mask();
+            if current_mask != last_mask {
                 no_redex.clear();
-                last_epoch = current_epoch;
+                last_mask = current_mask;
             }
             visited.clear();
             let Some(eq) = self
-                .find_transport_rewrite_with_normal_set(stmt, rem, visited, no_redex, last_epoch)?
+                .find_transport_rewrite_with_normal_set(stmt, rem, visited, no_redex, last_mask)?
             else {
                 break;
             };
@@ -66,7 +66,7 @@ impl Denotation {
         rem: &mut u64,
         visited: &mut DenseIndexSet,
         no_redex: &mut DenseIndexSet,
-        start_epoch: u8,
+        start_mask: u8,
     ) -> Result<Option<Equation>, BoundedDenotationError> {
         let term_index = term.arena_index();
         if no_redex.contains(term_index) || !visited.insert(term_index) {
@@ -83,9 +83,8 @@ impl Denotation {
             return Ok(None);
         };
         *rem = r;
-        let result =
-            self.find_transport_rewrite_inner(term, rem, visited, no_redex, start_epoch)?;
-        if result.is_none() && *rem > 0 && self.transport_theory_epoch() == start_epoch {
+        let result = self.find_transport_rewrite_inner(term, rem, visited, no_redex, start_mask)?;
+        if result.is_none() && *rem > 0 && self.transport_theory_mask() == start_mask {
             no_redex.insert(term_index);
         }
         Ok(result)

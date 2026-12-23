@@ -579,7 +579,7 @@ pub(super) struct Denotation {
     pub(super) data: data_subjects::DataSubjectTables,
     pub(super) transport_seen: equality::transport::DenseIndexSet,
     pub(super) transport_no_redex: equality::transport::DenseIndexSet,
-    pub(super) transport_memo: equality::transport::ReplacementTable,
+    pub(super) transport_replacements: equality::transport::ReplacementTable,
 }
 
 impl Denotation {
@@ -621,7 +621,7 @@ impl Denotation {
         self.data.clear();
         self.transport_seen.reset_for_arena(&self.arena);
         self.transport_no_redex.reset_for_arena(&self.arena);
-        self.transport_memo.reset_bounded();
+        self.transport_replacements.reset_bounded();
     }
 
     pub(super) fn reset_for_checked_integer_prefix(
@@ -650,7 +650,7 @@ impl Denotation {
         self.data.clear();
         self.transport_seen.reset_for_arena(&self.arena);
         self.transport_no_redex.reset_for_arena(&self.arena);
-        self.transport_memo.reset_bounded();
+        self.transport_replacements.reset_bounded();
     }
 
     pub(super) fn reset_empty(&mut self) {
@@ -668,7 +668,7 @@ impl Denotation {
         self.data.clear();
         self.transport_seen.reset_for_arena(&self.arena);
         self.transport_no_redex.reset_for_arena(&self.arena);
-        self.transport_memo.reset_bounded();
+        self.transport_replacements.reset_bounded();
     }
 
     pub(super) fn new_in(mut arena: TermArena, declarations: Vec<Declaration>) -> Self {
@@ -697,12 +697,12 @@ impl Denotation {
             data: data_subjects::DataSubjectTables::default(),
             transport_seen,
             transport_no_redex,
-            transport_memo: equality::transport::ReplacementTable::default(),
+            transport_replacements: equality::transport::ReplacementTable::default(),
         }
     }
 
     #[inline]
-    pub(super) fn transport_theory_epoch(&self) -> u8 {
+    pub(super) fn transport_theory_mask(&self) -> u8 {
         let theory = &self.tables.integer_theory;
         u8::from(theory.pow2_laws().is_some())
             | (u8::from(theory.clamp_laws().is_some()) << 1)

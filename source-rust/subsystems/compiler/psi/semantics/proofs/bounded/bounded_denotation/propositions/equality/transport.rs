@@ -13,7 +13,7 @@ const INLINE_PREFIX_CAP: usize = 16;
 pub(in crate::bounded_denotation) struct DenseIndexSet {
     base_len: u32, // Frozen arena prefix cutoff; indices `> base_len` map into the bitset.
     inline_local: [u64; INLINE_LOCAL_WORDS], // Covers the first 1024 local handles without heap allocation.
-    inline_local_dirty: usize, // High-water word count so `clear()` zeroes only touched words.
+    inline_local_used: usize, // High-water word count so `clear()` zeroes only touched words.
     local_overflow: Vec<u64>,
     inline_prefix: [u32; INLINE_PREFIX_CAP],
     inline_prefix_len: usize,
@@ -45,8 +45,8 @@ impl DenseIndexSet {
             if word < INLINE_LOCAL_WORDS {
                 let was_unset = (self.inline_local[word] & mask) == 0;
                 self.inline_local[word] |= mask;
-                if word + 1 > self.inline_local_dirty {
-                    self.inline_local_dirty = word + 1;
+                if word + 1 > self.inline_local_used {
+                    self.inline_local_used = word + 1;
                 }
                 return was_unset;
             }
@@ -99,7 +99,7 @@ impl DenseIndexSet {
             let word = slot >> 6;
             let mask = 1u64 << (slot & 63);
             if word < INLINE_LOCAL_WORDS {
-                return word < self.inline_local_dirty && (self.inline_local[word] & mask) != 0;
+                return word < self.inline_local_used && (self.inline_local[word] & mask) != 0;
             }
             let overflow_word = word - INLINE_LOCAL_WORDS;
             return overflow_word < self.local_overflow.len()
@@ -124,9 +124,9 @@ impl DenseIndexSet {
 
     #[inline]
     pub(super) fn clear(&mut self) {
-        if self.inline_local_dirty > 0 {
-            self.inline_local[..self.inline_local_dirty].fill(0);
-            self.inline_local_dirty = 0;
+        if self.inline_local_used > 0 {
+            self.inline_local[..self.inline_local_used].fill(0);
+            self.inline_local_used = 0;
         }
         if !self.local_overflow.is_empty() {
             self.local_overflow.fill(0);
@@ -141,9 +141,9 @@ impl DenseIndexSet {
     #[inline]
     pub(in crate::bounded_denotation) fn reset_for_arena(&mut self, arena: &TermArena) {
         self.base_len = arena.base_len_u32();
-        if self.inline_local_dirty > 0 {
-            self.inline_local[..self.inline_local_dirty].fill(0);
-            self.inline_local_dirty = 0;
+        if self.inline_local_used > 0 {
+            self.inline_local[..self.inline_local_used].fill(0);
+            self.inline_local_used = 0;
         }
         if self.local_overflow.capacity() > 128 {
             self.local_overflow = Vec::new();
@@ -1448,7 +1448,7 @@ impl Denotation {
         self.simplify_closed_equations(&mut eqs, &mut rem)?;
         let mut scratch_seen = std::mem::take(&mut self.transport_seen);
         let mut scratch_no_redex = std::mem::take(&mut self.transport_no_redex);
-        let mut scratch_replacements = std::mem::take(&mut self.transport_memo);
+        let mut scratch_replacements = std::mem::take(&mut self.transport_replacements);
         scratch_seen.reset_for_arena(&self.arena);
         scratch_no_redex.reset_for_arena(&self.arena);
         scratch_replacements.clear();
@@ -1568,7 +1568,7 @@ impl Denotation {
         })();
         self.transport_seen = scratch_seen;
         self.transport_no_redex = scratch_no_redex;
-        self.transport_memo = scratch_replacements;
+        self.transport_replacements = scratch_replacements;
         outcome
     }
 
@@ -1698,10 +1698,10 @@ impl Denotation {
 
         let mut scratch_seen = std::mem::take(&mut self.transport_seen);
         let mut scratch_no_redex = std::mem::take(&mut self.transport_no_redex);
-        let mut scratch_memo = std::mem::take(&mut self.transport_memo);
+        let mut scratch_replacements = std::mem::take(&mut self.transport_replacements);
         scratch_seen.reset_for_arena(&self.arena);
         scratch_no_redex.reset_for_arena(&self.arena);
-        scratch_memo.clear();
+        scratch_replacements.clear();
         let outcome = (|| -> Result<(), BoundedDenotationError> {
             while let Some(equation_index) = ready_queue.pop_front() {
                 in_queue[equation_index] = false;
@@ -1714,7 +1714,7 @@ impl Denotation {
                     &closed_equations,
                     &mut rewrite_budget,
                     &mut scratch_seen,
-                    &mut scratch_memo,
+                    &mut scratch_replacements,
                 )?
                 else {
                     continue;
@@ -1725,7 +1725,7 @@ impl Denotation {
                         &mut rewrite_budget,
                         &mut scratch_seen,
                         &mut scratch_no_redex,
-                        &mut scratch_memo,
+                        &mut scratch_replacements,
                     )?
                 else {
                     continue;
@@ -1772,7 +1772,7 @@ impl Denotation {
         })();
         self.transport_seen = scratch_seen;
         self.transport_no_redex = scratch_no_redex;
-        self.transport_memo = scratch_memo;
+        self.transport_replacements = scratch_replacements;
         outcome
     }
 
