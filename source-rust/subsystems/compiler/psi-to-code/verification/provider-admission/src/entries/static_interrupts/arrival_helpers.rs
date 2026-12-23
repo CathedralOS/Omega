@@ -1489,7 +1489,7 @@ mod tests {
         module.machines.push(handler);
 
         let bodies = flat_rows(vec![(handler_id, module.machine(handler_id).unwrap())]).unwrap();
-        let call_graph = SynchronousCallGraph::new(&module, None).unwrap();
+        let call_graph = SynchronousCallGraph::new(&module).unwrap();
         let invocations = Calls::new(&module, &bodies, &call_graph, [handler_id]).unwrap();
         let graph =
             descriptor_results::terminal_reference_graph_from(&module, vec![handler_id]).unwrap();

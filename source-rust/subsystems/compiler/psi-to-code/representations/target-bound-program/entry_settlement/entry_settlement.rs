@@ -10,9 +10,7 @@
 // signature, arrival contract and private RAM into `ProgramEntryFacts`.
 // The object planner uses this projection to issue
 // `AdmittedHostedReceiver` (for hosted targets) or `AdmittedPhysicalEntry`
-// (for UEFI physical adapters or direct `UefiPhysicalImage` entries), and
-// `semantic_call::bind_selected_program_entry_call` resolves the selected
-// `ProgramStorageEntry` boundary call when present.
+// (for UEFI physical adapters or direct `UefiPhysicalImage` entries).
 
 // This module verifies entry contracts and seals custody records; it does not
 // emit entry stubs, allocate private entry RAM, or run provider selection.
@@ -20,11 +18,7 @@
 mod calling_plans;
 mod model;
 mod physical_adapter;
-mod semantic_call;
-
-pub use crate::SelectedProgramEntryCall;
 pub use physical_adapter::PhysicalProgramEntry;
-pub use semantic_call::bind_selected_program_entry_call;
 
 pub use model::{
     NativeProgramEntrySettlement, NativeProgramEntrySettlementError,

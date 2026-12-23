@@ -2,8 +2,6 @@
 // and semantic entry call binding.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program/entry_settlement/` 1:1.
 
-use entry/entry_call.omg as ec;
-
 public const SETTLE_OK: u32 = 0u32;
 public const SETTLE_ERR_TARGET_DRIFT: u32 = 1u32;
 public const SETTLE_ERR_CALLING_PLAN_DRIFT: u32 = 2u32;
@@ -18,8 +16,6 @@ public const SETTLE_ERR_UEFI_CONTRACT_CHANGED: u32 = 10u32;
 public const SETTLE_ERR_COMPETING_ENTRY_ROWS: u32 = 11u32;
 public const SETTLE_ERR_COMPETING_ENTRY_BINDINGS: u32 = 12u32;
 public const SETTLE_ERR_ENTRY_SHAPE_MISMATCH: u32 = 13u32;
-public const SETTLE_ERR_PLAN_CUSTODY_MISALIGNED: u32 = 14u32;
-public const SETTLE_ERR_INTRINSIC_ROWS_MISALIGNED: u32 = 15u32;
 
 public const SCHEMA_HOSTED_APP: u8 = 0u8;
 public const SCHEMA_PROGRAM_STORAGE_APP: u8 = 1u8;
@@ -105,12 +101,6 @@ public data AdmittedPhysicalEntryOutcome [copy] {
     status: u32;
     adapter_machine: u32;
     semantic_entry: u32;
-}
-
-public data BindEntryCallOutcome [copy] {
-    status: u32;
-    has_call: bool8;
-    call: |ec|::SelectedProgramEntryCall;
 }
 
 machine find_method_iter(
@@ -368,49 +358,5 @@ public machine validate_semantic_source_pairing(
                 && input.semantic_plan_param_count == 0u64 && input.semantic_sig_param_count == 0u64 && !input.semantic_sig_has_result && !input.semantic_method_has_result
                 && !input.semantic_method_result_type_valid && !input.semantic_plan_has_result,
         _ -> false
-    }
-}
-
-machine verify_plan_row_alignment_loop(
-    plan_row_counts: @[u64],
-    execution_row_counts: @[u64],
-    plan_index: u64
-) -> u32
-    requires plan_row_counts.length == execution_row_counts.length
-    requires plan_index <= plan_row_counts.length
-    terminates by plan_row_counts.length - plan_index {
-    transition (plan_index >= plan_row_counts.length) {
-        true -> SETTLE_OK,
-        false -> {
-            transition (plan_row_counts[plan_index] != execution_row_counts[plan_index]) {
-                true -> SETTLE_ERR_INTRINSIC_ROWS_MISALIGNED,
-                false -> verify_plan_row_alignment_loop(plan_row_counts, execution_row_counts, plan_index + 1u64)
-            }
-        }
-    }
-}
-
-// Mirrors `entry_settlement/semantic_call.rs:10-29`:
-// Program storage entry is no longer supplied via a compiler intrinsic, so once
-// provider plan and intrinsic execution row counts align, this returns
-// `SETTLE_OK` with `has_call: false`.
-public machine bind_selected_program_entry_call(
-    plan_row_counts: @[u64],
-    execution_row_counts: @[u64]
-) -> BindEntryCallOutcome {
-    transition (plan_row_counts.length != execution_row_counts.length) {
-        true -> BindEntryCallOutcome {
-                status: SETTLE_ERR_PLAN_CUSTODY_MISALIGNED,
-                has_call: false,
-                call: |ec|::empty_selected_entry_call()
-            },
-        false -> {
-            let align_status: u32 = verify_plan_row_alignment_loop(plan_row_counts, execution_row_counts, 0u64);
-            BindEntryCallOutcome {
-                status: align_status,
-                has_call: false,
-                call: |ec|::empty_selected_entry_call()
-            }
-        }
     }
 }

@@ -16,7 +16,6 @@ impl SynchronousCallGraph<'_> {
         target: Option<&str>,
     ) -> Result<Vec<TargetMachineCallable>, String> {
         let module = self.module;
-        use std::borrow::Cow;
         use std::collections::VecDeque;
         use terminal_psi::{ArrayExtent, OperationKind, StructuralTypeShape};
 
@@ -30,18 +29,7 @@ impl SynchronousCallGraph<'_> {
         let mut proof_entries = Vec::new();
         let mut proof_providers = Vec::new();
         if has_invocation_conditions {
-            let providers: Cow<'_, [(semantic_vocabulary::BoundaryMachineId, MachineId)]> =
-                if let Some((boundary, entry)) = self.entry_bridge {
-                    let mut merged = self.boundary_calls.clone();
-                    match merged.binary_search_by_key(&boundary, |(id, _)| *id) {
-                        Ok(index) => merged[index].1 = entry,
-                        Err(index) => merged.insert(index, (boundary, entry)),
-                    }
-                    Cow::Owned(merged)
-                } else {
-                    Cow::Borrowed(&self.boundary_calls)
-                };
-            proof_providers = proof_provider_edges(scope, providers.iter().copied())?;
+            proof_providers = proof_provider_edges(scope, self.boundary_calls.iter().copied())?;
             proof_entries.reserve(roots.len());
             for &root in roots {
                 proof_entries.push(
@@ -273,14 +261,14 @@ mod tests {
     }
 
     #[test]
-    fn scalar_evaluation_roots_follows_entry_bridge_into_proof_conditions() {
+    fn scalar_evaluation_roots_follows_selected_body_into_proof_conditions() {
         let mut identities = TerminalIdentityTableBuilder::default();
-        let req_name = identities.intern("bridge-req");
+        let req_name = identities.intern("provider-req");
 
         let root_id = MachineId::new(1).unwrap();
-        let bridge_body = MachineId::new(2).unwrap();
+        let provider_body = MachineId::new(2).unwrap();
         let conditioned_target = MachineId::new(3).unwrap();
-        let shadowed_body = MachineId::new(4).unwrap();
+        let competing_body = MachineId::new(4).unwrap();
         let boundary = BoundaryMachineId::new(1).unwrap();
 
         let mut module = TerminalModule::for_entry(root_id);
@@ -337,7 +325,7 @@ mod tests {
         });
         scope.callables.insert(ProofCallableAssociation::Callable {
             declaration: ProofDeclarationId(2),
-            callable: TargetMachineCallable::Machine(bridge_body),
+            callable: TargetMachineCallable::Machine(provider_body),
         });
         scope.callables.insert(ProofCallableAssociation::Callable {
             declaration: ProofDeclarationId(3),
@@ -345,7 +333,7 @@ mod tests {
         });
         scope.callables.insert(ProofCallableAssociation::Callable {
             declaration: ProofDeclarationId(4),
-            callable: TargetMachineCallable::Machine(shadowed_body),
+            callable: TargetMachineCallable::Machine(competing_body),
         });
         scope.callables.insert(ProofCallableAssociation::Callable {
             declaration: ProofDeclarationId(5),
@@ -366,13 +354,11 @@ mod tests {
             )
             .unwrap();
 
-        // Bridge alone (without `boundary_calls`) must resolve `boundary` into `bridge_body`
-        // and discover `conditioned_target` from `bridge_body`'s proof condition.
-        let bridge_only =
-            SynchronousCallGraph::new(&module, Some((boundary, bridge_body))).unwrap();
-        let roots = bridge_only
-            .scalar_evaluation_roots(&[root_id], None)
+        let selected = SynchronousCallGraph::new(&module)
+            .unwrap()
+            .with_boundary_calls([(boundary, provider_body)])
             .unwrap();
+        let roots = selected.scalar_evaluation_roots(&[root_id], None).unwrap();
         assert_eq!(
             roots,
             vec![
@@ -381,20 +367,10 @@ mod tests {
             ]
         );
 
-        // When both `entry_bridge` and `boundary_calls` name `boundary`, `entry_bridge` wins.
-        let bridge_overrides = SynchronousCallGraph::new(&module, Some((boundary, bridge_body)))
-            .unwrap()
-            .with_boundary_calls([(boundary, shadowed_body)])
-            .unwrap();
-        let roots = bridge_overrides
-            .scalar_evaluation_roots(&[root_id], None)
-            .unwrap();
-        assert_eq!(
-            roots,
-            vec![
-                TargetMachineCallable::Machine(conditioned_target),
-                TargetMachineCallable::Boundary(boundary),
-            ]
+        assert!(
+            selected
+                .with_boundary_calls([(boundary, competing_body)])
+                .is_err()
         );
     }
 }

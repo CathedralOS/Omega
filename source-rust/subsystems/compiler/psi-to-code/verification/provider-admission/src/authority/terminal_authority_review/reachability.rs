@@ -138,11 +138,7 @@ impl<'a> AuthorityGraph<'a> {
                 plan.entry
             ));
         }
-        let bridge = input
-            .selected_program_entry_call()
-            .map(|entry| (entry.boundary(), entry.entry()));
-        let calls =
-            crate::adapters::admission_call_graph(input.module(), analyses, bridge, Vec::new())?;
+        let calls = crate::adapters::admission_call_graph(input.module(), analyses, Vec::new())?;
         if installed.psi() != plan.psi {
             return Err("authority review installation belongs to another Terminal program".into());
         }

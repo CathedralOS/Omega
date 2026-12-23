@@ -30,7 +30,6 @@ public const VOI_ERR_BORROWED_STORAGE: u8 = 7u8;
 public const VOI_ERR_TARGET_PSI_MISMATCH: u8 = 8u8;
 public const VOI_ERR_SCALAR_MISMATCH: u8 = 9u8;
 public const VOI_ERR_SCOPE_MISMATCH: u8 = 10u8;
-public const VOI_ERR_ENTRY_CALL_MISMATCH: u8 = 11u8;
 public const VOI_ERR_EXCLUSION_SCOPE_MISMATCH: u8 = 12u8;
 public const VOI_ERR_LOWERING_CONTEXT_MISMATCH: u8 = 13u8;
 public const VOI_ERR_NO_TARGET_CUSTODY: u8 = 14u8;
@@ -64,16 +63,12 @@ public data NativeLoweringSelectionSpec [copy] {
     scalar_terminal_digest: u64;
     scalar_has_target: bool8;
     scalar_target_id: u64;
-    has_entry_call: bool8;
-    entry_call_digest: u64;
     has_scope: bool8;
     scope_artifact_digest: u64;
     scope_target_psi_digest: u64;
     scope_entry_id: u64;
     scope_target_id: u64;
     scope_provider_closure_digest: u64;
-    scope_has_entry_call: bool8;
-    scope_entry_call_digest: u64;
     scope_owner_tag: u64;
     provider_closure_digest: u64;
 }
@@ -96,8 +91,6 @@ public data VerifiedOptInputState [copy] {
     scope_owner_tag: u64;
     has_provider_closure: bool8;
     provider_closure_digest: u64;
-    has_entry_call: bool8;
-    entry_call_digest: u64;
     evidence_kind: u8;
     evidence_seal_count: u64;
 }
@@ -380,8 +373,6 @@ machine voi_err(
         scope_owner_tag: 0u64,
         has_provider_closure: false,
         provider_closure_digest: 0u64,
-        has_entry_call: false,
-        entry_call_digest: 0u64,
         evidence_kind: EVIDENCE_NO_SEALS,
         evidence_seal_count: 0u64
     }
@@ -457,8 +448,6 @@ public machine lowered_verified_input(
                                         scope_owner_tag: 0u64,
                                         has_provider_closure: false,
                                         provider_closure_digest: 0u64,
-                                        has_entry_call: false,
-                                        entry_call_digest: 0u64,
                                         evidence_kind: EVIDENCE_NO_SEALS,
                                         evidence_seal_count: 0u64
                                     },
@@ -489,22 +478,13 @@ public machine lowered_verified_input(
                                                         scope_owner_tag: selection.scope_owner_tag,
                                                         has_provider_closure: true,
                                                         provider_closure_digest: selection.provider_closure_digest,
-                                                        has_entry_call: selection.has_entry_call,
-                                                        entry_call_digest: selection.entry_call_digest,
                                                         evidence_kind: EVIDENCE_NO_SEALS,
                                                         evidence_seal_count: 0u64
                                                     };
                                                     let scope_st: u8 = require_native_scope(candidate, selection.provider_closure_digest);
                                                     transition scope_st != VOI_OK {
                                                         true -> voi_err(scope_st),
-                                                        _ -> {
-                                                            let entry_call_bad: bool8 = selection.has_scope && (selection.scope_has_entry_call != selection.has_entry_call
-                                                                || (selection.has_entry_call && selection.scope_entry_call_digest != selection.entry_call_digest));
-                                                            transition entry_call_bad {
-                                                                true -> voi_err(VOI_ERR_ENTRY_CALL_MISMATCH),
-                                                                _ -> candidate
-                                                            }
-                                                        }
+                                                        _ -> candidate
                                                     }
                                                 }
                                             }

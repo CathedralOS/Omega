@@ -52,29 +52,32 @@ public machine test_admit_and_cohort_roots()
     satisfies NativeExecutionScopeTests::run
     crashes? Trap
     reaches none {
+    let rows: [u64; 2] = [2u64, 3u64];
     let root: |nes|::NativeRoot = make_program_root();
 
     // 1. Valid Program admission
-    let src: |nes|::NativeScopeSource = |nes|::admit_scope_source(777, 888, @root, 500, 500, 600, 700, true, false, 0);
+    let src: |nes|::NativeScopeSource = |nes|::admit_scope_source(777, 888, @root, 500, 500, 600, 700, @rows[..], @rows[..]);
     require_true(src.status == |nes|::NES_OK && src.artifact_id == 777);
 
-    // 2. Adapter selection mismatch, artifact mismatch, physical adapter mismatch, entry call bind fail
-    require_true(|nes|::admit_scope_source(777, 888, @root, 500, 501, 600, 700, true, false, 0).status == |nes|::NES_ERR_ADAPTER_SELECTION_MISMATCH);
-    require_true(|nes|::admit_scope_source(778, 888, @root, 500, 500, 600, 700, true, false, 0).status == |nes|::NES_ERR_ARTIFACT_MISMATCH);
+    // 2. Adapter selection mismatch, artifact mismatch, physical adapter mismatch, and plan alignment
+    require_true(|nes|::admit_scope_source(777, 888, @root, 500, 501, 600, 700, @rows[..], @rows[..]).status == |nes|::NES_ERR_ADAPTER_SELECTION_MISMATCH);
+    require_true(|nes|::admit_scope_source(778, 888, @root, 500, 500, 600, 700, @rows[..], @rows[..]).status == |nes|::NES_ERR_ARTIFACT_MISMATCH);
 
     mutable bad_pa: |nes|::NativeRoot = make_program_root();
     bad_pa.physical_adapter_selection_digest = 999;
-    require_true(|nes|::admit_scope_source(777, 888, @bad_pa, 500, 500, 600, 700, true, false, 0).status == |nes|::NES_ERR_PHYSICAL_ADAPTER_MISMATCH);
-    require_true(|nes|::admit_scope_source(777, 888, @root, 500, 500, 600, 700, false, false, 0).status == |nes|::NES_ERR_ENTRY_CALL_BIND_FAILED);
+    require_true(|nes|::admit_scope_source(777, 888, @bad_pa, 500, 500, 600, 700, @rows[..], @rows[..]).status == |nes|::NES_ERR_PHYSICAL_ADAPTER_MISMATCH);
+    require_true(|nes|::admit_scope_source(777, 888, @root, 500, 500, 600, 700, @rows[..], @rows[..1]).status == |nes|::NES_ERR_PLAN_ALIGNMENT);
+    let changed: [u64; 2] = [2u64, 4u64];
+    require_true(|nes|::admit_scope_source(777, 888, @root, 500, 500, 600, 700, @rows[..], @changed[..]).status == |nes|::NES_ERR_PLAN_ALIGNMENT);
 
     // 3. Component root supplier check
     mutable comp: |nes|::NativeRoot;
     comp.kind = |nes|::ROOT_COMPONENT;
     comp.target_profile = 1;
     comp.component_provider_psi = 888;
-    require_true(|nes|::admit_scope_source(777, 888, @comp, 500, 500, 600, 700, true, false, 0).status == |nes|::NES_OK);
+    require_true(|nes|::admit_scope_source(777, 888, @comp, 500, 500, 600, 700, @rows[..], @rows[..]).status == |nes|::NES_OK);
     comp.component_provider_psi = 999;
-    require_true(|nes|::admit_scope_source(777, 888, @comp, 500, 500, 600, 700, true, false, 0).status == |nes|::NES_ERR_COMPONENT_SUPPLIER_MISMATCH);
+    require_true(|nes|::admit_scope_source(777, 888, @comp, 500, 500, 600, 700, @rows[..], @rows[..]).status == |nes|::NES_ERR_COMPONENT_SUPPLIER_MISMATCH);
 
     // 4. Cohort extra roots: valid free Unit machines, non-Unit refused, absent refused, non-free Program refused
     mutable machines: [|nes|::ModuleMachineSig; 32];
@@ -112,21 +115,21 @@ public machine test_admit_and_cohort_roots()
     extra[0] = 20;
     require_true(|nes|::with_cohort_extra_roots(@src, 777, @extra[..], 1, @machines[..], 3).status == |nes|::NES_ERR_COHORT_MACHINE_ABSENT);
 
-    let src_with_ec: |nes|::NativeScopeSource = |nes|::admit_scope_source(777, 888, @root, 500, 500, 600, 700, true, true, 5);
-    extra[0] = 20;
-    require_true(|nes|::with_cohort_extra_roots(@src_with_ec, 777, @extra[..], 1, @machines[..], 2).status == |nes|::NES_ERR_COHORT_REQUIRES_FREE_PROGRAM);
+    let component: |nes|::NativeScopeSource = |nes|::admit_scope_source(777, 888, @comp, 500, 500, 600, 700, @rows[..], @rows[..]);
+    require_true(component.status == |nes|::NES_ERR_COMPONENT_SUPPLIER_MISMATCH);
+    require_true(|nes|::with_cohort_extra_roots(@src, 778, @extra[..], 1, @machines[..], 2).status == |nes|::NES_ERR_COHORT_REQUIRES_FREE_PROGRAM);
 
     // 5. Shared library root admitted; oversized shared_extra_count and unknown root kind rejected; oversized cohort counts and failed source rejected
     mutable shlib: |nes|::NativeRoot;
     shlib.kind = |nes|::ROOT_SHARED_LIBRARY;
     shlib.target_profile = 1;
-    require_true(|nes|::admit_scope_source(777, 888, @shlib, 500, 500, 600, 700, true, false, 0).status == |nes|::NES_OK);
+    require_true(|nes|::admit_scope_source(777, 888, @shlib, 500, 500, 600, 700, @rows[..], @rows[..]).status == |nes|::NES_OK);
     shlib.shared_extra_count = |nes|::MAX_ROOTS + 1;
-    require_true(|nes|::admit_scope_source(777, 888, @shlib, 500, 500, 600, 700, true, false, 0).status == |nes|::NES_ERR_CAPACITY_EXCEEDED);
+    require_true(|nes|::admit_scope_source(777, 888, @shlib, 500, 500, 600, 700, @rows[..], @rows[..]).status == |nes|::NES_ERR_CAPACITY_EXCEEDED);
 
     mutable bad_root: |nes|::NativeRoot;
     bad_root.kind = 99;
-    let bad_src: |nes|::NativeScopeSource = |nes|::admit_scope_source(777, 888, @bad_root, 500, 500, 600, 700, true, false, 0);
+    let bad_src: |nes|::NativeScopeSource = |nes|::admit_scope_source(777, 888, @bad_root, 500, 500, 600, 700, @rows[..], @rows[..]);
     require_true(bad_src.status == |nes|::NES_ERR_UNKNOWN_ROOT_KIND);
     require_true(|nes|::with_cohort_extra_roots(@bad_src, 777, @extra[..], 0, @machines[..], 2).status == |nes|::NES_ERR_UNKNOWN_ROOT_KIND);
     require_true(|nes|::with_cohort_extra_roots(@src, 777, @extra[..], |nes|::MAX_ROOTS + 1, @machines[..], 2).status == |nes|::NES_ERR_CAPACITY_EXCEEDED);
@@ -138,8 +141,9 @@ public machine test_bind_target_reach_and_queries()
     satisfies NativeExecutionScopeTests::run
     crashes? Trap
     reaches none {
+    let rows: [u64; 2] = [2u64, 3u64];
     let root: |nes|::NativeRoot = make_program_root();
-    let src: |nes|::NativeScopeSource = |nes|::admit_scope_source(777, 888, @root, 500, 500, 600, 700, true, false, 0);
+    let src: |nes|::NativeScopeSource = |nes|::admit_scope_source(777, 888, @root, 500, 500, 600, 700, @rows[..], @rows[..]);
     require_true(src.status == |nes|::NES_OK);
 
     mutable inp: |nes|::BindTargetReachInput;
@@ -301,6 +305,7 @@ public machine test_unbounded_native_execution_scope_slices()
     satisfies NativeExecutionScopeTests::run
     crashes? Trap
     reaches none {
+    let rows: [u64; 2] = [2u64, 3u64];
     // 1. Admit Program root header and attach 20 cohort extra roots (> MAX_ROOTS = 16)
     // validated against 40 module machine signatures (> MAX_MACHINES = 32).
     let root_hdr: |nes|::NativeRootHeader = |nes|::NativeRootHeader {
@@ -320,9 +325,8 @@ public machine test_unbounded_native_execution_scope_slices()
         555u64,
         666u64,
         777u64,
-        true,
-        false,
-        0u64
+        @rows[..],
+        @rows[..]
     );
     require_true(src_hdr.status == |nes|::NES_OK);
 

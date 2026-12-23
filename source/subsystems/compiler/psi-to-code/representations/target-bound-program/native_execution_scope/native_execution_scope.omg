@@ -36,7 +36,7 @@ public const NES_OK: u64 = 0;
 public const NES_ERR_ADAPTER_SELECTION_MISMATCH: u64 = 1;
 public const NES_ERR_ARTIFACT_MISMATCH: u64 = 2;
 public const NES_ERR_PHYSICAL_ADAPTER_MISMATCH: u64 = 3;
-public const NES_ERR_ENTRY_CALL_BIND_FAILED: u64 = 4;
+public const NES_ERR_PLAN_ALIGNMENT: u64 = 4;
 public const NES_ERR_COMPONENT_SUPPLIER_MISMATCH: u64 = 5;
 public const NES_ERR_COHORT_REQUIRES_FREE_PROGRAM: u64 = 6;
 public const NES_ERR_COHORT_MACHINE_ABSENT: u64 = 7;
@@ -77,20 +77,16 @@ public data NativeScopeSourceHeader [copy] {
     status: u64;
     artifact_id: u64;
     root: NativeRootHeader;
-    entry_call_boundary: u64;
     cohort_extra_count: u64;
     selection_digest: u64;
     adapters_digest: u64;
     native_bindings_digest: u64;
-    has_entry_call: bool8;
 }
 
 public data NativeScopeSource [copy] {
     status: u64;
     artifact_id: u64;
     root: NativeRoot;
-    has_entry_call: bool8;
-    entry_call_boundary: u64;
     cohort_extra_count: u64;
     cohort_extra_roots: [u64; 16];
     selection_digest: u64;
@@ -740,12 +736,10 @@ machine source_to_header(
         status: source.status,
         artifact_id: source.artifact_id,
         root: root_to_header(@source.root),
-        entry_call_boundary: source.entry_call_boundary,
         cohort_extra_count: source.cohort_extra_count,
         selection_digest: source.selection_digest,
         adapters_digest: source.adapters_digest,
-        native_bindings_digest: source.native_bindings_digest,
-        has_entry_call: source.has_entry_call
+        native_bindings_digest: source.native_bindings_digest
     }
 }
 
@@ -768,6 +762,22 @@ machine scope_to_header(
     }
 }
 
+// Compare every provider plan with its intrinsic rows before admitting a program.
+machine aligned(
+    plan_rows: @[u64],
+    execution_rows: @[u64],
+    i: u64
+) -> bool8
+    requires i <= plan_rows.length
+    terminates by plan_rows.length - i {
+    transition {
+        plan_rows.length != execution_rows.length -> false,
+        i == plan_rows.length -> true,
+        plan_rows[i] != execution_rows[i] -> false,
+        _ -> aligned(plan_rows, execution_rows, i + 1)
+    }
+}
+
 public machine admit_scope_source_header(
     auth_artifact_id: u64,
     artifact_psi: u64,
@@ -776,85 +786,30 @@ public machine admit_scope_source_header(
     adapters_selection_digest: u64,
     adapters_digest: u64,
     native_bindings_digest: u64,
-    entry_call_bind_ok: bool8,
-    has_entry_call: bool8,
-    entry_call_boundary: u64
+    plan_rows: @[u64],
+    execution_rows: @[u64]
 ) -> NativeScopeSourceHeader {
-    mutable out: NativeScopeSourceHeader;
-    transition adapters_selection_digest != selection_digest {
-        true -> {
-            out.status = NES_ERR_ADAPTER_SELECTION_MISMATCH;
-            out
-        },
-        _ ->
-            match root.kind == ROOT_PROGRAM {
-                true ->
-                    match root.program_artifact_id != auth_artifact_id {
-                        true -> {
-                            out.status = NES_ERR_ARTIFACT_MISMATCH;
-                            out
-                        },
-                        _ ->
-                            match root.has_physical_adapter && root.physical_adapter_selection_digest != adapters_selection_digest {
-                                true -> {
-                                    out.status = NES_ERR_PHYSICAL_ADAPTER_MISMATCH;
-                                    out
-                                },
-                                _ ->
-                                    match !entry_call_bind_ok {
-                                        true -> {
-                                            out.status = NES_ERR_ENTRY_CALL_BIND_FAILED;
-                                            out
-                                        },
-                                        _ -> {
-                                            out.status = NES_OK;
-                                            out.artifact_id = auth_artifact_id;
-                                            out.root = $root;
-                                            out.has_entry_call = has_entry_call;
-                                            out.entry_call_boundary = entry_call_boundary;
-                                            out.selection_digest = selection_digest;
-                                            out.adapters_digest = adapters_digest;
-                                            out.native_bindings_digest = native_bindings_digest;
-                                            out
-                                        }
-                                    }
-                            }
-                    },
-                _ ->
-                    match root.kind == ROOT_COMPONENT {
-                        true ->
-                            match root.component_provider_psi != artifact_psi {
-                                true -> {
-                                    out.status = NES_ERR_COMPONENT_SUPPLIER_MISMATCH;
-                                    out
-                                },
-                                _ -> {
-                                    out.status = NES_OK;
-                                    out.artifact_id = auth_artifact_id;
-                                    out.root = $root;
-                                    out.selection_digest = selection_digest;
-                                    out.adapters_digest = adapters_digest;
-                                    out.native_bindings_digest = native_bindings_digest;
-                                    out
-                                }
-                            },
-                        _ ->
-                            match root.kind == ROOT_SHARED_LIBRARY {
-                                true -> {
-                                    out.status = NES_OK;
-                                    out.artifact_id = auth_artifact_id;
-                                    out.root = $root;
-                                    out.selection_digest = selection_digest;
-                                    out.adapters_digest = adapters_digest;
-                                    out.native_bindings_digest = native_bindings_digest;
-                                    out
-                                },
-                                _ -> {
-                                    out.status = NES_ERR_UNKNOWN_ROOT_KIND;
-                                    out
-                                }
-                            }
-                    }
+    let status: u64 = match {
+        adapters_selection_digest != selection_digest -> NES_ERR_ADAPTER_SELECTION_MISMATCH,
+        root.kind == ROOT_PROGRAM && root.program_artifact_id != auth_artifact_id -> NES_ERR_ARTIFACT_MISMATCH,
+        root.kind == ROOT_PROGRAM && root.has_physical_adapter && root.physical_adapter_selection_digest != adapters_selection_digest ->
+            NES_ERR_PHYSICAL_ADAPTER_MISMATCH,
+        root.kind == ROOT_PROGRAM && !aligned(plan_rows, execution_rows, 0) -> NES_ERR_PLAN_ALIGNMENT,
+        root.kind == ROOT_COMPONENT && root.component_provider_psi != artifact_psi -> NES_ERR_COMPONENT_SUPPLIER_MISMATCH,
+        root.kind == ROOT_PROGRAM || root.kind == ROOT_COMPONENT || root.kind == ROOT_SHARED_LIBRARY -> NES_OK,
+        _ -> NES_ERR_UNKNOWN_ROOT_KIND
+    };
+    transition status == NES_OK {
+        false -> NativeScopeSourceHeader { status: status, .. },
+        true ->
+            NativeScopeSourceHeader {
+                status: NES_OK,
+                artifact_id: auth_artifact_id,
+                root: $root,
+                selection_digest: selection_digest,
+                adapters_digest: adapters_digest,
+                native_bindings_digest: native_bindings_digest,
+                ..
             }
     }
 }
@@ -867,9 +822,8 @@ public machine admit_scope_source(
     adapters_selection_digest: u64,
     adapters_digest: u64,
     native_bindings_digest: u64,
-    entry_call_bind_ok: bool8,
-    has_entry_call: bool8,
-    entry_call_boundary: u64
+    plan_rows: @[u64],
+    execution_rows: @[u64]
 ) -> NativeScopeSource {
     mutable out: NativeScopeSource;
     let r_hdr: NativeRootHeader = root_to_header(root);
@@ -881,9 +835,8 @@ public machine admit_scope_source(
         adapters_selection_digest,
         adapters_digest,
         native_bindings_digest,
-        entry_call_bind_ok,
-        has_entry_call,
-        entry_call_boundary
+        plan_rows,
+        execution_rows
     );
     match h.status != NES_OK {
         true -> {
@@ -900,8 +853,6 @@ public machine admit_scope_source(
                     out.status = NES_OK;
                     out.artifact_id = h.artifact_id;
                     out.root = $root;
-                    out.has_entry_call = h.has_entry_call;
-                    out.entry_call_boundary = h.entry_call_boundary;
                     out.selection_digest = h.selection_digest;
                     out.adapters_digest = h.adapters_digest;
                     out.native_bindings_digest = h.native_bindings_digest;
@@ -1052,7 +1003,7 @@ public machine with_cohort_extra_roots_into(
                     match extra_count == 0u64 {
                         true -> out,
                         _ ->
-                            match source.artifact_id != auth_artifact_id || source.root.kind != ROOT_PROGRAM || source.has_entry_call {
+                            match source.artifact_id != auth_artifact_id || source.root.kind != ROOT_PROGRAM {
                                 true -> {
                                     out.status = NES_ERR_COHORT_REQUIRES_FREE_PROGRAM;
                                     out

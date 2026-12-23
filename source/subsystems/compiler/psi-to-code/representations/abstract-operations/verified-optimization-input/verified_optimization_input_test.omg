@@ -286,16 +286,12 @@ public machine test_cleanup_custody_lowered_input_and_emission_ownership(
         scalar_terminal_digest: 5000u64,
         scalar_has_target: true,
         scalar_target_id: 10u64,
-        has_entry_call: true,
-        entry_call_digest: 777u64,
         has_scope: true,
         scope_artifact_digest: 6000u64,
         scope_target_psi_digest: 5000u64,
         scope_entry_id: 1u64,
         scope_target_id: 10u64,
         scope_provider_closure_digest: 888u64,
-        scope_has_entry_call: true,
-        scope_entry_call_digest: 777u64,
         scope_owner_tag: 42u64,
         provider_closure_digest: 888u64
     };
@@ -359,29 +355,6 @@ public machine test_cleanup_custody_lowered_input_and_emission_ownership(
     mutable foreign_owner_facts: |ea|::EmissionAdmissionFacts = issued;
     foreign_owner_facts.native_scope_owner_tag = 43u64;
     require_true(!|voi|::check_emission_ownership(state, 1u64, 123u64, true, true, 321u64, true, 55u64, 66u64, foreign_owner_facts));
-
-    // Entry-call mismatch refused on lowered_verified_input.
-    mutable bad_sel: |voi|::NativeLoweringSelectionSpec = sel_ok;
-    bad_sel.scope_entry_call_digest = 778u64;
-    let bad_state: |voi|::VerifiedOptInputState = |voi|::lowered_verified_input(
-        5000u64,
-        1u64,
-        5000u64,
-        6000u64,
-        @plan_fns[..],
-        @src_machines[..],
-        @src_cleanups[..],
-        @low_cleanups_ok[..],
-        @empty_types[..],
-        @empty_bs_b[..],
-        @empty_bs_p[..],
-        @empty_bs_f[..],
-        @empty_u64[..],
-        @empty_u64[..],
-        bad_sel,
-        @mutable bufs.bs_scratch
-    );
-    require_true(bad_state.status == |voi|::VOI_ERR_ENTRY_CALL_MISMATCH);
 
     // Negative twin: duplicate source_machines entry refuses with VOI_ERR_DUP_MACHINE.
     let dup_src_machines: [|voi|::SourceCleanupMachineSpec; 2] = [src_machines[0u64], src_machines[0u64]];

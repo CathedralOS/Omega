@@ -311,7 +311,7 @@ pub fn validate_provider_composition_with_analyses(
     };
     let calls = match analyses {
         Some(analyses) if std::ptr::eq(analyses.module(), module) => analyses.calls(),
-        _ => terminal_semantics::synchronous_calls::SynchronousCallGraph::new(module, None)?,
+        _ => terminal_semantics::synchronous_calls::SynchronousCallGraph::new(module)?,
     };
     let module_service_index = (!candidates.is_empty()).then(|| ServiceEntryIndex::build(module));
     let mut independent_graphs = Vec::with_capacity(independent.len());
@@ -320,9 +320,8 @@ pub fn validate_provider_composition_with_analyses(
     let mut independent_outgoing_names: Vec<&str> = Vec::new();
     independent_outgoing_offsets.push(0);
     for entry in independent {
-        independent_graphs.push(
-            terminal_semantics::synchronous_calls::SynchronousCallGraph::new(entry.module, None)?,
-        );
+        independent_graphs
+            .push(terminal_semantics::synchronous_calls::SynchronousCallGraph::new(entry.module)?);
         independent_service_indices.push(ServiceEntryIndex::build(entry.module));
         let outgoing_start = independent_outgoing_names.len();
         independent_outgoing_names.extend(entry.outgoing_requirements.iter().map(String::as_str));

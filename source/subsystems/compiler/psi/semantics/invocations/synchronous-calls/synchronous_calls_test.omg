@@ -102,9 +102,7 @@ public machine test_closure_and_service_reach()
         @services[..],
         @instr_services[..],
         @edges[..],
-        false,
-        0u64,
-        0u64,
+        @bindings[..0],
         @bindings[..],
         @stop_101[..],
         10u64,
@@ -127,9 +125,7 @@ public machine test_closure_and_service_reach()
         @services[..],
         @instr_services[..],
         @edges[..],
-        false,
-        0u64,
-        0u64,
+        @bindings[..0],
         @bindings[..],
         @no_stops[..],
         10u64,
@@ -151,9 +147,7 @@ public machine test_closure_and_service_reach()
         @services[..],
         @instr_services[..],
         @edges[..],
-        false,
-        0u64,
-        0u64,
+        @bindings[..0],
         @bindings[..],
         @bad_stop_100[..],
         10u64,
@@ -174,9 +168,7 @@ public machine test_closure_and_service_reach()
         @services[..],
         @instr_services[..],
         @edges[..],
-        false,
-        0u64,
-        0u64,
+        @bindings[..0],
         @bindings[..],
         @no_stops[..],
         10u64,
@@ -196,9 +188,7 @@ public machine test_closure_and_service_reach()
         @services[..],
         @instr_services[..],
         @edges[..],
-        false,
-        0u64,
-        0u64,
+        @bindings[..0],
         @bindings[..],
         @no_stops[..],
         10u64,
@@ -230,9 +220,7 @@ public machine test_closure_and_service_reach()
         @services[..],
         @instr_services[..],
         @bad_kind_edges[..],
-        false,
-        0u64,
-        0u64,
+        @bindings[..0],
         @bindings[..],
         @no_stops[..],
         10u64,
@@ -255,9 +243,7 @@ public machine test_closure_and_service_reach()
         @hi_services[..],
         @hi_instr_svcs[..],
         @edges[..],
-        false,
-        0u64,
-        0u64,
+        @bindings[..0],
         @bindings[..],
         @no_stops[..],
         10u64,
@@ -331,11 +317,11 @@ public machine test_installed_bounds_and_condition_demand()
     require_true(a3 == 512u64);
     require_true(a4 == 0u64);
 
-    // Step-worker override (`#24423`) takes precedence over entry bridge and bindings.
-    let step_workers: [|sc|::BoundaryBinding; 1] = [|sc|::BoundaryBinding { boundary: 5u64, machine: 99u64 }];
-    let fallback_bindings: [|sc|::BoundaryBinding; 1] = [|sc|::BoundaryBinding { boundary: 5u64, machine: 12u64 }];
-    let hit: |sc|::LookupU64 = |sc|::lookup_boundary_callee_with_step_workers(@step_workers[..], true, 5u64, 42u64, @fallback_bindings[..], 5u64);
-    let miss: |sc|::LookupU64 = |sc|::lookup_boundary_callee_with_step_workers(@step_workers[..], true, 7u64, 42u64, @fallback_bindings[..], 7u64);
-    require_true(hit.found && hit.value == 99u64);
-    require_true(miss.found && miss.value == 42u64);
+    let workers: [|sc|::BoundaryBinding; 1] = [|sc|::BoundaryBinding { boundary: 5, machine: 99 }];
+    let bindings: [|sc|::BoundaryBinding; 1] = [|sc|::BoundaryBinding { boundary: 5, machine: 12 }];
+    let worker: |sc|::LookupU64 = |sc|::lookup_boundary_callee(@workers[..], @bindings[..], 5);
+    let provider: |sc|::LookupU64 = |sc|::lookup_boundary_callee(@workers[..0], @bindings[..], 5);
+    require_true(worker.found && worker.value == 99);
+    require_true(provider.found && provider.value == 12);
+    require_true(!|sc|::lookup_boundary_callee(@workers[..], @bindings[..], 7).found);
 }

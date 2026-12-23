@@ -26,7 +26,6 @@ pub struct AdmittedProgramProviderContext {
     profile: target::TargetProfile,
     selected_plans: [u8; 32], // Closure digest; distinguishes different selecting declarations even when they share a realizing machine.
     providers: Option<AdmittedProviderSelections>,
-    entry_bridge: Option<(BoundaryMachineId, MachineId)>,
 }
 
 impl AdmittedProgramProviderContext {
@@ -35,14 +34,12 @@ impl AdmittedProgramProviderContext {
         profile: target::TargetProfile,
         selected_plans: &build_providers::selections::SelectedProviderPlanFacts,
         providers: Option<&AdmittedProviderSelections>,
-        entry_bridge: Option<(BoundaryMachineId, MachineId)>,
     ) -> Self {
         Self {
             psi,
             profile,
             selected_plans: *selected_plans.identity_digest().as_bytes(),
             providers: providers.cloned(),
-            entry_bridge,
         }
     }
 
@@ -71,10 +68,6 @@ impl AdmittedProgramProviderContext {
     pub const fn providers(&self) -> Option<&AdmittedProviderSelections> {
         self.providers.as_ref()
     }
-
-    pub const fn entry_bridge(&self) -> Option<(BoundaryMachineId, MachineId)> {
-        self.entry_bridge
-    }
 }
 
 /// `analyses` are the admitted program's shared analyses; `None` when they
@@ -83,7 +76,6 @@ pub fn selected_synchronous_call_graph<'module>(
     artifact: terminal_codec::TerminalArtifactView<'module>,
     analyses: Option<&'module ModuleAnalyses<'_>>,
     target_members: Option<&'module TerminalTargetContext>,
-    entry_bridge: Option<(BoundaryMachineId, MachineId)>,
     installation: Option<&AdmittedProviderSelections>,
     profile: target::TargetProfile,
 ) -> Result<SynchronousCallGraph<'module>, String> {
@@ -109,47 +101,20 @@ pub fn selected_synchronous_call_graph<'module>(
             }
         }
     }
-    admission_call_graph(module, analyses, entry_bridge, calls)
+    admission_call_graph(module, analyses, calls)
 }
 
-/// A synchronous call graph that reads the shared analyses' callable values
-/// instead of building its own, with the same refusals as
-/// `SynchronousCallGraph::new(module, entry_bridge)?.with_boundary_calls(calls)`.
-///
-/// The entry bridge differs from a supplied boundary body only in winning
-/// the lookup for its boundary, so a declared bridge joins the supplied
-/// bodies in place of any body supplied for the same boundary. The supplied
-/// bodies are checked on their own first, so their refusals stay the same.
-/// Without analyses, or with a bridge whose boundary or body the module does
-/// not declare, the graph is built alone, so its refusal is the one an
-/// unshared graph gives.
+/// Reuse the receiver's checked callable values when they are available.
+/// All boundary bodies are validated together by the graph.
 pub(crate) fn admission_call_graph<'module>(
     module: &'module TerminalModule,
     analyses: Option<&'module ModuleAnalyses<'_>>,
-    entry_bridge: Option<(BoundaryMachineId, MachineId)>,
     calls: Vec<(BoundaryMachineId, MachineId)>,
 ) -> Result<SynchronousCallGraph<'module>, String> {
-    let declared = |(boundary, machine): (BoundaryMachineId, MachineId)| {
-        module.boundary_machine(boundary).is_some() && module.machine(machine).is_some()
-    };
-    let Some(analyses) = analyses.filter(|_| entry_bridge.is_none_or(declared)) else {
-        return SynchronousCallGraph::new(module, entry_bridge)?.with_boundary_calls(calls);
-    };
-    let Some(bridge) = entry_bridge else {
-        return analyses.calls().with_boundary_calls(calls);
-    };
-    if calls.is_empty() {
-        return analyses.calls().with_boundary_calls([bridge]);
+    match analyses {
+        Some(analyses) => analyses.calls().with_boundary_calls(calls),
+        None => SynchronousCallGraph::new(module)?.with_boundary_calls(calls),
     }
-    analyses
-        .calls()
-        .with_boundary_calls(calls.iter().copied())?;
-    analyses.calls().with_boundary_calls(
-        calls
-            .into_iter()
-            .filter(|(boundary, _)| *boundary != bridge.0)
-            .chain([bridge]),
-    )
 }
 
 #[cfg(test)]

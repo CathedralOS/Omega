@@ -228,11 +228,6 @@ fn calls(prefix: &str, serial: usize, function: &SelectedFunction) -> usize {
         // Keep the origin without dumping provider signatures or receipts.
         let origin = match &call.source {
             NativeCallOrigin::Authored => "authored".to_owned(),
-            NativeCallOrigin::ProgramEntry {
-                boundary, entry, ..
-            } => {
-                format!("entry:{}:{}", boundary.get(), entry.get())
-            }
             NativeCallOrigin::InstalledProvider { boundary, .. } => {
                 format!("provider:{}", boundary.get())
             }

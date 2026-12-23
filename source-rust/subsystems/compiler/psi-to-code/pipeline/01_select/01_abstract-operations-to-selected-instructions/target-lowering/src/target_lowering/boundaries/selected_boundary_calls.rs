@@ -1,4 +1,4 @@
-// Indexes boundary calls and external completions across the abstract plan against admitted program-entry bindings and installed provider call evidence.
+// Resolve boundary calls and external completions through installed provider evidence.
 
 use crate::target_lowering::dense_id_map::SortedMap;
 use crate::target_lowering::{LoweringError, SelectedBoundaryCallErrorKind};
@@ -11,7 +11,7 @@ pub(crate) struct SelectedBoundaryCall {
     pub caller: MachineId,
     pub invocation_site: InvocationSite,
     pub boundary: BoundaryMachineId,
-    pub callee: MachineId, // Resolved target machine (program entry or installed provider candidate).
+    pub callee: MachineId, // Installed provider machine.
     pub result: AbstractBoundaryResult,
     pub origin: NativeCallOrigin, // Provenance carried into `TargetUnitOperation::Call` / `ExternalCompletion`.
 }
@@ -69,46 +69,21 @@ pub(crate) fn index(
                 kind: SelectedBoundaryCallErrorKind::EvidenceMismatch,
             };
             let installed_call = installed.get(&key);
-            let entry_call = input
-                .and_then(|input| input.program_entry())
-                .filter(|entry| entry.boundary() == *boundary);
             if let (Some(facts), InvocationSite::Operation(operation)) = (input, invocation_site)
                 && facts.checked_body(function.machine, operation, *boundary)
-                    != entry_call
-                        .map(|entry| entry.entry())
-                        .or_else(|| installed_call.map(|call| call.provider.candidate))
+                    != installed_call.map(|call| call.provider.candidate)
             {
                 return Err(invalid());
             }
-            let (callee, origin) = if let Some(entry) = entry_call {
-                // A boundary cannot be simultaneously bound as both a program entry
-                // and an installed provider, and its entry machine must exist in the plan.
-                if installed_call.is_some() || plan.function(entry.entry()).is_none() {
-                    return Err(invalid());
-                }
-                (
-                    entry.entry(),
-                    NativeCallOrigin::ProgramEntry {
-                        boundary: *boundary,
-                        entry: entry.entry(),
-                        source_signature: entry.source_signature(),
-                        completion_claim_sources: completion_claim_sources.to_vec(),
-                        completion_receipts: completion_receipts.to_vec(),
-                    },
-                )
-            } else {
-                match installed_call {
-                    Some(call) => (
-                        call.provider.candidate,
-                        NativeCallOrigin::InstalledProvider {
-                            boundary: *boundary,
-                            provider: call.provider.clone(),
-                            completion_claim_sources: completion_claim_sources.to_vec(),
-                            completion_receipts: completion_receipts.to_vec(),
-                        },
-                    ),
-                    None => continue,
-                }
+            let Some(call) = installed_call else {
+                continue;
+            };
+            let callee = call.provider.candidate;
+            let origin = NativeCallOrigin::InstalledProvider {
+                boundary: *boundary,
+                provider: call.provider.clone(),
+                completion_claim_sources: completion_claim_sources.to_vec(),
+                completion_receipts: completion_receipts.to_vec(),
             };
             if selected
                 .insert(

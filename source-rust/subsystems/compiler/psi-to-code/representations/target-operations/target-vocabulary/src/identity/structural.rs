@@ -90,19 +90,6 @@ pub fn encode_provider_execution(bytes: &mut Vec<u8>, execution: crate::Provider
 pub fn encode_call_source(bytes: &mut Vec<u8>, source: &NativeCallOrigin) {
     match source {
         NativeCallOrigin::Authored => bytes.push(1),
-        NativeCallOrigin::ProgramEntry {
-            boundary,
-            entry,
-            source_signature,
-            completion_claim_sources,
-            completion_receipts,
-        } => {
-            bytes.push(5);
-            bytes.extend_from_slice(&boundary.get().to_le_bytes());
-            bytes.extend_from_slice(&entry.get().to_le_bytes());
-            bytes.extend_from_slice(source_signature);
-            encode_completion_roster(bytes, completion_claim_sources, completion_receipts);
-        }
         NativeCallOrigin::InstalledProvider {
             boundary,
             provider,

@@ -11,13 +11,6 @@ use terminal_psi::{AtomicAccessEvent, CompletionReceipt, ProviderCandidateConfor
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NativeCallOrigin {
     Authored,
-    ProgramEntry {
-        boundary: BoundaryMachineId,
-        entry: MachineId,
-        source_signature: [u8; 32],
-        completion_claim_sources: Vec<CompletionClaimSource>,
-        completion_receipts: Vec<CompletionReceipt>,
-    },
     InstalledProvider {
         boundary: BoundaryMachineId,
         provider: ProviderCandidateConformance,

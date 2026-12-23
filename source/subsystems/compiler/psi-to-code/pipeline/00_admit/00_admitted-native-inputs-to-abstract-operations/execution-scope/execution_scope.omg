@@ -355,9 +355,6 @@ machine retain_boundary(
     boundaries: @[ScopeBoundaryDesc],
     candidates: @[ScopeProviderCandidate],
     adapters: @[ScopeSelectedAdapter],
-    has_entry_call: bool8,
-    entry_call_boundary: u64,
-    entry_call_machine: u64,
     boundary_id: u64,
     reached_boundaries: @mutable [bool8],
     pending: @mutable [u64],
@@ -411,28 +408,26 @@ machine retain_boundary(
                                 }
                             },
                         _ ->
-                            match has_entry_call && entry_call_boundary == boundary_id {
-                                true ->
-                                    match pending_len < pending.length {
-                                        false ->
-                                            RetainBoundaryResult {
-                                                status: SCOPE_ERR_CAPACITY,
-                                                pending_len: pending_len,
-                                                sel_count: sel_count,
-                                                worker_count: worker_count
-                                            },
-                                        _ -> {
-                                            pending[pending_len] = entry_call_machine;
-                                            RetainBoundaryResult {
-                                                status: SCOPE_OK,
-                                                pending_len: pending_len + 1u64,
-                                                sel_count: sel_count,
-                                                worker_count: worker_count
-                                            }
-                                        }
+                            match adapters.length == 0u64 || candidates.length == 0u64 {
+                                true -> RetainBoundaryResult {
+                                        status: SCOPE_OK,
+                                        pending_len: pending_len,
+                                        sel_count: sel_count,
+                                        worker_count: worker_count
                                     },
-                                _ ->
-                                    match adapters.length == 0u64 || candidates.length == 0u64 {
+                                _ -> {
+                                    let cm: CandidateMatchResult = scan_boundary_candidates(
+                                        machines,
+                                        candidates,
+                                        adapters,
+                                        boundary_id,
+                                        0u64,
+                                        false,
+                                        0u64,
+                                        0u64,
+                                        0u64
+                                    );
+                                    match !cm.any_req_selected {
                                         true ->
                                             RetainBoundaryResult {
                                                 status: SCOPE_OK,
@@ -440,69 +435,48 @@ machine retain_boundary(
                                                 sel_count: sel_count,
                                                 worker_count: worker_count
                                             },
-                                        _ -> {
-                                            let cm: CandidateMatchResult = scan_boundary_candidates(
-                                                machines,
-                                                candidates,
-                                                adapters,
-                                                boundary_id,
-                                                0u64,
-                                                false,
-                                                0u64,
-                                                0u64,
-                                                0u64
-                                            );
-                                            match !cm.any_req_selected {
+                                        _ ->
+                                            match cm.match_count == 0u64 {
                                                 true ->
                                                     RetainBoundaryResult {
-                                                        status: SCOPE_OK,
+                                                        status: SCOPE_ERR_MISSING_PROVIDER,
                                                         pending_len: pending_len,
                                                         sel_count: sel_count,
                                                         worker_count: worker_count
                                                     },
                                                 _ ->
-                                                    match cm.match_count == 0u64 {
+                                                    match cm.match_count > 1u64 {
                                                         true ->
                                                             RetainBoundaryResult {
-                                                                status: SCOPE_ERR_MISSING_PROVIDER,
+                                                                status: SCOPE_ERR_COMPETING_PROVIDERS,
                                                                 pending_len: pending_len,
                                                                 sel_count: sel_count,
                                                                 worker_count: worker_count
                                                             },
                                                         _ ->
-                                                            match cm.match_count > 1u64 {
-                                                                true ->
+                                                            match pending_len < pending.length && sel_count < selected_candidate_positions.length {
+                                                                false ->
                                                                     RetainBoundaryResult {
-                                                                        status: SCOPE_ERR_COMPETING_PROVIDERS,
+                                                                        status: SCOPE_ERR_CAPACITY,
                                                                         pending_len: pending_len,
                                                                         sel_count: sel_count,
                                                                         worker_count: worker_count
                                                                     },
-                                                                _ ->
-                                                                    match pending_len < pending.length && sel_count < selected_candidate_positions.length {
-                                                                        false ->
-                                                                            RetainBoundaryResult {
-                                                                                status: SCOPE_ERR_CAPACITY,
-                                                                                pending_len: pending_len,
-                                                                                sel_count: sel_count,
-                                                                                worker_count: worker_count
-                                                                            },
-                                                                        _ -> {
-                                                                            selected_candidate_positions[sel_count] = cm.matched_pos;
-                                                                            pending[pending_len] = cm.matched_machine;
-                                                                            RetainBoundaryResult {
-                                                                                status: SCOPE_OK,
-                                                                                pending_len: pending_len + 1u64,
-                                                                                sel_count: sel_count + 1u64,
-                                                                                worker_count: worker_count
-                                                                            }
-                                                                        }
+                                                                _ -> {
+                                                                    selected_candidate_positions[sel_count] = cm.matched_pos;
+                                                                    pending[pending_len] = cm.matched_machine;
+                                                                    RetainBoundaryResult {
+                                                                        status: SCOPE_OK,
+                                                                        pending_len: pending_len + 1u64,
+                                                                        sel_count: sel_count + 1u64,
+                                                                        worker_count: worker_count
                                                                     }
+                                                                }
                                                             }
                                                     }
                                             }
-                                        }
                                     }
+                                }
                             }
                     }
                 }
@@ -557,9 +531,6 @@ machine process_ops_loop(
     adapters: @[ScopeSelectedAdapter],
     callbacks: @[ScopeCallbackDesc],
     helpers: @[ScopeInstalledHelper],
-    has_entry_call: bool8,
-    entry_call_boundary: u64,
-    entry_call_machine: u64,
     reached_boundaries: @mutable [bool8],
     reached_callbacks: @mutable [bool8],
     pending: @mutable [u64],
@@ -625,9 +596,6 @@ machine process_ops_loop(
                                                 adapters,
                                                 callbacks,
                                                 helpers,
-                                                has_entry_call,
-                                                entry_call_boundary,
-                                                entry_call_machine,
                                                 reached_boundaries,
                                                 reached_callbacks,
                                                 pending,
@@ -669,9 +637,6 @@ machine process_ops_loop(
                                                         adapters,
                                                         callbacks,
                                                         helpers,
-                                                        has_entry_call,
-                                                        entry_call_boundary,
-                                                        entry_call_machine,
                                                         reached_boundaries,
                                                         reached_callbacks,
                                                         pending,
@@ -705,9 +670,6 @@ machine process_ops_loop(
                                                 adapters,
                                                 callbacks,
                                                 helpers,
-                                                has_entry_call,
-                                                entry_call_boundary,
-                                                entry_call_machine,
                                                 reached_boundaries,
                                                 reached_callbacks,
                                                 pending,
@@ -739,9 +701,6 @@ machine process_ops_loop(
                                                 boundaries,
                                                 candidates,
                                                 adapters,
-                                                has_entry_call,
-                                                entry_call_boundary,
-                                                entry_call_machine,
                                                 op.target_id,
                                                 reached_boundaries,
                                                 pending,
@@ -773,9 +732,6 @@ machine process_ops_loop(
                                                                 adapters,
                                                                 callbacks,
                                                                 helpers,
-                                                                has_entry_call,
-                                                                entry_call_boundary,
-                                                                entry_call_machine,
                                                                 reached_boundaries,
                                                                 reached_callbacks,
                                                                 pending,
@@ -811,9 +767,6 @@ machine process_ops_loop(
                                                 adapters,
                                                 callbacks,
                                                 helpers,
-                                                has_entry_call,
-                                                entry_call_boundary,
-                                                entry_call_machine,
                                                 reached_boundaries,
                                                 reached_callbacks,
                                                 pending,
@@ -836,9 +789,6 @@ machine process_ops_loop(
                                         adapters,
                                         callbacks,
                                         helpers,
-                                        has_entry_call,
-                                        entry_call_boundary,
-                                        entry_call_machine,
                                         reached_boundaries,
                                         reached_callbacks,
                                         pending,
@@ -921,9 +871,6 @@ machine dfs_reach_loop(
     adapters: @[ScopeSelectedAdapter],
     callbacks: @[ScopeCallbackDesc],
     helpers: @[ScopeInstalledHelper],
-    has_entry_call: bool8,
-    entry_call_boundary: u64,
-    entry_call_machine: u64,
     visited_machines: @mutable [bool8],
     reached_boundaries: @mutable [bool8],
     reached_callbacks: @mutable [bool8],
@@ -993,9 +940,6 @@ machine dfs_reach_loop(
                                 adapters,
                                 callbacks,
                                 helpers,
-                                has_entry_call,
-                                entry_call_boundary,
-                                entry_call_machine,
                                 visited_machines,
                                 reached_boundaries,
                                 reached_callbacks,
@@ -1037,9 +981,6 @@ machine dfs_reach_loop(
                                                                 adapters,
                                                                 callbacks,
                                                                 helpers,
-                                                                has_entry_call,
-                                                                entry_call_boundary,
-                                                                entry_call_machine,
                                                                 reached_boundaries,
                                                                 reached_callbacks,
                                                                 pending,
@@ -1087,9 +1028,6 @@ machine dfs_reach_loop(
                                                                                                 boundaries,
                                                                                                 candidates,
                                                                                                 adapters,
-                                                                                                has_entry_call,
-                                                                                                entry_call_boundary,
-                                                                                                entry_call_machine,
                                                                                                 m.term_ext_boundary,
                                                                                                 reached_boundaries,
                                                                                                 pending,
@@ -1117,9 +1055,6 @@ machine dfs_reach_loop(
                                                                                                                 adapters,
                                                                                                                 callbacks,
                                                                                                                 helpers,
-                                                                                                                has_entry_call,
-                                                                                                                entry_call_boundary,
-                                                                                                                entry_call_machine,
                                                                                                                 visited_machines,
                                                                                                                 reached_boundaries,
                                                                                                                 reached_callbacks,
@@ -1150,9 +1085,6 @@ machine dfs_reach_loop(
                                                                                                         adapters,
                                                                                                         callbacks,
                                                                                                         helpers,
-                                                                                                        has_entry_call,
-                                                                                                        entry_call_boundary,
-                                                                                                        entry_call_machine,
                                                                                                         visited_machines,
                                                                                                         reached_boundaries,
                                                                                                         reached_callbacks,
@@ -1201,9 +1133,6 @@ public machine derive_target_reach(
     adapters: @[ScopeSelectedAdapter],
     callbacks: @[ScopeCallbackDesc],
     helpers: @[ScopeInstalledHelper],
-    has_entry_call: bool8,
-    entry_call_boundary: u64,
-    entry_call_machine: u64,
     visited_machines: @mutable [bool8],
     reached_boundaries: @mutable [bool8],
     reached_callbacks: @mutable [bool8],
@@ -1240,9 +1169,6 @@ public machine derive_target_reach(
                         adapters,
                         callbacks,
                         helpers,
-                        has_entry_call,
-                        entry_call_boundary,
-                        entry_call_machine,
                         visited_machines,
                         reached_boundaries,
                         reached_callbacks,

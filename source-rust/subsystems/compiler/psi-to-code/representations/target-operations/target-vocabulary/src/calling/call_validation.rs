@@ -155,18 +155,6 @@ fn validate_call_source(
     ownership: &[OwnershipEvent],
 ) -> Result<(), LegalizedCallSourceError> {
     match &call.source {
-        NativeCallOrigin::ProgramEntry {
-            entry,
-            source_signature,
-            completion_claim_sources: claim_sources,
-            completion_receipts: receipts,
-            ..
-        } => {
-            if call.target.machine() != Some(*entry) || *source_signature == [0; 32] {
-                return Err(LegalizedCallSourceError::ProviderIdentityMismatch);
-            }
-            validate_completion(call, ownership, claim_sources, receipts)
-        }
         NativeCallOrigin::Authored => match ownership {
             [] if call.claim_transfers.is_empty() => Ok(()),
             [OwnershipEvent::ClaimTransfer(claims)]

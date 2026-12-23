@@ -61,25 +61,6 @@ pub(crate) fn validate_boundary_origins(
             {
                 match origin {
                     NativeCallOrigin::Authored => {}
-                    NativeCallOrigin::ProgramEntry {
-                        boundary,
-                        entry,
-                        source_signature,
-                        ..
-                    } => {
-                        let binding = input.program_entry.ok_or_else(|| {
-                            LegalizationError::custody()
-                                .attributed(function.machine, Some(*psi_operation))
-                        })?;
-                        if binding.boundary != *boundary
-                            || binding.entry != *entry
-                            || binding.source_signature != *source_signature
-                            || *target != target_operations::NativeCallTarget::Machine(*entry)
-                        {
-                            return Err(LegalizationError::custody()
-                                .attributed(function.machine, Some(*psi_operation)));
-                        }
-                    }
                     NativeCallOrigin::InstalledProvider {
                         boundary,
                         provider,
@@ -126,28 +107,8 @@ pub(crate) fn validate_boundary_origins(
                 match origin {
                     NativeCallOrigin::Authored => {
                         // External completions cross a module boundary, so they must trace back to a
-                        // program entry or an installed provider rather than an authored local call.
+                        // selected provider.
                         return Err(LegalizationError::custody().attributed(function.machine, None));
-                    }
-                    NativeCallOrigin::ProgramEntry {
-                        boundary: origin_boundary,
-                        entry,
-                        source_signature,
-                        ..
-                    } => {
-                        let binding = input.program_entry.ok_or_else(|| {
-                            LegalizationError::custody().attributed(function.machine, None)
-                        })?;
-                        if *origin_boundary != *boundary
-                            || binding.boundary != *boundary
-                            || binding.entry != *entry
-                            || binding.source_signature != *source_signature
-                            || *callee != *entry
-                        {
-                            return Err(
-                                LegalizationError::custody().attributed(function.machine, None)
-                            );
-                        }
                     }
                     NativeCallOrigin::InstalledProvider {
                         boundary: origin_boundary,

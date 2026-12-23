@@ -46,9 +46,6 @@ pub(super) fn prepare(
         artifact.view(),
         analyses,
         input.target_context(),
-        input
-            .selected_program_entry_call()
-            .map(|entry| (entry.boundary(), entry.entry())),
         installation,
         request.profile,
     )?;
@@ -57,7 +54,6 @@ pub(super) fn prepare(
             artifact.view(),
             analyses,
             input.target_context(),
-            context.entry_bridge(),
             context.providers(),
             request.profile,
         )?)

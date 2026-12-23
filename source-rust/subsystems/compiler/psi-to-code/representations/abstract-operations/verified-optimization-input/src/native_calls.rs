@@ -74,16 +74,8 @@ impl VerifiedPsiOptimizationInput {
                         })
                         .ok()
                         .map(|index| installed[index].provider.candidate);
-                    let entry = self
-                        .selected_program_entry_call()
-                        .filter(|entry| entry.boundary() == *boundary)
-                        .map(|entry| entry.entry());
-                    let machine = match (entry, provider) {
-                        (Some(machine), None) | (None, Some(machine)) => machine,
-                        (None, None) => continue,
-                        (Some(_), Some(_)) => {
-                            return Err("ambiguous checked boundary implementation".into());
-                        }
+                    let Some(machine) = provider else {
+                        continue;
                     };
                     plan.function(machine)
                         .ok_or("missing checked boundary implementation")?;

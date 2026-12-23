@@ -27,7 +27,6 @@ pub struct NativeExecutionSelection<'request> {
     pub plans: &'request build_providers::selections::SelectedProviderPlanFacts,
     pub callbacks:
         &'request [provider_correspondence::callbacks::TerminalCallbackOccurrenceProposal],
-    pub entry_call: Option<&'request crate::abstract_lowering::SelectedProgramEntryCall>,
 }
 
 impl<'request> NativeExecutionSelection<'request> {
@@ -48,7 +47,6 @@ impl<'request> NativeExecutionSelection<'request> {
             providers: scope.local_adapters(),
             plans,
             callbacks: scope.callbacks(),
-            entry_call: scope.entry_call(),
         }
     }
 }
@@ -89,11 +87,9 @@ impl<'request> NativeScopePreparation<'request> {
                     selection.providers,
                 )
                 .map_err(|reason| ArtifactLoweringError::TargetContext(reason.into()))?;
-            if scope.entry_call() != selection.entry_call
-                || scope.callbacks() != selection.callbacks
-            {
+            if scope.callbacks() != selection.callbacks {
                 return Err(ArtifactLoweringError::TargetContext(
-                    "native preparation changes its checked entry or callback inputs".into(),
+                    "native preparation changes its checked callback inputs".into(),
                 ));
             }
             (
@@ -250,7 +246,6 @@ impl<'request> NativeScopePreparation<'request> {
             Some(verified_optimization_input::NativeLoweringSelection {
                 target: selections,
                 x86_features: selection.x86_features,
-                entry_call: selection.entry_call.cloned(),
                 scalar_applications: scalar_applications.cloned(),
                 scope: scope.cloned().map(std::sync::Arc::new),
                 provider_closure: scope.map_or_else(
@@ -339,13 +334,6 @@ impl VerifiedNativeArtifactInput {
             plan: self.plan(),
             closed_module: input.context().closed_module(),
             target_context: input.target_context(),
-            program_entry: input.selected_program_entry_call().map(|call| {
-                provider_admission::AdmittedProgramEntryCall {
-                    boundary: call.boundary(),
-                    entry: call.entry(),
-                    provider_plan: call.provider_plan(),
-                }
-            }),
             private_entry_ram: self.private_entry_ram(),
         }
     }

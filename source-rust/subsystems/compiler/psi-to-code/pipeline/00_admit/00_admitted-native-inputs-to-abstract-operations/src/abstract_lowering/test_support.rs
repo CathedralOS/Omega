@@ -58,7 +58,6 @@ pub fn admit_native_realization<'execution>(
             providers: request.providers.checked_adapters,
             plans: request.providers.selected_provider_plans,
             callbacks: &[],
-            entry_call: None,
         },
     )
     .map_err(artifact_lowering_error)?;

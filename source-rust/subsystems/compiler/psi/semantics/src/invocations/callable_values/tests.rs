@@ -1233,7 +1233,7 @@ fn shared_call_graph_follows_computed_calls_as_its_own_program_does() {
     let analyses = crate::module_analyses::ModuleAnalyses::new(&module).unwrap();
     let selected = [(BoundaryMachineId::new(1).unwrap(), machine_id(6))];
 
-    let own = SynchronousCallGraph::new(&module, None).unwrap();
+    let own = SynchronousCallGraph::new(&module).unwrap();
     let shared = analyses.calls();
     let unbound = closure_shape(&own);
     assert!(unbound.is_ok());
@@ -1245,7 +1245,7 @@ fn shared_call_graph_follows_computed_calls_as_its_own_program_does() {
     // without them, on both kinds of graph.
     let own = own.with_boundary_calls(selected).unwrap();
     let shared = shared.with_boundary_calls(selected).unwrap();
-    let fresh = SynchronousCallGraph::new(&module, None)
+    let fresh = SynchronousCallGraph::new(&module)
         .unwrap()
         .with_boundary_calls(selected)
         .unwrap();
@@ -1269,7 +1269,7 @@ fn call_analyses_refuse_a_repeated_machine_as_the_call_graph_does() {
     module
         .machines
         .extend([machine(1), machine(999), machine(999)]);
-    let refusal = crate::synchronous_calls::SynchronousCallGraph::new(&module, None)
+    let refusal = crate::synchronous_calls::SynchronousCallGraph::new(&module)
         .err()
         .expect("a repeated machine must refuse");
     assert_eq!(

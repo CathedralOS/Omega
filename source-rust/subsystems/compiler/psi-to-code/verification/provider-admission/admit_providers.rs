@@ -483,9 +483,6 @@ fn admit_native_providers_inner<'request>(
                 request.profile,
                 request.selected_provider_plans,
                 installation.as_ref().map(|row| row.terminal_selection()),
-                input
-                    .selected_program_entry_call()
-                    .map(|entry| (entry.boundary(), entry.entry())),
             ))
         });
     let mut native_calling = Vec::new();

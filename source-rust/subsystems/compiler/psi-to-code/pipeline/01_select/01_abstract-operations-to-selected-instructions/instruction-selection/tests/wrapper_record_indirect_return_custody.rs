@@ -288,7 +288,6 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInst
         &lowered,
         &unit,
         BoundaryOriginFacts {
-            program_entry: None,
             installation: None,
             target_context: None,
             module: &module,
