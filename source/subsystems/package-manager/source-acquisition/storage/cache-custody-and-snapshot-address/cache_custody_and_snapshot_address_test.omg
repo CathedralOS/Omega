@@ -92,21 +92,24 @@ public machine test_local_snapshot_address_names_and_single_alloc()
     satisfies CacheCustodyAndSnapshotAddressTests::run
     crashes? Trap {
     let id: [u8; 64] = make_id64(97u8);
-
-    let pub_name: |cc|::SnapshotNameResult = |cc|::snapshot_publication_name(@id, 64u64);
+    mutable pub_buf: [u8; 80];
+    let pub_name: |cc|::SnapshotNameSliceResult = |cc|::snapshot_publication_name_into(@id[..], @mutable pub_buf[..]);
+    assert_true(pub_name.ok);
     assert_true(pub_name.len == 74u64);
     assert_true(pub_name.heap_allocs == 1u64);
-    assert_true(pub_name.bytes[0u64] == 115u8);
-    assert_true(pub_name.bytes[9u64] == 45u8);
-    assert_true(pub_name.bytes[10u64] == 97u8);
-    assert_true(pub_name.bytes[73u64] == 97u8);
+    assert_true(pub_buf[0u64] == 115u8);
+    assert_true(pub_buf[9u64] == 45u8);
+    assert_true(pub_buf[10u64] == 97u8);
+    assert_true(pub_buf[73u64] == 97u8);
 
-    let lock_name: |cc|::SnapshotNameResult = |cc|::snapshot_lock_name(@id, 64u64);
+    mutable lock_buf: [u8; 80];
+    let lock_name: |cc|::SnapshotNameSliceResult = |cc|::snapshot_lock_name_into(@id[..], @mutable lock_buf[..]);
+    assert_true(lock_name.ok);
     assert_true(lock_name.len == 79u64);
     assert_true(lock_name.heap_allocs == 1u64);
-    assert_true(lock_name.bytes[74u64] == 46u8);
-    assert_true(lock_name.bytes[75u64] == 108u8);
-    assert_true(lock_name.bytes[78u64] == 107u8);
+    assert_true(lock_buf[74u64] == 46u8);
+    assert_true(lock_buf[75u64] == 108u8);
+    assert_true(lock_buf[78u64] == 107u8);
 }
 
 public machine test_cache_custody_limits_capacity_and_unix_ancestry()
@@ -154,12 +157,12 @@ public machine test_retain_private_cache_directory_mode_fast_path_and_direct_chi
 
     // Direct child validation
     mutable child: [u8; 64] = make_id64(97u8);
-    assert_true(|cc|::is_direct_cache_child_name(@child, 10u64));
+    assert_true(|cc|::is_direct_cache_child_name_slice(@child[0u64..10u64]));
     child[4u64] = 47u8;
-    assert_true(!|cc|::is_direct_cache_child_name(@child, 10u64));
+    assert_true(!|cc|::is_direct_cache_child_name_slice(@child[0u64..10u64]));
     child[0u64] = 46u8;
     child[1u64] = 46u8;
-    assert_true(!|cc|::is_direct_cache_child_name(@child, 2u64));
+    assert_true(!|cc|::is_direct_cache_child_name_slice(@child[0u64..2u64]));
 }
 
 public machine test_fail_closed_snapshot_ids_and_special_mode_bits()
@@ -167,20 +170,21 @@ public machine test_fail_closed_snapshot_ids_and_special_mode_bits()
     crashes? Trap {
     // Empty custody_id and path-separator / NUL bytes must fail closed with len=0, heap_allocs=0.
     mutable id: [u8; 64] = make_id64(97u8);
-    let empty_pub: |cc|::SnapshotNameResult = |cc|::snapshot_publication_name(@id, 0u64);
-    assert_true(empty_pub.len == 0u64 && empty_pub.heap_allocs == 0u64);
-    let empty_lock: |cc|::SnapshotNameResult = |cc|::snapshot_lock_name(@id, 0u64);
-    assert_true(empty_lock.len == 0u64 && empty_lock.heap_allocs == 0u64);
+    mutable out_buf: [u8; 80];
+    let empty_pub: |cc|::SnapshotNameSliceResult = |cc|::snapshot_publication_name_into(@id[0u64..0u64], @mutable out_buf[..]);
+    assert_true(!empty_pub.ok && empty_pub.len == 0u64 && empty_pub.heap_allocs == 0u64);
+    let empty_lock: |cc|::SnapshotNameSliceResult = |cc|::snapshot_lock_name_into(@id[0u64..0u64], @mutable out_buf[..]);
+    assert_true(!empty_lock.ok && empty_lock.len == 0u64 && empty_lock.heap_allocs == 0u64);
 
     id[2u64] = 47u8; // '/'
-    let slash_pub: |cc|::SnapshotNameResult = |cc|::snapshot_publication_name(@id, 8u64);
-    assert_true(slash_pub.len == 0u64 && slash_pub.heap_allocs == 0u64);
-    let slash_lock: |cc|::SnapshotNameResult = |cc|::snapshot_lock_name(@id, 8u64);
-    assert_true(slash_lock.len == 0u64 && slash_lock.heap_allocs == 0u64);
+    let slash_pub: |cc|::SnapshotNameSliceResult = |cc|::snapshot_publication_name_into(@id[0u64..8u64], @mutable out_buf[..]);
+    assert_true(!slash_pub.ok && slash_pub.len == 0u64 && slash_pub.heap_allocs == 0u64);
+    let slash_lock: |cc|::SnapshotNameSliceResult = |cc|::snapshot_lock_name_into(@id[0u64..8u64], @mutable out_buf[..]);
+    assert_true(!slash_lock.ok && slash_lock.len == 0u64 && slash_lock.heap_allocs == 0u64);
 
     id[2u64] = 0u8; // NUL
-    let nul_pub: |cc|::SnapshotNameResult = |cc|::snapshot_publication_name(@id, 8u64);
-    assert_true(nul_pub.len == 0u64 && nul_pub.heap_allocs == 0u64);
+    let nul_pub: |cc|::SnapshotNameSliceResult = |cc|::snapshot_publication_name_into(@id[0u64..8u64], @mutable out_buf[..]);
+    assert_true(!nul_pub.ok && nul_pub.len == 0u64 && nul_pub.heap_allocs == 0u64);
 
     // Special mode bits (0o2700 = 1472 setgid, 0o4700 = 2496 setuid) must not pass 0o700 fast path or post-chmod check.
     let sgid_still_set: |cc|::RetainPrivateDirResult = |cc|::retain_private_cache_directory_plan(true, true, 1472u64, true, 1472u64);

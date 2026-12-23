@@ -88,12 +88,12 @@ public machine test_stage_allocation_retries_and_lazy_path_join()
         0u64,
         0u64
     ];
-    let ok: |lsp|::StageAllocationPlan = |lsp|::plan_pending_stage_allocation(@retries, 8u64, true, true);
+    let ok: |lsp|::StageAllocationPlan = |lsp|::plan_pending_stage_allocation_slice(@retries[..], true, true);
     assert_eq_u64(ok.status, |lsp|::STAGE_ALLOC_OK);
     assert_eq_u64(ok.attempts, 3u64);
     assert_eq_u64(ok.path_joins, 1u64);
 
-    let drifted: |lsp|::StageAllocationPlan = |lsp|::plan_pending_stage_allocation(@retries, 8u64, true, false);
+    let drifted: |lsp|::StageAllocationPlan = |lsp|::plan_pending_stage_allocation_slice(@retries[..], true, false);
     assert_eq_u64(drifted.status, |lsp|::STAGE_ALLOC_ERR_CHANGED);
     assert_eq_u64(drifted.attempts, 3u64);
 
@@ -107,7 +107,7 @@ public machine test_stage_allocation_retries_and_lazy_path_join()
         |lsp|::CREATE_DIR_ALREADY_EXISTS,
         |lsp|::CREATE_DIR_ALREADY_EXISTS
     ];
-    let exhausted: |lsp|::StageAllocationPlan = |lsp|::plan_pending_stage_allocation(@all_exist, 8u64, true, true);
+    let exhausted: |lsp|::StageAllocationPlan = |lsp|::plan_pending_stage_allocation_slice(@all_exist[..], true, true);
     assert_eq_u64(exhausted.status, |lsp|::STAGE_ALLOC_ERR_EXHAUSTED);
     assert_eq_u64(exhausted.path_joins, 0u64);
 }
@@ -152,14 +152,9 @@ public machine test_fail_closed_topology_stage_inputs_and_existing_kind()
     assert_eq_u64(contradictory.status, |lsp|::TOPOLOGY_ERR_OVERLAP);
     assert_true(!contradictory.joined_collection_path);
 
-    // Stage allocation rejects > 8 counts and unknown create_dir outcome tags.
-    let ok_outcomes: [u64; 8] = [|lsp|::CREATE_DIR_OK, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let over_count: |lsp|::StageAllocationPlan = |lsp|::plan_pending_stage_allocation(@ok_outcomes, 9u64, true, true);
-    assert_eq_u64(over_count.status, |lsp|::STAGE_ALLOC_ERR_INVALID_INPUT);
-    assert_eq_u64(over_count.attempts, 0u64);
-
+    // Stage allocation rejects unknown create_dir outcome tags.
     let bad_outcome: [u64; 8] = [99u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let bad_tag: |lsp|::StageAllocationPlan = |lsp|::plan_pending_stage_allocation(@bad_outcome, 1u64, true, true);
+    let bad_tag: |lsp|::StageAllocationPlan = |lsp|::plan_pending_stage_allocation_slice(@bad_outcome[0u64..1u64], true, true);
     assert_eq_u64(bad_tag.status, |lsp|::STAGE_ALLOC_ERR_INVALID_INPUT);
     assert_eq_u64(bad_tag.attempts, 1u64);
     assert_eq_u64(bad_tag.path_joins, 0u64);

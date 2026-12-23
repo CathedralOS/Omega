@@ -205,17 +205,6 @@ public machine parse_cache_max_bytes_slice(
     }
 }
 
-public machine parse_cache_max_bytes(
-    has_value: bool8,
-    bytes: @[u8; 32],
-    raw_len: u64
-) -> u64 {
-    transition (!has_value || raw_len > 32u64) {
-        true -> DEFAULT_CACHE_MAX_BYTES,
-        false -> parse_cache_max_bytes_slice(true, @bytes[0u64..raw_len])
-    }
-}
-
 machine hex_nibble_ascii(
     nibble: u8
 ) -> u8 {
@@ -268,13 +257,6 @@ public machine format_hex_digest_into(
     }
 }
 
-public machine format_hex_digest(
-    digest: @[u8; 32],
-    out: @mutable [u8; 64]
-) {
-    _ = format_hex_digest_into(@digest[..], @mutable out[..]);
-}
-
 public machine is_stage_entry_name_slice(
     name: @[u8]
 ) -> bool8 {
@@ -284,16 +266,6 @@ public machine is_stage_entry_name_slice(
             name[0u64] == 46u8 && name[1u64] == 115u8 && name[2u64] == 116u8 && name[3u64] == 97u8 && name[4u64] == 103u8 && name[5u64] == 101u8
                 && name[6u64] == 45u8
         }
-    }
-}
-
-public machine is_stage_entry_name(
-    name: @[u8; 32],
-    len: u64
-) -> bool8 {
-    transition (len < 7u64 || len > 32u64) {
-        true -> false,
-        false -> is_stage_entry_name_slice(@name[0u64..len])
     }
 }
 
@@ -728,36 +700,6 @@ public machine plan_lru_eviction_with_scratch(
                     }
                 }
             }
-        }
-    }
-}
-
-// Fixed-capacity (8-entry) compatibility wrapper over `plan_lru_eviction_with_scratch`.
-public machine plan_lru_eviction(
-    entries: @[LruEntry; 8],
-    raw_count: u64,
-    max_bytes: u64
-) -> LruEvictionPlan {
-    let target: u64 = cache_high_water_bytes(max_bytes);
-    transition (raw_count > 8u64) {
-        true -> LruEvictionPlan {
-                valid: false,
-                total_before: 0u64,
-                target_bytes: target,
-                evicted_bytes: 0u64,
-                evicted_count: 0u64,
-                evicted_mask: 0u64
-            },
-        false -> {
-            let empty: LruCandidate = LruCandidate {
-                source_index: 0u64,
-                mtime_secs: 0u64,
-                name_id: 0u64,
-                byte_len: 0u64
-            };
-            mutable candidates: [LruCandidate; 8] = [empty, empty, empty, empty, empty, empty, empty, empty];
-            mutable evicted_flags: [bool8; 8] = [false, false, false, false, false, false, false, false];
-            plan_lru_eviction_with_scratch(@entries[..], raw_count, max_bytes, @mutable candidates[..], @mutable evicted_flags[..])
         }
     }
 }

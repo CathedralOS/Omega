@@ -201,22 +201,6 @@ public machine plan_pending_stage_allocation_slice(
     stage_alloc_slice_loop(outcomes, 0u64, classified_is_dir, identity_matches)
 }
 
-public machine plan_pending_stage_allocation(
-    outcomes: @[u64; 8],
-    count: u64,
-    classified_is_dir: bool8,
-    identity_matches: bool8
-) -> StageAllocationPlan {
-    transition (count > 8u64) {
-        true -> StageAllocationPlan {
-                status: STAGE_ALLOC_ERR_INVALID_INPUT,
-                attempts: 0u64,
-                path_joins: 0u64
-            },
-        false -> plan_pending_stage_allocation_slice(@outcomes[0u64..count], classified_is_dir, identity_matches)
-    }
-}
-
 public machine plan_snapshot_publication(
     retained_matches_named: bool8,
     child_name_valid: bool8,

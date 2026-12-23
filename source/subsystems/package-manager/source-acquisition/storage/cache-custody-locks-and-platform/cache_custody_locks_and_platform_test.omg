@@ -81,10 +81,10 @@ public machine test_extended_acl_and_lock_identity_verification()
     ];
     let with_unknown: [u64; 8] = [|ccp|::ACL_TAG_DENY, 99u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
-    assert_eq_u64(|ccp|::verify_extended_acl_tags(@with_allow, 2u64, false), |ccp|::ACL_OK);
-    assert_eq_u64(|ccp|::verify_extended_acl_tags(@deny_only, 2u64, true), |ccp|::ACL_OK);
-    assert_eq_u64(|ccp|::verify_extended_acl_tags(@with_allow, 2u64, true), |ccp|::ACL_ERR_ALLOW_ENTRY);
-    assert_eq_u64(|ccp|::verify_extended_acl_tags(@with_unknown, 2u64, true), |ccp|::ACL_ERR_UNKNOWN_TAG);
+    assert_eq_u64(|ccp|::verify_extended_acl_tags_slice(@with_allow[0u64..2u64], false), |ccp|::ACL_OK);
+    assert_eq_u64(|ccp|::verify_extended_acl_tags_slice(@deny_only[0u64..2u64], true), |ccp|::ACL_OK);
+    assert_eq_u64(|ccp|::verify_extended_acl_tags_slice(@with_allow[0u64..2u64], true), |ccp|::ACL_ERR_ALLOW_ENTRY);
+    assert_eq_u64(|ccp|::verify_extended_acl_tags_slice(@with_unknown[0u64..2u64], true), |ccp|::ACL_ERR_UNKNOWN_TAG);
 
     let id1: |ccp|::FileIdentity = |ccp|::FileIdentity { volume: 7u64, inode: 100u64, valid: true };
     let id2: |ccp|::FileIdentity = |ccp|::FileIdentity { volume: 7u64, inode: 101u64, valid: true };
@@ -101,7 +101,7 @@ public machine test_lock_wait_polling_and_timeout_unlock()
     satisfies CacheCustodyLocksAndPlatformTests::run
     crashes? Trap {
     let immediate: [u64; 8] = [|ccp|::TRY_LOCK_OK, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let ok0: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout(@immediate, 1u64, 1u64, 100u64, 10u64);
+    let ok0: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout_slice(@immediate[0u64..1u64], 1u64, 100u64, 10u64);
     assert_eq_u64(ok0.status, |ccp|::LOCK_WAIT_ACQUIRED);
     assert_eq_u64(ok0.attempts, 1u64);
     assert_eq_u64(ok0.total_sleep_ms, 0u64);
@@ -117,13 +117,13 @@ public machine test_lock_wait_polling_and_timeout_unlock()
         0u64,
         0u64
     ];
-    let ok2: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout(@contended, 3u64, 2u64, 50u64, 10u64);
+    let ok2: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout_slice(@contended[0u64..3u64], 2u64, 50u64, 10u64);
     assert_eq_u64(ok2.status, |ccp|::LOCK_WAIT_ACQUIRED);
     assert_eq_u64(ok2.attempts, 3u64);
     assert_eq_u64(ok2.total_sleep_ms, 20u64);
 
     // Acquired after timeout elapsed -> unlocks and reports timeout
-    let late_acquire: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout(@contended, 3u64, 5u64, 25u64, 10u64);
+    let late_acquire: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout_slice(@contended[0u64..3u64], 5u64, 25u64, 10u64);
     assert_eq_u64(late_acquire.status, |ccp|::LOCK_WAIT_TIMED_OUT);
     assert_true(late_acquire.unlocked_after_timeout);
 
@@ -138,7 +138,7 @@ public machine test_lock_wait_polling_and_timeout_unlock()
         0u64,
         0u64
     ];
-    let err_out: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout(@io_err, 2u64, 0u64, 100u64, 10u64);
+    let err_out: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout_slice(@io_err[0u64..2u64], 0u64, 100u64, 10u64);
     assert_eq_u64(err_out.status, |ccp|::LOCK_WAIT_IO_ERROR);
     assert_eq_u64(err_out.attempts, 2u64);
 }
@@ -146,20 +146,6 @@ public machine test_lock_wait_polling_and_timeout_unlock()
 public machine test_fail_closed_counts_unknown_tags_and_large_timeouts()
     satisfies CacheCustodyLocksAndPlatformTests::run
     crashes? Trap {
-    let deny_only: [u64; 8] = [
-        |ccp|::ACL_TAG_DENY,
-        |ccp|::ACL_TAG_DENY,
-        |ccp|::ACL_TAG_DENY,
-        |ccp|::ACL_TAG_DENY,
-        |ccp|::ACL_TAG_DENY,
-        |ccp|::ACL_TAG_DENY,
-        |ccp|::ACL_TAG_DENY,
-        |ccp|::ACL_TAG_DENY
-    ];
-    // Oversized ACL count fails closed instead of clamping to 8.
-    assert_eq_u64(|ccp|::verify_extended_acl_tags(@deny_only, 9u64, true), |ccp|::ACL_ERR_UNKNOWN_TAG);
-
-    // Oversized outcome count fails closed with LOCK_WAIT_IO_ERROR.
     let contended: [u64; 8] = [
         |ccp|::TRY_LOCK_WOULD_BLOCK,
         |ccp|::TRY_LOCK_OK,
@@ -170,23 +156,20 @@ public machine test_fail_closed_counts_unknown_tags_and_large_timeouts()
         0u64,
         0u64
     ];
-    let over: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout(@contended, 9u64, 0u64, 100u64, 10u64);
-    assert_eq_u64(over.status, |ccp|::LOCK_WAIT_IO_ERROR);
-    assert_eq_u64(over.attempts, 0u64);
 
     // Unknown try-lock outcome tag fails closed as IO error instead of retrying.
     let unknown_tag: [u64; 8] = [99u64, |ccp|::TRY_LOCK_OK, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let bad: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout(@unknown_tag, 2u64, 0u64, 100u64, 10u64);
+    let bad: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout_slice(@unknown_tag[0u64..2u64], 0u64, 100u64, 10u64);
     assert_eq_u64(bad.status, |ccp|::LOCK_WAIT_IO_ERROR);
     assert_eq_u64(bad.attempts, 1u64);
 
     // Durations above 65535 ms are not truncated to 16 bits.
-    let large_sleep: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout(@contended, 2u64, 1000u64, 200000u64, 70000u64);
+    let large_sleep: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout_slice(@contended[0u64..2u64], 1000u64, 200000u64, 70000u64);
     assert_eq_u64(large_sleep.status, |ccp|::LOCK_WAIT_ACQUIRED);
     assert_eq_u64(large_sleep.total_sleep_ms, 70000u64);
 
     // Acquire overhead above 65535 ms still triggers timeout unlock.
-    let large_overhead: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout(@contended, 2u64, 65536u64, 65536u64, 10u64);
+    let large_overhead: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout_slice(@contended[0u64..2u64], 65536u64, 65536u64, 10u64);
     assert_eq_u64(large_overhead.status, |ccp|::LOCK_WAIT_TIMED_OUT);
     assert_true(large_overhead.unlocked_after_timeout);
 }

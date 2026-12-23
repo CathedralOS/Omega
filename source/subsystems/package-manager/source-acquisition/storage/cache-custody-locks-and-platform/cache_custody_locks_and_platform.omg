@@ -128,22 +128,6 @@ public machine verify_extended_acl_tags_slice(
     }
 }
 
-public machine verify_extended_acl_tags(
-    tags: @[u64; 8],
-    raw_count: u64,
-    has_acl: bool8
-) -> u64 {
-    transition (has_acl) {
-        false -> ACL_OK,
-        true -> {
-            transition (raw_count <= 8u64) {
-                true -> verify_extended_acl_tags_slice(@tags[0u64..raw_count], true),
-                false -> ACL_ERR_UNKNOWN_TAG
-            }
-        }
-    }
-}
-
 public machine verify_lock_open_and_identity(
     handle_is_file: bool8,
     path_is_symlink: bool8,
@@ -279,22 +263,4 @@ public machine plan_lock_wait_within_timeout_slice(
     poll_interval_ms: u64
 ) -> LockWaitOutcome {
     lock_wait_slice_loop(outcomes, 0u64, 0u64, 0u64, acquire_overhead_ms, timeout_ms, poll_interval_ms)
-}
-
-public machine plan_lock_wait_within_timeout(
-    outcomes: @[u64; 8],
-    raw_count: u64,
-    acquire_overhead_ms: u64,
-    timeout_ms: u64,
-    poll_interval_ms: u64
-) -> LockWaitOutcome {
-    transition (raw_count <= 8u64) {
-        true -> plan_lock_wait_within_timeout_slice(@outcomes[0u64..raw_count], acquire_overhead_ms, timeout_ms, poll_interval_ms),
-        false -> LockWaitOutcome {
-                status: LOCK_WAIT_IO_ERROR,
-                attempts: 0u64,
-                total_sleep_ms: 0u64,
-                unlocked_after_timeout: false
-            }
-    }
 }

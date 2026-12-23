@@ -53,250 +53,39 @@ public machine test_budget_parsing_and_hex_formatting()
     assert_eq_u64(|store|::cache_high_water_bytes(|store|::U64_MAX_VALUE), 13835058055282163711u64);
 
     let empty_buf: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
-    assert_eq_u64(|store|::parse_cache_max_bytes(false, @empty_buf, 0u64), |store|::DEFAULT_CACHE_MAX_BYTES);
+    assert_eq_u64(|store|::parse_cache_max_bytes_slice(false, @empty_buf[0u64..0u64]), |store|::DEFAULT_CACHE_MAX_BYTES);
 
     let trimmed_buf: [u8; 32] = [
-        32u8,
-        56u8,
-        49u8,
-        57u8,
-        50u8,
-        32u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        32u8, 56u8, 49u8, 57u8, 50u8, 32u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8
     ];
-    assert_eq_u64(|store|::parse_cache_max_bytes(true, @trimmed_buf, 6u64), 8192u64);
+    assert_eq_u64(|store|::parse_cache_max_bytes_slice(true, @trimmed_buf[0u64..6u64]), 8192u64);
 
     let invalid_buf: [u8; 32] = [
-        110u8,
-        111u8,
-        116u8,
-        45u8,
-        97u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        110u8, 111u8, 116u8, 45u8, 97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8
     ];
-    assert_eq_u64(|store|::parse_cache_max_bytes(true, @invalid_buf, 5u64), |store|::DEFAULT_CACHE_MAX_BYTES);
+    assert_eq_u64(|store|::parse_cache_max_bytes_slice(true, @invalid_buf[0u64..5u64]), |store|::DEFAULT_CACHE_MAX_BYTES);
 
     let overflow_buf: [u8; 32] = [
-        49u8,
-        56u8,
-        52u8,
-        52u8,
-        54u8,
-        55u8,
-        52u8,
-        52u8,
-        48u8,
-        55u8,
-        51u8,
-        55u8,
-        48u8,
-        57u8,
-        53u8,
-        53u8,
-        49u8,
-        54u8,
-        49u8,
-        54u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        49u8, 56u8, 52u8, 52u8, 54u8, 55u8, 52u8, 52u8, 48u8, 55u8, 51u8, 55u8, 48u8, 57u8, 53u8, 53u8, 49u8, 54u8, 49u8, 54u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
-    assert_eq_u64(|store|::parse_cache_max_bytes(true, @overflow_buf, 20u64), |store|::DEFAULT_CACHE_MAX_BYTES);
+    assert_eq_u64(|store|::parse_cache_max_bytes_slice(true, @overflow_buf[0u64..20u64]), |store|::DEFAULT_CACHE_MAX_BYTES);
 
     let digest: [u8; 32] = [
-        0u8,
-        15u8,
-        16u8,
-        165u8,
-        255u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        18u8
+        0u8, 15u8, 16u8, 165u8, 255u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 18u8
     ];
     mutable hex_out: [u8; 64] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8
     ];
-    |store|::format_hex_digest(@digest, @mutable hex_out);
+    assert_true(|store|::format_hex_digest_into(@digest[..], @mutable hex_out[..]));
     assert_eq_u8(hex_out[0u64], 48u8);
     assert_eq_u8(hex_out[1u64], 48u8);
     assert_eq_u8(hex_out[2u64], 48u8);
@@ -311,44 +100,12 @@ public machine test_budget_parsing_and_hex_formatting()
     assert_eq_u8(hex_out[63u64], 50u8);
 
     let stage_name: [u8; 32] = [
-        46u8,
-        115u8,
-        116u8,
-        97u8,
-        103u8,
-        101u8,
-        45u8,
-        49u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        46u8, 115u8, 116u8, 97u8, 103u8, 101u8, 45u8, 49u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8
     ];
-    assert_true(|store|::is_stage_entry_name(@stage_name, 8u64));
-    assert_true(!|store|::is_stage_entry_name(@stage_name, 6u64));
-    assert_true(!|store|::is_stage_entry_name(@stage_name, 33u64));
-    assert_true(!|store|::is_stage_entry_name(@invalid_buf, 5u64));
-    assert_eq_u64(|store|::parse_cache_max_bytes(true, @trimmed_buf, 33u64), |store|::DEFAULT_CACHE_MAX_BYTES);
+    assert_true(|store|::is_stage_entry_name_slice(@stage_name[0u64..8u64]));
+    assert_true(!|store|::is_stage_entry_name_slice(@stage_name[0u64..6u64]));
+    assert_true(!|store|::is_stage_entry_name_slice(@invalid_buf[0u64..5u64]));
 }
 
 public machine test_lru_eviction_and_mtime_refresh()
@@ -406,7 +163,15 @@ public machine test_lru_eviction_and_mtime_refresh()
         blank,
         blank
     ];
-    let p_cap: |store|::LruEvictionPlan = |store|::plan_lru_eviction(@at_cap, 4u64, 4096u64);
+    mutable candidates: [|store|::LruCandidate; 8];
+    mutable evicted_flags: [bool8; 8];
+    let p_cap: |store|::LruEvictionPlan = |store|::plan_lru_eviction_with_scratch(
+        @at_cap[..],
+        4u64,
+        4096u64,
+        @mutable candidates[..],
+        @mutable evicted_flags[..]
+    );
     assert_true(p_cap.valid);
     assert_eq_u64(p_cap.total_before, 4096u64);
     assert_eq_u64(p_cap.evicted_bytes, 0u64);
@@ -479,7 +244,13 @@ public machine test_lru_eviction_and_mtime_refresh()
         },
         blank
     ];
-    let p_over: |store|::LruEvictionPlan = |store|::plan_lru_eviction(@over_cap, 7u64, 4096u64);
+    let p_over: |store|::LruEvictionPlan = |store|::plan_lru_eviction_with_scratch(
+        @over_cap[..],
+        7u64,
+        4096u64,
+        @mutable candidates[..],
+        @mutable evicted_flags[..]
+    );
     assert_true(p_over.valid);
     assert_eq_u64(p_over.total_before, 5120u64);
     assert_eq_u64(p_over.target_bytes, 3072u64);
@@ -487,16 +258,34 @@ public machine test_lru_eviction_and_mtime_refresh()
     assert_eq_u64(p_over.evicted_count, 2u64);
     assert_eq_u64(p_over.evicted_mask, 6u64);
 
-    let p_unbounded: |store|::LruEvictionPlan = |store|::plan_lru_eviction(@over_cap, 7u64, |store|::U64_MAX_VALUE);
+    let p_unbounded: |store|::LruEvictionPlan = |store|::plan_lru_eviction_with_scratch(
+        @over_cap[..],
+        7u64,
+        |store|::U64_MAX_VALUE,
+        @mutable candidates[..],
+        @mutable evicted_flags[..]
+    );
     assert_true(p_unbounded.valid);
     assert_eq_u64(p_unbounded.evicted_count, 0u64);
     assert_eq_u64(p_unbounded.evicted_bytes, 0u64);
 
-    let p_bad_count: |store|::LruEvictionPlan = |store|::plan_lru_eviction(@over_cap, 9u64, 4096u64);
+    let p_bad_count: |store|::LruEvictionPlan = |store|::plan_lru_eviction_with_scratch(
+        @over_cap[..],
+        9u64,
+        4096u64,
+        @mutable candidates[..],
+        @mutable evicted_flags[..]
+    );
     assert_true(!p_bad_count.valid);
     assert_eq_u64(p_bad_count.evicted_count, 0u64);
 
-    let p_bad_count_unbounded: |store|::LruEvictionPlan = |store|::plan_lru_eviction(@over_cap, 9u64, |store|::U64_MAX_VALUE);
+    let p_bad_count_unbounded: |store|::LruEvictionPlan = |store|::plan_lru_eviction_with_scratch(
+        @over_cap[..],
+        9u64,
+        |store|::U64_MAX_VALUE,
+        @mutable candidates[..],
+        @mutable evicted_flags[..]
+    );
     assert_true(!p_bad_count_unbounded.valid);
 
     assert_true(!|store|::should_refresh_lru_mtime(100u64, 105u64));
