@@ -178,7 +178,8 @@ fn place_with_scratch(blocks: &[(&[u32], Exit)], scratch: u32) -> FunctionFragme
             instructions,
         });
     }
-    let mut controls = ResolvedControls::unchanged(EncodedControlIndex::new(&controls).unwrap());
+    let mut controls =
+        ResolvedControls::unchanged_owned(EncodedControlIndex::new(&controls).unwrap());
     let architecture = Architecture::Aarch64;
     patch_branches(&mut fragment, &mut [], architecture, &controls).unwrap();
     let original_controls = controls.clone();
@@ -193,9 +194,9 @@ fn place_with_scratch(blocks: &[(&[u32], Exit)], scratch: u32) -> FunctionFragme
             super::super::rebuild_fragment_layout(&mut fragment, &mut []).unwrap();
         }
     }
-    fn placement(
-        controls: &mut ResolvedControls,
-    ) -> Option<crate::post_alloc_opt::PlacementContext<'_>> {
+    fn placement<'a, 'c>(
+        controls: &'a mut ResolvedControls<'c>,
+    ) -> Option<crate::post_alloc_opt::PlacementContext<'a, 'c>> {
         Some(crate::post_alloc_opt::PlacementContext {
             controls,
             contracts: None,
@@ -227,7 +228,7 @@ fn place_with_scratch(blocks: &[(&[u32], Exit)], scratch: u32) -> FunctionFragme
         .filter(|row| controls.is_fallthrough_guard(row.instruction))
     {
         let validate = |candidate: &machine_code::FunctionFragmentInstructionSpan,
-                        plan: &ResolvedControls| {
+                        plan: &ResolvedControls<'_>| {
             crate::relative_branches::validate_branch_row(
                 row.branch.as_deref().unwrap(),
                 true,
@@ -1051,7 +1052,7 @@ fn ipra_preserve_unwritten_volatiles_blocks_ramp_and_restricts_lanes_scratch_to_
     // Non-IPRA caller-free mode still hoists the ramp using free caller-saved regs.
     let mut unguarded = ramp_base.clone();
     let mut unguarded_controls =
-        ResolvedControls::unchanged(EncodedControlIndex::new(&[]).unwrap());
+        ResolvedControls::unchanged_owned(EncodedControlIndex::new(&[]).unwrap());
     optimize_function_fragment(
         &mut unguarded,
         &mut [],
@@ -1074,8 +1075,10 @@ fn ipra_preserve_unwritten_volatiles_blocks_ramp_and_restricts_lanes_scratch_to_
 
     // IPRA callee mode must NOT write any unwritten GPR (except x16/x17) or vector.
     let mut guarded = ramp_base.clone();
-    let mut guarded_controls = ResolvedControls::unchanged(EncodedControlIndex::new(&[]).unwrap());
-    let mut replay_controls = ResolvedControls::unchanged(EncodedControlIndex::new(&[]).unwrap());
+    let mut guarded_controls =
+        ResolvedControls::unchanged_owned(EncodedControlIndex::new(&[]).unwrap());
+    let mut replay_controls =
+        ResolvedControls::unchanged_owned(EncodedControlIndex::new(&[]).unwrap());
     let replayed = replay_optimized_source(
         &ramp_base,
         Architecture::Aarch64,
@@ -1132,7 +1135,7 @@ fn ipra_preserve_unwritten_volatiles_blocks_ramp_and_restricts_lanes_scratch_to_
 
     let mut lanes_unguarded = lanes_base.clone();
     let mut lanes_unguarded_controls =
-        ResolvedControls::unchanged(EncodedControlIndex::new(&[]).unwrap());
+        ResolvedControls::unchanged_owned(EncodedControlIndex::new(&[]).unwrap());
     optimize_function_fragment(
         &mut lanes_unguarded,
         &mut [],
@@ -1155,9 +1158,9 @@ fn ipra_preserve_unwritten_volatiles_blocks_ramp_and_restricts_lanes_scratch_to_
 
     let mut lanes_guarded = lanes_base.clone();
     let mut lanes_guarded_controls =
-        ResolvedControls::unchanged(EncodedControlIndex::new(&[]).unwrap());
+        ResolvedControls::unchanged_owned(EncodedControlIndex::new(&[]).unwrap());
     let mut lanes_replay_controls =
-        ResolvedControls::unchanged(EncodedControlIndex::new(&[]).unwrap());
+        ResolvedControls::unchanged_owned(EncodedControlIndex::new(&[]).unwrap());
     let lanes_replayed = replay_optimized_source(
         &lanes_base,
         Architecture::Aarch64,

@@ -16,7 +16,7 @@ use machine_code::{
 pub(super) fn prune_redundant_bounds(
     fragment: &mut FunctionFragment,
     successors: &SuccessorGraph,
-    controls: &mut ResolvedControls,
+    controls: &mut ResolvedControls<'_>,
     scratch: u32,
 ) -> bool {
     let blocks = &mut fragment.blocks;

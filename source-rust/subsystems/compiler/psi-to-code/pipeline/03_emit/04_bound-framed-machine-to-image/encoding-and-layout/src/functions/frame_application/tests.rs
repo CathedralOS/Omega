@@ -1316,7 +1316,7 @@ fn an_elided_jump_falls_into_the_next_blocks_return_epilogue() {
     assert_eq!(row.offset, placed.functions[0].epilogues[0].function_offset);
     assert!(row.bytes.is_empty());
     let controls = fixture_controls(&source, physical());
-    let resolved_controls = crate::pgo_layout::ResolvedControls::unchanged(controls[0].clone());
+    let resolved_controls = crate::pgo_layout::ResolvedControls::unchanged(&controls[0]);
     let origins = [super::branch_origins(
         &source.functions[0],
         &resolved_controls,

@@ -422,17 +422,17 @@ fn chain_head(preceding: &[u32], mut node: u32) -> u32 {
 /// Reorder basic blocks of `fragment` in place using PGO hot/cold layout,
 /// flipping conditional branches and eliding/un-eliding jumps as needed, and
 /// returning `ResolvedControls` with any inverted conditional branch templates.
-pub(crate) fn reorder_function_fragment(
+pub(crate) fn reorder_function_fragment<'controls>(
     fragment: &mut FunctionFragment,
     epilogues: &mut Vec<FunctionAppliedFrameEpilogue>,
     architecture: Architecture,
-    controls: &EncodedControlIndex,
+    controls: &'controls EncodedControlIndex,
     profile: &PgoProfile,
-) -> Result<ResolvedControls, FunctionFragmentFrameApplicationError> {
+) -> Result<ResolvedControls<'controls>, FunctionFragmentFrameApplicationError> {
     if fragment.blocks.len() <= 1
         || !matches!(architecture, Architecture::Aarch64 | Architecture::X86_64)
     {
-        return Ok(ResolvedControls::unchanged(controls.clone()));
+        return Ok(ResolvedControls::unchanged(controls));
     }
 
     let weights = FunctionBranchWeights::analyze(fragment, profile);
@@ -482,7 +482,7 @@ pub(crate) fn reorder_function_fragment(
             }
         }
         if !jump_elision_changed {
-            return Ok(ResolvedControls::unchanged(controls.clone()));
+            return Ok(ResolvedControls::unchanged(controls));
         }
     }
 
@@ -523,7 +523,7 @@ pub(crate) fn reorder_function_fragment(
         control_overrides.push((row.instruction, inverted_forms));
     }
 
-    let resolved_controls = ResolvedControls::with_overrides(controls.clone(), control_overrides);
+    let resolved_controls = ResolvedControls::with_overrides(controls, control_overrides);
 
     // 2. Permute blocks according to `plan.order` (entry block stays at index 0).
     let mut old_blocks: Vec<Option<_>> = fragment.blocks.drain(..).map(Some).collect();
@@ -566,12 +566,13 @@ pub(crate) fn reorder_function_fragment(
 
 /// Deterministic replay of `reorder_function_fragment` on an unframed source
 /// `FunctionFragment` for `FixedFrameCorrespondence` validation.
-pub(crate) fn replay_reordered_source(
+pub(crate) fn replay_reordered_source<'controls>(
     source: &FunctionFragment,
     architecture: Architecture,
-    controls: &EncodedControlIndex,
+    controls: &'controls EncodedControlIndex,
     profile: &PgoProfile,
-) -> Result<(FunctionFragment, ResolvedControls), FunctionFragmentFrameApplicationError> {
+) -> Result<(FunctionFragment, ResolvedControls<'controls>), FunctionFragmentFrameApplicationError>
+{
     let mut reordered = source.clone();
     let mut epilogues = Vec::new();
     let resolved_controls = reorder_function_fragment(

@@ -374,7 +374,7 @@ fn append_counter_test(header: &Block, body: &mut [Row], sites: &ForeignSiteSet)
 /// edge. CBZ and CBNZ leave flags intact, and ordinary CMP reproduces them.
 pub(super) fn rotate_loop_tests(
     fragment: &mut FunctionFragment,
-    controls: &mut ResolvedControls,
+    controls: &mut ResolvedControls<'_>,
     successors: &SuccessorGraph,
 ) -> bool {
     let mut backedges = Vec::new();

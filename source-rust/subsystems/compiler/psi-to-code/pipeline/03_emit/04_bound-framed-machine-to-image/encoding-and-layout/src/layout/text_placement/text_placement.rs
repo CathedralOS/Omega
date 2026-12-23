@@ -64,7 +64,7 @@ pub(super) fn padded_function_byte_count(
     }
 }
 
-pub(crate) fn append_x86_64_nop_padding(out: &mut Vec<u8>, mut count: usize) {
+pub(crate) fn write_x86_64_nop_padding(out: &mut [u8]) {
     const NOPS: [&[u8]; 9] = [
         &[0x90],
         &[0x66, 0x90],
@@ -76,11 +76,18 @@ pub(crate) fn append_x86_64_nop_padding(out: &mut Vec<u8>, mut count: usize) {
         &[0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
         &[0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
     ];
-    while count > 0 {
-        let step = count.min(NOPS.len());
-        out.extend_from_slice(NOPS[step - 1]);
-        count -= step;
+    let mut offset = 0usize;
+    while offset < out.len() {
+        let step = (out.len() - offset).min(9);
+        out[offset..offset + step].copy_from_slice(NOPS[step - 1]);
+        offset += step;
     }
+}
+
+pub(crate) fn append_x86_64_nop_padding(out: &mut Vec<u8>, count: usize) {
+    let start = out.len();
+    out.resize(start + count, 0);
+    write_x86_64_nop_padding(&mut out[start..]);
 }
 
 /// Dense O(1) offset table for `MachineId` (falling back to a sorted `Vec`

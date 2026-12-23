@@ -69,8 +69,15 @@ fn trace_spans(fragment: &FunctionFragment, stage: &str) {
     }
 }
 
-pub(crate) struct PlacementContext<'a> {
-    pub controls: &'a mut crate::pgo_layout::ResolvedControls, // Mutable so AArch64 loop rotation and bound pruning can record new branch forms.
+#[derive(Default)]
+pub(crate) struct PostAllocScratch {
+    foreign_sites: ForeignSiteSet,
+    live_after_row: Vec<u32>,
+    aarch64_words: Vec<Option<u32>>,
+}
+
+pub(crate) struct PlacementContext<'a, 'controls> {
+    pub controls: &'a mut crate::pgo_layout::ResolvedControls<'controls>, // Mutable so AArch64 loop rotation and bound pruning can record new branch forms.
     pub contracts: Option<&'a selected_instructions::SelectedProgramContracts>, // Deployment features and ABI scratch-register queries.
     pub next_machine: Option<semantic_vocabulary::MachineId>, // Immediately following function in `.text` when adjacent-tail elision is enabled.
     pub preserve_unwritten_volatiles: bool, // True for AArch64 IPRA callees whose callers may keep live values in unwritten caller-saved registers.
@@ -151,8 +158,27 @@ pub(crate) fn optimize_function_fragment(
     fragment: &mut FunctionFragment,
     epilogues: &mut [FunctionAppliedFrameEpilogue],
     architecture: Architecture,
-    mut placement: Option<PlacementContext<'_>>,
+    placement: Option<PlacementContext<'_, '_>>,
     frame_layout: Option<&FunctionTargetFrameLayout>,
+) -> Result<(), FunctionFragmentFrameApplicationError> {
+    let mut scratch = PostAllocScratch::default();
+    optimize_function_fragment_with_scratch(
+        fragment,
+        epilogues,
+        architecture,
+        placement,
+        frame_layout,
+        &mut scratch,
+    )
+}
+
+pub(crate) fn optimize_function_fragment_with_scratch(
+    fragment: &mut FunctionFragment,
+    epilogues: &mut [FunctionAppliedFrameEpilogue],
+    architecture: Architecture,
+    mut placement: Option<PlacementContext<'_, '_>>,
+    frame_layout: Option<&FunctionTargetFrameLayout>,
+    scratch: &mut PostAllocScratch,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     if !matches!(architecture, Architecture::Aarch64 | Architecture::X86_64) {
         return Ok(());
@@ -198,15 +224,12 @@ pub(crate) fn optimize_function_fragment(
     } else {
         Vec::new()
     };
-    let mut foreign_sites = ForeignSiteSet::default();
     let deployment = placement
         .as_ref()
         .and_then(|context| context.contracts)
         .map_or(target::X86FeatureSet::EMPTY, |contracts| {
             contracts.x86_deployment_features()
         });
-    let mut live_after_row = Vec::new();
-    let mut aarch64_words = Vec::new();
     for (block_idx, block) in fragment.blocks.iter_mut().enumerate() {
         let block_live_out = live_out
             .get(block_idx)
@@ -217,9 +240,9 @@ pub(crate) fn optimize_function_fragment(
             architecture,
             block_live_out,
             deployment,
-            &mut foreign_sites,
-            &mut live_after_row,
-            &mut aarch64_words,
+            &mut scratch.foreign_sites,
+            &mut scratch.live_after_row,
+            &mut scratch.aarch64_words,
         );
     }
     changed |= elide_fallthrough_jumps(fragment);
@@ -305,7 +328,7 @@ pub(crate) fn optimize_function_fragment(
 pub(crate) fn replay_optimized_source(
     source: &FunctionFragment,
     architecture: Architecture,
-    placement: Option<PlacementContext<'_>>,
+    placement: Option<PlacementContext<'_, '_>>,
     frame_layout: Option<&FunctionTargetFrameLayout>,
 ) -> Result<FunctionFragment, FunctionFragmentFrameApplicationError> {
     let mut optimized = source.clone();
@@ -679,7 +702,7 @@ fn elide_fallthrough_jumps(fragment: &mut FunctionFragment) -> bool {
 /// back to 6-byte `jcc rel32`.
 fn shorten_x86_64_conditional_branches(
     fragment: &mut FunctionFragment,
-    controls: &crate::pgo_layout::ResolvedControls,
+    controls: &crate::pgo_layout::ResolvedControls<'_>,
 ) -> bool {
     let mut changed = false;
     for block in &mut fragment.blocks {
