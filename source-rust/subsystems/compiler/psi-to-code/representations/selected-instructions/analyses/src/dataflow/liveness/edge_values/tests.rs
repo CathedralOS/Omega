@@ -494,9 +494,36 @@ fn architectural_unit_permutations_preserve_loop_flow_and_ranges() {
             assert_eq!(flow.can_use_unit_masks, inline);
             let mut both = [used, killed];
             both.sort_unstable();
-            assert_eq!(flow.blocks[0].unit_entry, [used]);
-            assert_eq!(flow.blocks[0].unit_exit, both);
-            assert_eq!(flow.blocks[1].unit_entry, both);
+            if flow.can_use_unit_masks {
+                assert_eq!(
+                    flow.blocks[0]
+                        .unit_entry_mask
+                        .iter_ones()
+                        .map(register_model::RegisterUnitId)
+                        .collect::<Vec<_>>(),
+                    [used]
+                );
+                assert_eq!(
+                    flow.blocks[0]
+                        .unit_exit_mask
+                        .iter_ones()
+                        .map(register_model::RegisterUnitId)
+                        .collect::<Vec<_>>(),
+                    both
+                );
+                assert_eq!(
+                    flow.blocks[1]
+                        .unit_entry_mask
+                        .iter_ones()
+                        .map(register_model::RegisterUnitId)
+                        .collect::<Vec<_>>(),
+                    both
+                );
+            } else {
+                assert_eq!(flow.blocks[0].unit_entry, [used]);
+                assert_eq!(flow.blocks[0].unit_exit, both);
+                assert_eq!(flow.blocks[1].unit_entry, both);
+            }
             let filtered =
                 compute::compute_function_units_filtered(0, &selected, &[used], &[true; 3])
                     .unwrap();

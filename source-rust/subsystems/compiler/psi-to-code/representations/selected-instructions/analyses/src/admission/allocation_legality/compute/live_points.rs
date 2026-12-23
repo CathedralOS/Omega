@@ -62,9 +62,75 @@ pub fn compute_with_scratch(
         boundaries.dedup();
     }
     let mut spans: Vec<VirtualLegalitySpan> = Vec::with_capacity(register.fragments.len());
+    let has_fixed_constraints = pinned_owner.is_none() && !register.fixed_constraints.is_empty();
+    // Fast path for unconstrained, non-extra-write registers: walk pre-merged
+    // read-candidate runs directly, skipping all boundaries where the legal
+    // view set does not change.
+    if pinned_owner.is_none()
+        && !has_fixed_constraints
+        && write_points.is_empty()
+        && let Some((read_boundaries, read_views)) = views.read_runs()
+    {
+        let mut run_cursor = 0usize;
+        let read_len = read_boundaries.len();
+        for fragment in &register.fragments {
+            if fragment.start >= fragment.end {
+                continue;
+            }
+            let mut point = fragment.start;
+            let mut run_index = if run_cursor > 0 && read_boundaries[run_cursor - 1] > point {
+                read_boundaries.partition_point(|boundary| *boundary <= point)
+            } else {
+                let mut idx = run_cursor;
+                let mut steps = 0usize;
+                while idx < read_len && read_boundaries[idx] <= point {
+                    idx += 1;
+                    steps += 1;
+                    if steps == 4 {
+                        idx +=
+                            read_boundaries[idx..].partition_point(|boundary| *boundary <= point);
+                        break;
+                    }
+                }
+                idx
+            };
+            while point < fragment.end {
+                let next_bound = read_boundaries.get(run_index).copied();
+                let end = next_bound.unwrap_or(fragment.end).min(fragment.end);
+                let candidates = &read_views[run_index];
+                if next_bound == Some(end) {
+                    run_index += 1;
+                }
+                if candidates.is_empty()
+                    && (!available.first().is_some_and(|&view| {
+                        use target_x86_64::X86VectorBank::{Ymm, Zmm};
+                        Ymm.encoding(physical, view).is_some()
+                            || Zmm.encoding(physical, view).is_some()
+                    }) || end.0 - point.0 != 1
+                        || !after_direct_call(fragment.block, point))
+                {
+                    return Err(AllocationLegalityError::NoCandidateViews {
+                        function: function_index,
+                        register: register.virtual_register.0,
+                        block: fragment.block.0,
+                        point: point.0,
+                    });
+                }
+                spans.push(VirtualLegalitySpan {
+                    block: fragment.block,
+                    start: point,
+                    end,
+                    candidates: Arc::clone(candidates),
+                });
+                point = end;
+            }
+            run_cursor = run_index;
+        }
+        return Ok(spans);
+    }
+    let mut write_cursor = 0usize;
     let mut arch_cursor = 0usize;
     let mut fixed_cursor = 0usize;
-    let has_fixed_constraints = pinned_owner.is_none() && !register.fixed_constraints.is_empty();
     for fragment in &register.fragments {
         if fragment.start >= fragment.end {
             continue;
@@ -133,7 +199,18 @@ pub fn compute_with_scratch(
                     entry_point,
                 )?
             };
-            let is_write = has_extra_write_units && write_points.binary_search(&point).is_ok();
+            if has_extra_write_units && write_cursor > 0 && write_points[write_cursor - 1] >= point
+            {
+                write_cursor = write_points.partition_point(|&write_point| write_point < point);
+            }
+            let is_write = if has_extra_write_units {
+                while write_cursor < write_points.len() && write_points[write_cursor] < point {
+                    write_cursor += 1;
+                }
+                write_cursor < write_points.len() && write_points[write_cursor] == point
+            } else {
+                false
+            };
             let candidates = views.candidates_at_cell(
                 function_index,
                 register,

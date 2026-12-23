@@ -34,6 +34,8 @@ pub(super) struct CandidateViews<'a> {
     arch_units: Vec<&'a ArchitecturalUnitLiveRange>,
     boundaries: Vec<LiveRangePoint>,
     cell_masks: Vec<RegisterMask>,
+    read_boundaries: Vec<LiveRangePoint>,
+    read_views: Vec<Arc<[RegisterViewId]>>,
     mask_views: Vec<(RegisterMask, Arc<[RegisterViewId]>)>,
     write_mask_views: Vec<(RegisterMask, Arc<[RegisterViewId]>)>,
     cells: Vec<CellCandidates>,
@@ -76,6 +78,12 @@ impl<'a> CandidateViews<'a> {
             Vec::new()
         };
         let use_cell_masks = !cell_masks.is_empty();
+        let mut mask_views: Vec<(RegisterMask, Arc<[RegisterViewId]>)> = Vec::new();
+        let (read_boundaries, read_views) = if use_cell_masks {
+            build_merged_read_runs(base, &boundaries, &cell_masks, &mut mask_views)
+        } else {
+            (Vec::new(), Vec::new())
+        };
         Self {
             function,
             physical,
@@ -84,7 +92,9 @@ impl<'a> CandidateViews<'a> {
             arch_units,
             boundaries,
             cell_masks,
-            mask_views: Vec::new(),
+            read_boundaries,
+            read_views,
+            mask_views,
             write_mask_views: Vec::new(),
             cells: if use_cell_masks {
                 Vec::new()
@@ -110,6 +120,10 @@ impl<'a> CandidateViews<'a> {
 
     pub(super) fn boundaries(&self) -> &[LiveRangePoint] {
         &self.boundaries
+    }
+
+    pub(super) fn read_runs(&self) -> Option<(&[LiveRangePoint], &[Arc<[RegisterViewId]>])> {
+        (!self.read_views.is_empty()).then_some((&self.read_boundaries, &self.read_views))
     }
 
     pub(super) fn candidates_at(
@@ -267,7 +281,7 @@ impl<'a> CandidateViews<'a> {
         } else {
             &mut self.mask_views
         };
-        if let Some(pos) = table.iter().position(|(mask, _)| *mask == active_mask) {
+        if let Some(pos) = table.iter().rposition(|(mask, _)| *mask == active_mask) {
             return &table[pos].1;
         }
         let masks = self
@@ -320,6 +334,95 @@ impl<'a> CandidateViews<'a> {
             .into()
         }
     }
+}
+
+fn build_merged_read_runs(
+    base: &ViewSet,
+    boundaries: &[LiveRangePoint],
+    cell_masks: &[RegisterMask],
+    mask_views: &mut Vec<(RegisterMask, Arc<[RegisterViewId]>)>,
+) -> (Vec<LiveRangePoint>, Vec<Arc<[RegisterViewId]>>) {
+    if boundaries.is_empty() || cell_masks.len() <= 1 {
+        let views = match cell_masks.first().copied() {
+            Some(mask) if mask != RegisterMask::EMPTY => resolve_mask_views(base, mask, mask_views),
+            Some(_) | None => Arc::clone(&base.views),
+        };
+        return (Vec::new(), vec![views]);
+    }
+    let masks = base
+        .masks
+        .as_ref()
+        .expect("cell_masks requires RegisterMask table");
+    let mut read_boundaries = Vec::new();
+    let mut read_views: Vec<Arc<[RegisterViewId]>> = Vec::new();
+    let mut prev_mask = RegisterMask::EMPTY;
+    let mut prev_views = Arc::clone(&base.views);
+    let mut last_mask = RegisterMask::EMPTY;
+    let mut last_views = Arc::clone(&base.views);
+    for (cell_idx, &mask) in cell_masks.iter().enumerate() {
+        let views = if mask == RegisterMask::EMPTY {
+            Arc::clone(&base.views)
+        } else if mask == last_mask {
+            Arc::clone(&last_views)
+        } else {
+            let resolved = if let Some(pos) = mask_views.iter().position(|(m, _)| *m == mask) {
+                Arc::clone(&mask_views[pos].1)
+            } else {
+                let filtered: Arc<[RegisterViewId]> = base
+                    .views
+                    .iter()
+                    .zip(masks.iter())
+                    .filter_map(|(&view_id, &(read_mask, _))| {
+                        (!read_mask.intersects(mask)).then_some(view_id)
+                    })
+                    .collect();
+                mask_views.push((mask, Arc::clone(&filtered)));
+                filtered
+            };
+            last_mask = mask;
+            last_views = Arc::clone(&resolved);
+            resolved
+        };
+        // Never merge an empty candidate cell across boundaries so `live_points`
+        // preserves exact single-point `after_direct_call` checks.
+        let can_merge = cell_idx > 0
+            && !views.is_empty()
+            && !prev_views.is_empty()
+            && (mask == prev_mask
+                || Arc::ptr_eq(&prev_views, &views)
+                || prev_views.as_ref() == views.as_ref());
+        if !can_merge {
+            if cell_idx > 0 {
+                read_boundaries.push(boundaries[cell_idx - 1]);
+            }
+            read_views.push(Arc::clone(&views));
+            prev_mask = mask;
+            prev_views = views;
+        }
+    }
+    (read_boundaries, read_views)
+}
+
+fn resolve_mask_views(
+    base: &ViewSet,
+    mask: RegisterMask,
+    mask_views: &mut Vec<(RegisterMask, Arc<[RegisterViewId]>)>,
+) -> Arc<[RegisterViewId]> {
+    if let Some(pos) = mask_views.iter().position(|(m, _)| *m == mask) {
+        return Arc::clone(&mask_views[pos].1);
+    }
+    let masks = base
+        .masks
+        .as_ref()
+        .expect("cell_masks requires RegisterMask table");
+    let filtered: Arc<[RegisterViewId]> = base
+        .views
+        .iter()
+        .zip(masks.iter())
+        .filter_map(|(&view_id, &(read_mask, _))| (!read_mask.intersects(mask)).then_some(view_id))
+        .collect();
+    mask_views.push((mask, Arc::clone(&filtered)));
+    filtered
 }
 
 fn build_disjoint_cell_masks(
