@@ -314,6 +314,10 @@ machine record_global(
         // wl_output (Wayland defines no primary output)
         words[1] == 0x200000 && words[3] == 10 && words[4] == 0x6F5F6C77 && words[5] == 0x75707475 && (words[6] & 65535) == 0x74 && words[7] > 0 && window.output_global == 0 -> {
             window.output_global = words[2];
+            window.scale.output_version = match words[7] >= 2 {
+                true -> 2,
+                false -> 1
+            };
         },
         // wl_seat (one seat for this connection)
         words[1] == 0x1C0000 && words[3] == 8 && words[4] == 0x735F6C77 && words[5] == 0x746165 && words[6] > 0 && window.seat == 0 -> {
@@ -322,6 +326,11 @@ machine record_global(
         // wl_compositor
         words[1] == 2359296 && words[3] == 14 && words[4] == 0x635F6C77 && words[5] == 0x6F706D6F && words[6] == 0x6F746973 && (words[7] & 65535) == 0x72 && words[8] > 0 -> {
             window.compositor = words[2];
+            window.scale.surface_version = match {
+                words[8] >= 6 -> 6,
+                words[8] >= 3 -> 3,
+                _ -> 1
+            };
         },
         // xdg_wm_base
         words[1] == 2097152 && words[3] == 12 && words[4] == 0x5F676478 && words[5] == 0x625F6D77 && words[6] == 0x657361 && words[7] > 0 -> {
@@ -335,8 +344,8 @@ machine record_global(
     }
 }
 
-// Bind version 1 of each advertised interface, assign the xdg_toplevel
-// role and commit WITHOUT a buffer to request initial configuration.
+// wl_surface inherits the negotiated wl_compositor version. Assign
+// the toplevel role and commit without a buffer to request configuration.
 machine configure(
     window: @mutable |api|::Window
 ) -> bool8 {
@@ -349,7 +358,7 @@ machine configure(
     packet[5] = 0x6F706D6F;
     packet[6] = 0x6F746973;
     packet[7] = 114;
-    packet[8] = 1;
+    packet[8] = window.scale.surface_version;
     packet[9] = 4;
     packet[10] = 2;
     packet[11] = 0x240000;
@@ -432,7 +441,7 @@ machine bind_output(
     packet[4] = 0x6F5F6C77;
     packet[5] = 0x75707475;
     packet[6] = 0x74;
-    packet[7] = 1;
+    packet[7] = window.scale.output_version;
     packet[8] = identity;
     identity != 0 && Transport::send(window.descriptor, @packet, 36, 16384) == 36
 }
@@ -510,6 +519,11 @@ machine handle(
         },
         // A removed output is no longer usable even if a mode event was queued.
         words[0] == 2 && words[1] == 0xC0001 && words[2] == window.output_global -> {
+            let previous: u32 = |api|::preferred_buffer_scale(window);
+            window.scale.entered = false;
+            window.scale.output = 0;
+            window.scale.output_version = 0;
+            redraw_for_scale(window, event, previous);
             window.display_size.width = 0;
             window.display_size.height = 0;
             window.output_global = 0;
@@ -519,6 +533,9 @@ machine handle(
         window.output_id != 0 && words[0] == window.output_id && words[1] == 0x180001 && (words[2] & 1) != 0 && words[3] > 0 && words[3] <= 2147483647 && words[4] > 0 && words[4] <= 2147483647 -> {
             window.display_size.width = words[3] as u64;
             window.display_size.height = words[4] as u64;
+        },
+        words[0] == 7 || (window.output_id != 0 && words[0] == window.output_id) -> {
+            scale_event(window, event, words[0], words[1], words[2]);
         },
         // Only reuse source IDs after the compositor has released them.
         words[0] == 1 && words[1] == 0xC0001 && words[2] != window.selection.active -> {
@@ -615,6 +632,48 @@ machine handle(
             window.busy[1] = false;
         },
         _ -> {}
+    }
+}
+
+// Surface version 6 sends its own preferred scale. On older surfaces
+// use the bound output only while the surface intersects it. Output scale
+// and surface enter can arrive in either order.
+public machine scale_event(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event,
+    object: u32,
+    header: u32,
+    value: u32
+) {
+    let previous: u32 = |api|::preferred_buffer_scale(window);
+    let positive: bool8 = value > 0 && value <= 2147483647;
+    match {
+        object == 7 && header == 0xC0002 && window.scale.surface_version >= 6 && positive -> {
+            window.scale.preferred = value;
+        },
+        object == 7 && (header == 0xC0000 || header == 0xC0001) && value != 0 && value == window.output_id -> {
+            window.scale.entered = header == 0xC0000;
+        },
+        object != 0 && object == window.output_id && header == 0xC0003 && window.scale.output_version >= 2 && positive -> {
+            window.scale.output = value;
+        },
+        _ -> {}
+    };
+    redraw_for_scale(window, event, previous);
+}
+
+machine redraw_for_scale(
+    window: @|api|::Window,
+    event: @mutable |api|::Event,
+    previous: u32
+) {
+    // Open waits for the first xdg_surface.configure, even if a preferred
+    // scale was already received.
+    match window.configured && previous != |api|::preferred_buffer_scale(window) {
+        true -> {
+            event.kind = |api|::REDRAW;
+        },
+        false -> {}
     }
 }
 
@@ -794,7 +853,8 @@ machine submit(
     slot: u64
 ) -> bool8
     requires slot < 2 {
-    transition pixels.length > 0 && pixels.length <= 67108864 && pixels.length == (window.width as u64) * (window.height as u64) {
+    let scale: u32 = window.scale.requested;
+    transition scale > 0 && window.width % scale == 0 && window.height % scale == 0 && pixels.length > 0 && pixels.length <= 67108864 && pixels.length == (window.width as u64) * (window.height as u64) {
         true -> {
             let length: u64 = pixels.length * 4;
             let offset: i64 = (length * slot) as i64;
@@ -808,13 +868,28 @@ machine submit(
             packet[6] = 0x180002;
             packet[7] = 0;
             packet[8] = 0;
-            packet[9] = window.width;
-            packet[10] = window.height;
+            // wl_surface.damage uses surface units. Keep set_buffer_scale
+            // and the matching attachment in the same commit.
+            packet[9] = window.width / scale;
+            packet[10] = window.height / scale;
             packet[11] = 7;
-            packet[12] = 524294;
-            transition Transport::pwrite(window.pool, @pixels[0], length, offset) == (length as i64) && Transport::send(window.descriptor, @packet, 52, 16384) == 52 {
+            let size: u64 = match scale == window.scale.applied {
+                true -> {
+                    packet[12] = 524294;
+                    52
+                },
+                false -> {
+                    packet[12] = 0xC0008;
+                    packet[13] = scale;
+                    packet[14] = 7;
+                    packet[15] = 524294;
+                    64
+                }
+            };
+            transition Transport::pwrite(window.pool, @pixels[0], length, offset) == (length as i64) && Transport::send(window.descriptor, @packet, size, 16384) == (size as i64) {
                 true -> {
                     window.busy[slot] = true;
+                    window.scale.applied = scale;
                     true
                 },
                 false -> false
@@ -884,6 +959,7 @@ public machine wayland_close(
             _ = Transport::close(window.descriptor);
             mutable fresh: |api|::WaylandSelection;
             window.selection = fresh;
+            window.scale = |api|::WaylandScale { .. };
             window.display_size.width = 0;
             window.display_size.height = 0;
             window.client_width = 0;
@@ -978,6 +1054,7 @@ public machine wayland_open(
                     window.next_object = 13;
                     window.seat_id = 0;
                     window.output_id = 0;
+                    window.scale = |api|::WaylandScale { requested: 1, applied: 1, .. };
                     window.output_global = 0;
                     window.seat = 0;
                     window.pointer_inside = false;
