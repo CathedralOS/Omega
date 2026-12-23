@@ -1919,11 +1919,17 @@ pub(crate) fn finish_discharge<'m>(
         analyses,
         retention,
         PassOneDischargeReuse::None,
+        None,
         activity,
         monitor,
     )
 }
 
+pub(crate) fn empty_branch_warnings() -> branch_warnings::Deferred {
+    branch_warnings::Deferred::default()
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn finish_discharge_with_reuse<'m>(
     view: ElaborationView<'m>,
     checking: &mut terminal_check_tables::CheckTables,
@@ -1933,6 +1939,7 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
     analyses: &'m terminal_semantics::ModuleAnalyses<'_>,
     retention: DischargeRetention,
     mut pass_one_reuse: PassOneDischargeReuse<'_>,
+    prelude_plan: Option<&crate::publication::prelude_reuse::PreludeClosurePlan>,
     activity: &mut ProofSearchActivity,
     monitor: &crate::reports::slow_check::SlowCheckMonitor,
 ) -> Checked<Discharge> {
@@ -2100,6 +2107,21 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
             });
             let machine_slot = usize::try_from(id.get() - 1).unwrap_or(usize::MAX);
             let mut guard = monitor.machine("finish_discharge", id, tables.obligations.len(), 0);
+            if let Some(plan) = prelude_plan
+                && let Some(entry) = plan.hit_for_slot(machine_slot)
+            {
+                drop(owned_formed);
+                let mut reused_discharge = entry.clone_discharge();
+                let reused_seals = entry.seals.clone();
+                release_accepted_machine_tables(
+                    tables,
+                    lowered,
+                    retention,
+                    !inputs.branches.is_empty(),
+                    &mut reused_discharge,
+                );
+                return Ok((reused_discharge, reused_seals, None));
+            }
             if let Some(reuse) = reuse_ref
                 && reuse.changed_machines.get(machine_slot).copied() == Some(false)
                 && affected_by_cfg_change

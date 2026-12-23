@@ -71,7 +71,7 @@ pub(super) struct BuildTables {
     resolved: ResolvedSideTable,
     typed: TypedSideTable,
     installed: Columns,
-    spare: Mutex<Option<Columns>>,
+    spare: Mutex<Vec<Columns>>,
 }
 
 impl BuildTables {
@@ -88,7 +88,7 @@ impl BuildTables {
     pub(super) fn checkout(&self) -> (ResolvedSideTable, TypedSideTable) {
         let mut resolved = self.resolved.clone();
         let mut typed = self.typed.clone();
-        let spare = self.spare.lock().ok().and_then(|mut slot| slot.take());
+        let spare = self.spare.lock().ok().and_then(|mut pool| pool.pop());
         let columns = spare.unwrap_or_else(|| self.installed.clone());
         [
             resolved.expr_syms,
@@ -113,10 +113,12 @@ impl BuildTables {
 
     pub(super) fn recycle(&self, program: &mut TypedSyntaxProgram) {
         let mut columns = Columns::extract(&mut program.resolved, &mut program.typed);
+        let limit = worker_budget::current_workers().max(4);
         if columns.reset(&self.installed)
-            && let Ok(mut slot) = self.spare.lock()
+            && let Ok(mut pool) = self.spare.lock()
+            && pool.len() < limit
         {
-            *slot = Some(columns);
+            pool.push(columns);
         }
     }
 }

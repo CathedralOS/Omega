@@ -122,6 +122,7 @@ pub fn judge_compilation(
         policy,
         CompilationJudgmentOptions::RETAIN_ALL,
         false,
+        None,
     )
     .0
     .verdicts
@@ -140,6 +141,7 @@ pub fn judge_compilation_with_policy(
         policy,
         CompilationJudgmentOptions::RETAIN_ALL,
         false,
+        None,
     )
     .0
     .verdicts
@@ -155,6 +157,7 @@ pub(crate) fn judge_compilation_judgment_with_options_and_reuse(
     policy: crate::ProofWorkPolicy,
     options: CompilationJudgmentOptions,
     retain_reuse: bool,
+    verified_prelude: Option<crate::publication::prelude_reuse::VerifiedPreludeContext<'_>>,
 ) -> (CompilationJudgment, Option<PassOneReuse>) {
     judge_compilation_with_activity_and_policy(
         input,
@@ -162,6 +165,7 @@ pub(crate) fn judge_compilation_judgment_with_options_and_reuse(
         policy,
         options,
         retain_reuse,
+        verified_prelude,
     )
 }
 
@@ -277,6 +281,9 @@ pub(crate) fn rejudge_optimized_closure(
                 Some(cached) => crate::PassOneDischargeReuse::Reuse(cached),
                 None => crate::PassOneDischargeReuse::None,
             },
+            None,
+            policy,
+            &mut Vec::new(),
             &mut activity,
             &mut further,
         )
@@ -339,6 +346,7 @@ fn judge_compilation_with_activity_and_policy(
     policy: crate::ProofWorkPolicy,
     options: CompilationJudgmentOptions,
     retain_reuse: bool,
+    verified_prelude: Option<crate::publication::prelude_reuse::VerifiedPreludeContext<'_>>,
 ) -> (CompilationJudgment, Option<PassOneReuse>) {
     use terminal_check_tables::compilation::TerminalCompilation;
     activity.set_mode(policy.automatic_discharge);
@@ -411,6 +419,7 @@ fn judge_compilation_with_activity_and_policy(
             } else {
                 crate::PassOneDischargeReuse::None
             };
+            let mut pending_prelude_captures = Vec::new();
             match examine_with_retention_and_reuse(
                 Ok(closure),
                 &carried,
@@ -418,18 +427,34 @@ fn judge_compilation_with_activity_and_policy(
                 None,
                 retention,
                 reuse_mode,
+                verified_prelude,
+                policy,
+                &mut pending_prelude_captures,
                 activity,
                 &mut further,
             ) {
-                Ok(examined) => conclude(
-                    examined,
-                    AppliedContracts::Undecided,
-                    JudgmentSubject::SelectedClosure(
-                        prepared.root_purpose,
-                        &prepared.synchronization_providers,
-                    ),
-                    &mut further,
-                ),
+                Ok(examined) => {
+                    let verdict = conclude(
+                        examined,
+                        AppliedContracts::Undecided,
+                        JudgmentSubject::SelectedClosure(
+                            prepared.root_purpose,
+                            &prepared.synchronization_providers,
+                        ),
+                        &mut further,
+                    );
+                    if let Ok(RouteVerdict::Accepted(ref accepted)) = verdict
+                        && let Some(prelude_context) = verified_prelude
+                        && !pending_prelude_captures.is_empty()
+                    {
+                        crate::publication::prelude_reuse::record_accepted_captures(
+                            prelude_context.ledger,
+                            pending_prelude_captures,
+                            accepted,
+                        );
+                    }
+                    verdict
+                }
                 Err(decided) => decided,
             }
         }

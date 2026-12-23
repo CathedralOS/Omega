@@ -25,9 +25,11 @@ mod accepted_closure;
 mod advisories;
 mod mathematics;
 mod optimization;
+pub(crate) mod prelude_reuse;
 pub use accepted_closure::AcceptedClosure;
 pub use advisories::AcceptedAdvisories;
 pub use checked_program::CheckedPublication;
+pub use prelude_reuse::VerifiedPreludeLedger;
 
 use super::verdict::{
     CompilationJudgment, CompilationJudgmentOptions, CompilationRefusal, PassOneReuse,
@@ -85,6 +87,28 @@ pub fn judge_publication<Input: CompilationForPublication>(
         .map_err(|rejection| rejection.diagnostics)
 }
 
+/// Judge a lowered Build compilation while reusing Stage 06 verified proofs for
+/// closed, immutable prelude machines recorded in `ledger`.
+pub fn judge_publication_with_verified_prelude<Input: CompilationForPublication>(
+    input: Input,
+    selections: ::optimization::PsiOptimizationSelections,
+    policy: crate::ProofWorkPolicy,
+    ledger: &VerifiedPreludeLedger,
+    prelude_source_mask: &[bool],
+) -> Result<(CheckedPublication<Input>, AcceptedAdvisories), Vec<Diagnostic>> {
+    judge_publication_inner(
+        input,
+        selections,
+        policy,
+        CompilationJudgmentOptions::PRODUCTION_LAZY_ADVISORIES,
+        Some(prelude_reuse::VerifiedPreludeContext {
+            ledger,
+            prelude_source_mask,
+        }),
+    )
+    .map_err(|rejection| rejection.diagnostics)
+}
+
 /// Judge a lowered compilation in check-only mode: skips operation seal
 /// synthesis, materializes branch warnings inline per machine so checking
 /// tables release immediately, and returns `(checked_instruction_count, advisories)`.
@@ -97,6 +121,7 @@ pub fn judge_publication_check_only(
         policy,
         CompilationJudgmentOptions::CHECK_ONLY,
         false,
+        None,
     );
     let accepted =
         accept_compilation_judgment(judgment, None).map_err(|rejection| rejection.diagnostics)?;
@@ -156,6 +181,7 @@ pub fn judge_publication_with_retry_info<Input: CompilationForPublication>(
         selections,
         policy,
         CompilationJudgmentOptions::PRODUCTION_LAZY_ADVISORIES,
+        None,
     )
 }
 
@@ -173,6 +199,7 @@ pub fn judge_publication_with_retry_info_eager_advisories<Input: CompilationForP
         selections,
         policy,
         CompilationJudgmentOptions::PRODUCTION_EAGER_ADVISORIES,
+        None,
     )
 }
 
@@ -192,6 +219,7 @@ pub fn judge_publication_with_fact_accounting<Input: CompilationForPublication>(
         selections,
         policy,
         CompilationJudgmentOptions::PRODUCTION_FACT_ACCOUNTING,
+        None,
     )
     .map_err(|rejection| rejection.diagnostics)
 }
@@ -201,6 +229,7 @@ fn judge_publication_inner<Input: CompilationForPublication>(
     selections: ::optimization::PsiOptimizationSelections,
     policy: crate::ProofWorkPolicy,
     options: CompilationJudgmentOptions,
+    verified_prelude: Option<prelude_reuse::VerifiedPreludeContext<'_>>,
 ) -> Result<(CheckedPublication<Input>, AcceptedAdvisories), PublicationRejection> {
     let (program, source) = input.into_program_and_source();
     // Preserve only the unsealed root closure when there is a transformation to run.
@@ -222,6 +251,7 @@ fn judge_publication_inner<Input: CompilationForPublication>(
         policy,
         options,
         candidate_closure.is_some(),
+        verified_prelude,
     );
     let mut accepted = accept_compilation_judgment(judgment, reuse.as_mut())?;
     let mut original_advisories = None;

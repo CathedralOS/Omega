@@ -69,11 +69,15 @@ pub(super) fn examine_with_retention(
         identities,
         retention,
         crate::PassOneDischargeReuse::None,
+        None,
+        crate::ProofWorkPolicy::default(),
+        &mut Vec::new(),
         activity,
         further,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn examine_with_retention_and_reuse(
     elaborated: Checked<Elaboration>,
     carried: &[crate::Carried<'_>],
@@ -81,6 +85,9 @@ pub(super) fn examine_with_retention_and_reuse(
     identities: Option<&terminal_check_tables::mathematics::IdentityTable>,
     retention: crate::discharge::DischargeRetention,
     pass_one_reuse: crate::PassOneDischargeReuse<'_>,
+    verified_prelude: Option<crate::publication::prelude_reuse::VerifiedPreludeContext<'_>>,
+    policy: crate::ProofWorkPolicy,
+    pending_prelude_captures: &mut Vec<crate::publication::prelude_reuse::PendingPreludeCapture>,
     activity: &mut crate::ProofSearchActivity,
     further: &mut Vec<Refusal>,
 ) -> Result<Examined, Checked<RouteVerdict>> {
@@ -237,6 +244,7 @@ pub(super) fn examine_with_retention_and_reuse(
                         elaboration,
                         &analyses,
                         None,
+                        None,
                         false,
                         further,
                         monitor.handle(),
@@ -253,6 +261,17 @@ pub(super) fn examine_with_retention_and_reuse(
             ));
         }
     };
+    let mut prelude_plan = verified_prelude.and_then(|prelude_context| {
+        crate::publication::prelude_reuse::plan_closure_reuse(
+            prelude_context,
+            &elaboration,
+            carried,
+            laws,
+            identities,
+            retention,
+            policy,
+        )
+    });
     // `prepare_discharge` made the last module edit before publishing rankings.
     // Rebind the cached analyses from inference so affine and machine checks
     // reuse unchanged descriptor rows, call fences, and callee summaries.
@@ -275,6 +294,7 @@ pub(super) fn examine_with_retention_and_reuse(
                 elaboration,
                 &analyses,
                 reuse_for_affine,
+                prelude_plan.as_ref(),
                 capture_affine,
                 further,
                 monitor.handle(),
@@ -305,9 +325,32 @@ pub(super) fn examine_with_retention_and_reuse(
                         crate::PassOneDischargeReuse::Reuse(reuse)
                     }
                 },
+                prelude_plan.as_ref(),
                 activity,
                 monitor.handle(),
             );
+            if affine_unestablished.is_empty()
+                && finished.is_ok()
+                && let Some(mut plan) = prelude_plan.take()
+                && !plan.pending_captures.is_empty()
+            {
+                for capture in &mut plan.pending_captures {
+                    let ends = verified
+                        .borrow_ends
+                        .binary_search_by_key(&capture.machine_id, |(machine, _)| *machine)
+                        .map_or_else(
+                            |_| Vec::new(),
+                            |index| verified.borrow_ends[index].1.clone(),
+                        );
+                    if let Ok(index) = verified
+                        .claims
+                        .binary_search_by_key(&capture.machine_id, |(machine, _)| *machine)
+                    {
+                        capture.affine = Some((ends, verified.claims[index].1.clone()));
+                    }
+                }
+                pending_prelude_captures.extend(plan.pending_captures);
+            }
             if affine_unestablished.is_empty()
                 && finished.is_ok()
                 && let crate::PassOneDischargeReuse::Capture(slot) = pass_one_reuse

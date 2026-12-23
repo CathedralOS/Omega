@@ -125,23 +125,10 @@ impl DeclarationUsageAdvisories {
             Some((kind, name.as_str(syntax), name.source_span(), public))
         };
         let item_count = syntax.roots.items.len();
-        let mut item_spans: Vec<(source_text::SourceId, usize, usize)> =
-            Vec::with_capacity(item_count);
-        let mut sym_to_items: Vec<(u32, usize)> = Vec::with_capacity(item_count * 2);
         let mut reachable = vec![false; item_count];
-        let mut queue: Vec<usize> = Vec::new();
+        let mut queue: Vec<usize> = Vec::with_capacity(item_count);
 
         for (item_idx, &handle) in syntax.roots.items.iter().enumerate() {
-            if let Some(span) = root_item_start_span(syntax, handle) {
-                item_spans.push((span.source_id, span.span.start, item_idx));
-            }
-            let item_slot = dense_index.items.slot_index(handle);
-            let item_sym = item_slot
-                .and_then(|slot| resolved.item_syms.get_raw_slot(slot as usize))
-                .unwrap_or(0);
-            if item_sym != 0 {
-                sym_to_items.push((item_sym, item_idx));
-            }
             let is_root = advisory_declaration(handle).is_none_or(|(_, name, span, is_public)| {
                 let is_entry = match (syntax.root_item(handle), roots) {
                     (Item::Machine(machine), AdvisoryRoots::Build(entry)) => {
@@ -157,6 +144,11 @@ impl DeclarationUsageAdvisories {
                             entry, bindings, ..
                         },
                     ) => {
+                        let item_sym = dense_index
+                            .items
+                            .slot_index(handle)
+                            .and_then(|slot| resolved.item_syms.get_raw_slot(slot as usize))
+                            .unwrap_or(0);
                         name == entry.unwrap_or("main")
                             || bindings
                                 .iter()
@@ -172,104 +164,163 @@ impl DeclarationUsageAdvisories {
             }
         }
 
-        // Map machine overload group symbols to their member item indices.
-        sym_to_items.sort_unstable();
-        sym_to_items.dedup();
-        let mut group_edges: Vec<(u32, usize)> = Vec::new();
-        for entry in &resolved.machine_overloads {
-            let machine_raw = entry.machine_symbol.raw();
-            let start = sym_to_items.partition_point(|&(sym, _)| sym < machine_raw);
-            for &(sym, item_idx) in &sym_to_items[start..] {
-                if sym != machine_raw {
-                    break;
+        // Every edge targeting an already-reached root cannot change the BFS
+        // reachable set. When every item is already an initial root (the common
+        // case for dependency `build.omg` scripts), skip graph construction and
+        // BFS completely; otherwise index only symbols targeting unreached items.
+        if queue.len() < item_count {
+            let mut item_spans: Vec<(source_text::SourceId, usize, usize)> =
+                Vec::with_capacity(item_count);
+            let mut sym_to_items: Vec<(u32, usize)> = Vec::with_capacity(item_count * 2);
+            let mut unreached_sym_to_items: Vec<(u32, usize)> = Vec::new();
+
+            for (item_idx, &handle) in syntax.roots.items.iter().enumerate() {
+                if let Some(span) = root_item_start_span(syntax, handle) {
+                    item_spans.push((span.source_id, span.span.start, item_idx));
                 }
-                group_edges.push((entry.group.raw(), item_idx));
+                let item_sym = dense_index
+                    .items
+                    .slot_index(handle)
+                    .and_then(|slot| resolved.item_syms.get_raw_slot(slot as usize))
+                    .unwrap_or(0);
+                if item_sym != 0 {
+                    sym_to_items.push((item_sym, item_idx));
+                    if !reachable[item_idx] {
+                        unreached_sym_to_items.push((item_sym, item_idx));
+                    }
+                }
             }
-        }
-        if !group_edges.is_empty() {
-            sym_to_items.extend(group_edges);
+
+            // Map machine overload group symbols to their member item indices.
             sym_to_items.sort_unstable();
             sym_to_items.dedup();
-        }
-
-        item_spans.sort_unstable_by_key(|&(source_id, start, _)| (source_id.0, start));
-        let enclosing_item = |span: source_text::SourceSpan| -> Option<usize> {
-            let pos = item_spans.partition_point(|&(source_id, start, _)| {
-                (source_id.0, start) <= (span.source_id.0, span.span.start)
-            });
-            if pos == 0 {
-                return None;
-            }
-            let (owner_source, _, item_idx) = item_spans[pos - 1];
-            (owner_source == span.source_id).then_some(item_idx)
-        };
-
-        let mut edges: Vec<Vec<usize>> = vec![Vec::new(); item_count];
-        let mut add_sym_edge = |owner_idx: usize, symbol_id: u32| {
-            let start = sym_to_items.partition_point(|&(sym, _)| sym < symbol_id);
-            for &(sym, target_idx) in &sym_to_items[start..] {
-                if sym != symbol_id {
-                    break;
-                }
-                if target_idx != owner_idx {
-                    edges[owner_idx].push(target_idx);
-                }
-            }
-        };
-
-        for (slot, &symbol_id) in resolved.expr_syms.as_slice().iter().enumerate() {
-            if symbol_id == 0 {
-                continue;
-            }
-            let Some(handle) = dense_index.expressions.handle_at(slot) else {
-                continue;
-            };
-            let span = syntax.expressions.source_span(handle);
-            if let Some(owner_idx) = enclosing_item(span) {
-                add_sym_edge(owner_idx, symbol_id);
-            }
-        }
-        for (slot, &symbol_id) in resolved.type_syms.as_slice().iter().enumerate() {
-            if symbol_id == 0 {
-                continue;
-            }
-            let Some(handle) = dense_index.type_references.handle_at(slot) else {
-                continue;
-            };
-            if let Some(span) = type_reference_span(syntax, handle)
-                && let Some(owner_idx) = enclosing_item(span)
-            {
-                add_sym_edge(owner_idx, symbol_id);
-            }
-        }
-        // Cleanup selections and static machine arguments have no ordinary call expression.
-        for (span, symbol) in resolved.static_machine_uses() {
-            if let Some(owner) = enclosing_item(span) {
-                add_sym_edge(owner, symbol.raw());
-            }
-        }
-        for call in &prepared.closed_calls {
-            if let prepared_source::side_table::PreparedCallTarget::Machine { spec_id } =
-                call.target
-                && let Some(caller) = prepared.specialization(call.caller_spec)
-                && let Some(target) = prepared.specialization(spec_id)
-            {
-                let symbol = caller.declaration_symbol_id;
-                let start = sym_to_items.partition_point(|&(candidate, _)| candidate < symbol);
-                for &(candidate, owner) in &sym_to_items[start..] {
-                    if candidate != symbol {
+            unreached_sym_to_items.sort_unstable();
+            unreached_sym_to_items.dedup();
+            let mut group_edges: Vec<(u32, usize)> = Vec::new();
+            let mut unreached_group_edges: Vec<(u32, usize)> = Vec::new();
+            for entry in &resolved.machine_overloads {
+                let machine_raw = entry.machine_symbol.raw();
+                let start = sym_to_items.partition_point(|&(sym, _)| sym < machine_raw);
+                for &(sym, item_idx) in &sym_to_items[start..] {
+                    if sym != machine_raw {
                         break;
                     }
-                    add_sym_edge(owner, target.declaration_symbol_id);
+                    group_edges.push((entry.group.raw(), item_idx));
+                    if !reachable[item_idx] {
+                        unreached_group_edges.push((entry.group.raw(), item_idx));
+                    }
                 }
             }
-        }
+            if !group_edges.is_empty() {
+                sym_to_items.extend(group_edges);
+                sym_to_items.sort_unstable();
+                sym_to_items.dedup();
+            }
+            if !unreached_group_edges.is_empty() {
+                unreached_sym_to_items.extend(unreached_group_edges);
+                unreached_sym_to_items.sort_unstable();
+                unreached_sym_to_items.dedup();
+            }
 
-        while let Some(current) = queue.pop() {
-            for &next in &edges[current] {
-                if !reachable[next] {
-                    reachable[next] = true;
-                    queue.push(next);
+            if !unreached_sym_to_items.is_empty() {
+                let min_unreached_sym = unreached_sym_to_items[0].0;
+                let max_unreached_sym = unreached_sym_to_items[unreached_sym_to_items.len() - 1].0;
+                let targets_unreached = |symbol_id: u32| -> Option<usize> {
+                    if symbol_id < min_unreached_sym || symbol_id > max_unreached_sym {
+                        return None;
+                    }
+                    let start = unreached_sym_to_items.partition_point(|&(sym, _)| sym < symbol_id);
+                    unreached_sym_to_items
+                        .get(start)
+                        .is_some_and(|&(sym, _)| sym == symbol_id)
+                        .then_some(start)
+                };
+
+                item_spans.sort_unstable_by_key(|&(source_id, start, _)| (source_id.0, start));
+                let enclosing_item = |span: source_text::SourceSpan| -> Option<usize> {
+                    let pos = item_spans.partition_point(|&(source_id, start, _)| {
+                        (source_id.0, start) <= (span.source_id.0, span.span.start)
+                    });
+                    if pos == 0 {
+                        return None;
+                    }
+                    let (owner_source, _, item_idx) = item_spans[pos - 1];
+                    (owner_source == span.source_id).then_some(item_idx)
+                };
+
+                let mut edges: Vec<Vec<usize>> = vec![Vec::new(); item_count];
+                let mut add_unreached_edges = |owner_idx: usize, symbol_id: u32, start: usize| {
+                    for &(sym, target_idx) in &unreached_sym_to_items[start..] {
+                        if sym != symbol_id {
+                            break;
+                        }
+                        if target_idx != owner_idx {
+                            edges[owner_idx].push(target_idx);
+                        }
+                    }
+                };
+
+                for (slot, &symbol_id) in resolved.expr_syms.as_slice().iter().enumerate() {
+                    let Some(start) = targets_unreached(symbol_id) else {
+                        continue;
+                    };
+                    let Some(handle) = dense_index.expressions.handle_at(slot) else {
+                        continue;
+                    };
+                    let span = syntax.expressions.source_span(handle);
+                    if let Some(owner_idx) = enclosing_item(span) {
+                        add_unreached_edges(owner_idx, symbol_id, start);
+                    }
+                }
+                for (slot, &symbol_id) in resolved.type_syms.as_slice().iter().enumerate() {
+                    let Some(start) = targets_unreached(symbol_id) else {
+                        continue;
+                    };
+                    let Some(handle) = dense_index.type_references.handle_at(slot) else {
+                        continue;
+                    };
+                    if let Some(span) = type_reference_span(syntax, handle)
+                        && let Some(owner_idx) = enclosing_item(span)
+                    {
+                        add_unreached_edges(owner_idx, symbol_id, start);
+                    }
+                }
+                // Cleanup selections and static machine arguments have no ordinary call expression.
+                for (span, symbol) in resolved.static_machine_uses() {
+                    let symbol_id = symbol.raw();
+                    let Some(start) = targets_unreached(symbol_id) else {
+                        continue;
+                    };
+                    if let Some(owner) = enclosing_item(span) {
+                        add_unreached_edges(owner, symbol_id, start);
+                    }
+                }
+                for call in &prepared.closed_calls {
+                    if let prepared_source::side_table::PreparedCallTarget::Machine { spec_id } =
+                        call.target
+                        && let Some(caller) = prepared.specialization(call.caller_spec)
+                        && let Some(target) = prepared.specialization(spec_id)
+                        && let Some(target_start) = targets_unreached(target.declaration_symbol_id)
+                    {
+                        let symbol = caller.declaration_symbol_id;
+                        let start =
+                            sym_to_items.partition_point(|&(candidate, _)| candidate < symbol);
+                        for &(candidate, owner) in &sym_to_items[start..] {
+                            if candidate != symbol {
+                                break;
+                            }
+                            add_unreached_edges(owner, target.declaration_symbol_id, target_start);
+                        }
+                    }
+                }
+
+                while let Some(current) = queue.pop() {
+                    for &next in &edges[current] {
+                        if !reachable[next] {
+                            reachable[next] = true;
+                            queue.push(next);
+                        }
+                    }
                 }
             }
         }
@@ -798,5 +849,87 @@ machine main() -> u64 {
             &[],
         );
         assert!(wrong_scope.warnings().is_empty());
+    }
+
+    #[test]
+    fn side_table_observe_handles_all_roots_fast_path_and_transitive_private_chains() {
+        let observe_product = |text: &str| {
+            let mut sources = crate::source_inputs::SourceMap::default();
+            let mut file = sources
+                .add_with_metadata(
+                    "sample.omg".into(),
+                    text.into(),
+                    ".".into(),
+                    None,
+                    source_admission::SourceOrigin::User,
+                )
+                .clone();
+            file.dependency_scope = DependencyScope::Product;
+            let id = file.source_id;
+            let sources = crate::source_inputs::SourceMap::from_files(vec![file]);
+            let tokens = crate::test_support::frontend_fixture::Lexer::new(text)
+                .tokenize()
+                .unwrap();
+            let mut syntax = syntax_trees::SyntaxTrees::new(id);
+            source_parser::parse_with_shared_source(&mut syntax, id, Arc::from(text), &tokens)
+                .unwrap();
+            let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+                syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),
+            );
+            assert!(resolved.is_ok());
+            let typed =
+                symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+            assert!(typed.is_ok());
+            let prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table(
+                &typed.ast,
+                &typed.dense_index,
+                &typed.resolved,
+                &typed.typed,
+            );
+            let mut usage = DeclarationUsageAdvisories::default();
+            usage.observe_side_tables(
+                &typed.ast,
+                &typed.dense_index,
+                &typed.resolved,
+                &prepared,
+                &sources,
+                AdvisoryRoots::Product {
+                    entry: Some("main"),
+                    bindings: &[],
+                    subject: None,
+                },
+            );
+            usage.warnings()
+        };
+
+        let all_roots = observe_product(
+            "public machine helper() -> u64 { 1u64 } machine main() -> u64 { helper() }",
+        );
+        assert!(all_roots.is_empty());
+
+        let chain_warnings = observe_product(
+            "machine private_leaf() -> u64 { 7u64 }              machine private_mid() -> u64 { private_leaf() }              machine private_unused() -> u64 { 9u64 }              machine main() -> u64 { private_mid() }",
+        );
+        assert!(
+            chain_warnings
+                .iter()
+                .any(|warning| warning.message.contains("unused machine `private_unused`")),
+            "expected private_unused warning, got: {:?}",
+            chain_warnings
+                .iter()
+                .map(|w| &w.message)
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            !chain_warnings
+                .iter()
+                .any(|warning| warning.message.contains("`private_mid`")
+                    || warning.message.contains("`private_leaf`")),
+            "transitively reachable private helpers must not warn, got: {:?}",
+            chain_warnings
+                .iter()
+                .map(|w| &w.message)
+                .collect::<Vec<_>>()
+        );
     }
 }
