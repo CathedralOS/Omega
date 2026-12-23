@@ -292,7 +292,15 @@ public machine test_sealed_intrinsics_recognition_and_rejection(
     // Bare owner name `Float` is not a member; `Float::add` is; nested `Float::a::b` is not.
     assert_true(!|bd|::classify_sealed_intrinsic(|bd|::float_operations_path(), "Float", @src[..], @src[..]).found);
     let fl_add: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic(|bd|::float_operations_path(), "Float::add", @src[..], @src[..]);
-    assert_true(fl_add.found && fl_add.intrinsic.tag == |si|::SI_FLOAT_OPERATION_REQUIREMENT);
+    assert_true(fl_add.found && fl_add.intrinsic.tag == |si|::SI_FLOAT_OPERATION_REQUIREMENT && fl_add.intrinsic.aux == 0);
+    let directed: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic(
+        |bd|::float_operations_path(),
+        "F64::divide_toward_positive",
+        @src[..],
+        @src[..]
+    );
+    assert_true(directed.found && directed.intrinsic.tag == |si|::SI_FLOAT_OPERATION_REQUIREMENT && directed.intrinsic.aux == 89);
+    assert_true(!|bd|::classify_sealed_intrinsic(|bd|::float_operations_path(), "F32::unknown", @src[..], @src[..]).found);
     assert_true(!|bd|::classify_sealed_intrinsic(|bd|::float_operations_path(), "Float::a::b", @src[..], @src[..]).found);
 
     // UEFI handoff termination.

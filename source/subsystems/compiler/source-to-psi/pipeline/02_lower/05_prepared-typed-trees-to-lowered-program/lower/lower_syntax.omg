@@ -1838,23 +1838,16 @@ machine emit_scalar_bit(
     start: u64,
     end: u64
 ) -> u32 {
-    let word: u32 = match {
-        aux == |sealed|::SCALAR_BIT_TRAILING_ZEROS_U64 || aux == |sealed|::SCALAR_BIT_LEADING_ZEROS_U64 || aux == |sealed|::SCALAR_BIT_SWAP_BYTES_U64 ->
-            |tside|::TYPE_U64,
-        aux == |sealed|::SCALAR_BIT_TRAILING_ZEROS_U32 || aux == |sealed|::SCALAR_BIT_LEADING_ZEROS_U32 || aux == |sealed|::SCALAR_BIT_SWAP_BYTES_U32 ->
-            |tside|::TYPE_U32,
-        _ -> |tside|::TYPE_NONE
+    // The sealed catalog pairs each operation's u64 and u32 declarations.
+    let word: u32 = match aux % 2 == 0 {
+        true -> |tside|::TYPE_U64,
+        false -> |tside|::TYPE_U32
     };
-    let bit_op: u32 = match {
-        aux == |sealed|::SCALAR_BIT_TRAILING_ZEROS_U64 || aux == |sealed|::SCALAR_BIT_TRAILING_ZEROS_U32 -> |lpir|::SCALAR_BIT_OP_TRAILING_ZEROS,
-        aux == |sealed|::SCALAR_BIT_LEADING_ZEROS_U64 || aux == |sealed|::SCALAR_BIT_LEADING_ZEROS_U32 -> |lpir|::SCALAR_BIT_OP_LEADING_ZEROS,
-        aux == |sealed|::SCALAR_BIT_SWAP_BYTES_U64 || aux == |sealed|::SCALAR_BIT_SWAP_BYTES_U32 -> |lpir|::SCALAR_BIT_OP_SWAP_BYTES,
-        _ -> 3u32
-    };
+    let bit_op: u32 = (aux as u32) / 2;
     let arg_handle: |rel|::PageHandle = argument_handle(tables, arguments, 0u32);
     let operand: u32 = get_expr_val(val_map, arg_handle);
     transition {
-        word == |tside|::TYPE_NONE || bit_op > |lpir|::SCALAR_BIT_OP_SWAP_BYTES || arguments.count != 1u32 || result != word || operand == |lpir|::VALUE_NONE -> {
+        bit_op > |lpir|::SCALAR_BIT_OP_COUNT_ONES || arguments.count != 1u32 || result != word || operand == |lpir|::VALUE_NONE -> {
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, start, end, 0u32);
             |lpir|::VALUE_NONE
         },
@@ -3477,9 +3470,15 @@ machine finish_lower_expr(
                                                     }
                                                 },
                                                 false -> {
-                                                    let opcode: u8 = match target in |pside|::CallTarget::Boundary {
-                                                        true -> |lpir|::OP_BOUNDARY_CALL,
-                                                        false -> |lpir|::OP_CALL
+                                                    let opcode: u8 = match {
+                                                        target in |pside|::CallTarget::Boundary -> |lpir|::OP_BOUNDARY_CALL,
+                                                        installed.found && installed.intrinsic.tag == |sealed|::SI_FLOAT_OPERATION_REQUIREMENT ->
+                                                            |lpir|::OP_FLOAT_OPERATION,
+                                                        _ -> |lpir|::OP_CALL
+                                                    };
+                                                    let operation: u32 = match opcode != |lpir|::OP_FLOAT_OPERATION {
+                                                        true -> id,
+                                                        false -> installed.intrinsic.aux as u32
                                                     };
                                                     let signature: u32 = match {
                                                         opcode == |lpir|::OP_BOUNDARY_CALL -> {
@@ -3524,7 +3523,7 @@ machine finish_lower_expr(
                                                                 block_id,
                                                                 opcode,
                                                                 expr_ty,
-                                                                id,
+                                                                operation,
                                                                 args_start,
                                                                 (value.arguments.count as u64) + (call.value_count as u64)
                                                             )

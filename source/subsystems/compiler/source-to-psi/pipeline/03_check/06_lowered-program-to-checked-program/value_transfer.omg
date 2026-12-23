@@ -76,7 +76,7 @@ machine check_arg_list(
 )
     requires block < |check_workspace|::MAX_MACHINE_BLOCKS {
     let uses_arg_b: bool8 = inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL || inst.op == |lpir|::OP_AUTHORED_ASSEMBLY
-        || inst.op == |lpir|::OP_ATOMIC_OP;
+        || inst.op == |lpir|::OP_ATOMIC_OP || inst.op == |lpir|::OP_FLOAT_OPERATION;
     let first: u64 = match uses_arg_b {
         true -> inst.arg_b as u64,
         false -> inst.arg_a as u64

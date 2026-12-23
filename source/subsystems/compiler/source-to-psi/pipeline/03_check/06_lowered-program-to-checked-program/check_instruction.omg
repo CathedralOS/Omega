@@ -1749,7 +1749,7 @@ machine check_instruction(
         op == |lpir|::OP_SCALAR_BIT -> {
             |ssa|::check_ssa_use(inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
             let operand_slot: u64 = (inst.arg_b as u64) -| 1u64;
-            let valid_shape: bool8 = inst.imm_u64 == 0u64 && inst.arg_a <= |lpir|::SCALAR_BIT_OP_SWAP_BYTES && (inst.type_id == |lowered_types|::TYPE_U32
+            let valid_shape: bool8 = inst.imm_u64 == 0u64 && inst.arg_a <= |lpir|::SCALAR_BIT_OP_COUNT_ONES && (inst.type_id == |lowered_types|::TYPE_U32
                 || inst.type_id == |lowered_types|::TYPE_U64) && inst.arg_b > 0u32 && operand_slot < program.insts.length && program.insts[operand_slot].type_id == inst.type_id;
             match |cverdict|::is_ok(verdict) {
                 false -> {},
@@ -1768,7 +1768,8 @@ machine check_instruction(
                                         false -> 18446744073709551615i128
                                     },
                                 false ->
-                                    match operand_slot < |cverdict|::MAX_CHECKED_VALUES && verdict.ranges[operand_slot].known && verdict.ranges[operand_slot].minimum > 0i128 {
+                                    match inst.arg_a != |lpir|::SCALAR_BIT_OP_COUNT_ONES && operand_slot < |cverdict|::MAX_CHECKED_VALUES && verdict.ranges[operand_slot].known
+                                            && verdict.ranges[operand_slot].minimum > 0i128 {
                                         true -> width_max - 1i128,
                                         false -> width_max
                                     }
@@ -1776,6 +1777,12 @@ machine check_instruction(
                             |cverdict|::set_value_range(verdict, inst_id, |cverdict|::Interval { known: true, minimum: 0i128, maximum: upper });
                         }
                     }
+            };
+        },
+        op == |lpir|::OP_FLOAT_OPERATION -> {
+            match |instruction_shapes|::valid_float_operation(program, facts, inst) {
+                true -> |value_transfer|::check_arg_list(program, facts, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict),
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a)
             };
         },
         op == |lpir|::OP_ATOMIC_OP -> {
