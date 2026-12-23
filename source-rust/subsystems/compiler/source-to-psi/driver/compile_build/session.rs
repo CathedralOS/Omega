@@ -54,6 +54,17 @@ impl BuildPrelude {
         }
     }
 
+    /// Content-keyed lowering reuse only (no prefix declaration snapshot) for
+    /// Build compilations that could not take the append-only frontend path.
+    pub(super) fn prelude_content_lowering_reuse(
+        &self,
+    ) -> prepared_typed_trees_to_lowered_program::BuildPreludeLoweringReuse<'_> {
+        prepared_typed_trees_to_lowered_program::BuildPreludeLoweringReuse {
+            declarations: None,
+            finished_storage: Some(&self.finished_prelude_storage),
+        }
+    }
+
     pub(super) fn verified_prelude(
         &self,
     ) -> &lowered_program_to_checked_program::VerifiedPreludeLedger {
@@ -174,7 +185,23 @@ impl BuildStageSource {
         {
             return Ok(interval);
         }
-        self.prepare_side_table(providers, timings)
+        self.prepare_side_table_with_frontends(frontends, providers, timings)
+    }
+
+    /// Resolve and type through the standard side-table path while attaching
+    /// any already-compiled project `BuildPrelude` for content-keyed Stage 05
+    /// storage reuse and Stage 06 verified-prelude reuse.
+    pub fn prepare_side_table_with_frontends(
+        self,
+        frontends: &crate::SourceFrontends,
+        providers: &crate::InterpretedProviderSelections,
+        timings: &mut CompileTimings,
+    ) -> Result<SideTableBuildInterval, Vec<Diagnostic>> {
+        let mut interval = self.prepare_side_table(providers, timings)?;
+        if frontends.build.get().and_then(Option::as_ref).is_some() {
+            interval.frontend = Some(frontends.clone());
+        }
+        Ok(interval)
     }
 
     fn append_in_project(
@@ -363,6 +390,7 @@ impl BuildStageSource {
             imports: std::mem::take(&mut self.parsed.imports),
             build_file_aliases,
             appended: Some(prepared),
+            appended_prefix: true,
             frontend: Some(frontends.clone()),
         })
     }

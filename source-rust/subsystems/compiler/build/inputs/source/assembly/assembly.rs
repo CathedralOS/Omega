@@ -273,7 +273,13 @@ impl AssembledSyntax {
             .parsed
             .imports
             .iter()
-            .filter(|binding| files.source_is_selected(binding.reference_source()))
+            .filter(|binding| {
+                files.source_is_selected(binding.reference_source())
+                    && binding
+                        .file_alias_target()
+                        .or_else(|| binding.prelude_module_alias())
+                        .is_none_or(|(_, target)| files.source_is_selected(target))
+            })
             .cloned()
             .collect();
         Ok(BuildScopeStageInputs {
@@ -981,7 +987,13 @@ impl ImmutableSourceParseCheckpoint {
             .collect();
         let imports = source_scoped_top_level_bindings
             .into_iter()
-            .filter(|binding| files.source_is_selected(binding.reference_source()))
+            .filter(|binding| {
+                files.source_is_selected(binding.reference_source())
+                    && binding
+                        .file_alias_target()
+                        .or_else(|| binding.prelude_module_alias())
+                        .is_none_or(|(_, target)| files.source_is_selected(target))
+            })
             .collect();
         Ok(BuildScopeStageInputs {
             files,

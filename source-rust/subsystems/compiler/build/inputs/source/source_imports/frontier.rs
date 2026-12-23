@@ -751,7 +751,8 @@ impl SourceStorage {
                     Err(insert_at) => {
                         let root_slot = unique_roots.len();
                         unique_roots.push(root);
-                        prep_indices_sorted.insert(insert_at, root_slot);
+                        prep_indices_sorted.push(root_slot);
+                        prep_indices_sorted[insert_at..].rotate_right(1);
                         root_slot
                     }
                 };

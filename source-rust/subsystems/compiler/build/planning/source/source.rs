@@ -144,6 +144,7 @@ pub(crate) struct PlanningSource {
     query_authors: Option<Arc<SourceMap>>, // SourceMap from the Build's accepted Invocation publication; anchors query/selection spans.
     pub(crate) deferred: DeferredProductSources, // Unopened Product roots held until Build settlement.
     pub(crate) preparation: SourcePreparation,
+    pub(crate) build_frontend: source_compiler::SourceFrontends,
     pub(crate) timings: CompileTimings,
     pub(crate) supplied_libraries: Arc<[SuppliedBuildLibrary]>,
     original: Option<PackageCompilationInputs>, // Present for named package Builds; `None` for anonymous local captures.
@@ -166,6 +167,7 @@ pub struct PlannedProduct {
     pub(crate) package_inputs: Option<PackageCompilationInputs>,
     pub(crate) suppliers: Vec<(semantic_vocabulary::PackageKeyIdentity, PlannedProduct)>, // Strictly sorted by package key, deduplicated last-wins via `with_component_suppliers`.
     pub(crate) preparation: SourcePreparation,
+    pub(crate) build_frontend: source_compiler::SourceFrontends,
     pub(crate) timings: CompileTimings,
     /// Build work spent opening the dependency Products this one was formed from.
     dependency_timings: CompileTimings,
@@ -492,6 +494,7 @@ impl PlannedProduct {
             package_inputs,
             suppliers,
             preparation,
+            build_frontend: _,
             timings,
             dependency_timings,
             handoff_timings,
@@ -882,6 +885,7 @@ fn prepare_judged_stage(stage: JudgedStage) -> Result<PreparedPlanningStage, Com
     } = stage;
     let BuildCompilation {
         root,
+        build_frontend,
         mut preparations,
         execution,
         profile,
@@ -941,6 +945,7 @@ fn prepare_judged_stage(stage: JudgedStage) -> Result<PreparedPlanningStage, Com
             query_authors: Some(query_authors),
             deferred: deferred(assembled)?,
             preparation,
+            build_frontend,
             timings,
             original,
             profile,
@@ -995,6 +1000,7 @@ impl PlanningSource {
     pub(crate) fn release_unused_build_frontends(&mut self, evaluated: &EvaluatedBuild) {
         if !BuildRecheck::required(evaluated) {
             self.preparation.frontends = Default::default();
+            self.build_frontend = Default::default();
         }
     }
 
@@ -1132,6 +1138,7 @@ impl PlanningSource {
             stage,
             &evaluated,
             inputs.cloned(),
+            Some(self.build_frontend.clone()),
             self.timings.is_enabled(),
         );
         let validation = recheck.subject_validation();
@@ -1345,6 +1352,7 @@ impl PlanningSource {
             package_inputs: inputs.cloned(),
             suppliers: Default::default(),
             preparation: self.preparation,
+            build_frontend: self.build_frontend,
             timings: self.timings,
             dependency_timings: CompileTimings::default(),
             handoff_timings: CompileTimings::default(),
