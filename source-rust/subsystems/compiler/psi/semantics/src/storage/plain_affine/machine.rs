@@ -35,6 +35,9 @@ pub(super) trait BorrowedStorageClosure {
         &'a self,
         rows: &'a crate::module_analyses::DescriptorRows<'_>,
     ) -> crate::descriptor_results::DescriptorAnalysis<'a>;
+
+    /// Sorted `(machine_id, row_index)` table for `module.proofs.assembly_linear_disposals`.
+    fn assembly_disposals(&self) -> &[(semantic_vocabulary::MachineId, usize)];
 }
 
 impl BorrowedStorageClosure for crate::module_analyses::ModuleAnalyses<'_> {
@@ -59,6 +62,26 @@ impl BorrowedStorageClosure for crate::module_analyses::ModuleAnalyses<'_> {
             crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
             rows,
         )
+    }
+
+    fn assembly_disposals(&self) -> &[(semantic_vocabulary::MachineId, usize)] {
+        self.assembly_disposals
+            .get_or_init(|| {
+                let rows = &self.module().proofs.assembly_linear_disposals;
+                if rows.is_empty() {
+                    return Vec::new().into_boxed_slice();
+                }
+                let mut indexed: Vec<_> = rows
+                    .iter()
+                    .enumerate()
+                    .map(|(row_index, row)| (row.machine, row_index))
+                    .collect();
+                if indexed.len() > 1 && !indexed.is_sorted_by_key(|(machine, _)| *machine) {
+                    indexed.sort_by_key(|(machine, _)| *machine);
+                }
+                indexed.into_boxed_slice()
+            })
+            .as_ref()
     }
 }
 
@@ -187,6 +210,15 @@ impl<'s> MachineAffine<'s> {
         match self.shared {
             Some((_, permissions, _)) => checked_type_permissions(permissions, types),
             None => validate_type_permissions(types),
+        }
+    }
+
+    /// Module-wide sorted `(machine_id, row_index)` table for
+    /// `module.proofs.assembly_linear_disposals` (empty slice when none exist).
+    pub(super) fn assembly_disposals(&self) -> &'s [(semantic_vocabulary::MachineId, usize)] {
+        match self.analyses {
+            Some(analyses) => analyses.assembly_disposals(),
+            None => &[],
         }
     }
 

@@ -211,6 +211,7 @@ pub(crate) fn lower_const_initializer_body(
         data_access_mode: super::access::DataAccessMode::Read,
         block_floor: None,
         open_generic_layout_slots: Vec::new(),
+        has_selected_call: false,
     };
     let expr = lowerer.lower_expression(initializer)?;
     let source = expr.source;
@@ -223,6 +224,7 @@ pub(crate) fn lower_const_initializer_body(
             target: Target::Value(expr),
             source,
         }],
+        has_selected_call: lowerer.has_selected_call,
     })
 }
 
@@ -296,6 +298,7 @@ pub(crate) fn lower_open_generic_callback_body(
         data_access_mode: super::access::DataAccessMode::Read,
         block_floor: None,
         open_generic_layout_slots: Vec::new(),
+        has_selected_call: false,
     };
     let statement_count = scratch.statement_handles.len();
     let mut lowered_statements = Vec::with_capacity(statement_count);
@@ -348,6 +351,7 @@ pub(crate) fn lower_open_generic_callback_body(
         assembly_target_requirement: state.assembly_target_requirement,
         slots: body_slots,
         statements: lowered_statements,
+        has_selected_call: lowerer.has_selected_call,
     })
 }
 
@@ -456,6 +460,7 @@ pub(crate) fn lower_open_generic_layout_body_with_formals(
         data_access_mode: super::access::DataAccessMode::Read,
         block_floor: None,
         open_generic_layout_slots,
+        has_selected_call: false,
     };
     let statement_count = scratch.statement_handles.len();
     let mut lowered_statements = Vec::with_capacity(statement_count);
@@ -508,6 +513,7 @@ pub(crate) fn lower_open_generic_layout_body_with_formals(
         assembly_target_requirement: state.assembly_target_requirement,
         slots: body_slots,
         statements: lowered_statements,
+        has_selected_call: lowerer.has_selected_call,
     })
 }
 
@@ -555,6 +561,7 @@ pub(super) fn lower_machine_bodies_with_tail(
                 assembly_target_requirement: Default::default(),
                 slots: Vec::new(),
                 statements: Vec::new(),
+                has_selected_call: false,
             });
             names.push(tail.names[offset].clone());
             if !appended_frozen_calls {
@@ -1165,6 +1172,7 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
         terminal_psi::LayoutMeasurement,
         usize,
     )>,
+    pub(super) has_selected_call: bool,
 }
 
 fn lower_single_machine(
@@ -1248,6 +1256,7 @@ fn lower_single_machine(
                 assembly_target_requirement: Default::default(),
                 slots: signature.parameters.clone(),
                 statements: Vec::new(),
+                has_selected_call: false,
             },
             None,
         ));
@@ -1260,6 +1269,7 @@ fn lower_single_machine(
                 assembly_target_requirement: Default::default(),
                 slots: scratch.scope.slots.clone(),
                 statements: Vec::new(),
+                has_selected_call: false,
             },
             None,
         ));
@@ -1408,6 +1418,7 @@ fn lower_single_machine(
         data_access_mode: super::access::DataAccessMode::Read,
         block_floor: None,
         open_generic_layout_slots: Vec::new(),
+        has_selected_call: false,
     };
 
     for (position, &handle) in param_handles.iter().enumerate() {
@@ -1751,6 +1762,7 @@ fn lower_single_machine(
     }
     let body_slots = lowerer.scope.slots.clone();
     let assembly_target_requirement = lowerer.assembly_target_requirement;
+    let has_selected_call = lowerer.has_selected_call;
     scratch.record_machine_watermarks();
 
     Ok((
@@ -1758,6 +1770,7 @@ fn lower_single_machine(
             assembly_target_requirement,
             slots: body_slots,
             statements: lowered_statements,
+            has_selected_call,
         },
         ranking,
     ))

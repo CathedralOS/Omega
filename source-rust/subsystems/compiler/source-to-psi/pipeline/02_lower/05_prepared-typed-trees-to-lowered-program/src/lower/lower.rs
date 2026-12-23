@@ -139,6 +139,7 @@ pub(crate) fn machine_with_read_only_qualifications(
         &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     >,
     type_tree_has_requires: &[bool],
+    default_observations: &crate::lower::places::contents::DefaultObservationTable,
     callables: &crate::callables::CallableNamespace,
     boundaries: &crate::declare::boundaries::BoundaryNamespace,
     requirement: bool,
@@ -201,6 +202,7 @@ pub(crate) fn machine_with_read_only_qualifications(
         structural_types,
         structural_type_index,
         type_tree_has_requires,
+        default_observations,
     )?;
     terminal_check_tables::bindings::compact_projection_storage(&mut lowered.tables.places);
     Ok(lowered)
@@ -1718,6 +1720,7 @@ impl<'a> Lowering<'a> {
             &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
         >,
         type_tree_has_requires: &[bool],
+        default_observations: &crate::lower::places::contents::DefaultObservationTable,
     ) -> Checked<Lowered> {
         self.forwarded_result_inputs()?;
         self.arrivals()?;
@@ -1806,6 +1809,7 @@ impl<'a> Lowering<'a> {
             structural_types,
             structural_type_index,
             type_tree_has_requires,
+            default_observations,
         )?;
         self.name_storage_contents(&machine)?;
         // Purely scalar machines leave place tables and write logs empty.
@@ -1870,7 +1874,11 @@ pub(crate) fn apply_machine_qualifications(
     for (scalar_type, qualification) in lowered.control_scalar_uses.drain(..) {
         qualifications.scalar(id, scalar_type, qualification)?;
     }
-    if !lowered.value_qualifications.is_empty() {
+    if lowered
+        .value_qualifications
+        .iter()
+        .any(|entry| entry.is_some_and(|qualification| !qualification.is_none()))
+    {
         qualify_contract_declarations(
             qualifications,
             id,

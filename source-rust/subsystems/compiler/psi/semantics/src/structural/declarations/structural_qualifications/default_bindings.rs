@@ -11,11 +11,22 @@ impl DefaultRequirement {
         types: &[StructuralTypeDeclaration],
         domains: &[StructuralDomainDeclaration],
     ) -> Result<Proposition, &'static str> {
+        self.clause_with_index(types, None, domains)
+    }
+
+    pub(crate) fn clause_with_index(
+        &self,
+        types: &[StructuralTypeDeclaration],
+        type_index: Option<&crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>>,
+        domains: &[StructuralDomainDeclaration],
+    ) -> Result<Proposition, &'static str> {
         match self.origin {
             DefaultClause::Type(position) => {
-                let owner = types
-                    .binary_search_by_key(&self.carrier, |row| row.id)
-                    .map_err(|_| "a default requirement names an absent carrier")?;
+                let owner = match type_index {
+                    Some(index) => index.position(self.carrier),
+                    None => types.binary_search_by_key(&self.carrier, |row| row.id).ok(),
+                }
+                .ok_or("a default requirement names an absent carrier")?;
                 types[owner]
                     .requires
                     .get(position)
@@ -29,7 +40,7 @@ impl DefaultRequirement {
                     .map(|position| &domains[position])
                     .filter(|row| row.carrier == self.carrier)
                     .ok_or("a default domain clause is absent")?;
-                default_domain_clause(types, row)
+                default_domain_clause_with_index(types, type_index, row)
             }
         }
     }
@@ -37,6 +48,14 @@ impl DefaultRequirement {
 
 pub(crate) fn default_domain_clause(
     types: &[StructuralTypeDeclaration],
+    domain: &StructuralDomainDeclaration,
+) -> Result<Proposition, &'static str> {
+    default_domain_clause_with_index(types, None, domain)
+}
+
+pub fn default_domain_clause_with_index(
+    types: &[StructuralTypeDeclaration],
+    type_index: Option<&crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>>,
     domain: &StructuralDomainDeclaration,
 ) -> Result<Proposition, &'static str> {
     let self_place = PlaceId::new(1).expect("self has a nonzero coordinate");
@@ -53,8 +72,16 @@ pub(crate) fn default_domain_clause(
         )?);
     }
     if let Some(predicate) = domain.byte_predicate {
-        let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
-        if !crate::byte_predicate_carrier(&type_index, domain.carrier) {
+        let owned_index;
+        let resolved_index = match type_index {
+            Some(index) => index,
+            None => {
+                owned_index =
+                    crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+                &owned_index
+            }
+        };
+        if !crate::byte_predicate_carrier(resolved_index, domain.carrier) {
             return Err("a named byte default has a nonbyte carrier");
         }
         clauses.push(Proposition::Equal(

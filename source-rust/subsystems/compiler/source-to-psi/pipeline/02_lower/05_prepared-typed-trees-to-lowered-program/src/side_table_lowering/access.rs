@@ -249,6 +249,21 @@ fn issuer(
     route: ExpressionHandle,
     application: Option<&[String]>,
 ) -> Option<Vec<Issuer>> {
+    resolve_issuer(context, route, application, true)
+}
+
+/// Whether `issuer` accepts `route`. Its identities, source digest and body
+/// roster never decide that, so admission checks do not build them.
+fn issuer_resolves(context: &SideTableContext<'_>, route: ExpressionHandle) -> bool {
+    resolve_issuer(context, route, None, false).is_some()
+}
+
+fn resolve_issuer(
+    context: &SideTableContext<'_>,
+    route: ExpressionHandle,
+    application: Option<&[String]>,
+    publishes: bool,
+) -> Option<Vec<Issuer>> {
     let syntax = context.syntax;
     let expressions = &syntax.expressions;
     let ExpressionNode::Call(call) = expressions.expression(route) else {
@@ -293,6 +308,7 @@ fn issuer(
     let toolchain_revision = |declared_source| {
         context
             .sources
+            .filter(|_| publishes)
             .and_then(|sources| sources.get(declared_source))
             .filter(|file| file.origin.is_toolchain())
             .and_then(|file| source_admission::source_identity::canonical_source_entry(file).ok())
@@ -491,6 +507,9 @@ fn issuer(
                 || !syntax.root_item_handles().contains(&handle)
             {
                 return None;
+            }
+            if !publishes {
+                return Some(applications);
             }
             for plan in &context.machine_plans {
                 if plan.state_index == 0
@@ -2122,13 +2141,13 @@ pub(super) fn application_for_definition(
         if let Some(plan) = domain_policy_plan(context, definition) {
             let invalid_issuance = matches!(plan.issuance, Issuance::Only(ref routes) if routes
                 .iter()
-                .any(|&route| issuer(context, route, None).is_none()));
+                .any(|&route| !issuer_resolves(context, route)));
             let invalid_rules = plan
                 .readers
                 .into_iter()
                 .chain(plan.writers)
                 .flat_map(|(_, callers)| callers)
-                .any(|route| issuer(context, route, None).is_none());
+                .any(|route| !issuer_resolves(context, route));
             if invalid_issuance || invalid_rules {
                 return Err(unsupported(machine));
             }

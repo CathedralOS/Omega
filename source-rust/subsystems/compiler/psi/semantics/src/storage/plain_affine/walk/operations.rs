@@ -1661,8 +1661,6 @@ impl<'a> Analysis<'a> {
     pub(super) fn can_dispose(&self, ty: StructuralTypeId) -> Result<bool, Error> {
         self.dispositions
             .get(index(ty.get())?)
-            .copied()
-            .flatten()
             .ok_or(Error::malformed("disposition type was not prepared"))
     }
 }

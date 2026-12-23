@@ -513,6 +513,16 @@ impl<'a> DefaultRequirements<'a> {
             .ok_or_else(|| self.error("a default inventory names an absent carrier"))
     }
 
+    /// Whether `(root, path)` has any declared whole or projected domain membership.
+    #[inline]
+    pub fn has_declared_memberships(&self, root: PlaceId, path: &[StructuralPathSegment]) -> bool {
+        self.declared.row(root).is_some_and(|(_, _, memberships)| {
+            !memberships.is_empty()
+                && (path.is_empty() && !memberships.whole.is_empty()
+                    || !memberships.projected.is_empty())
+        })
+    }
+
     pub(super) fn projected_beneath(&self, root: PlaceId, path: &[StructuralPathSegment]) -> bool {
         self.declared.row(root).is_some_and(|row| {
             row.2.projected.iter().any(|qualified| {

@@ -564,19 +564,12 @@ pub(super) fn walk(
             exclusive,
         }));
     }
-    // Precompute cleanup flags for affine types once before walking blocks.
-    let mut dispositions = vec![None; types.len()];
-    let mut disposition_state = vec![permissions::DispositionState::default(); types.len()];
+    // Precompute cleanup flags for affine types sparsely before walking blocks.
+    let mut dispositions = permissions::DispositionTable::default();
     for root in roots.iter_mut().flatten().filter(|root| root.affine) {
-        prepare_disposition(
-            types,
-            module,
-            root.structural_type,
-            &mut dispositions,
-            &mut disposition_state,
-        )?;
+        prepare_disposition_sparse(types, module, root.structural_type, &mut dispositions)?;
         root.lexical_cleanup &=
-            disposition_state[index(root.structural_type.get())?].contains_nominal_cleanup;
+            dispositions.contains_nominal_cleanup(index(root.structural_type.get())?);
     }
     // Validate every successor edge's access and types before the copyable-storage fast path.
     for block in &machine.blocks {
@@ -696,7 +689,7 @@ pub(super) fn walk(
                 && (!declaration.no_code_affine_cleanup || !declaration.descriptor_cleanup);
             if (decomposes
                 || needs_component_cleanup
-                || dispositions[index(root.structural_type.get())?] != Some(true))
+                || dispositions.get(index(root.structural_type.get())?) != Some(true))
                 && crate::descriptor_results::DescriptorSlotKind::References.tracks_returned_value(
                     types,
                     place.id,
@@ -770,11 +763,10 @@ pub(super) fn walk(
         .collect();
     let mut assembly_disposed_parameters = IdSet::new();
     let mut has_assembly_disposed = false;
-    if let Some(module) = module {
-        for row in &module.proofs.assembly_linear_disposals {
-            if row.machine != machine.id {
-                continue;
-            }
+    if let Some(module) = module
+        && !module.proofs.assembly_linear_disposals.is_empty()
+    {
+        let mut check_disposal = |row: &terminal_psi::AssemblyLinearDisposal| -> Result<(), Error> {
             if !matches!(machine.result, TerminalMachineResult::Unit) {
                 return Err(Error::malformed(
                     "assembly linear disposal requires a unit-returning machine",
@@ -804,6 +796,24 @@ pub(super) fn walk(
             }
             assembly_disposed_parameters.insert(row.parameter);
             has_assembly_disposed = true;
+            Ok(())
+        };
+        if let Some(walks) = walks {
+            let indexed = walks.assembly_disposals();
+            let start = indexed.partition_point(|&(id, _)| id < machine.id);
+            for &(_, row_index) in &indexed[start..] {
+                let row = &module.proofs.assembly_linear_disposals[row_index];
+                if row.machine != machine.id {
+                    break;
+                }
+                check_disposal(row)?;
+            }
+        } else {
+            for row in &module.proofs.assembly_linear_disposals {
+                if row.machine == machine.id {
+                    check_disposal(row)?;
+                }
+            }
         }
     }
     let must_effect_out = if !has_assembly_disposed {

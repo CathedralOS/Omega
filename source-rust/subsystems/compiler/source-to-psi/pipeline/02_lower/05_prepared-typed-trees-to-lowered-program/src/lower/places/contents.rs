@@ -28,7 +28,112 @@ struct Observation {
     root: PlaceId,
     path: Vec<CanonicalStructuralPathSegment>,
     extent: bool, // True when the term observes a collection's extent rather than an element leaf.
+    has_fixed_index: bool,
     scalar_type: ScalarType,
+}
+
+/// Module-wide flat CSR table of pre-extracted default-clause observations
+/// per structural type and structural domain, avoiding repeated `Proposition`
+/// cloning, hashing, and AST walks inside `name_default_contents`.
+pub(crate) struct DefaultObservationTable {
+    dense_types: bool,
+    type_obs_offsets: Vec<u32>,
+    type_obs: Vec<Observation>,
+    dense_domains: bool,
+    domain_obs_offsets: Vec<u32>,
+    domain_obs_valid: Vec<bool>,
+    domain_obs: Vec<Observation>,
+}
+
+impl DefaultObservationTable {
+    pub(crate) fn new(
+        types: &[StructuralTypeDeclaration],
+        type_index: Option<&terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>>,
+        domains: &[terminal_psi::StructuralDomainDeclaration],
+    ) -> Self {
+        let dense_types = types
+            .iter()
+            .enumerate()
+            .all(|(slot, decl)| decl.id.get() as usize == slot + 1);
+        let mut type_obs_offsets = Vec::with_capacity(types.len() + 1);
+        let mut type_obs = Vec::new();
+        if dense_types {
+            type_obs_offsets.push(0);
+            for decl in types {
+                for clause in &decl.requires {
+                    type_obs.extend(Observation::in_clause(clause));
+                }
+                type_obs_offsets
+                    .push(u32::try_from(type_obs.len()).expect("default type obs offset overflow"));
+            }
+        }
+        let dense_domains = domains
+            .iter()
+            .enumerate()
+            .all(|(slot, decl)| decl.id.get() as usize == slot + 1);
+        let mut domain_obs_offsets = Vec::with_capacity(domains.len() + 1);
+        let mut domain_obs_valid = Vec::with_capacity(domains.len());
+        let mut domain_obs = Vec::new();
+        if dense_domains {
+            domain_obs_offsets.push(0);
+            for domain in domains {
+                let valid = if domain.predicate.is_some() || domain.byte_predicate.is_some() {
+                    match terminal_semantics::structural_qualifications::default_domain_clause_with_index(
+                        types, type_index, domain,
+                    ) {
+                        Ok(clause) => {
+                            domain_obs.extend(Observation::in_clause(&clause));
+                            true
+                        }
+                        Err(_) => false,
+                    }
+                } else {
+                    true
+                };
+                domain_obs_valid.push(valid);
+                domain_obs_offsets.push(
+                    u32::try_from(domain_obs.len()).expect("default domain obs offset overflow"),
+                );
+            }
+        }
+        Self {
+            dense_types,
+            type_obs_offsets,
+            type_obs,
+            dense_domains,
+            domain_obs_offsets,
+            domain_obs_valid,
+            domain_obs,
+        }
+    }
+
+    #[inline]
+    fn type_observations(&self, carrier: StructuralTypeId) -> Option<&[Observation]> {
+        if !self.dense_types {
+            return None;
+        }
+        let slot = usize::try_from(carrier.get() - 1).ok()?;
+        let start = *self.type_obs_offsets.get(slot)? as usize;
+        let end = *self.type_obs_offsets.get(slot + 1)? as usize;
+        Some(&self.type_obs[start..end])
+    }
+
+    #[inline]
+    fn domain_observations(
+        &self,
+        domain: semantic_vocabulary::StructuralDomainId,
+    ) -> Option<&[Observation]> {
+        if !self.dense_domains {
+            return None;
+        }
+        let slot = usize::try_from(domain.get() - 1).ok()?;
+        if !*self.domain_obs_valid.get(slot)? {
+            return None;
+        }
+        let start = *self.domain_obs_offsets.get(slot)? as usize;
+        let end = *self.domain_obs_offsets.get(slot + 1)? as usize;
+        Some(&self.domain_obs[start..end])
+    }
 }
 
 const EMPTY_SLOT: u32 = u32::MAX;
@@ -186,6 +291,9 @@ impl Observation {
             | ScalarTerm::ViewExtent { root, path, .. } => {
                 leaves.push(Self {
                     root: *root,
+                    has_fixed_index: path
+                        .iter()
+                        .any(|s| matches!(s, CanonicalStructuralPathSegment::FixedIndex(_))),
                     path: path.clone(),
                     extent: matches!(term, ScalarTerm::ViewExtent { .. }),
                     scalar_type: term.scalar_type(),
@@ -227,6 +335,9 @@ impl Observation {
                 }
                 leaves.push(Self {
                     root: *root,
+                    has_fixed_index: canonical
+                        .iter()
+                        .any(|s| matches!(s, CanonicalStructuralPathSegment::FixedIndex(_))),
                     path: canonical,
                     extent,
                     scalar_type: *scalar_type,
@@ -823,12 +934,40 @@ impl Lowering<'_> {
     /// that restoration and entry-premise checks inspect. Drive this inventory
     /// from the places and explicit qualifications this machine actually
     /// observes, instead of expanding unreferenced fixed arrays or sum cases.
+    fn name_default_observations(
+        &mut self,
+        subject: PlaceId,
+        exact: ExactPlaceId,
+        observations: &[Observation],
+    ) -> Checked<()> {
+        for observation in observations {
+            if observation.root != subject {
+                return Err(self.internal("a contract observation has no structural subject"));
+            }
+            if observation.has_fixed_index
+                && !self.path_has_valid_fixed_indices(exact, &observation.path)?
+            {
+                continue;
+            }
+            let mut leaf = exact;
+            for &segment in &observation.path {
+                leaf = self.project(leaf, projection(segment))?;
+            }
+            if observation.extent {
+                leaf = self.project(leaf, Segment::Extent)?;
+            }
+            self.initial_content(leaf, observation.scalar_type)?;
+        }
+        Ok(())
+    }
+
     pub(in crate::lower) fn name_default_contents(
         &mut self,
         machine: &TerminalMachine,
         types: &[StructuralTypeDeclaration],
         type_index: Option<&terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>>,
         type_tree_has_requires: &[bool],
+        default_observations: &DefaultObservationTable,
     ) -> Checked<()> {
         use terminal_semantics::structural_qualifications::DefaultRequirements;
 
@@ -849,10 +988,44 @@ impl Lowering<'_> {
         let mut clauses = ClauseObservations::default();
         let mut by_clause = ClauseIndex::default();
         let mut seed_clauses = Vec::new();
+        let mut seed_obs_fast: Vec<(
+            ExactPlaceId,
+            StructuralTypeId,
+            Vec<semantic_vocabulary::StructuralDomainId>,
+        )> = Vec::new();
+        let mut seed_done = Vec::new();
         for (root, path, carrier) in seeds {
             let Some((_, root_type)) = self.roots.get(root) else {
                 continue;
             };
+            let has_memberships = requirements.has_declared_memberships(root, &path);
+            if !has_memberships && let Some(obs) = default_observations.type_observations(carrier) {
+                if obs.is_empty() {
+                    continue;
+                }
+                let (selected, resolved) = (match type_index {
+                    Some(index) => {
+                        terminal_semantics::canonical_static_projection(index, *root_type, &path)
+                    }
+                    None => terminal_semantics::canonical_static_projection(
+                        types.iter(),
+                        *root_type,
+                        &path,
+                    ),
+                })
+                .ok_or_else(|| {
+                    self.internal("a default clause has no exact canonical storage path")
+                })?;
+                if resolved.id != carrier {
+                    return Err(self.internal("a default clause changed its actual carrier"));
+                }
+                let mut exact = self.exact_root(root)?;
+                for segment in selected {
+                    exact = self.project(exact, projection(segment))?;
+                }
+                seed_obs_fast.push((exact, carrier, Vec::new()));
+                continue;
+            }
             let required = requirements
                 .snapshot_at(root, &path, carrier)
                 .map_err(|error| self.internal(error.detail))?;
@@ -860,16 +1033,46 @@ impl Lowering<'_> {
                 continue;
             }
             let mut indices = Vec::with_capacity(required.len());
-            for item in required {
-                let clause = requirements
-                    .clause(&item)
-                    .map_err(|error| self.internal(error.detail))?;
-                let index = by_clause.intern(item.carrier, clause, &mut clauses);
-                if !clauses.get(index).is_empty() {
-                    indices.push(index);
+            let mut domain_ids = Vec::new();
+            let mut all_fast = default_observations.type_observations(carrier).is_some();
+            for item in &required {
+                match item.domain() {
+                    None => {
+                        if item.carrier != carrier {
+                            all_fast = false;
+                        }
+                    }
+                    Some(id) => {
+                        if default_observations.domain_observations(id).is_some() {
+                            domain_ids.push(id);
+                        } else {
+                            all_fast = false;
+                        }
+                    }
                 }
             }
-            if indices.is_empty() {
+            if !all_fast {
+                for item in required {
+                    let clause = requirements
+                        .clause(&item)
+                        .map_err(|error| self.internal(error.detail))?;
+                    let index = by_clause.intern(item.carrier, clause, &mut clauses);
+                    if !clauses.get(index).is_empty() {
+                        indices.push(index);
+                    }
+                }
+                if indices.is_empty() {
+                    continue;
+                }
+            } else if default_observations
+                .type_observations(carrier)
+                .is_none_or(<[_]>::is_empty)
+                && domain_ids.iter().all(|&id| {
+                    default_observations
+                        .domain_observations(id)
+                        .is_none_or(<[_]>::is_empty)
+                })
+            {
                 continue;
             }
             let (selected, resolved) = (match type_index {
@@ -888,8 +1091,36 @@ impl Lowering<'_> {
             for segment in selected {
                 exact = self.project(exact, projection(segment))?;
             }
-            for index in indices {
-                seed_clauses.push((exact, index));
+            if all_fast {
+                seed_obs_fast.push((exact, carrier, domain_ids));
+            } else {
+                for index in indices {
+                    seed_clauses.push((exact, index));
+                }
+            }
+        }
+        for (exact, carrier, domain_ids) in seed_obs_fast {
+            let slot = (exact.get() - 1) as usize;
+            if slot >= seed_done.len() {
+                seed_done.resize(slot + 1, false);
+            }
+            if domain_ids.is_empty() {
+                if seed_done[slot] {
+                    continue;
+                }
+                seed_done[slot] = true;
+            }
+            if let Some(obs) = default_observations.type_observations(carrier)
+                && !obs.is_empty()
+            {
+                self.name_default_observations(subject, exact, obs)?;
+            }
+            for id in domain_ids {
+                if let Some(obs) = default_observations.domain_observations(id)
+                    && !obs.is_empty()
+                {
+                    self.name_default_observations(subject, exact, obs)?;
+                }
             }
         }
         for (exact, index) in seed_clauses {
@@ -964,21 +1195,67 @@ impl Lowering<'_> {
                 ) else {
                     continue;
                 };
+                let has_memberships =
+                    requirements.has_declared_memberships(root, &structural_path_buf);
+                if !has_memberships
+                    && let Some(obs) = default_observations.type_observations(carrier)
+                {
+                    if !obs.is_empty() {
+                        let slot = (exact.get() - 1) as usize;
+                        if !seed_done.get(slot).copied().unwrap_or(false) {
+                            self.name_default_observations(subject, exact, obs)?;
+                        }
+                    }
+                    continue;
+                }
                 let required = requirements
                     .snapshot_at(root, &structural_path_buf, carrier)
                     .map_err(|error| self.internal(error.detail))?;
                 if required.is_empty() {
                     continue;
                 }
-                let mut indices = Vec::with_capacity(required.len());
-                for item in required {
-                    let clause = requirements
-                        .clause(&item)
-                        .map_err(|error| self.internal(error.detail))?;
-                    indices.push(by_clause.intern(item.carrier, clause, &mut clauses));
+                let mut all_fast = default_observations.type_observations(carrier).is_some();
+                let mut domain_ids = Vec::new();
+                for item in &required {
+                    match item.domain() {
+                        None => {
+                            if item.carrier != carrier {
+                                all_fast = false;
+                            }
+                        }
+                        Some(id) => {
+                            if default_observations.domain_observations(id).is_some() {
+                                domain_ids.push(id);
+                            } else {
+                                all_fast = false;
+                            }
+                        }
+                    }
                 }
-                for index in indices {
-                    self.name_observations(clauses.get(index), &[(subject, exact)], None, &[])?;
+                if all_fast {
+                    if let Some(obs) = default_observations.type_observations(carrier)
+                        && !obs.is_empty()
+                    {
+                        self.name_default_observations(subject, exact, obs)?;
+                    }
+                    for id in domain_ids {
+                        if let Some(obs) = default_observations.domain_observations(id)
+                            && !obs.is_empty()
+                        {
+                            self.name_default_observations(subject, exact, obs)?;
+                        }
+                    }
+                } else {
+                    let mut indices = Vec::with_capacity(required.len());
+                    for item in required {
+                        let clause = requirements
+                            .clause(&item)
+                            .map_err(|error| self.internal(error.detail))?;
+                        indices.push(by_clause.intern(item.carrier, clause, &mut clauses));
+                    }
+                    for index in indices {
+                        self.name_observations(clauses.get(index), &[(subject, exact)], None, &[])?;
+                    }
                 }
             }
             // A place interned before its scalar leaf was demanded may later gain

@@ -713,6 +713,11 @@ pub(super) fn lower_program_with_parallel(
     let type_tree_has_requires = crate::lower::places::contents::compute_type_tree_has_requires(
         &module.types.structural_types,
     );
+    let default_observations = crate::lower::places::contents::DefaultObservationTable::new(
+        &module.types.structural_types,
+        Some(&structural_type_index),
+        &qualifications.structural,
+    );
     let lower_one = |position: usize| -> Checked<lower::Lowered> {
         let id = MachineId::new(position as u64)
             .ok_or_else(|| foreign(diagnostic, "identity overflow"))?;
@@ -746,6 +751,7 @@ pub(super) fn lower_program_with_parallel(
                 &module.types.structural_types,
                 Some(&structural_type_index),
                 &type_tree_has_requires,
+                &default_observations,
                 callables,
                 boundaries,
                 is_requirement,

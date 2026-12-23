@@ -406,7 +406,7 @@ mod tests {
         (
             number,
             Arc::new(PageData::Flat(vec![(
-                DescriptorLocation::whole(root),
+                Arc::new(DescriptorLocation::whole(root)),
                 value,
             )])),
         )

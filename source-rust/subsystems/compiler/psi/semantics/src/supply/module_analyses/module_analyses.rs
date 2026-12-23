@@ -792,6 +792,8 @@ pub struct ModuleAnalyses<'m> {
     callable_values: OnceLock<Result<CallableValueRows, CallableValuePreparationError>>,
     /// The instantiated field and call types for each verified package use.
     package_sites: OnceLock<Result<crate::packages::CheckedPackageSites, &'static str>>,
+    /// Indexed `module.proofs.assembly_linear_disposals` rows sorted by `MachineId`.
+    pub(crate) assembly_disposals: OnceLock<Box<[(MachineId, usize)]>>,
     /// Pass-1 precomputed structural layout property bitmasks (`TYF_NO_PADDING`,
     /// `TYF_ALL_BITS_VALID`, `TYF_HAS_BORROWED_STORAGE`) indexed by dense
     /// declaration slot.
@@ -815,6 +817,7 @@ pub struct ReusableModuleAnalyses {
     clause_operations: OnceLock<Result<crate::closed_conformances::ClauseOperations, &'static str>>,
     callable_values: OnceLock<Result<CallableValueRows, CallableValuePreparationError>>,
     package_sites: OnceLock<Result<crate::packages::CheckedPackageSites, &'static str>>,
+    assembly_disposals: OnceLock<Box<[(MachineId, usize)]>>,
     layout_properties: OnceLock<crate::StructuralLayoutProperties>,
 }
 
@@ -911,6 +914,7 @@ impl<'m> ModuleAnalyses<'m> {
             claim_catalogue: OnceLock::new(),
             callable_values: OnceLock::new(),
             package_sites: OnceLock::new(),
+            assembly_disposals: OnceLock::new(),
             layout_properties: OnceLock::new(),
         })
     }
@@ -1000,6 +1004,7 @@ impl<'m> ModuleAnalyses<'m> {
             clause_operations: self.clause_operations,
             callable_values: self.callable_values,
             package_sites: self.package_sites,
+            assembly_disposals: self.assembly_disposals,
             layout_properties: self.layout_properties,
         }
     }
@@ -1070,6 +1075,7 @@ impl<'m> ModuleAnalyses<'m> {
             claim_catalogue: carried.claim_catalogue,
             callable_values: carried.callable_values,
             package_sites: carried.package_sites,
+            assembly_disposals: carried.assembly_disposals,
             layout_properties: carried.layout_properties,
         })
     }

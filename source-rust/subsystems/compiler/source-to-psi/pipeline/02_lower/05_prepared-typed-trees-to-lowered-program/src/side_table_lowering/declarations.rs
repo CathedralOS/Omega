@@ -573,20 +573,62 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
     index_selected_provider_methods(context, bootstrap_machine, provider_conformance_symbols)?;
     // A target may require an ordinary Core body for a numeric boundary.
     // Resolve both ends against bundled files before walking the call graph.
+    let mut numeric_body_candidates: arena::FlatFnvMap<usize, Vec<(u32, MachineSource)>> =
+        arena::FlatFnvMap::new();
+    let has_numeric_boundaries = context.sources.is_some()
+        && !context.resolved.core_float_operation_sources.is_empty()
+        && boundary_items.iter().any(|&(_, handle)| {
+            let Item::Machine(boundary) = context.syntax.items.item(handle) else {
+                return false;
+            };
+            context
+                .resolved
+                .core_float_operation_sources
+                .contains(&boundary.name.source_span().source_id)
+                && language_core::float_operations::canonical_exact_entry(
+                    boundary.name.as_str(context.syntax),
+                )
+                .is_some()
+        });
+    if has_numeric_boundaries {
+        for &(implementation, source) in &machine_sources {
+            let Some(machine) = context.machine_decl(source) else {
+                continue;
+            };
+            let source_id = machine.name.source_span().source_id;
+            if machine.bodyless
+                || !context
+                    .resolved
+                    .core_float_operation_sources
+                    .contains(&source_id)
+            {
+                continue;
+            }
+            if let Some(entries) = numeric_body_candidates.get_mut(source_id.0) {
+                entries.push((implementation, source));
+            } else {
+                numeric_body_candidates.insert(source_id.0, vec![(implementation, source)]);
+            }
+        }
+    }
     for &(requirement, handle) in &boundary_items {
         let Item::Machine(boundary) = context.syntax.items.item(handle) else {
             continue;
         };
+        let requirement_source = boundary.name.source_span().source_id;
         if !context
             .resolved
             .core_float_operation_sources
-            .contains(&boundary.name.source_span().source_id)
+            .contains(&requirement_source)
         {
             continue;
         }
         let Some(operation) = language_core::float_operations::canonical_exact_entry(
             boundary.name.as_str(context.syntax),
         ) else {
+            continue;
+        };
+        let Some(candidates) = numeric_body_candidates.get(requirement_source.0) else {
             continue;
         };
         for target in context.target.numeric_support {
@@ -596,7 +638,7 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
             else {
                 continue;
             };
-            for &(implementation, source) in &machine_sources {
+            for &(implementation, source) in candidates {
                 let Some(machine) = context.machine_decl(source) else {
                     continue;
                 };
@@ -604,8 +646,8 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
                     checked_numeric_body(
                         files,
                         expected,
-                        boundary.name.source_span().source_id,
-                        machine.name.source_span().source_id,
+                        requirement_source,
+                        requirement_source,
                         machine.name.as_str(context.syntax),
                         machine.bodyless,
                     )
@@ -2151,6 +2193,7 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
     // boundary traits. Iterate to a fixed point.
     let mut matching_boundary_slots: arena::FlatFnvMap<MachineSource, Vec<u32>> =
         arena::FlatFnvMap::new();
+    let mut files_with_generic_calls: Option<arena::FlatFnvMap<usize, ()>> = None;
     loop {
         let before_boundaries = context.specialized_boundary_methods.len();
         let before_call_sites = context.call_site_boundary_count();
@@ -2161,6 +2204,7 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
             &root_items,
             in_scope,
             &mut matching_boundary_slots,
+            &mut files_with_generic_calls,
         );
 
         plan_specialized_provider_conformance_members(
