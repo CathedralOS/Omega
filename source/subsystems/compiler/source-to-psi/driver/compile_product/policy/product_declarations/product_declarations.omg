@@ -818,7 +818,199 @@ public machine admit_test_groups(
     let status: u8 = validate_authored(sorted_formations, OP_TEST_GROUP_REGISTRATION, 0);
     transition status == DECL_OK {
         false -> refused(status),
-        true -> walk_executed_groups(has_valid_build_activation, sorted_formations, executed_events, 0, groups, 0)
+        true ->
+            match executed_events.length > 12u64 && groups.length > 12u64 && groups.length <= 256u64 {
+                true -> {
+                    mutable group_slots: [u16; 512];
+                    walk_groups_indexed(has_valid_build_activation, sorted_formations, executed_events, 0, groups, 0, @mutable group_slots[..], 511u64)
+                },
+                false ->
+                    match executed_events.length > 12u64 && groups.length > 256u64 && groups.length <= 2048u64 {
+                        true -> walk_groups_wide(has_valid_build_activation, sorted_formations, executed_events, groups),
+                        false -> walk_executed_groups(has_valid_build_activation, sorted_formations, executed_events, 0, groups, 0)
+                    }
+            }
+    }
+
+    machine hash_group_req_slot(
+        req: u64,
+        closed: u64,
+        mask: u64
+    ) -> u64
+        reaches none
+        ensures result <= mask {
+        let r0: u64 = req & 65535u64;
+        let r1: u64 = (req >> 16u64) & 65535u64;
+        let r2: u64 = (req >> 32u64) & 65535u64;
+        let r3: u64 = (req >> 48u64) & 65535u64;
+        let c0: u64 = closed & 65535u64;
+        let c1: u64 = (closed >> 16u64) & 65535u64;
+        let c2: u64 = (closed >> 32u64) & 65535u64;
+        let c3: u64 = (closed >> 48u64) & 65535u64;
+        let folded: u64 = (r0 + (r1 * 37u64) + (r2 * 131u64) + (r3 * 257u64) + (c0 * 521u64) + (c1 * 1031u64) + (c2 * 2053u64) + (c3 * 4099u64)) & 65535u64;
+        let mixed: u64 = folded * 40503u64;
+        (mixed ^ (mixed >> 16u64)) & mask
+    }
+
+    machine group_probe_contains(
+        groups: @[AdmittedTestGroupRow],
+        count: u64,
+        slots: @[u16],
+        mask: u64,
+        req: u64,
+        closed: u64
+    ) -> bool8
+        requires count <= groups.length && slots.length > 0u64 && mask == slots.length - 1u64
+        reaches none {
+        let start: u64 = hash_group_req_slot(req, closed, mask);
+        step(groups, count, slots, mask, req, closed, start, 0u64)
+
+        machine step(
+            groups: @[AdmittedTestGroupRow],
+            count: u64,
+            slots: @[u16],
+            mask: u64,
+            req: u64,
+            closed: u64,
+            slot: u64,
+            probes: u64
+        ) -> bool8
+            requires count <= groups.length && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+            reaches none
+            terminates by slots.length - probes {
+            transition probes < slots.length {
+                true -> {
+                    let enc: u16 = slots[slot];
+                    match enc > 0u16 {
+                        false -> false,
+                        true -> {
+                            let stored: u64 = (enc - 1u16) as u64;
+                            match stored < count && groups[stored].requirement_symbol_id == req && groups[stored].closed_requirement_symbol_id == closed {
+                                true -> true,
+                                false -> step(groups, count, slots, mask, req, closed, (slot + 1u64) & mask, probes + 1u64)
+                            }
+                        }
+                    }
+                },
+                false -> contains_group_requirement(groups, req, closed, count)
+            }
+        }
+    }
+
+    machine group_probe_insert(
+        groups: @[AdmittedTestGroupRow],
+        idx: u64,
+        req: u64,
+        closed: u64,
+        slots: @mutable [u16],
+        mask: u64
+    )
+        requires idx < groups.length && idx < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64
+        reaches none {
+        let start: u64 = hash_group_req_slot(req, closed, mask);
+        step(groups, idx, req, closed, slots, mask, start, 0u64);
+
+        machine step(
+            groups: @[AdmittedTestGroupRow],
+            idx: u64,
+            req: u64,
+            closed: u64,
+            slots: @mutable [u16],
+            mask: u64,
+            slot: u64,
+            probes: u64
+        )
+            requires idx < groups.length && idx < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+            reaches none
+            terminates by slots.length - probes {
+            transition probes < slots.length {
+                true -> {
+                    let enc: u16 = slots[slot];
+                    match enc > 0u16 {
+                        false -> {
+                            slots[slot] = (idx as u16) + 1u16;
+                        },
+                        true -> {
+                            let stored: u64 = (enc - 1u16) as u64;
+                            match stored < idx && groups[stored].requirement_symbol_id == req && groups[stored].closed_requirement_symbol_id == closed {
+                                true -> {},
+                                false -> step(groups, idx, req, closed, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                            }
+                        }
+                    }
+                },
+                false -> {}
+            }
+        }
+    }
+
+    machine walk_groups_wide(
+        valid_activation: bool8,
+        formations: @[AuthoredFormationRow],
+        events: @[ExecutedDeclarationEvent],
+        groups: @mutable [AdmittedTestGroupRow]
+    ) -> DeclarationAdmission
+        requires groups.length <= 2048u64
+        ensures result.count <= groups.length
+        reaches none {
+        mutable group_slots: [u16; 4096];
+        walk_groups_indexed(valid_activation, formations, events, 0, groups, 0, @mutable group_slots[..], 4095u64)
+    }
+
+    machine walk_groups_indexed(
+        valid_activation: bool8,
+        formations: @[AuthoredFormationRow],
+        events: @[ExecutedDeclarationEvent],
+        index: u64,
+        groups: @mutable [AdmittedTestGroupRow],
+        count: u64,
+        slots: @mutable [u16],
+        mask: u64
+    ) -> DeclarationAdmission
+        requires index <= events.length, count <= groups.length, groups.length <= 2048u64, slots.length > 0u64, mask == slots.length - 1u64
+        ensures result.count <= groups.length
+        reaches none
+        terminates by events.length - index {
+        transition {
+            index == events.length -> DeclarationAdmission { status: DECL_OK, count: count },
+            events[index].operation != OP_TEST_GROUP_REGISTRATION ->
+                walk_groups_indexed(valid_activation, formations, events, index + 1, groups, count, slots, mask),
+            _ -> {
+                let event: ExecutedDeclarationEvent = events[index];
+                let matched: FormationMatchResult = find_executed_formation_index(valid_activation, formations, event);
+                let formation_index: u64 = matched.formation_index;
+                transition {
+                    matched.status != DECL_OK -> refused(matched.status),
+                    formation_index >= formations.length -> refused(DECL_OCCURRENCE_MISSING),
+                    _ -> {
+                        let row: AuthoredFormationRow = formations[formation_index];
+                        let closed: u64 = event.closed_requirement_symbol_id;
+                        transition {
+                            row.primary_operand_has_application != (closed != 0) -> refused(DECL_OPERAND_INVALID),
+                            closed != 0 && (!event.closed_requirement_valid || event.closed_requirement_template_id != row.primary_symbol_id) ->
+                                refused(DECL_OPERAND_INVALID),
+                            group_probe_contains(@groups[..], count, @slots[..], mask, row.primary_symbol_id, closed) -> refused(DECL_DUPLICATE_TEST_GROUP),
+                            !event.has_evaluated_configuration -> refused(DECL_OPERAND_INVALID),
+                            count == groups.length -> refused(DECL_CAPACITY_EXCEEDED),
+                            _ -> {
+                                groups[count] = AdmittedTestGroupRow {
+                                    requirement_symbol_id: row.primary_symbol_id,
+                                    closed_requirement_symbol_id: closed,
+                                    adapter_symbol_id: match row.operand_count == 2 {
+                                        true -> row.adapter_symbol_id,
+                                        false -> 0
+                                    },
+                                    selecting_machine_id: row.author_symbol_id,
+                                    event_ordinal: count
+                                };
+                                group_probe_insert(@groups[..], count, row.primary_symbol_id, closed, slots, mask);
+                                walk_groups_indexed(valid_activation, formations, events, index + 1, groups, count + 1, slots, mask)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine contains_group_requirement(
