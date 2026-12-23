@@ -23,6 +23,7 @@ public data Outcome [copy] {
 public machine compile(
     source: @[u8],
     files: @[SourceFile],
+    keys: @[[u8; 32]],
     edges: @[ProductEdge],
     entry: u64,
     workspace: @mutable Workspace,
@@ -32,6 +33,7 @@ public machine compile(
     let publication: |multi_file|::MultiFileCompileResult = |multi_file|::compile_multi_file(
         source,
         files,
+        keys,
         edges,
         entry,
         @mutable workspace.frontend,
