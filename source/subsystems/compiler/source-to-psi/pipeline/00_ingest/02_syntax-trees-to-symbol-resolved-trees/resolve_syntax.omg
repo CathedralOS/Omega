@@ -5137,6 +5137,39 @@ machine drain_worklist(
         }
     }
 
+    machine push_expr_fast(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        handle: |rel|::PageHandle,
+        scope_symbol: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        transition handle.arena_index == 0u32 {
+            true -> {},
+            false -> {
+                let slot: u64 = (handle.arena_index - 1u32) as u64;
+                transition (stack.postcondition_owner == 0u32 || stack.deferred_guarantee) && slot < tables.expressions.count && slot < tables.expressions.nodes.length
+                        && slot < MAX_EXPR_SYMS {
+                    false -> push_work(stack, WORK_EXPR, handle, scope_symbol, resolved),
+                    true ->
+                        match tables.expressions.nodes[slot] {
+                            |exprs|::ExpressionNode::Integer { value, digits, spelling_end } ->
+                                match value.has_landing {
+                                    true -> |spelled_integers|::ensure_integer_suffix(source, value, digits, spelling_end, resolved),
+                                    false -> {}
+                                },
+                            |exprs|::ExpressionNode::Float { .. } -> {},
+                            |exprs|::ExpressionNode::String { .. } -> {},
+                            |exprs|::ExpressionNode::Boolean { .. } -> {},
+                            |exprs|::ExpressionNode::SavedSubject { .. } -> {},
+                            _ -> push_work(stack, WORK_EXPR, handle, scope_symbol, resolved)
+                        }
+                }
+            }
+        }
+    }
+
     machine process_expr_item(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
@@ -5302,7 +5335,7 @@ machine drain_worklist(
                                         match {
                                             choice.symbol == SYMBOL_NONE && value.receiver.arena_index != 0 -> {
                                                 resolve_tests_facet(source, tables, value, slot, resolved);
-                                                push_work(stack, WORK_EXPR, value.receiver, scope_symbol, resolved);
+                                                push_expr_fast(source, tables, value.receiver, scope_symbol, stack, resolved);
                                             },
                                             choice.symbol == SYMBOL_NONE -> push_work(stack, WORK_CALLEE, value.callee, scope_symbol, resolved),
                                             _ -> {
@@ -5315,14 +5348,14 @@ machine drain_worklist(
                             },
                             |exprs|::ExpressionNode::Binary { expression } -> {
                                 request_operator(resolved, expression);
-                                push_work(stack, WORK_EXPR, expression.right, scope_symbol, resolved);
-                                push_work(stack, WORK_EXPR, expression.left, scope_symbol, resolved);
+                                push_expr_fast(source, tables, expression.right, scope_symbol, stack, resolved);
+                                push_expr_fast(source, tables, expression.left, scope_symbol, stack, resolved);
                             },
                             |exprs|::ExpressionNode::Unary { expression } -> {
-                                push_work(stack, WORK_EXPR, expression.operand, scope_symbol, resolved);
+                                push_expr_fast(source, tables, expression.operand, scope_symbol, stack, resolved);
                             },
                             |exprs|::ExpressionNode::Borrow { expression } -> {
-                                push_work(stack, WORK_EXPR, expression.target, scope_symbol, resolved);
+                                push_expr_fast(source, tables, expression.target, scope_symbol, stack, resolved);
                             },
                             |exprs|::ExpressionNode::Cast { expression } -> {
                                 let base: u64 = expression.value.arena_index as u64;
@@ -5346,18 +5379,18 @@ machine drain_worklist(
                                     false -> {}
                                 };
                                 push_work(stack, WORK_TYPE, expression.target_type, scope_symbol, resolved);
-                                push_work(stack, WORK_EXPR, expression.value, scope_symbol, resolved);
+                                push_expr_fast(source, tables, expression.value, scope_symbol, stack, resolved);
                             },
                             |exprs|::ExpressionNode::Indexed { expression } -> {
-                                push_work(stack, WORK_EXPR, expression.index, scope_symbol, resolved);
-                                push_work(stack, WORK_EXPR, expression.collection, scope_symbol, resolved);
+                                push_expr_fast(source, tables, expression.index, scope_symbol, stack, resolved);
+                                push_expr_fast(source, tables, expression.collection, scope_symbol, stack, resolved);
                             },
                             |exprs|::ExpressionNode::Range { expression } -> {
-                                push_work(stack, WORK_EXPR, expression.end, scope_symbol, resolved);
-                                push_work(stack, WORK_EXPR, expression.start, scope_symbol, resolved);
+                                push_expr_fast(source, tables, expression.end, scope_symbol, stack, resolved);
+                                push_expr_fast(source, tables, expression.start, scope_symbol, stack, resolved);
                             },
                             |exprs|::ExpressionNode::Member { value } -> {
-                                push_work(stack, WORK_EXPR, value.receiver, scope_symbol, resolved);
+                                push_expr_fast(source, tables, value.receiver, scope_symbol, stack, resolved);
                             },
                             |exprs|::ExpressionNode::ArrayLiteral { elements } -> {
                                 enqueue_expressions(
@@ -5405,7 +5438,7 @@ machine drain_worklist(
                             },
                             |exprs|::ExpressionNode::Block { value } -> {
                                 let block_scope: u32 = insert_symbol_raw(resolved, KIND_BLOCK_SCOPE, scope_symbol, 0u32, false, slot as u32, 0u64, 0u64);
-                                push_work(stack, WORK_EXPR, value.tail, block_scope, resolved);
+                                push_expr_fast(source, tables, value.tail, block_scope, stack, resolved);
                                 enqueue_handle_slice(@tables.statements.block_statements[..], value.statements, WORK_BLOCK_STMT, block_scope, stack, resolved);
                             },
                             |exprs|::ExpressionNode::Match { value } -> {
@@ -5421,7 +5454,7 @@ machine drain_worklist(
                                     stack,
                                     resolved
                                 );
-                                push_work(stack, WORK_EXPR, expression.value, scope_symbol, resolved);
+                                push_expr_fast(source, tables, expression.value, scope_symbol, stack, resolved);
                             }
                         };
                     }
@@ -5451,23 +5484,23 @@ machine drain_worklist(
                             |flow|::StatementNode::LocalData { value } -> {
                                 // LIFO order: bind local AFTER initializer and type resolve (non-recursive let).
                                 push_work(stack, WORK_BIND_LOCAL, stmt_handle, scope_symbol, resolved);
-                                push_work(stack, WORK_EXPR, value.initial_value, scope_symbol, resolved);
+                                push_expr_fast(source, tables, value.initial_value, scope_symbol, stack, resolved);
                                 push_work(stack, WORK_TYPE, value.type_reference, scope_symbol, resolved);
                             },
                             |flow|::StatementNode::Assignment { value } -> {
-                                push_work(stack, WORK_EXPR, value.value, scope_symbol, resolved);
-                                push_work(stack, WORK_EXPR, value.target, scope_symbol, resolved);
+                                push_expr_fast(source, tables, value.value, scope_symbol, stack, resolved);
+                                push_expr_fast(source, tables, value.target, scope_symbol, stack, resolved);
                             },
                             |flow|::StatementNode::Call { value } -> resolve_statement_call(source, tables, value, scope_symbol, block_value, stack, resolved),
                             |flow|::StatementNode::Expression { expression } -> {
-                                push_work(stack, WORK_EXPR, expression, scope_symbol, resolved);
+                                push_expr_fast(source, tables, expression, scope_symbol, stack, resolved);
                             },
                             |flow|::StatementNode::Transition { value } -> {
                                 enqueue_transition_target(tables, value.target, scope_symbol, stack, resolved);
                                 match value.guard {
                                     |flow|::TransitionGuardNode::Always -> {},
                                     |flow|::TransitionGuardNode::When { condition } -> {
-                                        push_work(stack, WORK_EXPR, condition, scope_symbol, resolved);
+                                        push_expr_fast(source, tables, condition, scope_symbol, stack, resolved);
                                     }
                                 };
                             },
@@ -5481,7 +5514,7 @@ machine drain_worklist(
                                 };
                             },
                             |flow|::StatementNode::ProofOutputBindingStatement { value } -> {
-                                push_work(stack, WORK_EXPR, value.call, scope_symbol, resolved);
+                                push_expr_fast(source, tables, value.call, scope_symbol, stack, resolved);
                             }
                         };
                     }
