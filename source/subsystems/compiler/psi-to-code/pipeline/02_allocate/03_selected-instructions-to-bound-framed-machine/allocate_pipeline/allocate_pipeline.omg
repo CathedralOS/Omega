@@ -8,6 +8,8 @@ use {native_machine_forms}/opcodes.omg as machine_forms;
 // `BoundFramedMachineProgram` for Stage 04 emission.
 
 use {backend_target}/alpha_abi.omg as alpha;
+use {native_machine_forms}/entry.omg as publication;
+use {native_machine_forms}/literals.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {native_stage03_frame_layout}/callee_save_storage.omg as frame_layout;
@@ -1895,8 +1897,8 @@ public machine allocate_with_state(
     out_program.frame_protocol_codec = |frame_proto|::CODEC_NONE;
     out_program.entry_machine_id = selected.entry_machine_id;
     out_program.entry = selected.entry;
-    out_program.literals = selected.literals;
-    out_program.external_imports = selected.external_imports;
+    |literals|::copy_pool(@mutable out_program.literals, @selected.literals);
+    |publication|::copy_external_imports(@mutable out_program.external_imports, @selected.external_imports);
     out_program.function_count = 0u64;
     out_program.block_count = 0u64;
     out_program.instruction_count = 0u64;

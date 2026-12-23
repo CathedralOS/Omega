@@ -4484,6 +4484,7 @@ data FunctionWorkspace {
     comparisons: |available|::Analysis;
     flags: |flags|::Flow;
     uses: |operands|::Uses;
+    cleanup_threaded: [bool8; |selected_ir|::MAX_SELECTED_FUNCTIONS];
 }
 
 // Tables for one batch. A caller that rewrites several batches keeps one
@@ -4511,6 +4512,7 @@ machine clear_incoming_flags(
 
 machine rewrite_function(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
+    fn_index: u64,
     block_start: u64,
     block_end: u64,
     entry_block_id: u64,
@@ -4519,65 +4521,89 @@ machine rewrite_function(
     constants: @mutable ConstantTrackTable,
     work: @mutable FunctionWorkspace
 ) -> bool8
-    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS {
+    requires fn_index < |selected_ir|::MAX_SELECTED_FUNCTIONS && block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS {
     let rules: RewriteRules = constants.rules;
-    match pass in FunctionPass::ReturnBranches && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA {
+    let count: u64 = block_end - block_start;
+    let return_branches_pass: bool8 = pass in FunctionPass::ReturnBranches;
+    let before_ifconv: u64 = program.redundant_copies_removed;
+    match return_branches_pass && count >= 3u64 && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA {
         true -> if_convert_return_branches_in_range(program, block_start, block_end, parameters),
         false -> {}
     };
-    let count: u64 = block_end - block_start;
-    let entry: u64 = find_block_slot_by_id(program, block_start, block_end, entry_block_id);
-    let cleanup: bool8 = pass in FunctionPass::Cleanup;
-    let compare: bool8 = cleanup && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA;
-    let arch: u8 = to_addr_arch(program.target_arch);
-    let local: bool8 = pass in FunctionPass::Local;
-    let reaching: bool8 = local && count > 1 && (rules.fold_booleans || rules.fold_branches);
-    let query: |available|::Query = match rules.equivalent_compares {
-        true -> |available|::Query::Equivalent,
-        false -> |available|::Query::Redundant
-    };
-    transition {
-        entry < block_start || entry >= block_end -> false,
-        (!local || reaching) && !collect_successors(program, @mutable work.graph, block_start, block_end, block_start) -> false,
-        reaching && !|available|::analyze(program, block_start, entry - block_start, parameters, @work.graph.spans[..count], @work.graph.targets[..count * 2], |available|::Query::Reaching, @mutable constants.incoming[block_start..block_end], @mutable work.comparisons) ->
-            false,
-        local -> rewrite_blocks_loop(program, arch, block_start, block_end, constants) == |selected_ir|::REWRITE_OK,
-        compare && rules.repeated_compares && !|available|::analyze(program, block_start, entry - block_start, parameters, @work.graph.spans[..count], @work.graph.targets[..count * 2], query, @mutable constants.incoming[0..0], @mutable work.comparisons) ->
-            false,
-        compare && rules.dead_compares && !|flags|::remove_dead(program, block_start, @work.graph.spans[..count], @work.graph.targets[..count * 2], @mutable work.flags) ->
-            false,
-        cleanup && !rules.scalar -> {
-            let unknown: [bool8; 0] = [];
-            compact_range(program, block_start, block_end, @unknown[..]);
-            true
-        },
-        _ -> {
-            let live: u64 = |reachability|::mark_reachable_blocks(
-                @work.graph.spans[..count],
-                @work.graph.targets[..count * 2],
-                entry - block_start,
-                @mutable work.reachable[..count],
-                @mutable work.worklist[..count]
-            );
-            transition live > 0 && live <= count {
-                false -> false,
-                true -> {
-                    clear_unreachable_loop(program, block_start, block_end, block_start, @work.reachable[..]);
-                    transition cleanup {
-                        false -> true,
+    let ifconv_changed: bool8 = program.redundant_copies_removed != before_ifconv || before_ifconv == 18446744073709551615u64;
+    let needs_rb_sweep: bool8 = ifconv_changed || work.cleanup_threaded[fn_index];
+    transition return_branches_pass && !needs_rb_sweep {
+        true -> true,
+        false -> {
+            let entry: u64 = find_block_slot_by_id(program, block_start, block_end, entry_block_id);
+            let cleanup: bool8 = pass in FunctionPass::Cleanup;
+            let compare: bool8 = cleanup && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA;
+            let arch: u8 = to_addr_arch(program.target_arch);
+            let local: bool8 = pass in FunctionPass::Local;
+            let reaching: bool8 = local && count > 1 && (rules.fold_booleans || rules.fold_branches);
+            let query: |available|::Query = match rules.equivalent_compares {
+                true -> |available|::Query::Equivalent,
+                false -> |available|::Query::Redundant
+            };
+            transition {
+                entry < block_start || entry >= block_end -> false,
+                (!local || reaching) && !collect_successors(program, @mutable work.graph, block_start, block_end, block_start) -> false,
+                reaching && !|available|::analyze(program, block_start, entry - block_start, parameters, @work.graph.spans[..count], @work.graph.targets[..count * 2], |available|::Query::Reaching, @mutable constants.incoming[block_start..block_end], @mutable work.comparisons) ->
+                    false,
+                local -> rewrite_blocks_loop(program, arch, block_start, block_end, constants) == |selected_ir|::REWRITE_OK,
+                compare && rules.repeated_compares && !|available|::analyze(program, block_start, entry - block_start, parameters, @work.graph.spans[..count], @work.graph.targets[..count * 2], query, @mutable constants.incoming[0..0], @mutable work.comparisons) ->
+                    false,
+                compare && rules.dead_compares && !|flags|::remove_dead(program, block_start, @work.graph.spans[..count], @work.graph.targets[..count * 2], @mutable work.flags) ->
+                    false,
+                cleanup && !rules.scalar -> {
+                    work.cleanup_threaded[fn_index] = false;
+                    let unknown: [bool8; 0] = [];
+                    compact_range(program, block_start, block_end, @unknown[..]);
+                    true
+                },
+                _ -> {
+                    let live: u64 = |reachability|::mark_reachable_blocks(
+                        @work.graph.spans[..count],
+                        @work.graph.targets[..count * 2],
+                        entry - block_start,
+                        @mutable work.reachable[..count],
+                        @mutable work.worklist[..count]
+                    );
+                    transition live > 0 && live <= count {
+                        false -> false,
                         true -> {
-                            eliminate_in_range(program, block_start, block_end, @mutable work.uses);
-                            fuse_trailing_and_branches_in_range(program, block_start, block_start, block_end);
-                            transition |jumps|::resolve(
-                                    @program.blocks[block_start..block_end],
-                                    @program.terminators[block_start..block_end],
-                                    entry_block_id,
-                                    @work.graph.targets[..count * 2],
-                                    @mutable work.routes[..count],
-                                    @mutable work.worklist[..count]
-                                ) {
-                                false -> false,
-                                true -> thread_edges(program, block_start, block_end, @work.graph.targets[..count * 2], @work.routes[..count], block_start)
+                            clear_unreachable_loop(program, block_start, block_end, block_start, @work.reachable[..]);
+                            transition cleanup {
+                                false -> true,
+                                true -> {
+                                    eliminate_in_range(program, block_start, block_end, @mutable work.uses);
+                                    fuse_trailing_and_branches_in_range(program, block_start, block_start, block_end);
+                                    transition |jumps|::resolve(
+                                            @program.blocks[block_start..block_end],
+                                            @program.terminators[block_start..block_end],
+                                            entry_block_id,
+                                            @work.graph.targets[..count * 2],
+                                            @mutable work.routes[..count],
+                                            @mutable work.worklist[..count]
+                                        ) {
+                                        false -> false,
+                                        true -> {
+                                            let before_t_folds: u64 = program.immediate_folds;
+                                            let before_t_copies: u64 = program.redundant_copies_removed;
+                                            let ok_t: bool8 = thread_edges(
+                                                program,
+                                                block_start,
+                                                block_end,
+                                                @work.graph.targets[..count * 2],
+                                                @work.routes[..count],
+                                                block_start
+                                            );
+                                            work.cleanup_threaded[fn_index] = program.immediate_folds != before_t_folds || program.redundant_copies_removed != before_t_copies
+                                                || before_t_folds == 18446744073709551615u64 || before_t_copies == 18446744073709551615u64;
+                                            ok_t
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -5399,7 +5425,7 @@ machine rewrite_functions(
                 false -> false,
                 true -> {
                     let end: u64 = start + len;
-                    let ok: bool8 = rewrite_function(program, start, end, entry, parameters, pass, constants, work);
+                    let ok: bool8 = rewrite_function(program, index, start, end, entry, parameters, pass, constants, work);
                     transition ok {
                         false -> false,
                         true -> rewrite_functions(program, index + 1, limit, pass, constants, work)
@@ -5431,10 +5457,14 @@ machine pack_instructions(
 // Rust counts distinct flag units per instruction. This IR exposes one
 // condition-code unit through writes_flags, including call clobbers.
 // Count the published writers after fusion, pruning and if-conversion.
-machine finish_rewrite(
-    program: @mutable |selected_ir|::SelectedInstructionProgram
+machine finish_rewrite_packed(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    needs_pack: bool8
 ) -> u32 {
-    let status: u32 = pack_instructions(program);
+    let status: u32 = match needs_pack {
+        true -> pack_instructions(program),
+        false -> |selected_ir|::REWRITE_OK
+    };
     let count: u64 = program.instruction_count;
     transition {
         status != |selected_ir|::REWRITE_OK -> status,
@@ -5495,7 +5525,7 @@ public machine rewrite_with_workspace(
         blocks > |selected_ir|::MAX_SELECTED_BLOCKS || functions > |selected_ir|::MAX_SELECTED_FUNCTIONS || !valid_function_ranges(program, blocks) ->
             record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks),
         pack_instructions(program) != |selected_ir|::REWRITE_OK -> program.refusal_code,
-        !local && !cleanup -> finish_rewrite(program),
+        !local && !cleanup -> finish_rewrite_packed(program, true),
         _ -> {
             workspace.constants.rules = rules;
             match local && blocks <= |selected_ir|::MAX_SELECTED_BLOCKS {
@@ -5515,9 +5545,24 @@ public machine rewrite_with_workspace(
                 cleanup && !rewrite_functions(program, 0, functions, FunctionPass::Cleanup, @mutable workspace.constants, @mutable workspace.functions) ->
                     record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks),
                 pack_instructions(program) != |selected_ir|::REWRITE_OK -> program.refusal_code,
-                rules.scalar && !rewrite_functions(program, 0, functions, FunctionPass::ReturnBranches, @mutable workspace.constants, @mutable workspace.functions) ->
-                    record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks),
-                _ -> finish_rewrite(program)
+                rules.scalar -> {
+                    let before_rb: u64 = program.redundant_copies_removed;
+                    transition rewrite_functions(
+                            program,
+                            0,
+                            functions,
+                            FunctionPass::ReturnBranches,
+                            @mutable workspace.constants,
+                            @mutable workspace.functions
+                        ) {
+                        false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks),
+                        true -> {
+                            let rb_changed: bool8 = program.redundant_copies_removed != before_rb || before_rb == 18446744073709551615u64;
+                            finish_rewrite_packed(program, rb_changed)
+                        }
+                    }
+                },
+                _ -> finish_rewrite_packed(program, false)
             }
         }
     }

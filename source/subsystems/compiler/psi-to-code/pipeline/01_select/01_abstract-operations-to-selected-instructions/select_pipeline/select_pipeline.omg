@@ -2377,7 +2377,8 @@ machine select_function_blocks_loop(
                                                                 },
                                                                 false -> {}
                                                             };
-                                                            transition |transfers|::emit(
+                                                            let has_edges: bool8 = term_entry.scalar_edges.taken.count != 0 || term_entry.scalar_edges.other.count != 0;
+                                                            transition has_edges && !|transfers|::emit(
                                                                     @abstract_program.bindings,
                                                                     term_entry,
                                                                     targets,
@@ -2385,9 +2386,9 @@ machine select_function_blocks_loop(
                                                                     @state.defined[..],
                                                                     out_selected
                                                                 ) {
-                                                                false ->
-                                                                    record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
                                                                 true ->
+                                                                    record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
+                                                                false ->
                                                                     select_function_blocks_loop(
                                                                         abstract_program,
                                                                         block_start,
@@ -2456,7 +2457,7 @@ machine select_functions_loop(
         true -> {
             let index: u64 = out_selected.function_count;
             let start: u64 = out_selected.block_count;
-            let fn_entry: |abstract_ir|::AbstractFunctionEntry = abstract_program.functions[function_cursor];
+            let fn_entry: @|abstract_ir|::AbstractFunctionEntry = @abstract_program.functions[function_cursor];
             let count: u64 = fn_entry.signature.scalar_params_len;
             let blocks_start: u64 = fn_entry.row.blocks_start;
             let blocks_len: u64 = fn_entry.row.blocks_len;
@@ -2500,7 +2501,7 @@ machine select_functions_loop(
                                 out_selected.block_count < start -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, function_cursor),
                                 _ -> {
                                     out_selected.function_count = index + 1;
-                                    mutable selected: |selected_ir|::SelectedFunctionEntry = |selected_ir|::SelectedFunctionEntry {
+                                    out_selected.functions[index] = |selected_ir|::SelectedFunctionEntry {
                                         indirect_result: state.result_pointer != 0,
                                         machine_id: fn_entry.row.machine_id,
                                         entry_block_id: fn_entry.row.entry_block_id,
@@ -2510,10 +2511,13 @@ machine select_functions_loop(
                                         storage_id: fn_table.next_storage_id,
                                         ..
                                     };
-                                    transition select_parameter_carriers(@fn_entry.signature.scalar_params[..count], @mutable selected, 0) {
+                                    transition select_parameter_carriers(
+                                            @abstract_program.functions[function_cursor].signature.scalar_params[..count],
+                                            @mutable out_selected.functions[index],
+                                            0
+                                        ) {
                                         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL, function_cursor),
                                         true -> {
-                                            out_selected.functions[index] = selected;
                                             select_functions_loop(
                                                 abstract_program,
                                                 function_cursor + 1u64,
@@ -2593,7 +2597,7 @@ public machine select_range_with_workspace(
                                 true -> status,
                                 false -> {
                                     out_selected.entry = abstract_program.entry;
-                                    out_selected.external_imports = abstract_program.external_imports;
+                                    |publication|::copy_external_imports(@mutable out_selected.external_imports, @abstract_program.external_imports);
                                     out_selected.admitted = true;
                                     |selected_ir|::SELECT_OK
                                 }

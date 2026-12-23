@@ -133,6 +133,59 @@ public data ExternalImportTable [copy] {
     process_exit_import_index: u64;
 }
 
+public machine copy_external_imports(
+    destination: @mutable ExternalImportTable,
+    source: @ExternalImportTable
+) {
+    let entry_count: u64 = source.count;
+    let pool_len: u64 = source.name_len;
+    destination.darwin = source.darwin;
+    destination.count = entry_count;
+    destination.name_len = pool_len;
+    destination.has_process_exit = source.has_process_exit;
+    destination.process_exit_import_index = source.process_exit_import_index;
+    match entry_count <= source.entries.length && entry_count <= destination.entries.length {
+        true -> copy_entries(@mutable destination.entries[..entry_count], @source.entries[..entry_count], 0u64),
+        false -> {}
+    };
+    match pool_len <= source.name_pool.length && pool_len <= destination.name_pool.length {
+        true -> copy_names(@mutable destination.name_pool[..pool_len], @source.name_pool[..pool_len], 0u64),
+        false -> {}
+    };
+
+    machine copy_entries(
+        dst: @mutable [ExternalImportEntry],
+        src: @[ExternalImportEntry],
+        index: u64
+    )
+        requires index <= src.length && src.length == dst.length
+        terminates by src.length - index {
+        transition index < src.length {
+            true -> {
+                dst[index] = src[index];
+                copy_entries(dst, src, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine copy_names(
+        dst: @mutable [u8],
+        src: @[u8],
+        index: u64
+    )
+        requires index <= src.length && src.length == dst.length
+        terminates by src.length - index {
+        transition index < src.length {
+            true -> {
+                dst[index] = src[index];
+                copy_names(dst, src, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine reset_external_imports(
     table: @mutable ExternalImportTable
 ) {

@@ -175,7 +175,7 @@ public machine emit_batch(
     match first == 0 {
         true -> {
             workspace.selections = selections;
-            workspace.pending_imports = bound.external_imports;
+            |publication|::copy_external_imports(@mutable workspace.pending_imports, @bound.external_imports);
         },
         false -> {}
     };
