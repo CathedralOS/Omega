@@ -35,6 +35,34 @@ fn reserve_rows(
     Ok(())
 }
 
+pub(crate) fn fund_cells_from_budget(
+    lease: &mut Option<EvaluationStorageLease>,
+    account: Option<&EvaluationInvocationAccount>,
+    budget: &mut Option<EvaluationStorageLease>,
+    count: usize,
+) -> Result<(), TerminalInterpretError> {
+    if count == 0 {
+        return Ok(());
+    }
+    if let Some(budget) = budget.as_mut() {
+        let cells = u64::try_from(count).map_err(|_| malformed())?;
+        if let Some(target) = lease.as_mut() {
+            target
+                .absorb_cells(budget, cells)
+                .map_err(TerminalInterpretError::Storage)?;
+        } else {
+            *lease = Some(
+                budget
+                    .split_cells(cells)
+                    .map_err(TerminalInterpretError::Storage)?,
+            );
+        }
+    } else if account.is_some() {
+        reserve_rows(lease, account, count)?;
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 pub(crate) struct RuntimeRows<Key, Value> {
     rows: BTreeMap<Key, Value>,
@@ -71,6 +99,22 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
             btree_map::Entry::Occupied(mut entry) => Ok(Some(entry.insert(value))),
             btree_map::Entry::Vacant(entry) => {
                 reserve_row(&mut self.lease, self.account.as_ref())?;
+                entry.insert(value);
+                Ok(None)
+            }
+        }
+    }
+
+    pub(crate) fn insert_funded(
+        &mut self,
+        key: Key,
+        value: Value,
+        budget: &mut Option<EvaluationStorageLease>,
+    ) -> Result<Option<Value>, TerminalInterpretError> {
+        match self.rows.entry(key) {
+            btree_map::Entry::Occupied(mut entry) => Ok(Some(entry.insert(value))),
+            btree_map::Entry::Vacant(entry) => {
+                fund_cells_from_budget(&mut self.lease, self.account.as_ref(), budget, 1)?;
                 entry.insert(value);
                 Ok(None)
             }

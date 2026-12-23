@@ -669,6 +669,43 @@ impl EvaluationStorageLease {
         Ok(())
     }
 
+    pub fn split_cells(&mut self, cells: u64) -> Result<Self, EvaluationAccountingError> {
+        if cells > self.cells {
+            return Err(EvaluationAccountingError::LeaseReleaseExceedsReservation);
+        }
+        self.cells -= cells;
+        Ok(Self {
+            account: self.account.clone(),
+            cells,
+            payload_bytes: 0,
+        })
+    }
+
+    pub fn absorb_cells(
+        &mut self,
+        source: &mut Self,
+        cells: u64,
+    ) -> Result<(), EvaluationAccountingError> {
+        if cells == 0 {
+            return Ok(());
+        }
+        if !self.account.same_invocation(&source.account) {
+            return Err(EvaluationAccountingError::LeaseAccountMismatch);
+        }
+        if cells > source.cells {
+            return Err(EvaluationAccountingError::LeaseReleaseExceedsReservation);
+        }
+        let next =
+            self.cells
+                .checked_add(cells)
+                .ok_or(EvaluationAccountingError::CounterOverflow(
+                    EvaluationResource::LiveStorage,
+                ))?;
+        source.cells -= cells;
+        self.cells = next;
+        Ok(())
+    }
+
     pub fn truncate_cells(&mut self, retained: u64) {
         if retained >= self.cells {
             return;

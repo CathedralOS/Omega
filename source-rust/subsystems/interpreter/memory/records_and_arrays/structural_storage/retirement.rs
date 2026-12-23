@@ -865,7 +865,7 @@ impl TerminalExecution<'_> {
         }
     }
 
-    fn descriptor_cells_exist(&self, root: &StructuralRuntimePlace) -> bool {
+    pub(crate) fn descriptor_cells_exist(&self, root: &StructuralRuntimePlace) -> bool {
         if !self.may_have_descriptor_cells() {
             return false;
         }
@@ -878,6 +878,18 @@ impl TerminalExecution<'_> {
                     .next()
                     .is_some())
             || self.contains_resident_cells(root)
+    }
+
+    #[inline]
+    pub(crate) fn needs_descriptor_retirement(
+        &self,
+        value: &crate::boundary::values::TerminalStructuralValue,
+    ) -> bool {
+        if !self.may_have_descriptor_cells() {
+            return false;
+        }
+        let root = StructuralRuntimePlace::from(value);
+        !self.is_permanently_retained_entry_root(&root) && self.descriptor_cells_exist(&root)
     }
 
     pub(crate) fn contains_resident_cells(&self, root: &StructuralRuntimePlace) -> bool {

@@ -383,39 +383,59 @@ impl TerminalExecution<'_> {
         if parameters.len() != arguments.len() {
             return Err(malformed());
         }
-        let mut ordinary_parameters = Vec::new();
-        let mut ordinary_arguments = Vec::new();
-        let mut scalar_indices = Vec::new();
-        for (argument_index, (parameter, argument)) in parameters.iter().zip(arguments).enumerate()
-        {
-            let scalar_loan = matches!(
-                self.structural_declaration(parameter.structural_type)?
-                    .shape,
-                StructuralTypeShape::PrimitiveScalar(_)
-            ) && parameter.access != StructuralAccess::Owned;
-            if scalar_loan {
-                scalar_indices.push(argument_index);
-            } else {
-                ordinary_parameters.push(parameter.clone());
-                ordinary_arguments.push(argument.clone());
+        let mut has_scalar_loan = false;
+        for parameter in parameters {
+            if parameter.access != StructuralAccess::Owned
+                && matches!(
+                    self.structural_declaration(parameter.structural_type)?
+                        .shape,
+                    StructuralTypeShape::PrimitiveScalar(_)
+                )
+            {
+                has_scalar_loan = true;
+                break;
             }
         }
-        let mut resolved =
-            self.prepare_boundary_arguments(&ordinary_parameters, &ordinary_arguments)?;
-        for argument_index in scalar_indices {
-            let value = resolved.storage_inputs.capture_scalar(
-                self,
-                &parameters[argument_index],
-                &arguments[argument_index],
-                argument_index,
-                &mut resolved.local_identity_cursor,
-            )?;
-            resolved.values.insert(argument_index, value);
-            resolved.aggregate_backings.insert(argument_index, None);
-            resolved.byte_sequences.insert(argument_index, None);
-            resolved.primitive_loans.insert(argument_index, None);
-            resolved.element_views.insert(argument_index, None);
-        }
+        let mut resolved = if !has_scalar_loan {
+            self.prepare_boundary_arguments(parameters, arguments)?
+        } else {
+            let mut ordinary_parameters = Vec::with_capacity(parameters.len());
+            let mut ordinary_arguments = Vec::with_capacity(arguments.len());
+            let mut scalar_indices = Vec::new();
+            for (argument_index, (parameter, argument)) in
+                parameters.iter().zip(arguments).enumerate()
+            {
+                let scalar_loan = parameter.access != StructuralAccess::Owned
+                    && matches!(
+                        self.structural_declaration(parameter.structural_type)?
+                            .shape,
+                        StructuralTypeShape::PrimitiveScalar(_)
+                    );
+                if scalar_loan {
+                    scalar_indices.push(argument_index);
+                } else {
+                    ordinary_parameters.push(parameter.clone());
+                    ordinary_arguments.push(argument.clone());
+                }
+            }
+            let mut resolved =
+                self.prepare_boundary_arguments(&ordinary_parameters, &ordinary_arguments)?;
+            for argument_index in scalar_indices {
+                let value = resolved.storage_inputs.capture_scalar(
+                    self,
+                    &parameters[argument_index],
+                    &arguments[argument_index],
+                    argument_index,
+                    &mut resolved.local_identity_cursor,
+                )?;
+                resolved.values.insert(argument_index, value);
+                resolved.aggregate_backings.insert(argument_index, None);
+                resolved.byte_sequences.insert(argument_index, None);
+                resolved.primitive_loans.insert(argument_index, None);
+                resolved.element_views.insert(argument_index, None);
+            }
+            resolved
+        };
         // Deduplicate `storage_arguments` in a stack `u64` bitmask for the
         // common <= 64-parameter case to avoid allocating a flag vector.
         let mut requested_mask: u64 = 0;

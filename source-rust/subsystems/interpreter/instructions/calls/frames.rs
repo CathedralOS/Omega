@@ -146,6 +146,65 @@ impl TerminalExecution<'_> {
         self.push_call(caller)
     }
 
+    pub(crate) fn suspend_with_funded(
+        &mut self,
+        result: SuspendedCallResult,
+        loan_completions: Vec<terminal_psi::LoanCompletion>,
+        budget: &mut Option<build_model::accounting::EvaluationStorageLease>,
+    ) -> Result<&mut SuspendedCall, TerminalInterpretError> {
+        if result.resumes_after_operation() && self.next_operation.checked_add(1).is_none() {
+            return Err(malformed());
+        }
+        let frame_storage = match budget.as_mut() {
+            Some(budget) => Some(
+                budget
+                    .split_cells(1)
+                    .map_err(TerminalInterpretError::Storage)?,
+            ),
+            None => match self
+                .account
+                .as_ref()
+                .map(|account| account.reserve_storage(1, 0))
+                .transpose()
+            {
+                Ok(storage) => storage,
+                Err(error) => {
+                    self.failed_call_result = Some(result);
+                    return Err(TerminalInterpretError::Storage(error));
+                }
+            },
+        };
+        let next_values = match self.free_scalar_slabs.pop() {
+            Some(slab) => crate::storage::scalar_slots::ScalarSlots::with_recycled_slab(
+                self.account.as_ref(),
+                slab,
+            ),
+            None => crate::storage::scalar_slots::ScalarSlots::new(self.account.as_ref()),
+        };
+        let caller_values = std::mem::replace(&mut self.values, next_values);
+        let caller = SuspendedCall {
+            retired_structural_homes: std::mem::take(&mut self.retired_structural_homes),
+            access_view_occurrences: std::mem::take(&mut self.access_view_occurrences),
+            loan_completions,
+            values: caller_values,
+            structural_values: self.structural_values.take(),
+            linear_homes: self.linear_homes.take(),
+            aggregate_argument_backings: self.aggregate_argument_backings.take(),
+            byte_sequence_values: self.byte_sequence_values.take(),
+            primitive_loan_values: self.primitive_loan_values.take(),
+            scalar_array_values: self.scalar_array_values.take(),
+            element_view_values: self.element_view_values.take(),
+            live_affine_frontier: std::mem::take(&mut self.live_affine_frontier),
+            live_claims: std::mem::take(&mut self.live_claims),
+            current_machine: self.current_machine,
+            current: self.current,
+            next_operation: self.next_operation,
+            result,
+            _frame_storage: frame_storage,
+        };
+        self.push_call(caller)
+    }
+
     pub(crate) fn suspend_with_values(
         &mut self,
         result: SuspendedCallResult,

@@ -159,6 +159,10 @@ fn joining_sibling_leases_refuses_without_moving_either_reservation() {
         left.absorb(&mut right),
         Err(EvaluationAccountingError::LeaseAccountMismatch)
     );
+    assert_eq!(
+        left.absorb_cells(&mut right, 1),
+        Err(EvaluationAccountingError::LeaseAccountMismatch)
+    );
     assert_eq!(sponsor.live_storage_cells(), 3);
     assert_eq!(sponsor.live_payload_bytes(), 7);
     drop(right);
@@ -167,6 +171,32 @@ fn joining_sibling_leases_refuses_without_moving_either_reservation() {
     drop(left);
     assert_eq!(sponsor.live_storage_cells(), 0);
     assert_eq!(sponsor.live_payload_bytes(), 0);
+}
+
+#[test]
+fn splitting_and_absorbing_cells_transfers_reservation_without_recharging() {
+    let sponsor = sponsor(5, 8);
+    let invocation = sponsor.begin_invocation(terminal(), 10).unwrap();
+    let mut budget = invocation.reserve_storage(5, 0).unwrap();
+    let before = *invocation.snapshot().unwrap().record();
+
+    let mut first = budget.split_cells(2).unwrap();
+    assert_eq!(
+        budget.split_cells(4).unwrap_err(),
+        EvaluationAccountingError::LeaseReleaseExceedsReservation
+    );
+    first.absorb_cells(&mut budget, 2).unwrap();
+    assert_eq!(
+        first.absorb_cells(&mut budget, 2),
+        Err(EvaluationAccountingError::LeaseReleaseExceedsReservation)
+    );
+    assert_eq!(*invocation.snapshot().unwrap().record(), before);
+    assert_eq!(sponsor.live_storage_cells(), 5);
+
+    drop(budget);
+    assert_eq!(sponsor.live_storage_cells(), 4);
+    drop(first);
+    assert_eq!(sponsor.live_storage_cells(), 0);
 }
 
 #[test]
