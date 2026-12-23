@@ -25,7 +25,9 @@ machine scalar(
     pool: @|types|::TypePool,
     ty: u32
 ) -> bool8 {
-    ty == |types|::TYPE_UNIT || |types|::is_boolean_type(pool, ty) || |types|::is_numeric_type(pool, ty)
+    let kind: u8 = |types|::type_kind(pool, ty);
+    ty == |types|::TYPE_UNIT || |types|::is_boolean_type(pool, ty) || |types|::is_numeric_type(pool, ty) || kind == |types|::TY_KIND_NEVER || kind == |types|::TY_KIND_MATHEMATICAL_SORT
+        || kind == |types|::TY_KIND_MATHEMATICAL_INTEGER
 }
 
 machine reference_free(
@@ -105,7 +107,7 @@ machine next(
     let kind: u8 = |types|::type_kind(@facts.pool, carrier);
     let owner: u32 = |types|::type_data_a(@facts.pool, carrier);
     transition {
-        scalar(@facts.pool, carrier) -> Step::Finished,
+        scalar(@facts.pool, carrier) || |types|::is_erased_data_type(facts, carrier) -> Step::Finished,
         kind == |types|::TY_KIND_ARRAY || kind == |types|::TY_KIND_POLICY_INTEGER || kind == |types|::TY_KIND_CONST_INTEGER -> {
             transition cursor.field == 0 {
                 false -> Step::Finished,
