@@ -871,6 +871,54 @@ public machine test_boundary_and_comparison_settlement(
         2u64
     );
     require_true(f_roster_bad_scalar == |cmp|::CMP_ERR_OPERAND_TYPE_MISMATCH);
+    bufs.cmp_ops[0u64].left_scalar = |cmp|::CMP_SCALAR_F64;
+    bufs.cmp_ops[0u64].right_scalar = |cmp|::CMP_SCALAR_F64;
+    bufs.cmp_float_occs[0u64].format_scalar = |cmp|::CMP_SCALAR_F64;
+
+    // Unsorted module_machines / ops / digests / realizations still settle cleanly via linear fallback.
+    let tmp_m: u64 = bufs.cmp_mod_machines[0u64];
+    bufs.cmp_mod_machines[0u64] = bufs.cmp_mod_machines[1u64];
+    bufs.cmp_mod_machines[1u64] = tmp_m;
+    let tmp_d: u64 = bufs.cmp_digests[0u64];
+    bufs.cmp_digests[0u64] = bufs.cmp_digests[1u64];
+    bufs.cmp_digests[1u64] = tmp_d;
+    let tmp_r: |cmp|::RealizationRow = bufs.cmp_reals[0u64];
+    bufs.cmp_reals[0u64] = bufs.cmp_reals[1u64];
+    bufs.cmp_reals[1u64] = tmp_r;
+    let tmp_o: |cmp|::ComparisonOpRecord = bufs.cmp_ops[0u64];
+    bufs.cmp_ops[0u64] = bufs.cmp_ops[1u64];
+    bufs.cmp_ops[1u64] = tmp_o;
+    let unsorted_res: |cmp|::ComparisonSettlementOutcome = |cmp|::settle_comparison_occurrences(
+        @bufs.cmp_mod_machines[..],
+        2u64,
+        @bufs.cmp_ops[..],
+        2u64,
+        @bufs.cmp_digests[..],
+        2u64,
+        @bufs.cmp_reals[..],
+        2u64,
+        @bufs.cmp_scope[..],
+        2u64,
+        @mutable bufs.cmp_float_occs[..],
+        @mutable bufs.cmp_int_occs[..]
+    );
+    require_true(unsorted_res.status == |cmp|::CMP_OK && unsorted_res.float_len == 1u64 && unsorted_res.int_len == 1u64);
+
+    // Duplicate integer comparison occurrences disable the sorted skip and fail closed with CMP_ERR_DUPLICATE_OCC.
+    bufs.cmp_int_occs[1u64] = bufs.cmp_int_occs[0u64];
+    let i_roster_dup: u32 = |cmp|::validate_integer_comparison_roster(
+        @bufs.cmp_mod_machines[..],
+        2u64,
+        @bufs.cmp_ops[..],
+        2u64,
+        @bufs.cmp_digests[..],
+        2u64,
+        @bufs.cmp_int_occs[..],
+        2u64,
+        @bufs.cmp_scope[..],
+        2u64
+    );
+    require_true(i_roster_dup == |cmp|::CMP_ERR_DUPLICATE_OCC);
 }
 
 public machine test_native_proposal_projection_and_suppliers(
