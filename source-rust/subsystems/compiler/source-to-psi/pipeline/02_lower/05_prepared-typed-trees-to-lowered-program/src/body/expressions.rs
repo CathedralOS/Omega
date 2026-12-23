@@ -193,17 +193,6 @@ pub struct CollectionContract {
     pub extent: Option<semantic_vocabulary::ScalarTerm>,
 }
 
-/// Legacy resident reference metadata retained until PR 6D-2 removes the
-/// corresponding `terminal_psi::OperationKind::EstablishAccessReference` field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReadResidentReference {
-    pub extent_carrier: StructuralTypeId,
-    pub base: StructuralFieldId,
-    pub length: StructuralFieldId,
-    pub granted: DomainInstance,
-    pub resident: DomainInstance,
-}
-
 #[allow(dead_code)] // Lowered by `lower/`; awaiting `side_table_lowering` wiring.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BorrowWindow {
@@ -485,7 +474,6 @@ pub enum ExpressionKind {
     EstablishAccessReference {
         access: language_core::ReferenceAccess,
         place: Box<Expression>,
-        resident: Option<ReadResidentReference>,
     },
     /// Dereferences a reference into its backing without moving or dropping the borrow.
     Referent(Box<Expression>),
