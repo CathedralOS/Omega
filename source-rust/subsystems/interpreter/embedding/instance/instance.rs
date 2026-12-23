@@ -1184,7 +1184,8 @@ impl<T> BoundarySlots<T> {
         }
         let last_index = self.0.len() - 1;
         if last_index == 0 {
-            self.0.insert(0, (key, value));
+            self.0.push((key, value));
+            self.0.rotate_right(1);
             return None;
         }
         match self.0[0].0.cmp(&key) {
@@ -1192,19 +1193,23 @@ impl<T> BoundarySlots<T> {
                 return Some(std::mem::replace(&mut self.0[0].1, value));
             }
             std::cmp::Ordering::Greater => {
-                self.0.insert(0, (key, value));
+                self.0.push((key, value));
+                self.0.rotate_right(1);
                 return None;
             }
             std::cmp::Ordering::Less => {}
         }
         if last_index <= 1 {
-            self.0.insert(1, (key, value));
+            self.0.push((key, value));
+            self.0[1..].rotate_right(1);
             return None;
         }
         match self.0[1..last_index].binary_search_by_key(&key, |(id, _)| *id) {
             Ok(offset) => Some(std::mem::replace(&mut self.0[offset + 1].1, value)),
             Err(offset) => {
-                self.0.insert(offset + 1, (key, value));
+                let insert_at = offset + 1;
+                self.0.push((key, value));
+                self.0[insert_at..].rotate_right(1);
                 None
             }
         }

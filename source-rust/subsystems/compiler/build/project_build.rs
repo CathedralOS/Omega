@@ -81,9 +81,9 @@ pub use planning::registered_tests::{RegisteredTestPlan, TestExecution};
 pub use planning::source::build_recheck_test_support;
 pub use planning::source::{
     AssembledPlanningStage, OwedBuildRecheck, PendingProduct, PlannedProduct, PlanningRequest,
-    PlanningSources, PreparedPlanningStage, SpeculativeBuildRecheck, assemble_in_project,
-    finish_assembled_in_project, prepare, prepare_in_project, rechecks_outlive_caller,
-    with_build_rechecks,
+    PlanningSources, PreparedPlanningStage, PreparedProductSyntax, SpeculativeBuildRecheck,
+    assemble_in_project, finish_assembled_in_project, prepare, prepare_in_project,
+    rechecks_outlive_caller, with_build_rechecks,
 };
 pub use planning::wave_scheduler::{PackageId, PackageJobQueue, PackageWaves, WaveScheduleError};
 pub use source_compiler::AutomaticDischargeMode;
@@ -251,7 +251,7 @@ impl SettledDependency {
     pub fn prepare_product_syntax_closure(
         &self,
         inputs: &PackageCompilationInputs,
-    ) -> Option<artifacts::compile_timings::CompileTimings> {
+    ) -> Option<PreparedProductSyntax> {
         if self.require_own_graph(inputs).is_err() {
             return None;
         }
@@ -266,7 +266,7 @@ impl SettledDependency {
         inputs: PackageCompilationInputs,
         scope: DependencyCheck,
         speculative: Option<SpeculativeBuildRecheck>,
-        prepared_timings: Option<artifacts::compile_timings::CompileTimings>,
+        prepared_syntax: Option<PreparedProductSyntax>,
     ) -> Result<PendingProduct, CompileFailure> {
         self.require_own_graph(&inputs)?;
         let mut evaluated = self.evaluated.clone();
@@ -282,12 +282,7 @@ impl SettledDependency {
             .as_ref()
             .ok_or_else(|| refusal("restored bundled Build has no live planning source".into()))?
             .clone();
-        source.open_pending_with_speculative(
-            evaluated,
-            Some(&inputs),
-            speculative,
-            prepared_timings,
-        )
+        source.open_pending_with_speculative(evaluated, Some(&inputs), speculative, prepared_syntax)
     }
 
     /// Opens the Product while an idle worker rechecks this Build on the Product's

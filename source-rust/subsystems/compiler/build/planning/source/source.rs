@@ -39,9 +39,18 @@ pub use build_recheck::{
     OwedBuildRecheck, PendingProduct, SpeculativeBuildRecheck, rechecks_outlive_caller,
     with_build_rechecks,
 };
+
+/// Prepared Product import closure, isolated source preparation, and timings
+/// produced concurrently with dependency handoff opening and adopted on match.
+pub struct PreparedProductSyntax {
+    closure: PreparedSyntaxClosure,
+    preparation: SourcePreparation,
+    timings: CompileTimings,
+}
 use diagnostics::Diagnostic;
 use package_compilation::source_assembly::{
-    AssembledSyntax, DeferredProductSources, ImmutableSourceParseCheckpoint, ProductEntrySources,
+    AssembledSyntax, DeferredProductSources, ImmutableSourceParseCheckpoint, PreparedSyntaxClosure,
+    ProductEntrySources,
 };
 use package_compilation::source_imports::SuppliedBuildLibrary;
 use package_compilation::{BuildExecutionInputs, CapturedLocalSource, PackageCompilationInputs};
@@ -1141,30 +1150,42 @@ impl PlanningSource {
         mut self,
         evaluated: &EvaluatedBuild,
         inputs: &PackageCompilationInputs,
-    ) -> Option<CompileTimings> {
+    ) -> Option<PreparedProductSyntax> {
+        if !evaluated.configuration.generated_sources.is_empty() {
+            return None;
+        }
         self.preparation = self.preparation.fork_catalogue().ok()?;
-        let mut catalogue = self.preparation.catalogue().ok()?;
         let mut timings = if self.timings.is_enabled() {
             CompileTimings::enabled()
         } else {
             CompileTimings::default()
         };
-        self.deferred
-            .prepare_syntax_closure(
-                inputs,
-                ProductEntrySources {
-                    bindings: &evaluated.configuration.root_binding_requests,
-                    has_registered_tests: evaluated.configuration.entry_schema.has_registered_tests,
-                    exclude_product_subject: false,
-                    is_shared_library: evaluated.configuration.entry_schema.shared_library(),
-                },
-                &evaluated.configuration.generated_sources,
-                &evaluated.configuration.declared_product_selections,
-                &mut timings,
-                &mut catalogue,
-            )
-            .ok()?;
-        Some(timings)
+        let closure = {
+            let mut catalogue = self.preparation.catalogue().ok()?;
+            self.deferred
+                .prepare_syntax_closure(
+                    inputs,
+                    ProductEntrySources {
+                        bindings: &evaluated.configuration.root_binding_requests,
+                        has_registered_tests: evaluated
+                            .configuration
+                            .entry_schema
+                            .has_registered_tests,
+                        exclude_product_subject: false,
+                        is_shared_library: evaluated.configuration.entry_schema.shared_library(),
+                    },
+                    &evaluated.configuration.generated_sources,
+                    &evaluated.configuration.declared_product_selections,
+                    &mut timings,
+                    &mut catalogue,
+                )
+                .ok()?
+        };
+        Some(PreparedProductSyntax {
+            closure,
+            preparation: self.preparation,
+            timings,
+        })
     }
 
     /// Open the Product and adopt `speculative` if its canonical Build-scope
@@ -1175,20 +1196,23 @@ impl PlanningSource {
         evaluated: EvaluatedBuild,
         inputs: Option<&PackageCompilationInputs>,
         speculative: Option<SpeculativeBuildRecheck>,
-        prepared_timings: Option<CompileTimings>,
+        prepared_syntax: Option<PreparedProductSyntax>,
     ) -> Result<PendingProduct, CompileFailure> {
-        let skip_initial_preparse = prepared_timings.is_some();
-        if let Some(measured) = &prepared_timings
-            && measured.is_enabled()
-        {
-            self.timings.extend(measured);
-        }
-        let product = self.open_unchecked_with_preparse(
+        let prepared_closure = if let Some(prepared) = prepared_syntax {
+            if prepared.timings.is_enabled() {
+                self.timings.extend(&prepared.timings);
+            }
+            self.preparation = prepared.preparation;
+            Some(prepared.closure)
+        } else {
+            None
+        };
+        let product = self.open_unchecked_with_prepared_closure(
             evaluated,
             inputs,
             false,
             true,
-            skip_initial_preparse,
+            prepared_closure,
         )?;
         let owed = BuildRecheck::owed_by(&product).map(|(recheck, owed)| {
             if let Some(adopted) = speculative.and_then(|spec| spec.into_owed_if_matches(&recheck))
@@ -1259,22 +1283,22 @@ impl PlanningSource {
         exclude_product_subject: bool,
         observe_file_imports: bool,
     ) -> Result<PlannedProduct, CompileFailure> {
-        self.open_unchecked_with_preparse(
+        self.open_unchecked_with_prepared_closure(
             evaluated,
             inputs,
             exclude_product_subject,
             observe_file_imports,
-            false,
+            None,
         )
     }
 
-    fn open_unchecked_with_preparse(
+    fn open_unchecked_with_prepared_closure(
         mut self,
         evaluated: EvaluatedBuild,
         inputs: Option<&PackageCompilationInputs>,
         exclude_product_subject: bool,
         observe_file_imports: bool,
-        skip_initial_preparse: bool,
+        prepared_closure: Option<PreparedSyntaxClosure>,
     ) -> Result<PlannedProduct, CompileFailure> {
         for library in self.supplied_libraries.iter() {
             let joined = inputs.ok_or_else(|| {
@@ -1297,7 +1321,7 @@ impl PlanningSource {
                 &evaluated.interpreter_providers,
                 &mut self.timings,
                 &mut *self.preparation.catalogue()?,
-                skip_initial_preparse,
+                prepared_closure,
             )
             .map_err(|diagnostics| {
                 CompileFailure::source_completion(
