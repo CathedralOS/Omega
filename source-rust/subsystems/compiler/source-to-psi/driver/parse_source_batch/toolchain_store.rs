@@ -1,14 +1,15 @@
-// In-process store of `SourceId`-independent `SourceOrigin::Toolchain` parses keyed by source-byte digest.
+// In-process store of `SourceId`-independent `SourceOrigin::Toolchain` parses
+// keyed by exact source length, fast non-crypto fingerprint, and exact source bytes.
 
 use super::RetainedSourceParse;
-use crate::driver::core_store;
+use std::cmp::Ordering;
 use std::sync::{Arc, RwLock};
 
-const SOURCE_DOMAIN: &[u8] = b"omega-toolchain-parse-source-v1";
 const MAX_IN_PROCESS_UNITS: usize = 512;
 
 struct RetainedParseSlot {
-    digest: [u8; 32],
+    source_len: usize,
+    fingerprint: u64,
     unit: Arc<RetainedSourceParse>,
 }
 
@@ -20,32 +21,72 @@ pub(crate) fn clear_in_process_parses() {
     }
 }
 
+#[inline]
+fn fast_source_fingerprint(bytes: &[u8]) -> u64 {
+    const MIX_PRIME: u64 = 0x9e37_79b9_7f4a_7c15;
+    const FINAL_MIX: u64 = 0xbf58_476d_1ce4_e5b9;
+    let mut state = (bytes.len() as u64).wrapping_mul(MIX_PRIME);
+    let (word_chunks, tail) = bytes.as_chunks::<8>();
+    for chunk in word_chunks {
+        let word = u64::from_le_bytes(*chunk);
+        state = (state ^ word).rotate_left(27).wrapping_mul(MIX_PRIME);
+    }
+    if !tail.is_empty() {
+        let mut tail_bytes = [0u8; 8];
+        tail_bytes[..tail.len()].copy_from_slice(tail);
+        let word = u64::from_le_bytes(tail_bytes);
+        state = (state ^ word).rotate_left(27).wrapping_mul(MIX_PRIME);
+    }
+    state ^= state >> 30;
+    state = state.wrapping_mul(FINAL_MIX);
+    state ^ (state >> 27)
+}
+
+#[inline]
+fn compare_slot(
+    entry: &RetainedParseSlot,
+    source_len: usize,
+    fingerprint: u64,
+    source: &str,
+) -> Ordering {
+    entry
+        .source_len
+        .cmp(&source_len)
+        .then_with(|| entry.fingerprint.cmp(&fingerprint))
+        .then_with(|| entry.unit.source().as_ref().cmp(source))
+}
+
 fn lookup_retained_parse(
     entries: &[RetainedParseSlot],
-    digest: &[u8; 32],
+    source_len: usize,
+    fingerprint: u64,
     source: &str,
 ) -> Option<Arc<RetainedSourceParse>> {
     let index = entries
-        .binary_search_by(|entry| entry.digest.cmp(digest))
+        .binary_search_by(|entry| compare_slot(entry, source_len, fingerprint, source))
         .ok()?;
-    let unit = &entries[index].unit;
-    (unit.source().as_ref() == source).then(|| Arc::clone(unit))
+    Some(Arc::clone(&entries[index].unit))
 }
 
 fn insert_retained_parse_sorted(
     entries: &mut Vec<RetainedParseSlot>,
-    digest: [u8; 32],
+    source_len: usize,
+    fingerprint: u64,
     unit: &Arc<RetainedSourceParse>,
 ) {
-    let Err(insert_index) = entries.binary_search_by(|entry| entry.digest.cmp(&digest)) else {
+    let source = unit.source().as_ref();
+    let Err(insert_index) =
+        entries.binary_search_by(|entry| compare_slot(entry, source_len, fingerprint, source))
+    else {
         return;
     };
     let slot = RetainedParseSlot {
-        digest,
+        source_len,
+        fingerprint,
         unit: Arc::clone(unit),
     };
     if entries.len() == MAX_IN_PROCESS_UNITS {
-        // Evict the old minimum. Only entries below the new digest move.
+        // Evict the old minimum. Only entries below the new key move.
         entries[0] = slot;
         if insert_index > 1 {
             entries[..insert_index].rotate_left(1);
@@ -59,17 +100,18 @@ fn insert_retained_parse_sorted(
 }
 
 pub(super) struct ParseRequest<'source> {
-    pub slot: usize,  // Caller's batch index where the retained unit should be written.
-    digest: [u8; 32], // Domain-hashed over exact source bytes to index the in-process table.
+    pub slot: usize, // Caller's batch index where the retained unit should be written.
+    source_len: usize,
+    fingerprint: u64, // Fast non-crypto ordering key; hits always check exact source text equality.
     source: &'source Arc<str>,
 }
 
 impl<'source> ParseRequest<'source> {
     pub(super) fn new(slot: usize, source: &'source Arc<str>) -> Self {
-        let digest = core_store::core_artifact_digest(SOURCE_DOMAIN, &[source.as_bytes()]);
         Self {
             slot,
-            digest,
+            source_len: source.len(),
+            fingerprint: fast_source_fingerprint(source.as_bytes()),
             source,
         }
     }
@@ -82,7 +124,12 @@ pub(super) fn load_retained_parses(
     // Keep misses in request order. A poisoned lock leaves every request to parse fresh.
     if let Ok(entries) = RETAINED_PARSES.read() {
         requests.retain(|request| {
-            if let Some(unit) = lookup_retained_parse(&entries, &request.digest, request.source) {
+            if let Some(unit) = lookup_retained_parse(
+                &entries,
+                request.source_len,
+                request.fingerprint,
+                request.source,
+            ) {
                 units[request.slot] = Some(unit);
                 false
             } else {
@@ -99,7 +146,12 @@ pub(super) fn store_retained_parses(
     if let Ok(mut guard) = RETAINED_PARSES.write() {
         for request in requests {
             if let Some(unit) = &units[request.slot] {
-                insert_retained_parse_sorted(&mut guard, request.digest, unit);
+                insert_retained_parse_sorted(
+                    &mut guard,
+                    request.source_len,
+                    request.fingerprint,
+                    unit,
+                );
             }
         }
     }
@@ -132,41 +184,42 @@ mod tests {
 
     #[test]
     fn sorted_store_checks_full_identity_and_evicts_only_the_old_minimum() {
-        fn digest(number: usize) -> [u8; 32] {
-            let mut digest = [0; 32];
-            digest[24..].copy_from_slice(&(number as u64).to_be_bytes());
-            digest
-        }
-
         let source = "data Item {}";
         let unit = Arc::new(parse_sample(source));
         let other = Arc::new(parse_sample("data Else {}"));
         let mut entries = Vec::new();
-        assert!(lookup_retained_parse(&entries, &digest(2), source).is_none());
+        assert!(lookup_retained_parse(&entries, source.len(), 2, source).is_none());
         for number in (1..=MAX_IN_PROCESS_UNITS).rev() {
-            insert_retained_parse_sorted(&mut entries, digest(number * 2), &unit);
+            insert_retained_parse_sorted(&mut entries, source.len(), (number * 2) as u64, &unit);
         }
         let storage = entries.as_ptr();
-        let middle = digest(512);
-        insert_retained_parse_sorted(&mut entries, middle, &other);
-        assert!(lookup_retained_parse(&entries, &digest(2), source).is_some());
-        assert!(lookup_retained_parse(&entries, &middle, "data Else {}").is_none());
-        assert!(lookup_retained_parse(&entries, &digest(513), source).is_none());
-        let hit = lookup_retained_parse(&entries, &middle, source).unwrap();
+        let middle = 512u64;
+        // Same `(source_len, fingerprint)` with different source text must coexist cleanly,
+        // evicting the previous minimum (`fingerprint = 2`).
+        insert_retained_parse_sorted(&mut entries, other.source().len(), middle, &other);
+        assert!(lookup_retained_parse(&entries, source.len(), 2, source).is_none());
+        let other_hit =
+            lookup_retained_parse(&entries, other.source().len(), middle, other.source()).unwrap();
+        assert!(Arc::ptr_eq(&other_hit, &other));
+        assert!(lookup_retained_parse(&entries, source.len(), 513, source).is_none());
+        let hit = lookup_retained_parse(&entries, source.len(), middle, source).unwrap();
         assert!(Arc::ptr_eq(&hit, &unit));
 
-        for (incoming, evicted) in [(513, 2), (1, 4), (3, 1), (1025, 3)] {
-            insert_retained_parse_sorted(&mut entries, digest(incoming), &unit);
-            assert_eq!(entries.len(), 512);
+        for (incoming, evicted) in [(513u64, 4u64), (1, 6), (3, 1), (1025, 3)] {
+            insert_retained_parse_sorted(&mut entries, source.len(), incoming, &unit);
+            assert_eq!(entries.len(), MAX_IN_PROCESS_UNITS);
             assert_eq!(entries.as_ptr(), storage);
-            assert!(
-                entries
-                    .windows(2)
-                    .all(|pair| pair[0].digest < pair[1].digest)
-            );
-            assert!(lookup_retained_parse(&entries, &digest(incoming), source).is_some());
-            assert!(lookup_retained_parse(&entries, &digest(evicted), source).is_none());
-            assert!(lookup_retained_parse(&entries, &middle, source).is_some());
+            assert!(entries.windows(2).all(|pair| {
+                compare_slot(
+                    &pair[0],
+                    pair[1].source_len,
+                    pair[1].fingerprint,
+                    pair[1].unit.source(),
+                ) == Ordering::Less
+            }));
+            assert!(lookup_retained_parse(&entries, source.len(), incoming, source).is_some());
+            assert!(lookup_retained_parse(&entries, source.len(), evicted, source).is_none());
+            assert!(lookup_retained_parse(&entries, source.len(), middle, source).is_some());
         }
     }
 }

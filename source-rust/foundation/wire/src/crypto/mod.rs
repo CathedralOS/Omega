@@ -1,7 +1,8 @@
-// We provide three pure-safe (`#![forbid(unsafe_code)]`, inherited from the
-// crate root) in-tree hash implementations shared across `source-rust/` crates:
+// We provide three in-tree hash implementations shared across `source-rust/`
+// crates under crate-level `#![deny(unsafe_code)]`:
 // - `blake3`: primary 256-bit content-identity hash with single-block/single-chunk
-//   fast paths and 4/8-way lane-parallel chunk compression.
+//   fast paths, scoped 8-way AVX2 / 4-way SSE4.1 / 4-way NEON chunk-compression
+//   kernels, and a pure-safe scalar fallback.
 // - `sha256`: FIPS 180-4 SHA-256 retained for externally mandated commitments
 //   (Mach-O ad-hoc `LC_CODE_SIGNATURE` page hashes, Git SHA-256 object
 //   identities, and bundled store keys).

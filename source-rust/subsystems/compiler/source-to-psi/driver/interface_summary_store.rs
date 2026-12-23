@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::cmp::Ordering;
 use std::sync::{Arc, Mutex};
 
 use checked_program_to_psi::Section6InterfaceBundle;
@@ -75,7 +76,7 @@ impl UpstreamInterfaceLoadOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetainedUpstreamInterface {
     pub package_name: String,
-    pub package_key: [u8; 32], // Domain-hashed over compiler identity, package name, and sorted upstream sources.
+    pub package_key: [u8; 32], // Admitted Section 6 `content_sha256` commitment (or explicit caller key via `admit_section6_interface_bytes`).
     pub admitted: AdmittedInterfaceSummary,
     pub section6_bytes: Vec<u8>, // Verified `PSISUM\0\0` wire bytes.
     pub aligned_summaries: AlignedMachineSummaryBuffer, // 64-byte-aligned `PSIALN\0\0` table for zero-copy views.
@@ -113,8 +114,15 @@ impl RetainedUpstreamInterface {
     }
 }
 
+struct StructuralPackageKey {
+    package_name: Box<str>,
+    total_source_bytes: usize,
+    fingerprint: u64,
+    ordered_sources: Box<[(Box<str>, Box<str>)]>,
+}
+
 struct RetainedInterfaceSlot {
-    key: [u8; 32],
+    key: StructuralPackageKey,
     interface: Arc<RetainedUpstreamInterface>,
 }
 
@@ -127,18 +135,81 @@ pub fn clear_in_process_interface_summaries() {
     }
 }
 
+fn sort_upstream_sources<'a>(
+    upstream_sources: &[UpstreamSourceUnit<'a>],
+) -> (Vec<UpstreamSourceUnit<'a>>, usize, u64) {
+    const MIX_PRIME: u64 = 0x9e37_79b9_7f4a_7c15;
+    const FINAL_MIX: u64 = 0xbf58_476d_1ce4_e5b9;
+    let mut ordered: Vec<UpstreamSourceUnit<'a>> = upstream_sources.to_vec();
+    ordered.sort_by(|left, right| {
+        left.relative_path
+            .cmp(right.relative_path)
+            .then_with(|| left.source_text.cmp(right.source_text))
+    });
+    let mut total_source_bytes = 0usize;
+    let mut state = (ordered.len() as u64).wrapping_mul(MIX_PRIME);
+    for unit in &ordered {
+        total_source_bytes = total_source_bytes.saturating_add(unit.source_text.len());
+        for segment in [unit.relative_path.as_bytes(), unit.source_text.as_bytes()] {
+            state = (state ^ (segment.len() as u64))
+                .rotate_left(27)
+                .wrapping_mul(MIX_PRIME);
+            let (word_chunks, tail) = segment.as_chunks::<8>();
+            for chunk in word_chunks {
+                let word = u64::from_le_bytes(*chunk);
+                state = (state ^ word).rotate_left(27).wrapping_mul(MIX_PRIME);
+            }
+            if !tail.is_empty() {
+                let mut tail_bytes = [0u8; 8];
+                tail_bytes[..tail.len()].copy_from_slice(tail);
+                let word = u64::from_le_bytes(tail_bytes);
+                state = (state ^ word).rotate_left(27).wrapping_mul(MIX_PRIME);
+            }
+        }
+    }
+    state ^= state >> 30;
+    state = state.wrapping_mul(FINAL_MIX);
+    let fingerprint = state ^ (state >> 27);
+    (ordered, total_source_bytes, fingerprint)
+}
+
+fn compare_package_key(
+    slot_key: &StructuralPackageKey,
+    package_name: &str,
+    total_source_bytes: usize,
+    fingerprint: u64,
+    ordered: &[UpstreamSourceUnit<'_>],
+) -> Ordering {
+    slot_key
+        .package_name
+        .as_ref()
+        .cmp(package_name)
+        .then_with(|| slot_key.total_source_bytes.cmp(&total_source_bytes))
+        .then_with(|| slot_key.fingerprint.cmp(&fingerprint))
+        .then_with(|| slot_key.ordered_sources.len().cmp(&ordered.len()))
+        .then_with(|| {
+            for ((left_path, left_source), right) in
+                slot_key.ordered_sources.iter().zip(ordered.iter())
+            {
+                let ord = left_path
+                    .as_ref()
+                    .cmp(right.relative_path)
+                    .then_with(|| left_source.as_ref().cmp(right.source_text));
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+            Ordering::Equal
+        })
+}
+
 /// Computes the deterministic cryptographic store key binding compiler identity,
 /// package name, and exact sorted upstream source paths and bytes.
 pub fn package_interface_source_key(
     package_name: &str,
     upstream_sources: &[UpstreamSourceUnit<'_>],
 ) -> [u8; 32] {
-    let mut ordered: Vec<UpstreamSourceUnit<'_>> = upstream_sources.to_vec();
-    ordered.sort_by(|left, right| {
-        left.relative_path
-            .cmp(right.relative_path)
-            .then_with(|| left.source_text.cmp(right.source_text))
-    });
+    let (ordered, _, _) = sort_upstream_sources(upstream_sources);
     let compiler_id = core_store::compiler_binary_identity();
     let mut segments: Vec<&[u8]> = Vec::with_capacity(2 + ordered.len() * 2);
     segments.push(compiler_id.as_bytes());
@@ -150,21 +221,59 @@ pub fn package_interface_source_key(
     core_store::core_artifact_digest(KEY_DOMAIN, &segments)
 }
 
-fn lookup_in_process(key: &[u8; 32]) -> Option<Arc<RetainedUpstreamInterface>> {
+fn lookup_in_process(
+    package_name: &str,
+    total_source_bytes: usize,
+    fingerprint: u64,
+    ordered: &[UpstreamSourceUnit<'_>],
+) -> Option<Arc<RetainedUpstreamInterface>> {
     let entries = IN_PROCESS_INTERFACES.lock().ok()?;
-    let index = entries.binary_search_by(|slot| slot.key.cmp(key)).ok()?;
+    let index = entries
+        .binary_search_by(|slot| {
+            compare_package_key(
+                &slot.key,
+                package_name,
+                total_source_bytes,
+                fingerprint,
+                ordered,
+            )
+        })
+        .ok()?;
     Some(Arc::clone(&entries[index].interface))
 }
 
-fn insert_in_process_sorted(key: [u8; 32], interface: &Arc<RetainedUpstreamInterface>) {
+fn insert_in_process_sorted(
+    package_name: &str,
+    total_source_bytes: usize,
+    fingerprint: u64,
+    ordered: &[UpstreamSourceUnit<'_>],
+    interface: &Arc<RetainedUpstreamInterface>,
+) {
     let Ok(mut entries) = IN_PROCESS_INTERFACES.lock() else {
         return;
     };
-    match entries.binary_search_by(|slot| slot.key.cmp(&key)) {
+    match entries.binary_search_by(|slot| {
+        compare_package_key(
+            &slot.key,
+            package_name,
+            total_source_bytes,
+            fingerprint,
+            ordered,
+        )
+    }) {
         Ok(existing) => {
             entries[existing].interface = Arc::clone(interface);
         }
         Err(insert_index) => {
+            let key = StructuralPackageKey {
+                package_name: package_name.into(),
+                total_source_bytes,
+                fingerprint,
+                ordered_sources: ordered
+                    .iter()
+                    .map(|unit| (unit.relative_path.into(), unit.source_text.into()))
+                    .collect(),
+            };
             let slot = RetainedInterfaceSlot {
                 key,
                 interface: Arc::clone(interface),
@@ -301,7 +410,8 @@ pub fn store_retained_upstream_interface(
     upstream_sources: &[UpstreamSourceUnit<'_>],
     bundle: &Section6InterfaceBundle,
 ) -> Result<Arc<RetainedUpstreamInterface>, InterfaceStoreMissReason> {
-    let package_key = package_interface_source_key(package_name, upstream_sources);
+    let (ordered, total_source_bytes, fingerprint) = sort_upstream_sources(upstream_sources);
+    let package_key = *bundle.trust_artifact().expected_content_sha256.as_bytes();
     let summary_policy = InterfaceSummaryTrustPolicy::authorize_exact(bundle.trust_artifact());
     let aligned_policy =
         InterfaceSummaryTrustPolicy::authorize_exact(bundle.aligned_trust_artifact());
@@ -313,7 +423,13 @@ pub fn store_retained_upstream_interface(
         &summary_policy,
         &aligned_policy,
     )?);
-    insert_in_process_sorted(package_key, &verified);
+    insert_in_process_sorted(
+        package_name,
+        total_source_bytes,
+        fingerprint,
+        &ordered,
+        &verified,
+    );
     Ok(verified)
 }
 
@@ -325,8 +441,9 @@ pub fn load_retained_upstream_interface(
     package_name: &str,
     upstream_sources: &[UpstreamSourceUnit<'_>],
 ) -> Result<Arc<RetainedUpstreamInterface>, InterfaceStoreMissReason> {
-    let package_key = package_interface_source_key(package_name, upstream_sources);
-    lookup_in_process(&package_key).ok_or(InterfaceStoreMissReason::NotStored)
+    let (ordered, total_source_bytes, fingerprint) = sort_upstream_sources(upstream_sources);
+    lookup_in_process(package_name, total_source_bytes, fingerprint, &ordered)
+        .ok_or(InterfaceStoreMissReason::NotStored)
 }
 
 /// Loads an unchanged upstream package's Section 6 interface in O(interface size),
@@ -525,6 +642,29 @@ mod tests {
             load_retained_upstream_interface("test_pkg_in_process", &units_v2),
             Err(InterfaceStoreMissReason::NotStored)
         );
+        // Different package name misses even with identical sources.
+        assert_eq!(
+            load_retained_upstream_interface("test_pkg_other_name", &units_v1),
+            Err(InterfaceStoreMissReason::NotStored)
+        );
+        // Identical sources passed in a different order hit via canonical sorting.
+        let units_multi_a = [
+            UpstreamSourceUnit {
+                relative_path: "a.omg",
+                source_text: &upstream_v1,
+            },
+            UpstreamSourceUnit {
+                relative_path: "b.omg",
+                source_text: "public machine helper() -> u64 { 1 }",
+            },
+        ];
+        let units_multi_b = [units_multi_a[1], units_multi_a[0]];
+        let stored_multi =
+            store_retained_upstream_interface("test_pkg_order", &units_multi_a, &bundle)
+                .expect("store multi succeeds");
+        let loaded_multi = load_retained_upstream_interface("test_pkg_order", &units_multi_b)
+            .expect("reordered upstream sources must hit");
+        assert_eq!(*loaded_multi, *stored_multi);
     }
 
     #[test]
