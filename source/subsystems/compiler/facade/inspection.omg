@@ -19,6 +19,11 @@ public data InspectionArtifact [copy] {
     written: u64;
     fingerprint: [u8; 32];
     optimizations: [u8; 32];
+    diagnostic_step: u8;
+    diagnostic_code: u8;
+    diagnostic_machine: u64;
+    diagnostic_inst: u64;
+    diagnostic_op: u8;
 }
 
 public machine bound_request(
@@ -51,7 +56,12 @@ public machine publish_for_inspection(
         ok: artifact.ok,
         written: artifact.written,
         fingerprint: artifact.fingerprint,
-        optimizations: artifact.optimizations
+        optimizations: artifact.optimizations,
+        diagnostic_step: artifact.diagnostic_step,
+        diagnostic_code: artifact.diagnostic_code,
+        diagnostic_machine: artifact.diagnostic_machine,
+        diagnostic_inst: artifact.diagnostic_inst,
+        diagnostic_op: artifact.diagnostic_op
     }
 }
 

@@ -523,46 +523,131 @@ machine all_fields_erased(
     }
 }
 
-machine plain_linear_retirable(
+data PushResult [copy] {
+    ok: bool8;
+    depth: u64;
+}
+
+machine push_structural_field(
     input: @|codec|::CanonicalPublishInput,
-    id: u64
-) -> bool8 {
+    type_id: u64,
+    pending: @mutable [u64],
+    depth: u64
+) -> PushResult
+    requires depth <= pending.length
+    ensures result.depth <= pending.length {
+    transition all_fields_erased(input, type_id, 4u64) {
+        true -> PushResult { ok: true, depth: depth },
+        false ->
+            match depth < pending.length {
+                true -> {
+                    pending[depth] = type_id;
+                    PushResult { ok: true, depth: depth + 1u64 }
+                },
+                false -> PushResult { ok: false, depth: depth }
+            }
+    }
+}
+
+machine push_fields(
+    input: @|codec|::CanonicalPublishInput,
+    first: u64,
+    remaining: u64,
+    pending: @mutable [u64],
+    depth: u64
+) -> PushResult
+    requires depth <= pending.length
+    ensures result.depth <= pending.length
+    terminates by remaining {
+    let at: u64 = (first +| remaining) -| 1u64;
     transition {
-        id == 0 || id > input.structural_type_count || id > input.structural_types.length -> false,
+        remaining == 0u64 -> PushResult { ok: true, depth: depth },
+        at >= input.structural_field_count || at >= input.structural_fields.length -> PushResult { ok: false, depth: depth },
         _ -> {
-            let ty: |codec|::PublishedStructuralTypeSpec = input.structural_types[id - 1];
-            ty.id == id && ty.shape_tag == |types|::TAG_RECORD_PACKED && scan_fields(input, ty.first_field, ty.field_count)
+            let field: |codec|::PublishedStructuralField = input.structural_fields[at];
+            let step: PushResult = match field.relevance == |fields|::TAG_RELEVANCE_ERASED {
+                true -> PushResult { ok: true, depth: depth },
+                false ->
+                    match field.field_type {
+                        |fields|::FieldType::Scalar { .. } -> PushResult { ok: true, depth: depth },
+                        |fields|::FieldType::Structural { type_id } -> push_structural_field(input, type_id, pending, depth),
+                        _ -> PushResult { ok: false, depth: depth }
+                    }
+            };
+            transition step.ok && step.depth <= pending.length {
+                true -> push_fields(input, first, remaining - 1u64, pending, step.depth),
+                false -> PushResult { ok: false, depth: depth }
+            }
         }
     }
+}
 
-    machine scan_fields(
-        input: @|codec|::CanonicalPublishInput,
-        first: u64,
-        remaining: u64
-    ) -> bool8
-        terminates by remaining {
-        let at: u64 = (first +| remaining) -| 1;
-        transition {
-            remaining == 0 -> true,
-            at >= input.structural_field_count || at >= input.structural_fields.length -> false,
-            _ -> {
-                let field: |codec|::PublishedStructuralField = input.structural_fields[at];
-                let ok: bool8 = match {
-                    field.relevance == |fields|::TAG_RELEVANCE_ERASED -> true,
-                    _ ->
-                        match field.field_type {
-                            |fields|::FieldType::Scalar { .. } -> true,
-                            |fields|::FieldType::Structural { type_id } -> all_fields_erased(input, type_id, 4),
-                            _ -> false
-                        }
-                };
-                transition ok {
-                    true -> scan_fields(input, first, remaining - 1),
-                    false -> false
+machine push_cases(
+    input: @|codec|::CanonicalPublishInput,
+    first: u64,
+    remaining: u64,
+    pending: @mutable [u64],
+    depth: u64
+) -> PushResult
+    requires depth <= pending.length
+    ensures result.depth <= pending.length
+    terminates by remaining {
+    let at: u64 = (first +| remaining) -| 1u64;
+    transition {
+        remaining == 0u64 -> PushResult { ok: true, depth: depth },
+        at >= input.structural_case_count || at >= input.structural_cases.length -> PushResult { ok: false, depth: depth },
+        _ -> {
+            let row: |codec|::PublishedStructuralCase = input.structural_cases[at];
+            let step: PushResult = push_fields(input, row.first_field, row.field_count, pending, depth);
+            transition step.ok && step.depth <= pending.length {
+                true -> push_cases(input, first, remaining - 1u64, pending, step.depth),
+                false -> PushResult { ok: false, depth: depth }
+            }
+        }
+    }
+}
+
+machine drain_retirable(
+    input: @|codec|::CanonicalPublishInput,
+    pending: @mutable [u64],
+    depth: u64,
+    budget: u64
+) -> bool8
+    requires depth <= pending.length
+    terminates by budget {
+    transition {
+        depth == 0u64 -> true,
+        budget == 0u64 -> false,
+        _ -> {
+            let current: u64 = pending[depth - 1u64];
+            let popped: u64 = depth - 1u64;
+            transition current == 0u64 || current > input.structural_type_count || current > input.structural_types.length {
+                true -> false,
+                false -> {
+                    let ty: |codec|::PublishedStructuralTypeSpec = input.structural_types[current - 1u64];
+                    let pushed: PushResult = match {
+                        ty.id != current -> PushResult { ok: false, depth: popped },
+                        ty.shape_tag == |types|::TAG_RECORD_PACKED -> push_fields(input, ty.first_field, ty.field_count, pending, popped),
+                        ty.shape_tag == |types|::TAG_SUM -> push_cases(input, ty.first_case, ty.case_count, pending, popped),
+                        _ -> PushResult { ok: false, depth: popped }
+                    };
+                    transition pushed.ok && pushed.depth <= pending.length {
+                        true -> drain_retirable(input, pending, pushed.depth, budget - 1u64),
+                        false -> false
+                    }
                 }
             }
         }
     }
+}
+
+machine plain_linear_retirable(
+    input: @|codec|::CanonicalPublishInput,
+    id: u64
+) -> bool8 {
+    mutable pending: [u64; 64];
+    pending[0] = id;
+    drain_retirable(input, @mutable pending[..], 1u64, 256u64)
 }
 
 machine discard_root(

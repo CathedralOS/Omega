@@ -294,6 +294,21 @@ public machine is_core_memory_primitive(
     is_core_resident_primitive(boundary) || is_core_resident_pinned_field_mut_primitive(boundary) || is_core_each_primitive(boundary)
 }
 
+machine core_memory_returns_reference(
+    binding: CoreExecutionBinding
+) -> bool8 {
+    match {
+        !binding.found -> false,
+        binding.tag == |execution|::CORE_RESIDENT ->
+            binding.operation == 4u8 || binding.operation == 5u8 || binding.operation == 6u8 || binding.operation == 7u8 || binding.operation == 8u8
+                || binding.operation == 10u8 || binding.operation == 11u8,
+        binding.tag == |execution|::CORE_RESIDENT_PINNED_FIELD_MUT -> binding.operation == 0u8,
+        binding.tag == |execution|::CORE_EACH ->
+            binding.operation == 14u8 || binding.operation == 15u8 || binding.operation == 23u8 || binding.operation == 24u8,
+        _ -> false
+    }
+}
+
 machine append_application_suffix(
     input: @mutable |codec|::CanonicalPublishInput,
     application: u32
@@ -592,10 +607,15 @@ public machine emit(
     let old: u64 = find(@catalog.applications[..], inst.arg_a, table);
     let target: u64 = input.op_count;
     let index: u64 = input.struct_op_count;
+    let sig_ret: u32 = match signature != |types|::TYPE_NONE {
+        true -> |types|::type_data_c(@typed.pool, signature),
+        false -> |types|::TYPE_NONE
+    };
+    let ret_ok: bool8 = inst.type_id == sig_ret || (|types|::is_erased_data_type(typed, inst.type_id) && |types|::is_erased_data_type(typed, sig_ret)
+        && |types|::types_compatible(@typed.pool, inst.type_id, sig_ret));
     transition {
         application == 0 || application > typed.boundary_applications.length || signature == |types|::TYPE_NONE -> |args|::Emitted { .. },
-        inst.type_id != |types|::type_data_c(@typed.pool, signature) || inst.imm_u64 != (|types|::type_data_b(@typed.pool, signature) as u64) ->
-            |args|::Emitted { .. },
+        !ret_ok || inst.imm_u64 != (|types|::type_data_b(@typed.pool, signature) as u64) -> |args|::Emitted { .. },
         inst.arg_b > program.arg_count || (program.arg_count as u64) > program.args.length -> |args|::Emitted { .. },
         !|codec|::has_room(input, target, input.ops.length) || !|codec|::has_room(input, index, input.struct_ops.length) -> |args|::Emitted { .. },
         target >= input.ops.length || index >= input.struct_ops.length -> |args|::Emitted { .. },
@@ -661,15 +681,17 @@ public machine emit(
                         multiplicity: shape.multiplicity,
                         ..
                     },
-                inst.type_id == |types|::TYPE_UNIT || |storage|::is_uninhabited(typed, program, inst.type_id) ->
+                inst.type_id == |types|::TYPE_UNIT || |storage|::is_uninhabited(typed, program, inst.type_id) || |types|::is_erased_data_type(typed, inst.type_id) ->
                     |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. },
                 _ -> |codec|::boundary_call_result_scalar(result.scalar_type)
             };
+            let core_borrow: bool8 = core_memory_returns_reference(lookup_core_memory_execution(@resolved.primitives, row.symbol));
             transition {
                 row.description_protocol != 0 && (binding || selecting || grouping || recording || !(request in |requests|::Request::ProductQuery)) ->
                     |args|::Emitted { .. },
                 selected && !binding && !selecting && !grouping && !recording && (request in |requests|::Request::Unsupported) -> |args|::Emitted { .. },
-                shape.referent != 0 && !grouping -> |args|::Emitted { .. },
+                shape.referent != 0 && !grouping && !core_borrow -> |args|::Emitted { .. },
+                core_borrow && (shape.referent == 0 || shape.storage == 0 || shape.multiplicity != |tags|::MULTIPLICITY_AFFINE) -> |args|::Emitted { .. },
                 grouping && inst.type_id != |types|::TYPE_U64 && (shape.referent == 0 || shape.storage == 0 || shape.multiplicity != |tags|::MULTIPLICITY_AFFINE) ->
                     |args|::Emitted { .. },
                 !selected && inst.selection != 0 -> |args|::Emitted { .. },
@@ -1075,9 +1097,22 @@ machine publish_parents(
 ) -> bool8
     requires slot <= |codec|::CANONICAL_MAX_SERVICES
     terminates by |codec|::CANONICAL_MAX_SERVICES - slot {
+    let applied: bool8 = slot < catalog.owner_receivers.length && catalog.owner_receivers[slot] != 0u32;
     transition {
         program.service_closure_count == 0 || slot == input.service_count -> true,
-        slot >= catalog.owners.length || slot >= input.services.length -> false,
+        slot >= catalog.owners.length || slot >= catalog.owner_receivers.length || slot >= input.services.length -> false,
+        applied -> {
+            let owner: u64 = catalog.owners[slot] as u64;
+            let row: u64 = lookup(@program.service_closures[..], owner, program.service_closure_count);
+            transition applied_parentless(program, resolved, owner, row) {
+                false -> false,
+                true -> {
+                    input.services[slot].first_parent = input.service_parent_count;
+                    input.services[slot].parent_count = 0;
+                    publish_parents(program, resolved, catalog, input, slot + 1)
+                }
+            }
+        },
         _ -> {
             let row: u64 = lookup(@program.service_closures[..], catalog.owners[slot] as u64, program.service_closure_count);
             let first: u64 = input.service_parent_count;
@@ -1104,6 +1139,18 @@ machine publish_parents(
                 }
             }
         }
+    }
+
+    machine applied_parentless(
+        program: @|ir|::LoweredProgram,
+        resolved: @|symbols|::Publication,
+        owner: u64,
+        row: u64
+    ) -> bool8 {
+        let generic_trait: bool8 = owner > 0 && owner <= (resolved.symbol_count as u64) && owner <= resolved.symbol_kind.length && resolved.symbol_is_boundary_trait[owner - 1]
+            && resolved.symbol_kind[owner - 1] == |symbols|::KIND_TRAIT && (resolved.parameter_count[owner - 1] != 0 || resolved.lifetime_count[owner - 1] != 0);
+        let no_extra_parents: bool8 = row == 0 || (row <= program.service_closures.length && program.service_closures[row - 1].count == 1 && program.service_closures[row - 1].symbols[0] == owner);
+        generic_trait && no_extra_parents
     }
 
     machine lookup(

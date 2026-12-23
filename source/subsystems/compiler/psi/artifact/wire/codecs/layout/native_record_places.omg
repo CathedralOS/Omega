@@ -3626,14 +3626,15 @@ machine plain_linear_home(
             let start: u64 = member_start(locals, home.first);
             transition {
                 !home.live || home.multiplicity != |tags|::MULTIPLICITY_LINEAR -> false,
-                home.case_count != 0 || home.extent != 0 || home.referent != 0 || home.byte_view || home.count == 0 -> false,
+                home.extent != 0 || home.referent != 0 || home.byte_view -> false,
+                home.case_count != 0 || home.count == 0 -> true,
                 start > locals.members.length -> false,
-                _ -> scalar_members_only(locals, start, home.first +| home.count)
+                _ -> retirable_members(locals, start, home.first +| home.count)
             }
         }
     }
 
-    machine scalar_members_only(
+    machine retirable_members(
         locals: @Locals,
         slot: u64,
         end: u64
@@ -3642,9 +3643,9 @@ machine plain_linear_home(
         terminates by locals.members.length - slot {
         transition {
             slot == locals.members.length || locals.members[slot].first >= end -> true,
-            locals.members[slot].nested -> false,
+            locals.members[slot].nested && locals.members[slot].storage == 0 -> false,
             locals.members[slot].next <= slot || locals.members[slot].next > locals.members.length -> true,
-            _ -> scalar_members_only(locals, locals.members[slot].next, end)
+            _ -> retirable_members(locals, locals.members[slot].next, end)
         }
     }
 }

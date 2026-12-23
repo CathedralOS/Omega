@@ -202,6 +202,8 @@ machine translate_machines(
         _ -> {
             let lowered_machine: |lowered_ir|::LoweredMachine = program.machines[machine_slot];
             let machine_id: u64 = destination + 1u64;
+            workspace.diagnostic_machine = machine_slot +| 1u64;
+            workspace.diagnostic_inst = 0u64;
             let routes: |crash_routes|::DeclaredCrashes = |crash_routes|::declared_crashes(program, machine_slot + 1, 0, |crash_routes|::DeclaredCrashes { .. });
             let declared_mask: u8 = routes.mask;
             let shape: |machine_results|::Shape = |machine_results|::describe(

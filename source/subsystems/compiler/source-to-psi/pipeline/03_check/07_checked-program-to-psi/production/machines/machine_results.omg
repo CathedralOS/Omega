@@ -143,7 +143,7 @@ public machine return_place(
     transition {
         id == 0 || id > program.insts.length || id >(program.inst_count as u64) || id > places.length -> false,
         program.insts[id - 1].type_id != shape.source -> false,
-        shape.referent != 0 && program.insts[id - 1].op == |ir|::OP_CALL -> {
+        shape.referent != 0 && (program.insts[id - 1].op == |ir|::OP_CALL || program.insts[id - 1].op == |ir|::OP_BOUNDARY_CALL) -> {
             let carrier: |projection|::Place = places[id - 1];
             carrier.access == |tags|::ACCESS_OWNED && carrier.storage == shape.storage && |codec|::push_structural_return(
                 input,
