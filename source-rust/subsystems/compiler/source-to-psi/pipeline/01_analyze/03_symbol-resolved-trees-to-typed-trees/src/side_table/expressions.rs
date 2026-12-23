@@ -1114,12 +1114,9 @@ impl<'input> SideTableTyper<'input> {
                                     TypeId::new(a_raw),
                                 ) {
                                     (Some(e), Some(a)) => {
-                                        let is_const_param =
-                                            self.generic_params.iter().any(|entry| {
-                                                entry.owner_symbol == owner_sym
-                                                    && entry.param_index == idx as u32
-                                                    && entry.is_const
-                                            });
+                                        let is_const_param = self
+                                            .generic_params
+                                            .is_const_param(owner_sym, idx as u32);
                                         if is_const_param {
                                             return self.const_arguments_compatible(e, a);
                                         }
@@ -1244,11 +1241,8 @@ impl<'input> SideTableTyper<'input> {
                         .zip(act_args)
                         .enumerate()
                         .all(|(idx, (&e_raw, &a_raw))| {
-                            let is_const_param = self.generic_params.iter().any(|entry| {
-                                entry.owner_symbol == owner_sym
-                                    && entry.param_index == idx as u32
-                                    && entry.is_const
-                            });
+                            let is_const_param =
+                                self.generic_params.is_const_param(owner_sym, idx as u32);
                             if !is_const_param {
                                 return true;
                             }
@@ -1770,27 +1764,14 @@ impl<'input> SideTableTyper<'input> {
                         if active_param.is_const {
                             Some(active_param.const_type.unwrap_or(TypeId::U64))
                         } else {
-                            let canonical_sym = if let Some(existing) = self
+                            let canonical_sym = self
                                 .generic_params
-                                .iter()
-                                .find(|entry| {
-                                    entry.owner_symbol == active_param.owner_symbol
-                                        && entry.param_index == active_param.param_index
-                                })
-                                .and_then(|entry| entry.param_symbol)
-                            {
-                                existing.raw()
-                            } else {
-                                for entry in self.generic_params.iter_mut() {
-                                    if entry.owner_symbol == active_param.owner_symbol
-                                        && entry.param_index == active_param.param_index
-                                        && entry.param_symbol.is_none()
-                                    {
-                                        entry.param_symbol = Some(symbol);
-                                    }
-                                }
-                                symbol.raw()
-                            };
+                                .backfill_param_symbol(
+                                    active_param.owner_symbol,
+                                    active_param.param_index,
+                                    symbol,
+                                )
+                                .raw();
                             Some(self.typed.type_pool.intern(
                                 TypeKind::GenericParam,
                                 canonical_sym,
@@ -2281,11 +2262,10 @@ impl<'input> SideTableTyper<'input> {
                 let Some((field_index, raw_field_type, field_reference)) = field_lookup else {
                     if let Some(data_name) = self.data_names.get(owner_symbol).copied() {
                         let member_name = member.member.as_str(self.ast);
-                        let is_quotient = self.ast.roots.items.iter().any(|&item| {
-                            matches!(self.ast.items.item(item), Item::Data(data) if data.quotient.is_some())
-                                && self.resolved.item_symbol(self.dense_index, item).map(SymbolId::raw)
-                                    == Some(owner_symbol)
-                        });
+                        let is_quotient = matches!(
+                            SymbolId::new(owner_symbol).and_then(|sym| self.root_declaration(sym)),
+                            Some(Item::Data(data)) if data.quotient.is_some()
+                        );
                         let message = if is_quotient {
                             format!(
                                 "cannot access field `{member_name}` of opaque quotient `{data_name}`; project it through `Quotient::lift` or `Quotient::define`"
@@ -2528,11 +2508,8 @@ impl<'input> SideTableTyper<'input> {
                         && let Some(exp_row) = self.typed.type_pool.row(exp_ty)
                         && exp_row.kind == TypeKind::GenericParam
                         && owner_symbol.is_some_and(|owner| {
-                            self.generic_params.iter().any(|gp| {
-                                gp.owner_symbol == owner
-                                    && gp.param_symbol.map(SymbolId::raw)
-                                        == Some(exp_row.data_first)
-                            })
+                            self.generic_params
+                                .is_owner_param_symbol(owner, exp_row.data_first)
                         })
                     {
                         if let Some(actual_ty) = self.type_expression(field.value, None) {
@@ -2546,11 +2523,12 @@ impl<'input> SideTableTyper<'input> {
                     {
                         if let Some(actual_ty) = self.type_expression(field.value, None)
                             && let Some(owner) = owner_symbol
-                            && let Some(witness_sym) = self.generic_params.iter().find_map(|gp| {
-                                (gp.owner_symbol == owner && gp.param_name == field_name)
-                                    .then_some(gp.param_symbol)
-                                    .flatten()
-                            })
+                            && let Some(witness_sym) =
+                                self.generic_params.for_owner(owner).find_map(|gp| {
+                                    (gp.param_name == field_name)
+                                        .then_some(gp.param_symbol)
+                                        .flatten()
+                                })
                         {
                             bindings.push((witness_sym.raw(), actual_ty));
                         }
@@ -2965,13 +2943,12 @@ impl<'input> SideTableTyper<'input> {
             else {
                 continue;
             };
-            let Some(param_symbol) = self.generic_params.iter().find_map(|entry| {
-                (entry.owner_symbol == owner_symbol
-                    && entry.param_index == argument_index as u32
-                    && entry.public_index.is_none())
-                .then_some(entry.param_symbol)
-                .flatten()
-            }) else {
+            let Some(param_symbol) = self
+                .generic_params
+                .param_by_index(owner_symbol, argument_index as u32)
+                .filter(|entry| entry.public_index.is_none())
+                .and_then(|entry| entry.param_symbol)
+            else {
                 continue;
             };
             let opened_type = self

@@ -73,26 +73,21 @@ impl<'input> SideTableTyper<'input> {
     ) {
         let const_entries: Vec<(u32, Option<TypeId>, bool)> = self
             .generic_params
-            .iter()
-            .filter(|entry| entry.owner_symbol == owner && entry.is_const)
+            .for_owner(owner)
+            .filter(|entry| entry.is_const)
             .map(|entry| (entry.param_index, entry.const_type, entry.is_value_param))
             .collect();
         if const_entries.is_empty() {
             return;
         }
-        let total_entries = self
-            .generic_params
-            .iter()
-            .filter(|entry| entry.owner_symbol == owner)
-            .count();
+        let total_entries = self.generic_params.owner_count(owner);
         let align_const =
             static_args.len() < total_entries && static_args.len() == const_entries.len();
         let mut effective_call_bindings = call_bindings.to_vec();
         for (const_idx, &(param_index, _, _)) in const_entries.iter().enumerate() {
             let Some(param_symbol) = self
                 .generic_params
-                .iter()
-                .find(|entry| entry.owner_symbol == owner && entry.param_index == param_index)
+                .param_by_index(owner, param_index)
                 .and_then(|entry| entry.param_symbol)
             else {
                 continue;
@@ -195,27 +190,16 @@ impl<'input> SideTableTyper<'input> {
                     .unwrap_or("callback");
                 let param_name = self
                     .generic_params
-                    .iter()
-                    .find(|entry| entry.owner_symbol == owner && entry.param_index == param_index)
+                    .param_by_index(owner, param_index)
                     .map(|entry| entry.param_name.as_str())
                     .unwrap_or("callback");
-                let owner_name = self
-                    .ast
-                    .roots
-                    .items
-                    .iter()
-                    .find_map(|&item| {
-                        let Item::Machine(m) = self.ast.items.item(item) else {
-                            return None;
-                        };
-                        (self
-                            .resolved
-                            .item_symbol(self.dense_index, item)
-                            .map(SymbolId::raw)
-                            == Some(owner))
-                        .then_some(m.name.as_str(self.ast))
-                    })
-                    .unwrap_or("machine");
+                let owner_name = if let Some(Item::Machine(machine)) =
+                    SymbolId::new(owner).and_then(|sym| self.root_declaration(sym))
+                {
+                    machine.name.as_str(self.ast)
+                } else {
+                    "machine"
+                };
                 let exp_ret = TypeId::new(exp_row.data_third).unwrap_or(TypeId::UNIT);
                 let act_ret = TypeId::new(act_row.data_third).unwrap_or(TypeId::UNIT);
                 if !self.callback_type_matches(exp_ret, act_ret) {
@@ -267,9 +251,7 @@ impl<'input> SideTableTyper<'input> {
                 continue;
             };
             let Some(required_name) = self
-                .trait_schemas
-                .iter()
-                .find(|schema| schema.symbol_id == required_trait_raw)
+                .find_trait_schema(required_trait_raw)
                 .map(|schema| schema.name.clone())
             else {
                 continue;
@@ -313,9 +295,7 @@ impl<'input> SideTableTyper<'input> {
                     && matches!(param_row.kind, TypeKind::Data | TypeKind::GenericInstance)
                     && let Some(supplied_trait) = SymbolId::new(param_row.data_first)
                     && let Some(supplied_trait_name) = self
-                        .trait_schemas
-                        .iter()
-                        .find(|schema| schema.symbol_id == supplied_trait.raw())
+                        .find_trait_schema(supplied_trait.raw())
                         .map(|schema| schema.name.clone())
                 {
                     if !self.trait_inherits_or_equals(supplied_trait, required_trait) {
@@ -552,12 +532,8 @@ impl<'input> SideTableTyper<'input> {
         for (argument_index, nested_argument) in application.arguments.iter().enumerate() {
             let expected_param = self
                 .generic_params
-                .iter()
-                .find(|entry| {
-                    entry.owner_symbol == conformance_symbol.raw()
-                        && entry.param_index == argument_index as u32
-                        && entry.is_const
-                })
+                .param_by_index(conformance_symbol.raw(), argument_index as u32)
+                .filter(|entry| entry.is_const)
                 .map(|entry| (entry.const_type, entry.is_value_param));
             let expected_const_type = expected_param.and_then(|(ty, _)| ty);
             let is_value_param = expected_param.is_some_and(|(_, value)| value);
@@ -670,11 +646,9 @@ impl<'input> SideTableTyper<'input> {
                 .zip(required_arguments.iter())
                 .enumerate()
                 .all(|(argument_index, (&supplied_arg, &required_arg))| {
-                    let is_const_param = self.generic_params.iter().any(|entry| {
-                        entry.owner_symbol == trait_symbol.raw()
-                            && entry.param_index == argument_index as u32
-                            && entry.is_const
-                    });
+                    let is_const_param = self
+                        .generic_params
+                        .is_const_param(trait_symbol.raw(), argument_index as u32);
                     if is_const_param {
                         self.const_arguments_compatible(required_arg, supplied_arg)
                     } else {
@@ -691,9 +665,7 @@ impl<'input> SideTableTyper<'input> {
         span: SourceSpan,
     ) {
         for (ordinal, argument) in arguments.iter().enumerate() {
-            let Some(parameter) = self.generic_params.iter().find(|parameter| {
-                parameter.owner_symbol == owner && parameter.param_index == ordinal as u32
-            }) else {
+            let Some(parameter) = self.generic_params.param_by_index(owner, ordinal as u32) else {
                 continue;
             };
             let expected = parameter
@@ -1148,11 +1120,7 @@ impl<'input> SideTableTyper<'input> {
                 }
                 let param_sym = if let Some(existing) = self
                     .generic_params
-                    .iter()
-                    .find(|entry| {
-                        entry.owner_symbol == active.owner_symbol
-                            && entry.param_index == active.param_index
-                    })
+                    .param_by_index(active.owner_symbol, active.param_index)
                     .and_then(|entry| entry.param_symbol)
                 {
                     existing.raw()
@@ -1162,13 +1130,12 @@ impl<'input> SideTableTyper<'input> {
                         .wrapping_mul(1024)
                         .wrapping_add(active.param_index + 1)
                         | 0x4000_0000;
-                    for entry in self.generic_params.iter_mut() {
-                        if entry.owner_symbol == active.owner_symbol
-                            && entry.param_index == active.param_index
-                            && entry.param_symbol.is_none()
-                        {
-                            entry.param_symbol = SymbolId::new(synthetic);
-                        }
+                    if let Some(symbol) = SymbolId::new(synthetic) {
+                        self.generic_params.backfill_param_symbol(
+                            active.owner_symbol,
+                            active.param_index,
+                            symbol,
+                        );
                     }
                     synthetic
                 };
@@ -1284,11 +1251,7 @@ impl<'input> SideTableTyper<'input> {
             {
                 let param_sym = if let Some(existing) = self
                     .generic_params
-                    .iter()
-                    .find(|entry| {
-                        entry.owner_symbol == active.owner_symbol
-                            && entry.param_index == active.param_index
-                    })
+                    .param_by_index(active.owner_symbol, active.param_index)
                     .and_then(|entry| entry.param_symbol)
                 {
                     existing.raw()
@@ -1298,13 +1261,12 @@ impl<'input> SideTableTyper<'input> {
                         .wrapping_mul(1024)
                         .wrapping_add(active.param_index + 1)
                         | 0x4000_0000;
-                    for entry in self.generic_params.iter_mut() {
-                        if entry.owner_symbol == active.owner_symbol
-                            && entry.param_index == active.param_index
-                            && entry.param_symbol.is_none()
-                        {
-                            entry.param_symbol = SymbolId::new(synthetic);
-                        }
+                    if let Some(symbol) = SymbolId::new(synthetic) {
+                        self.generic_params.backfill_param_symbol(
+                            active.owner_symbol,
+                            active.param_index,
+                            symbol,
+                        );
                     }
                     synthetic
                 };
@@ -1634,10 +1596,9 @@ impl<'input> SideTableTyper<'input> {
                 if self.typed.type_pool.row(formal).is_some_and(|r| {
                     r.kind == TypeKind::GenericParam
                         && (r.data_first == cand.3
-                            || self.generic_params.iter().any(|gp| {
-                                gp.owner_symbol == cand.3
-                                    && gp.param_symbol.map(SymbolId::raw) == Some(r.data_first)
-                            }))
+                            || self
+                                .generic_params
+                                .is_owner_param_symbol(cand.3, r.data_first))
                 }) {
                     return true;
                 }
@@ -1737,16 +1698,9 @@ impl<'input> SideTableTyper<'input> {
         if let Some(class) = expected
             && let Some(row) = self.typed.type_pool.row(class)
             && row.kind == TypeKind::Data
-            && let Some(carrier) = self.ast.roots.items.iter().find_map(|&item| {
-                let symbol = self.resolved.item_symbol(self.dense_index, item)?;
-                if symbol.raw() != row.data_first {
-                    return None;
-                }
-                let Item::Data(data) = self.ast.items.item(item) else {
-                    return None;
-                };
-                Some(data.quotient.as_ref()?.carrier)
-            })
+            && let Some(Item::Data(data)) =
+                SymbolId::new(row.data_first).and_then(|sym| self.root_declaration(sym))
+            && let Some(carrier) = data.quotient.as_ref().map(|quotient| quotient.carrier)
             && let Some(slot) = self.dense_index.type_reference_slot(carrier)
             && self.typed.type_reference_type(slot) == Some(result)
         {
@@ -1943,12 +1897,13 @@ impl<'input> SideTableTyper<'input> {
                     });
                 let is_generic_const_binder = target_symbol.is_some_and(|sym| {
                     self.active_generic_params.iter().any(|active| {
-                        self.generic_params.iter().any(|entry| {
-                            entry.owner_symbol == active.owner_symbol
-                                && entry.param_index == active.param_index
-                                && entry.param_symbol == Some(sym)
-                                && entry.is_const
-                        })
+                        self.generic_params
+                            .for_owner(active.owner_symbol)
+                            .any(|entry| {
+                                entry.param_index == active.param_index
+                                    && entry.param_symbol == Some(sym)
+                                    && entry.is_const
+                            })
                     })
                 });
                 if is_generic_const_binder {
@@ -2778,9 +2733,8 @@ impl<'input> SideTableTyper<'input> {
                     }
                     let const_param_ty = self
                         .generic_params
-                        .iter()
-                        .rev()
-                        .find(|param| param.is_const && param.param_symbol == Some(owner))
+                        .by_param_symbol(owner)
+                        .filter(|param| param.is_const)
                         .and_then(|param| param.const_type)?;
                     let trait_row = self.typed.type_pool.row(const_param_ty)?;
                     if !matches!(trait_row.kind, TypeKind::Data | TypeKind::GenericInstance) {
@@ -3101,12 +3055,8 @@ impl<'input> SideTableTyper<'input> {
         if callback.is_some()
             && self.typed.type_pool.kind(signature_type) == Some(TypeKind::Machine)
         {
-            let expected_static_count = callback_owner.map_or(0, |owner| {
-                self.generic_params
-                    .iter()
-                    .filter(|entry| entry.owner_symbol == owner)
-                    .count()
-            });
+            let expected_static_count =
+                callback_owner.map_or(0, |owner| self.generic_params.owner_count(owner));
             let received_static_count = static_args.len();
             if received_static_count != expected_static_count {
                 self.record_diagnostic(
@@ -3127,8 +3077,8 @@ impl<'input> SideTableTyper<'input> {
                 self.check_boolean_arguments(owner, static_args, &call_bindings, span);
                 let owner_const_callable_params: Vec<(u32, String, TypeId)> = self
                     .generic_params
-                    .iter()
-                    .filter(|entry| entry.owner_symbol == owner && entry.is_const)
+                    .for_owner(owner)
+                    .filter(|entry| entry.is_const)
                     .filter_map(|entry| {
                         let const_ty = entry.const_type?;
                         (self.typed.type_pool.kind(const_ty) == Some(TypeKind::Machine))
@@ -3157,17 +3107,8 @@ impl<'input> SideTableTyper<'input> {
                     let expected_param_count = self
                         .callback_generic_owners
                         .get((owner, param_index))
-                        .map_or(0, |&sig_owner| {
-                            self.generic_params
-                                .iter()
-                                .filter(|entry| entry.owner_symbol == sig_owner)
-                                .count()
-                        });
-                    let actual_param_count = self
-                        .generic_params
-                        .iter()
-                        .filter(|entry| entry.owner_symbol == selected.raw())
-                        .count();
+                        .map_or(0, |&sig_owner| self.generic_params.owner_count(sig_owner));
+                    let actual_param_count = self.generic_params.owner_count(selected.raw());
                     if expected_param_count != actual_param_count {
                         let supplied_name = argument
                             .path
@@ -3247,11 +3188,7 @@ impl<'input> SideTableTyper<'input> {
                         }) {
                             let parameter = self
                                 .generic_params
-                                .iter()
-                                .find(|parameter| {
-                                    parameter.owner_symbol == owner
-                                        && parameter.param_index == position
-                                })
+                                .param_by_index(owner, position)
                                 .map(|parameter| parameter.param_name.as_str())
                                 .expect("registered callback parameter");
                             self.record_diagnostic(TypeRefusalKind::ContractMismatch, name.source_span(), None, None,
@@ -3292,11 +3229,7 @@ impl<'input> SideTableTyper<'input> {
                         if !satisfies {
                             let parameter = self
                                 .generic_params
-                                .iter()
-                                .find(|parameter| {
-                                    parameter.owner_symbol == owner
-                                        && parameter.param_index == position
-                                })
+                                .param_by_index(owner, position)
                                 .map(|parameter| parameter.param_name.as_str())
                                 .expect("registered callback parameter");
                             self.record_diagnostic(
@@ -3323,15 +3256,11 @@ impl<'input> SideTableTyper<'input> {
             ));
             let const_entries: Vec<(u32, Option<TypeId>)> = self
                 .generic_params
-                .iter()
-                .filter(|entry| entry.owner_symbol == owner && entry.is_const)
+                .for_owner(owner)
+                .filter(|entry| entry.is_const)
                 .map(|entry| (entry.param_index, entry.const_type))
                 .collect();
-            let total_entries = self
-                .generic_params
-                .iter()
-                .filter(|entry| entry.owner_symbol == owner)
-                .count();
+            let total_entries = self.generic_params.owner_count(owner);
             let align_const =
                 explicit_args.len() < total_entries && explicit_args.len() == const_entries.len();
             for (const_idx, (param_index, const_ty_opt)) in const_entries.into_iter().enumerate() {

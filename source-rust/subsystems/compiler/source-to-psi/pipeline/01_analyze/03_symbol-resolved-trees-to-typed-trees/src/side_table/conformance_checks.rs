@@ -549,16 +549,9 @@ impl<'input> SideTableTyper<'input> {
                     let alias_symbol = self
                         .resolved
                         .type_symbol(self.dense_index, binder_reference)?;
-                    let alias = self.ast.roots.items.iter().find_map(|&item_handle| {
-                        if let Item::TypeAlias(alias) = self.ast.items.item(item_handle)
-                            && self.resolved.item_symbol(self.dense_index, item_handle)
-                                == Some(alias_symbol)
-                        {
-                            Some(alias)
-                        } else {
-                            None
-                        }
-                    })?;
+                    let Some(Item::TypeAlias(alias)) = self.root_declaration(alias_symbol) else {
+                        return None;
+                    };
                     if !alias.expansion.is_valid() {
                         return None;
                     }
@@ -1006,19 +999,16 @@ impl<'input> SideTableTyper<'input> {
             else {
                 continue;
             };
-            let expected_callable_sig = self.ast.roots.items.iter().find_map(|&item_handle| {
-                if let Item::TypeAlias(alias) = self.ast.items.item(item_handle)
-                    && self.resolved.item_symbol(self.dense_index, item_handle)
-                        == Some(alias_symbol)
-                    && alias.expansion.is_valid()
-                    && let TypeReferenceNode::Callable { signature } =
-                        self.ast.type_references.type_reference(alias.expansion)
-                {
-                    Some(*signature)
-                } else {
-                    None
-                }
-            });
+            let expected_callable_sig = if let Some(Item::TypeAlias(alias)) =
+                self.root_declaration(alias_symbol)
+                && alias.expansion.is_valid()
+                && let TypeReferenceNode::Callable { signature } =
+                    self.ast.type_references.type_reference(alias.expansion)
+            {
+                Some(*signature)
+            } else {
+                None
+            };
             let Some(expected_sig_handle) = expected_callable_sig else {
                 continue;
             };
@@ -1042,16 +1032,7 @@ impl<'input> SideTableTyper<'input> {
             if expected_conjuncts.is_empty() {
                 continue;
             }
-            let supplied_machine = self.ast.roots.items.iter().find_map(|&item_handle| {
-                if let Item::Machine(m) = self.ast.items.item(item_handle)
-                    && self.resolved.item_symbol(self.dense_index, item_handle) == Some(supplied)
-                {
-                    Some(m)
-                } else {
-                    None
-                }
-            });
-            let Some(machine) = supplied_machine else {
+            let Some(Item::Machine(machine)) = self.root_declaration(supplied) else {
                 continue;
             };
             let Some(&first_state_handle) = self.ast.items.state_handles(machine.states).first()

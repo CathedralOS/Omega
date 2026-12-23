@@ -174,36 +174,57 @@ impl<'input> SideTableTyper<'input> {
         let mut operands = Vec::new();
         // Include contract operands that never receive an executable type.
         for (slot, handle) in self.dense_index.expressions.handles() {
-            if let ExpressionNode::Float(spelling) = self.ast.expressions.expression(handle)
-                && let Some(literal) = spelling.literal(self.ast)
-            {
-                self.typed.record_decimal(slot as u32, &literal);
-            }
             let node = self.ast.expressions.expression(handle);
-            if let ExpressionNode::Name {
-                members,
-                application: None,
-            } = node
-                && let [name] = self.ast.expressions.identifier_path_members(*members)
-                && let Some(ty) = self.builtin_operand_type(
-                    name,
-                    self.resolved.expression_symbol(self.dense_index, handle),
-                )
-            {
-                operands.push((name.source_span(), ty));
-            }
-            let arguments = if let ExpressionNode::Call(call) = node {
-                &call.machine_arguments[..]
-            } else if let ExpressionNode::Name {
-                application: Some(application),
-                ..
-            } = node
-            {
-                &application.arguments[..]
-            } else {
-                &[]
+            let arguments = match node {
+                ExpressionNode::Float(spelling) => {
+                    if let Some(literal) = spelling.literal(self.ast) {
+                        self.typed.record_decimal(slot as u32, &literal);
+                    }
+                    &[]
+                }
+                ExpressionNode::Name {
+                    members,
+                    application,
+                } => match application {
+                    None => {
+                        if let [name] = self.ast.expressions.identifier_path_members(*members)
+                            && let Some(ty) = self.builtin_operand_type(
+                                name,
+                                self.resolved.expression_symbol(self.dense_index, handle),
+                            )
+                        {
+                            operands.push((name.source_span(), ty));
+                        }
+                        &[]
+                    }
+                    Some(application) => &application.arguments[..],
+                },
+                ExpressionNode::Call(call) => &call.machine_arguments[..],
+                ExpressionNode::Binary(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::Match(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Integer(_)
+                | ExpressionNode::Membership(_)
+                | ExpressionNode::Member(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::Range(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::ZeroValue(_) => &[],
             };
-            self.collect_builtin_arguments(arguments, &mut operands);
+            if !arguments.is_empty() {
+                self.collect_builtin_arguments(arguments, &mut operands);
+            }
         }
         self.typed.set_builtin_operands(operands);
         self.inferred_constants
@@ -999,15 +1020,25 @@ impl<'input> SideTableTyper<'input> {
         name: &str,
         expr: ExpressionHandle,
     ) -> Option<TypeId> {
-        let entry_idx = self.generic_params.iter().rposition(|entry| {
-            !entry.is_const
-                && entry.param_name == name
-                && (entry.owner_symbol == owner_symbol
-                    || self.active_generic_params.iter().any(|active| {
-                        active.owner_symbol == entry.owner_symbol
-                            && active.param_index == entry.param_index
-                    }))
-        })?;
+        let entry_idx = self
+            .generic_params
+            .owner_indices(owner_symbol)
+            .iter()
+            .copied()
+            .rfind(|&index| {
+                let entry = &self.generic_params[index];
+                !entry.is_const && entry.param_name == name
+            })
+            .or_else(|| {
+                self.active_generic_params.iter().rev().find_map(|active| {
+                    if active.is_const || active.param_name != name {
+                        return None;
+                    }
+                    self.generic_params
+                        .param_index_for(active.owner_symbol, active.param_index)
+                        .filter(|&index| !self.generic_params[index].is_const)
+                })
+            })?;
         let param_sym = if let Some(existing) = self.generic_params[entry_idx].param_symbol {
             existing
         } else {
