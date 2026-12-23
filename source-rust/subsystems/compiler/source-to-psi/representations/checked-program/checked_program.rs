@@ -212,6 +212,24 @@ impl CheckedProgram {
     }
 }
 
+impl Drop for CheckedProgram {
+    fn drop(&mut self) {
+        if worker_budget::current_workers() <= 1
+            || (self.elaboration.module.machines.len() < 64
+                && self.elaboration.tables.machines.len() < 64)
+        {
+            return;
+        }
+        use worker_budget::prelude::*;
+        let machines = std::mem::take(&mut self.elaboration.module.machines);
+        let tables = std::mem::take(&mut self.elaboration.tables.machines).into_values();
+        // Run the parallel drops sequentially to avoid nested rayon contention
+        // and mimalloc cross-thread free thrashing.
+        machines.into_par_iter().for_each(drop);
+        tables.into_par_iter().for_each(drop);
+    }
+}
+
 /// Builds a publication module directly from Stage 06's checked closure and
 /// seals. Used by checker tests; other callers use `CheckedProgram`.
 pub fn prepare_accepted_publication(
