@@ -21,17 +21,7 @@ public const SCALAR_BYTE_SEQ_PREDICATE: u8 = 8u8;
 public const SCALAR_ARITHMETIC: u8 = 9u8;
 
 public const VE_HASH_THRESHOLD: u64 = 8u64;
-public const VE_MAX_DEFS: u64 = 32u64;
-public const VE_BUCKET_CAP: u64 = 64u64;
-public const VE_BUCKET_MASK: u64 = 63u64;
-
-public const DIS_WORD_CAP: u64 = 16u64;
-public const DIS_MAX_BITS: u32 = 1024u32;
-
 public const RMEMO_LINEAR_LIMIT: u64 = 8u64;
-public const RMEMO_MAX_ENTRIES: u64 = 32u64;
-public const RMEMO_BUCKET_CAP: u64 = 64u64;
-public const RMEMO_BUCKET_MASK: u64 = 63u64;
 
 public data ScalarKey [copy] {
     kind: u8;
@@ -69,23 +59,6 @@ public data ValueEqualitiesHeader [copy] {
     index_len: u64;
 }
 
-public data ValueEqualities {
-    def_len: u64;
-    defs: [ScalarDef; 32];
-    value_def_len: u64;
-    value_defs: [ValueDefEntry; 32];
-    other_def_len: u64;
-    other_defs: [u64; 32];
-    index_active: bool8;
-    index_len: u64;
-    index_entries: [TermBucketEntry; 32];
-    index_buckets: [u32; 64];
-}
-
-public data DenseIndexSet {
-    words: [u64; 16];
-}
-
 public data ReplacementMemoEntry [copy] {
     arena_index: u32;
     depth: u32;
@@ -102,53 +75,6 @@ public data ReplacementMemoLookup [copy] {
 public data ReplacementMemoHeader [copy] {
     entry_len: u64;
     buckets_active: bool8;
-}
-
-public data ReplacementMemo {
-    entry_len: u64;
-    entries: [ReplacementMemoEntry; 32];
-    buckets_active: bool8;
-    buckets: [u32; 64];
-}
-
-machine ve_to_header(
-    ve: @ValueEqualities
-) -> ValueEqualitiesHeader {
-    ValueEqualitiesHeader {
-        def_len: ve.def_len,
-        value_def_len: ve.value_def_len,
-        other_def_len: ve.other_def_len,
-        index_active: ve.index_active,
-        index_len: ve.index_len
-    }
-}
-
-machine header_to_ve(
-    ve: @mutable ValueEqualities,
-    h: ValueEqualitiesHeader
-) {
-    ve.def_len = h.def_len;
-    ve.value_def_len = h.value_def_len;
-    ve.other_def_len = h.other_def_len;
-    ve.index_active = h.index_active;
-    ve.index_len = h.index_len;
-}
-
-machine rmemo_to_header(
-    memo: @ReplacementMemo
-) -> ReplacementMemoHeader {
-    ReplacementMemoHeader {
-        entry_len: memo.entry_len,
-        buckets_active: memo.buckets_active
-    }
-}
-
-machine header_to_rmemo(
-    memo: @mutable ReplacementMemo,
-    h: ReplacementMemoHeader
-) {
-    memo.entry_len = h.entry_len;
-    memo.buckets_active = h.buckets_active;
 }
 
 machine next_bucket_slot(
@@ -228,14 +154,6 @@ public machine ve_init_slice(
     h.index_active = false;
     h.index_len = 0u64;
     zero_u32_slice(index_buckets, 0u64);
-}
-
-public machine ve_init(
-    ve: @mutable ValueEqualities
-) {
-    mutable h: ValueEqualitiesHeader = ve_to_header(ve);
-    ve_init_slice(@mutable h, @mutable ve.index_buckets[..]);
-    header_to_ve(ve, h);
 }
 
 machine value_defs_lower_bound(
@@ -577,14 +495,6 @@ public machine ve_lookup_slice(
     }
 }
 
-public machine ve_lookup(
-    ve: @ValueEqualities,
-    original: ScalarKey
-) -> LookupDefResult {
-    let h: ValueEqualitiesHeader = ve_to_header(ve);
-    ve_lookup_slice(@h, @ve.defs[..], @ve.value_defs[..], @ve.other_defs[..], @ve.index_entries[..], @ve.index_buckets[..], original)
-}
-
 // Mirrors `ValueEqualities::from_semantic_axioms` per-axiom insertion.
 public machine ve_add_equality_slice(
     h: @mutable ValueEqualitiesHeader,
@@ -745,26 +655,6 @@ public machine ve_add_equality_slice(
     }
 }
 
-public machine ve_add_equality(
-    ve: @mutable ValueEqualities,
-    left: ScalarKey,
-    right: ScalarKey
-) -> u8 {
-    mutable h: ValueEqualitiesHeader = ve_to_header(ve);
-    let res: u8 = ve_add_equality_slice(
-        @mutable h,
-        @mutable ve.defs[..],
-        @mutable ve.value_defs[..],
-        @mutable ve.other_defs[..],
-        @mutable ve.index_entries[..],
-        @mutable ve.index_buckets[..],
-        left,
-        right
-    );
-    header_to_ve(ve, h);
-    res
-}
-
 // Mirrors `transport.rs::DenseIndexSet` 1:1.
 public machine dis_clear_slice(
     words: @mutable [u64]
@@ -787,12 +677,6 @@ public machine dis_clear_slice(
     }
 }
 
-public machine dis_clear(
-    set: @mutable DenseIndexSet
-) {
-    dis_clear_slice(@mutable set.words[..]);
-}
-
 public machine dis_insert_slice(
     words: @mutable [u64],
     index: u32
@@ -810,13 +694,6 @@ public machine dis_insert_slice(
     }
 }
 
-public machine dis_insert(
-    set: @mutable DenseIndexSet,
-    index: u32
-) -> bool8 {
-    dis_insert_slice(@mutable set.words[..], index)
-}
-
 public machine dis_contains_slice(
     words: @[u64],
     index: u32
@@ -831,13 +708,6 @@ public machine dis_contains_slice(
     }
 }
 
-public machine dis_contains(
-    set: @DenseIndexSet,
-    index: u32
-) -> bool8 {
-    dis_contains_slice(@set.words[..], index)
-}
-
 // Mirrors `transport.rs::ReplacementMemo` 1:1.
 public machine rmemo_init_slice(
     h: @mutable ReplacementMemoHeader,
@@ -846,14 +716,6 @@ public machine rmemo_init_slice(
     h.entry_len = 0u64;
     h.buckets_active = false;
     zero_u32_slice(buckets, 0u64);
-}
-
-public machine rmemo_init(
-    memo: @mutable ReplacementMemo
-) {
-    mutable h: ReplacementMemoHeader = rmemo_to_header(memo);
-    rmemo_init_slice(@mutable h, @mutable memo.buckets[..]);
-    header_to_rmemo(memo, h);
 }
 
 machine rmemo_hash(
@@ -942,15 +804,6 @@ public machine rmemo_get_slice(
             _ -> ReplacementMemoLookup { found: false, rewritten: 0u32, context: 0u32 }
         }
     }
-}
-
-public machine rmemo_get(
-    memo: @ReplacementMemo,
-    arena_index: u32,
-    depth: u32
-) -> ReplacementMemoLookup {
-    let h: ReplacementMemoHeader = rmemo_to_header(memo);
-    rmemo_get_slice(@h, @memo.entries[..], @memo.buckets[..], arena_index, depth)
 }
 
 public machine rmemo_insert_slice(
@@ -1159,17 +1012,4 @@ public machine rmemo_insert_slice(
             _ -> VE_ERR_FULL
         }
     }
-}
-
-public machine rmemo_insert(
-    memo: @mutable ReplacementMemo,
-    arena_index: u32,
-    depth: u32,
-    rewritten: u32,
-    context: u32
-) -> u8 {
-    mutable h: ReplacementMemoHeader = rmemo_to_header(memo);
-    let res: u8 = rmemo_insert_slice(@mutable h, @mutable memo.entries[..], @mutable memo.buckets[..], arena_index, depth, rewritten, context);
-    header_to_rmemo(memo, h);
-    res
 }
