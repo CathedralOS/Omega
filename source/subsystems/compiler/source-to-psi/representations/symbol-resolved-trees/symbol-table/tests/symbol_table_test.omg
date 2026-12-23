@@ -246,6 +246,40 @@ public machine test_name_slots_and_bytes_exhaust_independently(
     require_true(|side|::intern_name(@mutable names, "tail") == last);
 }
 
+// A wrapped epoch reuses stamp values, so every old row must be gone.
+public machine test_symbol_index_epochs_wrap_to_empty_columns(
+    bufs: @mutable SymbolTableBufs
+)
+    satisfies SymbolTableTests::run
+    crashes? Trap {
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    |side|::init_side_table(@mutable symbols);
+    let name_buckets: u64 = symbols.names.buckets.length;
+    let symbol_buckets: u64 = symbols.parent_name_first.length;
+    let stale: u64 = 18446744073709551615u64;
+    symbols.names.buckets[0] = stale;
+    symbols.names.buckets[name_buckets - 1] = stale;
+    symbols.parent_name_first[0] = stale;
+    symbols.parent_name_first[symbol_buckets - 1] = stale;
+    symbols.parent_decl_kind_first[0] = stale;
+    symbols.parent_decl_kind_first[symbol_buckets - 1] = stale;
+    symbols.parent_child_first[0] = stale;
+    symbols.parent_child_first[|side|::MAX_SYMBOLS - 1] = stale;
+    symbols.names.epoch = 65535;
+    symbols.symbol_epoch = 65535;
+
+    |side|::init_side_table(@mutable symbols);
+    require_true(|side|::is_ok(@symbols));
+    require_true(symbols.names.epoch == 1 && symbols.symbol_epoch == 1);
+    require_true(symbols.names.buckets[0] != stale && symbols.names.buckets[name_buckets - 1] != stale);
+    require_true(symbols.parent_name_first[0] != stale && symbols.parent_name_first[symbol_buckets - 1] != stale);
+    require_true(symbols.parent_decl_kind_first[0] != stale && symbols.parent_decl_kind_first[symbol_buckets - 1] != stale);
+    require_true(symbols.parent_child_first[0] != stale && symbols.parent_child_first[|side|::MAX_SYMBOLS - 1] == 0);
+    require_true(|side|::lookup_name_id(@symbols.names, "bool") != 0);
+    let name_id: u32 = |side|::intern_name(@mutable symbols.names, "after_wrap");
+    require_true(name_id != 0 && |side|::lookup_name_id(@symbols.names, "after_wrap") == name_id);
+}
+
 // Third column of Rust BuiltinTypeAtom::SPELLINGS. The table's first
 // slot is the root; these are its zero-based child ordinals.
 public machine test_builtin_type_sequence(
@@ -656,22 +690,7 @@ public machine test_unbounded_owner_rows_domains_and_service_reach_csr(
 
     // 3. Unbounded service set heapsort + dedup (> 8 services) and fail-closed capacity check.
     let raw_16: [u32; 16] = [
-        12u32,
-        3u32,
-        9u32,
-        1u32,
-        12u32,
-        7u32,
-        2u32,
-        11u32,
-        5u32,
-        3u32,
-        10u32,
-        4u32,
-        8u32,
-        6u32,
-        1u32,
-        11u32
+        12u32, 3u32, 9u32, 1u32, 12u32, 7u32, 2u32, 11u32, 5u32, 3u32, 10u32, 4u32, 8u32, 6u32, 1u32, 11u32
     ];
     mutable norm_buf: [u32; 16];
     let norm_res: |st|::ServiceSliceNormResult = |ste|::symt_service_slice_normalize_into(@raw_16[..], @mutable norm_buf[..]);

@@ -664,31 +664,31 @@ machine clear_spec_hashes(
 machine clear_mono_buckets(
     specs: @mutable SpecializationTable
 ) {
-    specs.mono_buckets = zero_value::<[u32; SPEC_HASH_BUCKETS]>();
+    |symbols|::clear_u32_rows(@mutable specs.mono_buckets[..], SPEC_HASH_BUCKETS);
 }
 
 machine clear_app_buckets(
     specs: @mutable SpecializationTable
 ) {
-    specs.app_buckets = zero_value::<[u32; SPEC_HASH_BUCKETS]>();
+    |symbols|::clear_u32_rows(@mutable specs.app_buckets[..], SPEC_HASH_BUCKETS);
 }
 
 machine clear_closed_call_buckets(
     prepared: @mutable PreparedSyntaxSideTable
 ) {
-    prepared.closed_call_buckets = zero_value::<[u32; CLOSED_CALL_BUCKETS]>();
+    |symbols|::clear_u32_rows(@mutable prepared.closed_call_buckets[..], CLOSED_CALL_BUCKETS);
 }
 
 machine clear_open_call_first(
     prepared: @mutable PreparedSyntaxSideTable
 ) {
-    prepared.open_call_first = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+    |symbols|::clear_u32_rows(@mutable prepared.open_call_first[..], MAX_PREPARED_SYMS);
 }
 
 machine clear_open_call_last(
     prepared: @mutable PreparedSyntaxSideTable
 ) {
-    prepared.open_call_last = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+    |symbols|::clear_u32_rows(@mutable prepared.open_call_last[..], MAX_PREPARED_SYMS);
 }
 
 machine clear_all_symbol_columns(
