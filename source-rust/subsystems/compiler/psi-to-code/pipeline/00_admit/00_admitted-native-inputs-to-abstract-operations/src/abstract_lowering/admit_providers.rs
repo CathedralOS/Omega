@@ -30,21 +30,7 @@ pub struct PreparedRetainedNativeProviders<'input> {
 
 impl PreparedRetainedNativeProviders<'_> {
     pub fn program_settlements(&self) -> Vec<NativeProviderSettlement<'_>> {
-        let demands = self.execution.demands();
-        let settlements = self.bindings.settlements();
-        if demands.is_empty() || settlements.is_empty() {
-            return Vec::new();
-        }
-        settlements
-            .iter()
-            .filter(|settlement| {
-                let requirement = settlement.provider_execution.requirement_identity();
-                demands
-                    .binary_search_by(|entry| entry.as_str().cmp(requirement))
-                    .is_ok()
-            })
-            .copied()
-            .collect()
+        self.bindings.settlements()
     }
 
     pub fn admission_request<'request>(
@@ -138,10 +124,8 @@ pub fn prepare_native_providers<'input>(
             )
         })?;
     let bindings = prepare_source_evaluated_bindings(
-        inputs.execution.selection().plans(),
+        inputs.execution.selection(),
         inputs.execution.demands(),
-        &[],
-        inputs.execution.selection().identities(),
     )?;
 
     Ok(PreparedRetainedNativeProviders {
