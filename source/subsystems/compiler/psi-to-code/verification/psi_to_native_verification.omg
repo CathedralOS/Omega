@@ -35,6 +35,8 @@ use {provider_correspondence}/boundary.omg as prov_boundary;
 use {provider_correspondence}/callbacks/callbacks.omg as prov_callbacks;
 use {provider_correspondence}/provider_correspondence.omg as prov_corr_entry;
 use {provider_correspondence}/selection/external_providers.omg as prov_external;
+use {backend_calling_conventions}/vocabulary.omg as binding_cc;
+use {backend_calling_conventions}/plans/plan_identity.omg as binding_pi;
 use {native_binding_admission}/bindings.omg as native_bindings;
 use {backend_target_providers}/target_providers.omg;
 use {backend_target_providers}/providers/synchronous_invocations.omg as sync_invocations;
@@ -296,6 +298,8 @@ public machine verify_installation_provider_and_binding_boundary(
     binding_input: |admission_verifier|::NativeBindingAdmissionInput,
     bindings: @[|native_bindings|::RetainedNativeBinding],
     binding_evidence: @[|admission_verifier|::NativeBindingEvidence],
+    binding_params: @[|binding_cc|::ValueShape],
+    binding_slots: @mutable [|binding_pi|::PlacementRef],
     suppliers: @[|native_bindings|::EntryTableSupplier],
     boundary_scratch: @mutable [u64],
     opaque_scratch: @mutable [|native_bindings|::OpaqueCustodyRow],
@@ -427,6 +431,8 @@ public machine verify_installation_provider_and_binding_boundary(
                                 binding_input,
                                 bindings,
                                 binding_evidence,
+                                binding_params,
+                                binding_slots,
                                 suppliers,
                                 boundary_scratch,
                                 opaque_scratch,

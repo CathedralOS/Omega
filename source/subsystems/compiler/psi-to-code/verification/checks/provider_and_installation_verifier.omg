@@ -1,7 +1,6 @@
 // Installation admission, provider admission, provider correspondence,
 // native-binding admission, and target-provider verification.
 
-use {backend_target}/target_profile.omg as native_target;
 use {provider_admission_callback_entries}/callback_entries.omg as ce;
 use {provider_admission_callback_entries}/index.omg as entry_index;
 use {provider_admission_static_interrupts}/static_interrupts.omg as si;
@@ -16,6 +15,9 @@ use {provider_correspondence}/boundary.omg as prov_boundary;
 use {provider_correspondence}/callbacks/callbacks.omg as prov_callbacks;
 use {provider_correspondence}/selection/external_providers.omg as prov_external;
 use {provider_correspondence}/bodies.omg as prov_bodies;
+use {backend_calling_conventions}/vocabulary.omg as binding_cc;
+use {backend_calling_conventions}/plans/plan_identity.omg as binding_pi;
+use {native_binding_admission}/realization.omg as physical_binding;
 use {native_binding_admission}/bindings.omg as native_bindings;
 use {backend_target_providers}/target_providers.omg;
 use {backend_target_providers}/providers/synchronous_invocations.omg as sync_invocations;
@@ -98,13 +100,12 @@ public data ProviderCorrespondenceInput [copy] {
 
 public data NativeBindingAdmissionInput [copy] {
     native_bindings_digest: [u8; 32];
-    target: |native_target|::NativeTarget;
+    profile: u8;
 }
 
 public data NativeBindingEvidence [copy] {
-    contract_check: |native_bindings|::BindingContractCheck;
-    calling: |native_bindings|::CallingApplication;
-    realization_check: |native_bindings|::BindingRealizationCheck;
+    installed: |physical_binding|::InstalledCalling;
+    realization: |physical_binding|::NativeRealization;
     actual_ref_class: u8;
     actual_ref_byte_size: u32;
     actual_ref_alignment: u16;
@@ -452,6 +453,8 @@ public machine verify_native_binding_admission(
     input: NativeBindingAdmissionInput,
     bindings: @[|native_bindings|::RetainedNativeBinding],
     evidence: @[NativeBindingEvidence],
+    binding_params: @[|binding_cc|::ValueShape],
+    binding_slots: @mutable [|binding_pi|::PlacementRef],
     suppliers: @[|native_bindings|::EntryTableSupplier],
     boundary_scratch: @mutable [u64],
     opaque_scratch: @mutable [|native_bindings|::OpaqueCustodyRow],
@@ -470,7 +473,7 @@ public machine verify_native_binding_admission(
                 unique != |native_bindings|::BOUNDARY_UNIQUE_OK -> refused(BINDING_ERR_DUPLICATE_BOUNDARY, unique as u32),
                 evidence.length != bindings.length -> refused(BINDING_ERR_CONTRACT_INVALID, 0),
                 _ -> {
-                    let checks: AdmissionCheckResult = check_rows(input.target, bindings, evidence, retained_calling_apps, 0);
+                    let checks: AdmissionCheckResult = check_rows(input.profile, bindings, evidence, retained_calling_apps, binding_params, binding_slots, 0);
                     transition checks.passed {
                         false -> checks,
                         true -> {
@@ -493,10 +496,12 @@ public machine verify_native_binding_admission(
     }
 
     machine check_rows(
-        target: |native_target|::NativeTarget,
+        profile: u8,
         retained: @[|native_bindings|::RetainedNativeBinding],
         proofs: @[NativeBindingEvidence],
         apps: @[|native_bindings|::RetainedCallingAppEntry],
+        binding_params: @[|binding_cc|::ValueShape],
+        binding_slots: @mutable [|binding_pi|::PlacementRef],
         index: u64
     ) -> AdmissionCheckResult
         requires index <= retained.length && retained.length == proofs.length
@@ -504,10 +509,10 @@ public machine verify_native_binding_admission(
         transition index < retained.length {
             false -> AdmissionCheckResult { passed: true, status_code: BINDING_OK, detail_code: 0 },
             true -> {
-                let result: AdmissionCheckResult = check_contract(retained[index], target, proofs[index], apps);
+                let result: AdmissionCheckResult = check_contract(retained[index], profile, proofs[index], apps, binding_params, binding_slots);
                 transition result.passed {
                     false -> result,
-                    true -> check_rows(target, retained, proofs, apps, index + 1)
+                    true -> check_rows(profile, retained, proofs, apps, binding_params, binding_slots, index + 1)
                 }
             }
         }
@@ -515,21 +520,26 @@ public machine verify_native_binding_admission(
 
     machine check_contract(
         binding: |native_bindings|::RetainedNativeBinding,
-        target: |native_target|::NativeTarget,
+        profile: u8,
         row: NativeBindingEvidence,
-        apps: @[|native_bindings|::RetainedCallingAppEntry]
+        apps: @[|native_bindings|::RetainedCallingAppEntry],
+        binding_params: @[|binding_cc|::ValueShape],
+        binding_slots: @mutable [|binding_pi|::PlacementRef]
     ) -> AdmissionCheckResult {
-        let contract: u8 = |native_bindings|::validate_binding_contract(row.contract_check);
+        let contract: u8 = |native_bindings|::validate_binding_contract(binding.contract_check);
         transition contract == |native_bindings|::ADMIT_OK {
             false -> refused(BINDING_ERR_CONTRACT_INVALID, contract as u32),
             true -> {
-                let calling: |native_bindings|::CallingResult = |native_bindings|::validate_native_calling(binding, target, row.calling, apps);
-                transition calling.status == |native_bindings|::CALL_OK {
-                    false -> refused(BINDING_ERR_CALLING_GATES, calling.status as u32),
-                    true -> {
-                        let realization: u8 = |native_bindings|::validate_native_binding_realization(row.realization_check);
+                transition |physical_binding|::realize(binding, profile, row.installed, apps, binding_params, binding_slots) {
+                    |physical_binding|::Outcome::RefusedCalling { reason } -> refused(BINDING_ERR_CALLING_GATES, reason as u32),
+                    |physical_binding|::Outcome::InsufficientStorage -> refused(BINDING_ERR_CAPACITY, 0),
+                    |physical_binding|::Outcome::InvalidPlan -> refused(BINDING_ERR_REALIZATION, 1),
+                    |physical_binding|::Outcome::InvalidStack -> refused(BINDING_ERR_REALIZATION, 2),
+                    |physical_binding|::Outcome::InvalidDispatch -> refused(BINDING_ERR_REALIZATION, 3),
+                    |physical_binding|::Outcome::UnsupportedTarget -> refused(BINDING_ERR_REALIZATION, 4),
+                    |physical_binding|::Outcome::Admitted { value } -> {
                         transition {
-                            realization != |native_bindings|::REALIZE_OK -> refused(BINDING_ERR_REALIZATION, realization as u32),
+                            !|physical_binding|::same_realization(value, row.realization) -> refused(BINDING_ERR_REALIZATION, 5),
                             !|native_bindings|::validate_foreign_reference_shape(row.actual_ref_class, row.actual_ref_byte_size, row.actual_ref_alignment, row.is_scalar_referent, row.native_addr_bytes, row.native_addr_align, row.canonical_byte_size, row.canonical_alignment) ->
                                 refused(BINDING_ERR_FOREIGN_REF_SHAPE, 1),
                             _ -> check_geometry(row)
