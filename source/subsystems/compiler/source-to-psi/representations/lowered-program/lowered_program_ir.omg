@@ -603,6 +603,7 @@ public data BoundaryResultRange [copy] {
 // Match the service set capacity of a canonical machine. Rows are
 // sorted boundary symbols until the artifact assigns service IDs.
 public const MAX_SERVICE_REACH: u64 = 32;
+public const MAX_SERVICE_CLOSURES: u64 = 128;
 public const SERVICE_ROW_CAPACITY: u64 = MAX_LOWERED_MACHINES * MAX_SERVICE_REACH;
 public data ServiceRows {
     authored: [bool8; MAX_LOWERED_MACHINES];
@@ -729,7 +730,7 @@ public data LoweredProgram {
     exposed_machines: ProgramExtent;
     callable_bounds: [CallableBound; MAX_RECORD_SYMBOLS];
     domain_bounds: DomainBoundsTable;
-    service_closures: [ServiceClosure; MAX_SERVICE_REACH];
+    service_closures: [ServiceClosure; MAX_SERVICE_CLOSURES];
     service_closure_count: u64;
     // Nonempty fixed ceilings are keyed by the resolved requirement,
     // independently of how many applications or call sites use it.

@@ -7043,6 +7043,56 @@ public trait ResultLowerBoundLowerTests {
         crashes? Trap;
 }
 
+public machine test_service_parents_catalog_capacity_twins()
+    satisfies ResultLowerBoundLowerTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+
+    // Positive twin: 40 closed root boundary traits (> MAX_SERVICE_REACH = 32,
+    // <= MAX_SERVICE_CLOSURES = 128) close cleanly in Stage 05 finalization.
+    seed_closed_boundary_traits(@mutable resolved, 40u64, 0u64);
+    |lpir|::init_lowered_program(@mutable program);
+    |lowerer|::finish_lowered_program(@resolved, @typed, @mutable program);
+    require_ok(|lpir|::is_ok(@program) && program.service_closure_count == 40u64);
+
+    // Negative twin: 129 closed root boundary traits (> MAX_SERVICE_CLOSURES = 128)
+    // fail closed cleanly.
+    seed_closed_boundary_traits(@mutable resolved, 129u64, 40u64);
+    |lpir|::init_lowered_program(@mutable program);
+    |lowerer|::finish_lowered_program(@resolved, @typed, @mutable program);
+    require_ok(!|lpir|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
+
+    machine seed_closed_boundary_traits(
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        target: u64,
+        index: u64
+    )
+        requires index <= target && target <= 256u64
+        terminates by target -index {
+        transition index == target {
+            true -> {},
+            false -> {
+                let slot: u64 = (resolved.symbol_count as u64);
+                match slot < resolved.symbol_kind.length {
+                    true -> {
+                        resolved.symbol_kind[slot] = |rside|::KIND_TRAIT;
+                        resolved.symbol_parent[slot] = |rside|::ROOT_SYMBOL;
+                        resolved.symbol_decl_index[slot] = index as u32;
+                        resolved.symbol_is_boundary_trait[slot] = true;
+                        resolved.symbol_count = (slot + 1u64) as u32;
+                    },
+                    false -> {}
+                };
+                seed_closed_boundary_traits(resolved, target, index + 1u64)
+            }
+        }
+    }
+}
+
 public machine test_service_parents_sealed_run_twins()
     satisfies ResultLowerBoundLowerTests::run
     crashes? Trap {

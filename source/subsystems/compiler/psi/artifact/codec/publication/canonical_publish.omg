@@ -101,9 +101,9 @@ public const CANONICAL_MAX_STRUCTURAL_REFERENTS: u64 = 32u64;
 public const CANONICAL_MAX_STRUCTURAL_DOMAINS: u64 = 32u64;
 public const CANONICAL_MAX_DOMAIN_PREREQS: u64 = 64u64;
 public const CANONICAL_MAX_DOMAIN_ROUTES: u64 = 64u64;
-public const CANONICAL_MAX_SERVICES: u64 = 32u64;
-public const CANONICAL_MAX_SERVICE_PARENTS: u64 = 64u64;
-public const CANONICAL_MAX_ROOT_REACH: u64 = 32u64;
+public const CANONICAL_MAX_SERVICES: u64 = 128u64;
+public const CANONICAL_MAX_SERVICE_PARENTS: u64 = 256u64;
+public const CANONICAL_MAX_ROOT_REACH: u64 = 128u64;
 // The system Build has 125 distinct import width triples. A closed
 // native commit declares an activation, a target and an owned locator.
 // Reserve the formal spans for every declaration independently of calls.
@@ -112,10 +112,10 @@ public const CANONICAL_MAX_BOUNDARY_PARAM_ORDER: u64 = 1536u64;
 public const CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS: u64 = 512u64;
 public const CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS: u64 = 1024u64;
 public const CANONICAL_MAX_BOUNDARY_REQUIRES: u64 = 64u64;
-public const CANONICAL_MAX_BOUNDARY_SERVICE_IDS: u64 = 1024u64;
+public const CANONICAL_MAX_BOUNDARY_SERVICE_IDS: u64 = 4096u64;
 public const CANONICAL_MAX_ROOT_REACH_DEPS: u64 = 32u64;
 public const CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS: u64 = 64u64;
-public const CANONICAL_MAX_MACHINE_SERVICE_IDS: u64 = 256u64;
+public const CANONICAL_MAX_MACHINE_SERVICE_IDS: u64 = 16384u64;
 public const CANONICAL_MAX_RANKED_COMPONENTS: u64 = 32u64;
 public const CANONICAL_MAX_RANKED_BLOCKS: u64 = 64u64;
 public const CANONICAL_MAX_RANKED_EDGES: u64 = 64u64;

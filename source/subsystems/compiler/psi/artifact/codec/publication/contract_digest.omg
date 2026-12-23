@@ -334,7 +334,7 @@ machine scalar_contract_digest(
         synchronous: bool8,
         enc: @mutable |digest|::DomainDigestEncoder
     ) -> bool8 {
-        mutable ids: [u32; 32];
+        mutable ids: [u32; |canon|::CANONICAL_MAX_SERVICES];
         transition {
             count == 0 -> true,
             count > |canon|::CANONICAL_MAX_SERVICES || !|publication_lists|::collect_sorted_machine_service_idents(input, scratch, first, count, @mutable ids[..]) ->

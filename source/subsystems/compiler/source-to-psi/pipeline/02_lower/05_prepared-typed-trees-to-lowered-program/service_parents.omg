@@ -7,7 +7,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
 data Graph {
-    defs: [|reach|::ServiceNodeDef; |ir|::MAX_SERVICE_REACH];
+    defs: [|reach|::ServiceNodeDef; |ir|::MAX_SERVICE_CLOSURES];
     count: u64;
     parents: [u64; 256];
     used: u64;
@@ -160,8 +160,8 @@ machine expand(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     at: u64
 ) -> bool8
-    requires at <= |ir|::MAX_SERVICE_REACH
-    terminates by |ir|::MAX_SERVICE_REACH - at {
+    requires at <= |ir|::MAX_SERVICE_CLOSURES
+    terminates by |ir|::MAX_SERVICE_CLOSURES - at {
     transition {
         at == graph.count -> true,
         at >= graph.defs.length -> false,
@@ -212,7 +212,7 @@ machine closure(
     roots: @[u64],
     output: @mutable [u64]
 ) -> u64 {
-    mutable slots: [|reach|::ClosureSlot; |ir|::MAX_SERVICE_REACH];
+    mutable slots: [|reach|::ClosureSlot; |ir|::MAX_SERVICE_CLOSURES];
     transition graph.count <= graph.defs.length && graph.count <= slots.length {
         false -> 0,
         true -> {
