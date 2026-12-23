@@ -47,20 +47,17 @@ pub(crate) fn prepare(
     function: &mut SelectedFunction,
     constraints: &SelectedConstraintKeys,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
-    mut edge_work: Vec<super::EdgeWork>,
+    edge_work: Vec<super::EdgeWork>,
     allow_vector128_copy: bool,
     x86_deployment_features: target::X86FeatureSet,
 ) -> Result<(), SelectedInstructionError> {
     let catalog = environment.constraints();
-    // Preserve full-width loop arguments when selection admitted ZMM operations
-    // and at least one successor carries a structural binding.
-    let has_structural_bindings = function.blocks.iter().any(|block| {
-        terminator_successors(&block.terminator)
-            .iter()
-            .any(|successor| !successor.structural_bindings.is_empty())
-    });
     let allow_vector512_copy = allow_vector128_copy
-        && has_structural_bindings
+        && function.blocks.iter().any(|block| {
+            terminator_successors(&block.terminator)
+                .iter()
+                .any(|successor| !successor.structural_bindings.is_empty())
+        })
         && function.blocks.iter().any(|block| {
             block.instructions.iter().any(|instruction| {
                 matches!(
@@ -129,6 +126,7 @@ pub(crate) fn prepare(
             .class;
         Some((key, class))
     });
+    let mut edge_work = EdgeWorkTable::new(edge_work);
     let contracts = std::sync::Arc::make_mut(&mut function.contracts);
     for source in &mut function.blocks {
         if has_conditional_branch {
@@ -145,13 +143,10 @@ pub(crate) fn prepare(
             .into_iter()
             .enumerate()
         {
-            let work = edge_work
-                .iter()
-                .position(|work| {
-                    successor.role == SelectedSuccessorRole::Semantic
-                        && Some(work.edge) == successor.psi_edge
-                })
-                .map(|position| edge_work.swap_remove(position));
+            let work = (successor.role == SelectedSuccessorRole::Semantic)
+                .then_some(successor.psi_edge)
+                .flatten()
+                .and_then(|edge| edge_work.take_for_edge(edge));
             let wide_case_payload = work.as_ref().is_some_and(|work| work.wide_case_payload);
             let (preparation, mut cleanup) = work.map_or_else(
                 || (Vec::new(), Vec::new()),
@@ -167,20 +162,12 @@ pub(crate) fn prepare(
                             != selected_instructions::SelectedCasePayloadTransport::Unused
                     })
                 });
-            let active = successor
-                .bindings
-                .iter()
-                .filter_map(|binding| match binding.transport {
-                    SelectedValueTransport::Registers {
-                        argument,
-                        parameter,
-                    } => Some((binding.semantic, argument, parameter)),
-                    SelectedValueTransport::Unused => None,
-                })
-                .collect::<Vec<_>>();
+            let has_active_bindings = successor.bindings.iter().any(|binding| {
+                matches!(binding.transport, SelectedValueTransport::Registers { .. })
+            });
             if preparation.is_empty()
                 && cleanup.is_empty()
-                && active.is_empty()
+                && !has_active_bindings
                 && !payload_work
                 && successor.structural_bindings.iter().all(|binding| {
                     binding.transport == selected_instructions::SelectedStructuralTransport::Unused
@@ -198,6 +185,21 @@ pub(crate) fn prepare(
                     continue;
                 }
             }
+            let active = if has_active_bindings {
+                successor
+                    .bindings
+                    .iter()
+                    .filter_map(|binding| match binding.transport {
+                        SelectedValueTransport::Registers {
+                            argument,
+                            parameter,
+                        } => Some((binding.semantic, argument, parameter)),
+                        SelectedValueTransport::Unused => None,
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
             let bridge_id = SelectedBlockId(
                 u32::try_from(source_count + bridges.len()).map_err(|_| invalid(function_index))?,
             );
@@ -488,12 +490,101 @@ pub(crate) fn prepare(
     Ok(())
 }
 
-fn successor_needs_no_work(successor: &SelectedSuccessor, edge_work: &[super::EdgeWork]) -> bool {
-    let has_work = edge_work.iter().any(|work| {
-        successor.role == SelectedSuccessorRole::Semantic
-            && Some(work.edge) == successor.psi_edge
-            && (work.wide_case_payload || !work.preparation.is_empty() || !work.cleanup.is_empty())
-    });
+// Indexed wrapper over `Vec<EdgeWork>`: stays linear with zero extra
+// allocation for small edge sets (`<= 8`), and sorts once by `edge` with a
+// parallel key slice for larger sets so lookups stay O(log E) instead of O(E^2).
+struct EdgeWorkTable {
+    entries: Vec<Option<super::EdgeWork>>,
+    keys: Vec<semantic_vocabulary::EdgeId>,
+    remaining: usize,
+}
+
+impl EdgeWorkTable {
+    const LINEAR_LIMIT: usize = 8;
+
+    fn new(mut edge_work: Vec<super::EdgeWork>) -> Self {
+        let len = edge_work.len();
+        let keys = if len > Self::LINEAR_LIMIT {
+            if !edge_work.is_sorted_by_key(|work| work.edge) {
+                edge_work.sort_by_key(|work| work.edge);
+            }
+            edge_work.iter().map(|work| work.edge).collect()
+        } else {
+            Vec::new()
+        };
+        let entries = edge_work.into_iter().map(Some).collect();
+        Self {
+            entries,
+            keys,
+            remaining: len,
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.remaining == 0
+    }
+
+    fn take_for_edge(&mut self, edge: semantic_vocabulary::EdgeId) -> Option<super::EdgeWork> {
+        if self.remaining == 0 {
+            return None;
+        }
+        if self.keys.is_empty() {
+            for slot in &mut self.entries {
+                if let Some(work) = slot.as_ref()
+                    && work.edge == edge
+                {
+                    self.remaining -= 1;
+                    return slot.take();
+                }
+            }
+            return None;
+        }
+        let mut idx = self.keys.partition_point(|&key| key < edge);
+        while idx < self.keys.len() && self.keys[idx] == edge {
+            if self.entries[idx].is_some() {
+                self.remaining -= 1;
+                return self.entries[idx].take();
+            }
+            idx += 1;
+        }
+        None
+    }
+
+    fn has_work_for(&self, successor: &SelectedSuccessor) -> bool {
+        if self.remaining == 0 || successor.role != SelectedSuccessorRole::Semantic {
+            return false;
+        }
+        let Some(edge) = successor.psi_edge else {
+            return false;
+        };
+        if self.keys.is_empty() {
+            return self.entries.iter().any(|slot| {
+                slot.as_ref().is_some_and(|work| {
+                    work.edge == edge
+                        && (work.wide_case_payload
+                            || !work.preparation.is_empty()
+                            || !work.cleanup.is_empty())
+                })
+            });
+        }
+        let mut idx = self.keys.partition_point(|&key| key < edge);
+        while idx < self.keys.len() && self.keys[idx] == edge {
+            if let Some(work) = self.entries[idx].as_ref()
+                && (work.wide_case_payload
+                    || !work.preparation.is_empty()
+                    || !work.cleanup.is_empty())
+            {
+                return true;
+            }
+            idx += 1;
+        }
+        false
+    }
+}
+
+fn successor_needs_no_work(successor: &SelectedSuccessor, edge_work: &EdgeWorkTable) -> bool {
+    let has_work = edge_work.has_work_for(successor);
     let payload_work = successor.structural_case.as_ref().is_some_and(|case| {
         case.payloads.iter().any(|payload| {
             payload.transport != selected_instructions::SelectedCasePayloadTransport::Unused
@@ -697,14 +788,13 @@ impl BlockHeatAnalysis {
                         jump_pred_cursor[target_slot] = (write_slot + 1) as u32;
                     }
                 }
-                let mut exit_worklist: std::collections::VecDeque<u32> =
-                    std::collections::VecDeque::new();
+                let mut exit_worklist: Vec<u32> = Vec::new();
                 for (idx, &is_exit) in exits.iter().enumerate() {
                     if is_exit && jump_pred_offsets[idx] < jump_pred_offsets[idx + 1] {
-                        exit_worklist.push_back(idx as u32);
+                        exit_worklist.push(idx as u32);
                     }
                 }
-                while let Some(target_idx) = exit_worklist.pop_front() {
+                while let Some(target_idx) = exit_worklist.pop() {
                     let target_slot = target_idx as usize;
                     let start = jump_pred_offsets[target_slot] as usize;
                     let end = jump_pred_offsets[target_slot + 1] as usize;
@@ -713,7 +803,7 @@ impl BlockHeatAnalysis {
                         if !exits[pred_slot] {
                             exits[pred_slot] = true;
                             if jump_pred_offsets[pred_slot] < jump_pred_offsets[pred_slot + 1] {
-                                exit_worklist.push_back(pred_idx);
+                                exit_worklist.push(pred_idx);
                             }
                         }
                     }
@@ -759,21 +849,16 @@ impl BlockHeatAnalysis {
         // Fast path for acyclic CFGs: if no reachable edge retreats in RPO
         // (`rpo_num[v] <= rpo_num[u]`), there are zero loops and zero backedges.
         let mut has_retreating_edge = false;
-        let mut pred_counts = vec![0u32; n];
-        let mut total_reachable_edges = 0usize;
-        for &u in &rpo {
+        'retreat: for &u in &rpo {
             let u_slot = u as usize;
             let u_rpo = rpo_num[u_slot];
             let start = succ_offsets[u_slot] as usize;
             let end = succ_offsets[u_slot + 1] as usize;
             for &v in &succ_targets[start..end] {
-                let v_slot = v as usize;
-                if rpo_num[v_slot] != NONE_BLOCK_SLOT {
-                    pred_counts[v_slot] += 1;
-                    total_reachable_edges += 1;
-                    if rpo_num[v_slot] <= u_rpo {
-                        has_retreating_edge = true;
-                    }
+                let v_rpo = rpo_num[v as usize];
+                if v_rpo != NONE_BLOCK_SLOT && v_rpo <= u_rpo {
+                    has_retreating_edge = true;
+                    break 'retreat;
                 }
             }
         }
@@ -788,6 +873,21 @@ impl BlockHeatAnalysis {
                 idom: Vec::new(),
                 rpo_num,
             };
+        }
+
+        let mut pred_counts = vec![0u32; n];
+        let mut total_reachable_edges = 0usize;
+        for &u in &rpo {
+            let u_slot = u as usize;
+            let start = succ_offsets[u_slot] as usize;
+            let end = succ_offsets[u_slot + 1] as usize;
+            for &v in &succ_targets[start..end] {
+                let v_slot = v as usize;
+                if rpo_num[v_slot] != NONE_BLOCK_SLOT {
+                    pred_counts[v_slot] += 1;
+                    total_reachable_edges += 1;
+                }
+            }
         }
 
         // Flat CSR predecessor lists for reachable blocks.
@@ -1015,7 +1115,7 @@ impl BlockHeatAnalysis {
 fn maybe_invert_branch_for_fallthrough(
     source: &mut SelectedBlock,
     entry_block: SelectedBlockId,
-    edge_work: &[super::EdgeWork],
+    edge_work: &EdgeWorkTable,
     fallthrough_chains: &FallthroughChainIndex,
     heat: &BlockHeatAnalysis,
 ) {
@@ -1256,7 +1356,10 @@ fn maybe_invert_branch_for_fallthrough(
 
 #[cfg(test)]
 mod tests {
-    use super::{BlockHeatAnalysis, FallthroughChainIndex, maybe_invert_branch_for_fallthrough};
+    use super::{
+        BlockHeatAnalysis, EdgeWorkTable, FallthroughChainIndex,
+        maybe_invert_branch_for_fallthrough,
+    };
     use register_model::RegisterConstraintKey;
     use selected_instructions::{
         SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks, SelectedInstruction,
@@ -1321,7 +1424,13 @@ mod tests {
         let chains = FallthroughChainIndex::from_edges(&claimed, &next);
         let heat = BlockHeatAnalysis::empty();
 
-        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &chains, &heat);
+        maybe_invert_branch_for_fallthrough(
+            &mut block,
+            entry,
+            &EdgeWorkTable::new(Vec::new()),
+            &chains,
+            &heat,
+        );
 
         match block.terminator {
             SelectedTerminator::ConditionalBranchZero {
@@ -1374,7 +1483,13 @@ mod tests {
         let chains = FallthroughChainIndex::from_edges(&[], &[]);
         let heat = BlockHeatAnalysis::empty();
 
-        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &chains, &heat);
+        maybe_invert_branch_for_fallthrough(
+            &mut block,
+            entry,
+            &EdgeWorkTable::new(Vec::new()),
+            &chains,
+            &heat,
+        );
 
         assert!(matches!(
             block.terminator,
@@ -1403,7 +1518,13 @@ mod tests {
         let chains = FallthroughChainIndex::from_edges(&claimed, &next);
         let heat = BlockHeatAnalysis::empty();
 
-        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &chains, &heat);
+        maybe_invert_branch_for_fallthrough(
+            &mut block,
+            entry,
+            &EdgeWorkTable::new(Vec::new()),
+            &chains,
+            &heat,
+        );
 
         match block.terminator {
             SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
@@ -1460,7 +1581,13 @@ mod tests {
         let chains = FallthroughChainIndex::from_edges(&[], &[]);
         let heat = heat_from_exits(&[false, false, false, true]);
 
-        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &chains, &heat);
+        maybe_invert_branch_for_fallthrough(
+            &mut block,
+            entry,
+            &EdgeWorkTable::new(Vec::new()),
+            &chains,
+            &heat,
+        );
 
         match block.terminator {
             SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
@@ -1515,7 +1642,13 @@ mod tests {
         let entry = SelectedBlockId(0);
         let chains = FallthroughChainIndex::from_edges(&[], &[]);
         let both_exit_heat = heat_from_exits(&[false, false, true, true]);
-        maybe_invert_branch_for_fallthrough(&mut both_exit, entry, &[], &chains, &both_exit_heat);
+        maybe_invert_branch_for_fallthrough(
+            &mut both_exit,
+            entry,
+            &EdgeWorkTable::new(Vec::new()),
+            &chains,
+            &both_exit_heat,
+        );
         assert!(matches!(
             both_exit.terminator,
             SelectedTerminator::ConditionalBranchU64LessThan { .. }
@@ -1537,7 +1670,13 @@ mod tests {
             },
         };
         let backedge_heat = heat_from_exits(&[false, false, false, true]);
-        maybe_invert_branch_for_fallthrough(&mut backedge, entry, &[], &chains, &backedge_heat);
+        maybe_invert_branch_for_fallthrough(
+            &mut backedge,
+            entry,
+            &EdgeWorkTable::new(Vec::new()),
+            &chains,
+            &backedge_heat,
+        );
         assert!(matches!(
             backedge.terminator,
             SelectedTerminator::ConditionalBranchU64LessThan { .. }
@@ -1626,7 +1765,13 @@ mod tests {
         // Block 1 (header): taken=2 (heat 3, not dominating 1) vs fallthrough=3 (heat 2) -> INVERTS!
         let chains = FallthroughChainIndex::from_edges(&[], &[]);
         let mut header = blocks[1].clone();
-        maybe_invert_branch_for_fallthrough(&mut header, SelectedBlockId(0), &[], &chains, &heat);
+        maybe_invert_branch_for_fallthrough(
+            &mut header,
+            SelectedBlockId(0),
+            &EdgeWorkTable::new(Vec::new()),
+            &chains,
+            &heat,
+        );
         assert!(matches!(
             header.terminator,
             SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
@@ -1638,7 +1783,13 @@ mod tests {
 
         // Block 2 (latch): taken=1 (heat 3, DOMINATES 2 -> backedge!) vs fallthrough=3 (heat 2) -> KEEPS!
         let mut latch = blocks[2].clone();
-        maybe_invert_branch_for_fallthrough(&mut latch, SelectedBlockId(0), &[], &chains, &heat);
+        maybe_invert_branch_for_fallthrough(
+            &mut latch,
+            SelectedBlockId(0),
+            &EdgeWorkTable::new(Vec::new()),
+            &chains,
+            &heat,
+        );
         assert!(matches!(
             latch.terminator,
             SelectedTerminator::ConditionalBranchU64LessThan {
@@ -1861,5 +2012,56 @@ mod tests {
                 "target {target:?}: transfer_reg def at {transfer_def} must follow last param_reg use at {last_param_use} so they do not interfere"
             );
         }
+    }
+
+    #[test]
+    fn edge_work_table_handles_large_unsorted_and_duplicate_edges() {
+        let make_work = |edge_raw: u64, wide_case_payload: bool| super::super::EdgeWork {
+            edge: EdgeId::new(edge_raw).expect("nonzero edge"),
+            wide_case_payload,
+            preparation: Vec::new(),
+            cleanup: Vec::new(),
+        };
+        let mut entries = Vec::new();
+        for edge_raw in (1u64..=10).rev() {
+            entries.push(make_work(edge_raw, edge_raw == 5));
+        }
+        entries.push(make_work(5, false));
+        let mut table = EdgeWorkTable::new(entries);
+        assert!(!table.is_empty());
+
+        let mut succ_five = plain_successor(0);
+        succ_five.psi_edge = Some(EdgeId::new(5).expect("nonzero edge"));
+        let mut succ_two = plain_successor(0);
+        succ_two.psi_edge = Some(EdgeId::new(2).expect("nonzero edge"));
+        let mut succ_missing = plain_successor(0);
+        succ_missing.psi_edge = Some(EdgeId::new(99).expect("nonzero edge"));
+
+        assert!(table.has_work_for(&succ_five));
+        assert!(!table.has_work_for(&succ_two));
+        assert!(!table.has_work_for(&succ_missing));
+
+        let first_five = table.take_for_edge(EdgeId::new(5).expect("nonzero edge"));
+        assert!(first_five.is_some_and(|work| work.wide_case_payload));
+        assert!(!table.has_work_for(&succ_five));
+        let second_five = table.take_for_edge(EdgeId::new(5).expect("nonzero edge"));
+        assert!(second_five.is_some_and(|work| !work.wide_case_payload));
+        assert!(
+            table
+                .take_for_edge(EdgeId::new(5).expect("nonzero edge"))
+                .is_none()
+        );
+
+        for edge_raw in 1u64..=10 {
+            if edge_raw == 5 {
+                continue;
+            }
+            assert!(
+                table
+                    .take_for_edge(EdgeId::new(edge_raw).expect("nonzero edge"))
+                    .is_some()
+            );
+        }
+        assert!(table.is_empty());
     }
 }

@@ -171,6 +171,17 @@ pub fn vectorize_scalar_loops(
     // `PromotedConversions`). Functions that have neither exit in one linear pass.
     // NEON and x86-64 implement read-only reductions. All maps need an
     // exclusive output, including those exposed after promotion.
+    let has_unsigned_loop_branch = function.blocks.iter().any(|block| {
+        matches!(
+            block.terminator,
+            SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+        )
+    });
+    if !has_unsigned_loop_branch {
+        return Ok(());
+    }
     let mut checked_promoted = false;
     if !has_exclusive_structural_parameter(structural) {
         if !matches!(isa, LoopIsa::Neon | LoopIsa::X86(_)) {

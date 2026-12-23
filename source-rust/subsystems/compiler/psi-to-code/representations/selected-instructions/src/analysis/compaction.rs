@@ -21,14 +21,18 @@ pub struct OriginInstructionIndex {
 
 impl OriginInstructionIndex {
     pub fn from_function(function: &SelectedFunction) -> Self {
-        let mut referenced_vregs = DenseIdSet::with_capacity(
-            function
-                .virtual_registers
-                .iter()
-                .map(|register| register.id.0)
-                .max()
-                .map_or(0, |max_id| max_id as usize + 1),
-        );
+        let mut max_vreg_id = 0usize;
+        let mut has_spill_address = false;
+        for register in &function.virtual_registers {
+            let next_id = register.id.0 as usize + 1;
+            if next_id > max_vreg_id {
+                max_vreg_id = next_id;
+            }
+            if matches!(register.origin, VirtualRegisterOrigin::SpillAddress { .. }) {
+                has_spill_address = true;
+            }
+        }
+        let mut referenced_vregs = DenseIdSet::with_capacity(max_vreg_id);
         for block in &function.blocks {
             for inst in block_instructions(block) {
                 for operand in &inst.operands {
@@ -41,18 +45,20 @@ impl OriginInstructionIndex {
                 });
             }
         }
-        let mut extra_vregs = Vec::new();
-        for register in &function.virtual_registers {
-            if let VirtualRegisterOrigin::SpillAddress {
-                register: target, ..
-            } = register.origin
-                && referenced_vregs.contains(register.id.0)
-            {
-                extra_vregs.push(target.0);
+        if has_spill_address {
+            let mut extra_vregs = Vec::new();
+            for register in &function.virtual_registers {
+                if let VirtualRegisterOrigin::SpillAddress {
+                    register: target, ..
+                } = register.origin
+                    && referenced_vregs.contains(register.id.0)
+                {
+                    extra_vregs.push(target.0);
+                }
             }
-        }
-        for target in extra_vregs {
-            referenced_vregs.insert(target);
+            for target in extra_vregs {
+                referenced_vregs.insert(target);
+            }
         }
 
         let mut pairs = Vec::new();
@@ -163,14 +169,18 @@ fn prune_dead_metadata_inner(
             .max()
             .map_or(0, |max_id| max_id as usize + 1),
     );
-    let mut live_vregs = DenseIdSet::with_capacity(
-        function
-            .virtual_registers
-            .iter()
-            .map(|reg| reg.id.0)
-            .max()
-            .map_or(0, |max_id| max_id as usize + 1),
-    );
+    let mut max_vreg_id = 0usize;
+    let mut has_spill_address = false;
+    for reg in &function.virtual_registers {
+        let next_id = reg.id.0 as usize + 1;
+        if next_id > max_vreg_id {
+            max_vreg_id = next_id;
+        }
+        if matches!(reg.origin, VirtualRegisterOrigin::SpillAddress { .. }) {
+            has_spill_address = true;
+        }
+    }
+    let mut live_vregs = DenseIdSet::with_capacity(max_vreg_id);
     let is_prunable_slot = |slot: LocalStorageSlotId| {
         matches!(
             slot,
@@ -193,7 +203,10 @@ fn prune_dead_metadata_inner(
             for op in &inst.operands {
                 live_vregs.insert(op.virtual_register.0);
             }
-            if has_prunable_slots && let Some(slot) = inst.kind.local_slot() {
+            if has_prunable_slots
+                && let Some(slot) = inst.kind.local_slot()
+                && is_prunable_slot(slot)
+            {
                 live_slots.push(slot);
             }
         }
@@ -212,19 +225,26 @@ fn prune_dead_metadata_inner(
                             destination,
                             ..
                         } => {
-                            live_slots.push(destination);
-                            if let crate::SelectedAddressBase::Local(s) = base {
+                            if is_prunable_slot(destination) {
+                                live_slots.push(destination);
+                            }
+                            if let crate::SelectedAddressBase::Local(s) = base
+                                && is_prunable_slot(s)
+                            {
                                 live_slots.push(s);
                             }
                         }
                         crate::SelectedStructuralTransport::WholeValue { destination, .. } => {
-                            live_slots.push(destination);
+                            if is_prunable_slot(destination) {
+                                live_slots.push(destination);
+                            }
                         }
                         crate::SelectedStructuralTransport::Unused => {}
                     }
                 }
                 if let Some(case) = &succ.structural_case
                     && let SelectedCaseDispatchSource::Local { slot } = case.source
+                    && is_prunable_slot(slot)
                 {
                     live_slots.push(slot);
                 }
@@ -237,6 +257,7 @@ fn prune_dead_metadata_inner(
             if let SelectedMemoryAccessRole::ReadLocal { slot }
             | SelectedMemoryAccessRole::WriteLocal { slot }
             | SelectedMemoryAccessRole::AddressLocal { slot } = access.role
+                && is_prunable_slot(slot)
             {
                 live_slots.push(slot);
             }
@@ -260,16 +281,18 @@ fn prune_dead_metadata_inner(
     }
 
     // Also retain any register referenced by a surviving SpillAddress origin.
-    let mut extra_vregs = Vec::new();
-    for reg in &function.virtual_registers {
-        if let VirtualRegisterOrigin::SpillAddress { register, .. } = reg.origin
-            && live_vregs.contains(reg.id.0)
-        {
-            extra_vregs.push(register.0);
+    if has_spill_address {
+        let mut extra_vregs = Vec::new();
+        for reg in &function.virtual_registers {
+            if let VirtualRegisterOrigin::SpillAddress { register, .. } = reg.origin
+                && live_vregs.contains(reg.id.0)
+            {
+                extra_vregs.push(register.0);
+            }
         }
-    }
-    for register in extra_vregs {
-        live_vregs.insert(register);
+        for register in extra_vregs {
+            live_vregs.insert(register);
+        }
     }
 
     // Retain every live virtual register even if a pass left its origin
@@ -292,24 +315,29 @@ fn prune_dead_metadata_inner(
         | VirtualRegisterOrigin::InstructionResult { .. } => live_vregs.contains(reg.id.0),
     });
 
+    let kept_len = function.virtual_registers.len();
+    let mut all_identity = true;
+    let mut can_compact_in_place = true;
+    let mut kept_vreg_id_limit = 0usize;
+    for (idx, register) in function.virtual_registers.iter().enumerate() {
+        let raw_id = register.id.0 as usize;
+        if raw_id != idx {
+            all_identity = false;
+        }
+        if raw_id < idx {
+            can_compact_in_place = false;
+        }
+        if raw_id + 1 > kept_vreg_id_limit {
+            kept_vreg_id_limit = raw_id + 1;
+        }
+    }
+
     if let Some(flags) = register_flags {
-        let kept_len = function.virtual_registers.len();
         // When every surviving register's old ID is at or after its new dense
         // position, reading `flags[old_id]` while writing `flags[idx]` left to
         // right never overwrites an unread entry, so we compact in place.
-        let can_compact_in_place = function
-            .virtual_registers
-            .iter()
-            .enumerate()
-            .all(|(idx, register)| register.id.0 as usize >= idx);
         if can_compact_in_place {
-            let already_identity = flags.len() == kept_len
-                && function
-                    .virtual_registers
-                    .iter()
-                    .enumerate()
-                    .all(|(idx, register)| register.id.0 as usize == idx);
-            if !already_identity {
+            if !all_identity || flags.len() != kept_len {
                 if flags.len() < kept_len {
                     flags.resize(kept_len, false);
                 }
@@ -329,16 +357,10 @@ fn prune_dead_metadata_inner(
     }
 
     // Renumber virtual registers densely to 0..len so `ids_are_positions()` holds.
-    if function
-        .virtual_registers
-        .iter()
-        .enumerate()
-        .all(|(idx, reg)| reg.id.0 as usize == idx)
-    {
+    if all_identity {
         return;
     }
-    let mut vreg_numbers =
-        DenseRenumbering::sized(function.virtual_registers.iter().map(|reg| reg.id.0));
+    let mut vreg_numbers = DenseRenumbering::with_limit(kept_vreg_id_limit);
     for (idx, reg) in function.virtual_registers.iter_mut().enumerate() {
         let new_raw = idx as u32;
         vreg_numbers.assign(reg.id.0, new_raw);
@@ -656,8 +678,7 @@ impl DenseRenumbering {
     const ABSENT: u32 = u32::MAX;
     const INLINE_CAP: usize = 64;
 
-    fn sized(old_ids: impl Iterator<Item = u32>) -> Self {
-        let length = old_ids.max().map_or(0, |largest| largest as usize + 1);
+    fn with_limit(length: usize) -> Self {
         if length <= Self::INLINE_CAP {
             Self::Inline {
                 slots: [Self::ABSENT; Self::INLINE_CAP],
@@ -666,6 +687,11 @@ impl DenseRenumbering {
         } else {
             Self::Heap(vec![Self::ABSENT; length])
         }
+    }
+
+    fn sized(old_ids: impl Iterator<Item = u32>) -> Self {
+        let length = old_ids.max().map_or(0, |largest| largest as usize + 1);
+        Self::with_limit(length)
     }
 
     #[inline]
