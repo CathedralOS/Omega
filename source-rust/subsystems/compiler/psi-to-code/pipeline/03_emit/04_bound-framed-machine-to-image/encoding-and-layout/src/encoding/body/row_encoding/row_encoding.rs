@@ -193,6 +193,67 @@ fn route_of(
     })
 }
 
+/// Worker-batch-local table reusing immutable `EncodedControlAlternatives`
+/// values across repeated branch forms with matching `(kind, alternative.key)`
+/// and exact `MachineEncodedEffects` equality (zero cross-thread sharing).
+#[derive(Default)]
+pub(super) struct ControlFormTable {
+    entries: Vec<(
+        SelectedInstructionKind,
+        selected_instructions::MachineAlternativeKey,
+        Option<register_model::RegisterViewId>,
+        std::sync::Arc<machine_code::EncodedControlAlternatives>,
+    )>,
+}
+
+impl ControlFormTable {
+    pub(super) fn new() -> Self {
+        Self::default()
+    }
+
+    fn get_or_encode(
+        &mut self,
+        target: NativeTarget,
+        kind: SelectedInstructionKind,
+        machine: &PostAllocationMachineInstruction,
+        physical: &ValidatedPhysicalRegisterModel,
+    ) -> Result<std::sync::Arc<machine_code::EncodedControlAlternatives>, Error> {
+        let key = machine.alternative.key;
+        let expected = &machine.alternative.encoded;
+        let source_view = if target.architecture == target::Architecture::Aarch64
+            && matches!(
+                kind,
+                SelectedInstructionKind::BranchIfNonZeroI64
+                    | SelectedInstructionKind::BranchIfZeroI64
+            ) {
+            let [source] = &*machine.operands else {
+                return Err(Error::ArtifactMismatch);
+            };
+            Some(source.view)
+        } else {
+            None
+        };
+        for (entry_kind, entry_key, entry_view, alternatives) in &self.entries {
+            if *entry_kind == kind
+                && *entry_key == key
+                && *entry_view == source_view
+                && alternatives.baseline.footprint.encoded == *expected
+            {
+                return Ok(std::sync::Arc::clone(alternatives));
+            }
+        }
+        let encoded = std::sync::Arc::new(super::control_encoding::encode(
+            target, kind, machine, physical,
+        )?);
+        if self.entries.len() < 1024 {
+            self.entries
+                .push((kind, key, source_view, std::sync::Arc::clone(&encoded)));
+        }
+        Ok(encoded)
+    }
+}
+
+#[cfg(test)]
 pub(super) fn encode_row(
     target: NativeTarget,
     selected: &SelectedInstruction,
@@ -201,6 +262,30 @@ pub(super) fn encode_row(
     foreign_calls: &[SelectedNormalizedForeignCall],
     address: Option<ResolvedPhysicalAddress>,
     encoded: &mut SelectedFormEncodedRowStore,
+) -> Result<SelectedFormEncodingRow, Error> {
+    let mut control_forms = ControlFormTable::new();
+    encode_row_with_control_forms(
+        target,
+        selected,
+        machine,
+        physical,
+        foreign_calls,
+        address,
+        encoded,
+        &mut control_forms,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn encode_row_with_control_forms(
+    target: NativeTarget,
+    selected: &SelectedInstruction,
+    machine: &PostAllocationMachineInstruction,
+    physical: &ValidatedPhysicalRegisterModel,
+    foreign_calls: &[SelectedNormalizedForeignCall],
+    address: Option<ResolvedPhysicalAddress>,
+    encoded: &mut SelectedFormEncodedRowStore,
+    control_forms: &mut ControlFormTable,
 ) -> Result<SelectedFormEncodingRow, Error> {
     let alternative = machine.alternative.key;
     let outcome = match route_of(selected.kind, address)? {
@@ -242,12 +327,7 @@ pub(super) fn encode_row(
         )?,
         RowRoute::DeferredControlFlow => EncodedRowOutcome::deferred(
             DeferredControlEncodingReason::RequiresResolvedBranchLayout,
-            std::sync::Arc::new(super::control_encoding::encode(
-                target,
-                selected.kind,
-                machine,
-                physical,
-            )?),
+            control_forms.get_or_encode(target, selected.kind, machine, physical)?,
         ),
         RowRoute::Ordinary { channel } => encode_scalar(
             target,

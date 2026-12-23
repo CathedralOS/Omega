@@ -597,12 +597,14 @@ fn compute(
     let resolve = |(index, rows): (usize, &[machine_code::SelectedFormEncodingRow])| {
         let function = &input.functions[index];
         let function_pre_rows = ordinary::function_pre_rows(function, &mut rows.iter())?;
-        let machine_rows = InstructionRows::new(
+        let mut alternative_rows = Vec::with_capacity(rows.len());
+        alternative_rows.extend(
             input.alternatives[index]
                 .instructions()
                 .map(|instruction| (instruction.instruction, instruction)),
-        )
-        .map_err(OptimizedResolvedSelectedFormLayoutError::DuplicateInstruction)?;
+        );
+        let machine_rows = InstructionRows::new(alternative_rows)
+            .map_err(OptimizedResolvedSelectedFormLayoutError::DuplicateInstruction)?;
         ordinary::layout(
             input.target.architecture,
             function,
@@ -616,34 +618,57 @@ fn compute(
     let functions = if worker_budget::current_workers() > 1 && input.functions.len() >= 2 {
         use worker_budget::prelude::*;
         let slices: Vec<_> = input.functions.iter().map(&mut take_rows).collect();
-        let mut order: Vec<(usize, usize)> = input
+        let total_weight: usize = input
             .functions
             .iter()
             .enumerate()
             .map(|(index, function)| {
-                let weight = function
+                function
                     .blocks
                     .len()
                     .saturating_mul(16)
-                    .saturating_add(slices[index].len());
-                (weight, index)
+                    .saturating_add(slices[index].len())
             })
-            .collect();
-        order.sort_unstable_by(|left, right| {
-            right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
-        });
-        let resolved = order
+            .sum();
+        let target_weight = total_weight
+            .div_ceil(worker_budget::current_workers() * 4)
+            .max(1);
+        let mut jobs = Vec::new();
+        let mut first = 0usize;
+        let mut pending = 0usize;
+        for (index, function) in input.functions.iter().enumerate() {
+            let weight = function
+                .blocks
+                .len()
+                .saturating_mul(16)
+                .saturating_add(slices[index].len());
+            if index > first && pending + weight > target_weight {
+                jobs.push((first..index, pending));
+                first = index;
+                pending = 0;
+            }
+            pending = pending.saturating_add(weight);
+        }
+        jobs.push((first..slices.len(), pending));
+        jobs.sort_unstable_by_key(|(range, weight)| (std::cmp::Reverse(*weight), range.start));
+        let mut batches = jobs
             .into_par_iter()
-            .map(|(_, index)| Ok((index, resolve((index, slices[index]))?)))
-            .collect::<Result<Vec<_>, OptimizedResolvedSelectedFormLayoutError>>()?;
-        let mut ordered: Vec<Option<_>> = (0..slices.len()).map(|_| None).collect();
-        for (index, function) in resolved {
-            ordered[index] = Some(function);
+            .with_max_len(1)
+            .map(|(range, _)| {
+                let start = range.start;
+                let mut local = Vec::with_capacity(range.len());
+                for index in range {
+                    local.push(resolve((index, slices[index]))?);
+                }
+                Ok::<_, OptimizedResolvedSelectedFormLayoutError>((start, local))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        batches.sort_unstable_by_key(|(start, _)| *start);
+        let mut ordered = Vec::with_capacity(slices.len());
+        for (_, batch) in batches {
+            ordered.extend(batch);
         }
         ordered
-            .into_iter()
-            .map(|row| row.expect("every function laid out exactly once"))
-            .collect()
     } else {
         input
             .functions
