@@ -136,11 +136,21 @@ machine load_padded_block_words_into(
         transition word_index < 16u64 {
             true -> {
                 let base: u64 = word_index * 4u64;
-                let b0: u32 = byte_or_zero(hasher, base) as u32;
-                let b1: u32 = byte_or_zero(hasher, base + 1u64) as u32;
-                let b2: u32 = byte_or_zero(hasher, base + 2u64) as u32;
-                let b3: u32 = byte_or_zero(hasher, base + 3u64) as u32;
-                out[word_index] = b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32);
+                match {
+                    base + 4u64 <= hasher.block_len -> {
+                        out[word_index] = |byte_obs|::load_u32_le(@hasher.block[..], base);
+                    },
+                    base >= hasher.block_len -> {
+                        out[word_index] = 0u32;
+                    },
+                    _ -> {
+                        let b0: u32 = byte_or_zero(hasher, base) as u32;
+                        let b1: u32 = byte_or_zero(hasher, base + 1u64) as u32;
+                        let b2: u32 = byte_or_zero(hasher, base + 2u64) as u32;
+                        let b3: u32 = byte_or_zero(hasher, base + 3u64) as u32;
+                        out[word_index] = b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32);
+                    }
+                };
                 load_word(hasher, out, word_index + 1u64)
             },
             _ -> {}
