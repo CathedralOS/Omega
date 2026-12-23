@@ -3,6 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/build/providers/plans/service_schemas.rs`
 // and `plans/digest_encoder.rs` 1:1.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {wire}/hashes/digest_encoder.omg as dde;
 use validation/acceptance.omg as acc;
 
@@ -807,14 +808,23 @@ public machine native_requirement_matches_method(
     ) -> bool8
         requires index <= method.length
         terminates by method.length - index {
-        transition index < method.length {
-            false -> true,
-            true -> {
-                transition index < abi.length && abi[index] == method[index] {
+        transition {
+            method.length >= 8u64 && index <= method.length - 8u64 && abi.length >= 8u64 && index <= abi.length - 8u64 ->
+                match |byte_obs|::load_u64_le(abi, index) == |byte_obs|::load_u64_le(method, index) {
+                    true -> prefix_equal(abi, method, index + 8u64),
+                    false -> false
+                },
+            method.length >= 4u64 && index <= method.length - 4u64 && abi.length >= 4u64 && index <= abi.length - 4u64 ->
+                match |byte_obs|::load_u32_le(abi, index) == |byte_obs|::load_u32_le(method, index) {
+                    true -> prefix_equal(abi, method, index + 4u64),
+                    false -> false
+                },
+            index < method.length ->
+                match index < abi.length && abi[index] == method[index] {
                     false -> false,
                     true -> prefix_equal(abi, method, index + 1u64)
-                }
-            }
+                },
+            _ -> true
         }
     }
 }

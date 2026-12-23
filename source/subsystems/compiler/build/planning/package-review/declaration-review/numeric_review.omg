@@ -2,6 +2,7 @@
 // classification, unique target-plan resolution, and checked leaf realization.
 // Mirrors `source-rust/subsystems/compiler/build/planning/package_review/declaration_review/numeric.rs`.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use authority-review/authority_review.omg as ar;
 
 // Nominal owner tags (`PackageReviewNominalOwner`).
@@ -147,8 +148,9 @@ public machine bytes_cmp(
     ) -> i8
         requires i <= limit && limit <= x.length && limit <= y.length
         terminates by limit - i {
-        transition i < limit {
-            true ->
+        transition {
+            limit >= 8u64 && i <= limit - 8u64 && |byte_obs|::load_u64_le(x, i) == |byte_obs|::load_u64_le(y, i) -> walk(x, y, i + 8u64, limit),
+            i < limit ->
                 match x[i] < y[i] {
                     true -> -1i8,
                     _ ->

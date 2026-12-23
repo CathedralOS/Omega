@@ -2,6 +2,7 @@
 // byte-sequence predicate projection, and alias/inheritance worklist expansion.
 // Mirrors `source-rust/subsystems/compiler/build/planning/package_review/declaration_review/domains.rs`.
 // Establishment route tags (`PackageReviewDomainEstablishmentRoute`).
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 public const ROUTE_CHECKED_REQUIREMENT: u8 = 1u8;
 public const ROUTE_BOUNDARY_REQUIREMENT: u8 = 2u8;
 public const ROUTE_EXACT_MACHINE: u8 = 3u8;
@@ -1151,13 +1152,20 @@ machine bytes_has_package_prefix_loop(
     requires prefix.length <= path.length
     requires cursor <= prefix.length
     terminates by prefix.length - cursor {
-    match cursor == prefix.length {
-        true -> true,
-        false ->
-            match path[cursor] == prefix[cursor] {
-                false -> false,
-                true -> bytes_has_package_prefix_loop(path, prefix, cursor + 1u64)
-            }
+    transition {
+        prefix.length >= 8u64 && cursor <= prefix.length - 8u64 ->
+            match |byte_obs|::load_u64_le(path, cursor) == |byte_obs|::load_u64_le(prefix, cursor) {
+                true -> bytes_has_package_prefix_loop(path, prefix, cursor + 8u64),
+                false -> false
+            },
+        prefix.length >= 4u64 && cursor <= prefix.length - 4u64 ->
+            match |byte_obs|::load_u32_le(path, cursor) == |byte_obs|::load_u32_le(prefix, cursor) {
+                true -> bytes_has_package_prefix_loop(path, prefix, cursor + 4u64),
+                false -> false
+            },
+        cursor == prefix.length -> true,
+        path[cursor] != prefix[cursor] -> false,
+        _ -> bytes_has_package_prefix_loop(path, prefix, cursor + 1u64)
     }
 }
 
