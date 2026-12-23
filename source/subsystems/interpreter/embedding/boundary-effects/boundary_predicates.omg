@@ -841,7 +841,261 @@ public machine evaluate_closed_proposition_with_scratch(
                 true -> remaining_depth,
                 false -> nodes.length
             };
-            converge_loop(nodes, nodes.length, node_index, pass_limit, truth_table, bound_entries, bound_count, returned_aggregate)
+            match nodes.length <= PROP_WORKLIST_WIDE && pass_limit >= nodes.length {
+                true -> eval_dag_postorder(nodes, nodes.length, node_index, truth_table, bound_entries, bound_count, returned_aggregate),
+                false -> converge_loop(nodes, nodes.length, node_index, pass_limit, truth_table, bound_entries, bound_count, returned_aggregate)
+            }
+        }
+    }
+
+    machine eval_dag_postorder(
+        prop_nodes: @[PropositionNode],
+        total_nodes: u64,
+        root_idx: u64,
+        truths: @mutable [u8],
+        entries: @[BoundScalarEntry],
+        entry_count: u64,
+        aggregate: ReturnedAggregateObservation
+    ) -> u8
+        requires total_nodes <= prop_nodes.length && total_nodes <= truths.length && total_nodes <= PROP_WORKLIST_WIDE
+        requires root_idx < total_nodes && entry_count <= entries.length {
+        let ok: bool8 = match total_nodes <= PROP_WORKLIST_SMALL {
+            true -> {
+                mutable stack_nodes: [u16; PROP_WORKLIST_SMALL];
+                mutable stack_expanded: [bool8; PROP_WORKLIST_SMALL];
+                mutable state: [u8; PROP_WORKLIST_SMALL];
+                stack_nodes[0u64] = root_idx as u16;
+                stack_expanded[0u64] = false;
+                eval_dag_dfs_loop(
+                    prop_nodes,
+                    total_nodes,
+                    truths,
+                    entries,
+                    entry_count,
+                    aggregate,
+                    @mutable stack_nodes[..],
+                    @mutable stack_expanded[..],
+                    @mutable state [..],
+                    1u64,
+                    total_nodes * 4u64
+                )
+            },
+            false -> {
+                mutable stack_nodes: [u16; PROP_WORKLIST_WIDE];
+                mutable stack_expanded: [bool8; PROP_WORKLIST_WIDE];
+                mutable state: [u8; PROP_WORKLIST_WIDE];
+                stack_nodes[0u64] = root_idx as u16;
+                stack_expanded[0u64] = false;
+                eval_dag_dfs_loop(
+                    prop_nodes,
+                    total_nodes,
+                    truths,
+                    entries,
+                    entry_count,
+                    aggregate,
+                    @mutable stack_nodes[..],
+                    @mutable stack_expanded[..],
+                    @mutable state [..],
+                    1u64,
+                    total_nodes * 4u64
+                )
+            }
+        };
+        match ok {
+            true -> truths[root_idx],
+            false -> {
+                clear_truth_table_loop(truths, total_nodes, 0u64);
+                converge_loop(prop_nodes, total_nodes, root_idx, total_nodes, truths, entries, entry_count, aggregate)
+            }
+        }
+    }
+
+    machine eval_dag_dfs_loop(
+        prop_nodes: @[PropositionNode],
+        total_nodes: u64,
+        truths: @mutable [u8],
+        entries: @[BoundScalarEntry],
+        entry_count: u64,
+        aggregate: ReturnedAggregateObservation,
+        stack_nodes: @mutable [u16],
+        stack_expanded: @mutable [bool8],
+        state: @mutable [u8],
+        sp: u64,
+        fuel: u64
+    ) -> bool8
+        requires total_nodes <= prop_nodes.length && total_nodes <= truths.length && total_nodes <= PROP_WORKLIST_WIDE
+        requires entry_count <= entries.length
+        requires stack_nodes.length >= total_nodes && stack_expanded.length >= total_nodes && state.length >= total_nodes
+        requires sp <= stack_nodes.length && sp <= stack_expanded.length && total_nodes <= state.length
+        terminates by fuel {
+        match sp == 0u64 {
+            true -> true,
+            false ->
+                match fuel == 0u64 {
+                    true -> false,
+                    false -> {
+                        let top: u64 = sp - 1u64;
+                        let cur: u64 = stack_nodes[top] as u64;
+                        let expanded: bool8 = stack_expanded[top];
+                        match cur < total_nodes {
+                            false -> false,
+                            true ->
+                                match expanded {
+                                    true -> {
+                                        let val: u8 = evaluate_single_proposition_node(prop_nodes[cur], truths, total_nodes, entries, entry_count, aggregate);
+                                        truths[cur] = val;
+                                        state [cur] = 2u8;
+                                        eval_dag_dfs_loop(
+                                            prop_nodes,
+                                            total_nodes,
+                                            truths,
+                                            entries,
+                                            entry_count,
+                                            aggregate,
+                                            stack_nodes,
+                                            stack_expanded,
+                                            state,
+                                            top,
+                                            fuel - 1u64
+                                        )
+                                    },
+                                    false ->
+                                        match state [cur] == 2u8 {
+                                            true ->
+                                                eval_dag_dfs_loop(
+                                                    prop_nodes,
+                                                    total_nodes,
+                                                    truths,
+                                                    entries,
+                                                    entry_count,
+                                                    aggregate,
+                                                    stack_nodes,
+                                                    stack_expanded,
+                                                    state,
+                                                    top,
+                                                    fuel - 1u64
+                                                ),
+                                            false ->
+                                                match state [cur] == 1u8 {
+                                                    true -> false,
+                                                    false -> {
+                                                        state [cur] = 1u8;
+                                                        stack_expanded[top] = true;
+                                                        let node: PropositionNode = prop_nodes[cur];
+                                                        match node.kind == PROP_NEGATION {
+                                                            true ->
+                                                                match node.first_child < total_nodes {
+                                                                    false -> false,
+                                                                    true ->
+                                                                        match state [node.first_child] == 2u8 {
+                                                                            true ->
+                                                                                eval_dag_dfs_loop(
+                                                                                    prop_nodes,
+                                                                                    total_nodes,
+                                                                                    truths,
+                                                                                    entries,
+                                                                                    entry_count,
+                                                                                    aggregate,
+                                                                                    stack_nodes,
+                                                                                    stack_expanded,
+                                                                                    state,
+                                                                                    sp,
+                                                                                    fuel - 1u64
+                                                                                ),
+                                                                            false ->
+                                                                                match sp < stack_nodes.length && sp < stack_expanded.length {
+                                                                                    false -> false,
+                                                                                    true -> {
+                                                                                        stack_nodes[sp] = node.first_child as u16;
+                                                                                        stack_expanded[sp] = false;
+                                                                                        eval_dag_dfs_loop(
+                                                                                            prop_nodes,
+                                                                                            total_nodes,
+                                                                                            truths,
+                                                                                            entries,
+                                                                                            entry_count,
+                                                                                            aggregate,
+                                                                                            stack_nodes,
+                                                                                            stack_expanded,
+                                                                                            state,
+                                                                                            sp + 1u64,
+                                                                                            fuel - 1u64
+                                                                                        )
+                                                                                    }
+                                                                                }
+                                                                        }
+                                                                },
+                                                            false ->
+                                                                match node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION || node.kind == PROP_IMPLICATION {
+                                                                    true ->
+                                                                        match node.first_child < total_nodes && node.second_child < total_nodes {
+                                                                            false -> false,
+                                                                            true -> {
+                                                                                let s1: u64 = match
+                                                                                state [node.first_child] != 2u8 && sp < stack_nodes.length && sp < stack_expanded.length {
+                                                                                    true -> {
+                                                                                        stack_nodes[sp] = node.first_child as u16;
+                                                                                        stack_expanded[sp] = false;
+                                                                                        sp + 1u64
+                                                                                    }, false -> sp
+                                                                                }
+                                                                                ;
+                                                                                match state [node.first_child] != 2u8 && s1 == sp {
+                                                                                    true -> false,
+                                                                                    false -> {
+                                                                                        let s2: u64 = match
+                                                                                        state [node.second_child] != 2u8 && s1 < stack_nodes.length && s1 < stack_expanded.length {
+                                                                                            true -> {
+                                                                                                stack_nodes[s1] = node.second_child as u16;
+                                                                                                stack_expanded[s1] = false;
+                                                                                                s1 + 1u64
+                                                                                            }, false -> s1
+                                                                                        }
+                                                                                        ;
+                                                                                        match state [node.second_child] != 2u8 && s2 == s1 {
+                                                                                            true -> false,
+                                                                                            false ->
+                                                                                                eval_dag_dfs_loop(
+                                                                                                    prop_nodes,
+                                                                                                    total_nodes,
+                                                                                                    truths,
+                                                                                                    entries,
+                                                                                                    entry_count,
+                                                                                                    aggregate,
+                                                                                                    stack_nodes,
+                                                                                                    stack_expanded,
+                                                                                                    state,
+                                                                                                    s2,
+                                                                                                    fuel - 1u64
+                                                                                                )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                    false ->
+                                                                        eval_dag_dfs_loop(
+                                                                            prop_nodes,
+                                                                            total_nodes,
+                                                                            truths,
+                                                                            entries,
+                                                                            entry_count,
+                                                                            aggregate,
+                                                                            stack_nodes,
+                                                                            stack_expanded,
+                                                                            state,
+                                                                            sp,
+                                                                            fuel - 1u64
+                                                                        )
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                    }
+                }
         }
     }
 
@@ -1007,6 +1261,130 @@ machine validate_proposition_subgraph_passes(
     }
 }
 
+const PROP_WORKLIST_WIDE: u64 = 2048u64;
+const PROP_WORKLIST_SMALL: u64 = 64u64;
+
+machine prop_worklist_push(
+    marks: @mutable [u8],
+    worklist: @mutable [u16],
+    tail: u64,
+    child: u64,
+    node_count: u64
+) -> u64
+    requires node_count <= marks.length && node_count <= PROP_WORKLIST_WIDE && tail <= worklist.length {
+    match child < node_count {
+        false -> tail,
+        true ->
+            match marks[child] == 0u8 {
+                false -> tail,
+                true ->
+                    match tail < worklist.length {
+                        false -> tail,
+                        true -> {
+                            marks[child] = 2u8;
+                            worklist[tail] = child as u16;
+                            tail + 1u64
+                        }
+                    }
+            }
+    }
+}
+
+machine validate_proposition_subgraph_worklist_loop(
+    nodes: @[PropositionNode],
+    node_count: u64,
+    marks: @mutable [u8],
+    worklist: @mutable [u16],
+    head: u64,
+    tail: u64,
+    fuel: u64
+) -> bool8
+    requires node_count <= nodes.length && node_count <= marks.length && node_count <= worklist.length && node_count <= PROP_WORKLIST_WIDE
+    requires head <= tail && tail <= worklist.length
+    terminates by fuel {
+    match head == tail {
+        true -> true,
+        false ->
+            match fuel == 0u64 {
+                true -> false,
+                false -> {
+                    let current: u64 = worklist[head] as u64;
+                    match current < node_count {
+                        false -> false,
+                        true -> {
+                            let node: PropositionNode = nodes[current];
+                            match !node.valid_in_context || node.kind > PROP_BYTE_SEQUENCE_PREDICATE {
+                                true -> false,
+                                false ->
+                                    match node.kind == PROP_NEGATION {
+                                        true ->
+                                            match node.first_child >= node_count {
+                                                true -> false,
+                                                false -> {
+                                                    let next_tail: u64 = prop_worklist_push(marks, worklist, tail, node.first_child, node_count);
+                                                    match head + 1u64 <= next_tail && next_tail <= worklist.length {
+                                                        true ->
+                                                            validate_proposition_subgraph_worklist_loop(
+                                                                nodes,
+                                                                node_count,
+                                                                marks,
+                                                                worklist,
+                                                                head + 1u64,
+                                                                next_tail,
+                                                                fuel - 1u64
+                                                            ),
+                                                        false -> false
+                                                    }
+                                                }
+                                            },
+                                        false ->
+                                            match node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION || node.kind == PROP_IMPLICATION {
+                                                true ->
+                                                    match node.first_child >= node_count || node.second_child >= node_count {
+                                                        true -> false,
+                                                        false -> {
+                                                            let t1: u64 = prop_worklist_push(marks, worklist, tail, node.first_child, node_count);
+                                                            match t1 <= worklist.length {
+                                                                false -> false,
+                                                                true -> {
+                                                                    let t2: u64 = prop_worklist_push(marks, worklist, t1, node.second_child, node_count);
+                                                                    match head + 1u64 <= t2 && t2 <= worklist.length {
+                                                                        true ->
+                                                                            validate_proposition_subgraph_worklist_loop(
+                                                                                nodes,
+                                                                                node_count,
+                                                                                marks,
+                                                                                worklist,
+                                                                                head + 1u64,
+                                                                                t2,
+                                                                                fuel - 1u64
+                                                                            ),
+                                                                        false -> false
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                false ->
+                                                    validate_proposition_subgraph_worklist_loop(
+                                                        nodes,
+                                                        node_count,
+                                                        marks,
+                                                        worklist,
+                                                        head + 1u64,
+                                                        tail,
+                                                        fuel - 1u64
+                                                    )
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
 machine validate_proposition_subgraph_with_scratch(
     nodes: @[PropositionNode],
     root_index: u64,
@@ -1016,8 +1394,27 @@ machine validate_proposition_subgraph_with_scratch(
         true -> false,
         false -> {
             clear_truth_table_loop(marks, nodes.length, 0u64);
-            marks[root_index] = 1u8;
-            validate_proposition_subgraph_passes(nodes, nodes.length, marks, nodes.length)
+            match nodes.length <= PROP_WORKLIST_SMALL {
+                true -> {
+                    mutable worklist: [u16; PROP_WORKLIST_SMALL];
+                    marks[root_index] = 2u8;
+                    worklist[0u64] = root_index as u16;
+                    validate_proposition_subgraph_worklist_loop(nodes, nodes.length, marks, @mutable worklist[..], 0u64, 1u64, nodes.length)
+                },
+                false ->
+                    match nodes.length <= PROP_WORKLIST_WIDE {
+                        true -> {
+                            mutable worklist: [u16; PROP_WORKLIST_WIDE];
+                            marks[root_index] = 2u8;
+                            worklist[0u64] = root_index as u16;
+                            validate_proposition_subgraph_worklist_loop(nodes, nodes.length, marks, @mutable worklist[..], 0u64, 1u64, nodes.length)
+                        },
+                        false -> {
+                            marks[root_index] = 1u8;
+                            validate_proposition_subgraph_passes(nodes, nodes.length, marks, nodes.length)
+                        }
+                    }
+            }
         }
     }
 }
@@ -1026,10 +1423,10 @@ machine validate_proposition_subgraph_fixed(
     nodes: @[PropositionNode],
     root_index: u64
 ) -> bool8 {
-    match root_index >= nodes.length || nodes.length > 64u64 {
+    match root_index >= nodes.length || nodes.length > PROP_WORKLIST_SMALL {
         true -> false,
         false -> {
-            mutable marks: [u8; 64];
+            mutable marks: [u8; PROP_WORKLIST_SMALL];
             validate_proposition_subgraph_with_scratch(nodes, root_index, @mutable marks[..])
         }
     }
