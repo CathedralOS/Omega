@@ -1703,7 +1703,9 @@ machine type_callable(
                     type_machine_signature(tables, resolved, parameters, declaration, scope, typed);
                     match |tside|::is_ok(typed) && (scope as u64) <= typed.callable_contracts.length {
                         true -> {
-                            typed.callable_contracts[(scope - 1) as u64] = |tside|::CallableContract {
+                            let callable_slot: u64 = (scope - 1) as u64;
+                            |tside|::mark_symbol_dirty(typed, |tside|::COLD_CALLABLE_CONTRACTS, callable_slot);
+                            typed.callable_contracts[callable_slot] = |tside|::CallableContract {
                                 may_diverge: !declaration.terminates_guarantee,
                                 signature: scope,
                                 service_reach_is_explicit: declaration.service_reach_is_explicit,
@@ -1760,7 +1762,9 @@ public machine bind_callable(
                                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, ty),
                                 true -> {
                                     typed.callable_contracts[slot] = contract;
+                                    |tside|::mark_symbol_dirty(typed, |tside|::COLD_CALLABLE_CONTRACTS, slot);
                                     typed.waiting[slot] = waiting;
+                                    |tside|::mark_symbol_dirty(typed, |tside|::COLD_WAITING, slot);
                                 }
                             }
                         }
@@ -1958,7 +1962,14 @@ public machine type_type_alias(
                                             && |tside|::type_kind(@typed.pool, target_ty) == |tside|::TY_KIND_ARRAY && alias_sym > 0 && (alias_sym as u64) <= typed.index_values.length {
                                         true -> {
                                             let offset: |tside|::IndexValue = array_alias_offset(tables, resolved, alias_sym, target_ty, typed);
-                                            typed.index_values[(alias_sym - 1) as u64] = offset;
+                                            match offset in |tside|::IndexValue::Unknown {
+                                                true -> {},
+                                                false -> {
+                                                    let alias_slot: u64 = (alias_sym - 1) as u64;
+                                                    typed.index_values[alias_slot] = offset;
+                                                    |tside|::mark_symbol_dirty(typed, |tside|::COLD_INDEX_VALUES, alias_slot);
+                                                }
+                                            };
                                         },
                                         false -> {}
                                     };
@@ -1973,9 +1984,28 @@ public machine type_type_alias(
                                                 target_ty,
                                                 typed
                                             );
-                                            typed.scalar_alias_targets[(alias_sym - 1) as u64] = target;
-                                            typed.provider_alias_targets[(alias_sym - 1) as u64] = providers.template;
-                                            typed.direct_provider_targets[(alias_sym - 1) as u64] = providers.direct;
+                                            let alias_slot: u64 = (alias_sym - 1) as u64;
+                                            match target != 0 {
+                                                true -> {
+                                                    typed.scalar_alias_targets[alias_slot] = target;
+                                                    |tside|::mark_symbol_dirty(typed, |tside|::COLD_SCALAR_ALIAS_TARGETS, alias_slot);
+                                                },
+                                                false -> {}
+                                            };
+                                            match providers.template != 0 {
+                                                true -> {
+                                                    typed.provider_alias_targets[alias_slot] = providers.template;
+                                                    |tside|::mark_symbol_dirty(typed, |tside|::COLD_PROVIDER_ALIAS_TARGETS, alias_slot);
+                                                },
+                                                false -> {}
+                                            };
+                                            match providers.direct != 0 {
+                                                true -> {
+                                                    typed.direct_provider_targets[alias_slot] = providers.direct;
+                                                    |tside|::mark_symbol_dirty(typed, |tside|::COLD_DIRECT_PROVIDER_TARGETS, alias_slot);
+                                                },
+                                                false -> {}
+                                            };
                                         },
                                         false -> {}
                                     };
@@ -2092,7 +2122,9 @@ public machine type_domain_declaration(
             bind_const_parameters(tables, resolved, symbol, declaration.generics.type_parameters, 0, typed);
             let kind: u8 = |tside|::type_kind(@typed.pool, target);
             let policy: u8 = arithmetic_policy(resolved, typed, symbol);
-            typed.domain_predicates[(symbol - 1) as u64] = |tside|::DomainPredicate {
+            let domain_slot: u64 = (symbol - 1) as u64;
+            |tside|::mark_symbol_dirty(typed, |tside|::COLD_DOMAIN_PREDICATES, domain_slot);
+            typed.domain_predicates[domain_slot] = |tside|::DomainPredicate {
                 arithmetic_policy: policy,
                 indices: declaration.index_arguments,
                 byte_mask: match (kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY) && |tside|::type_data_a(@typed.pool, target) == |tside|::TYPE_U8 {
@@ -2302,7 +2334,9 @@ machine retain_access_policy(
                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                         supplied != expected -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT, 0, 0, expected, supplied),
                         _ -> {
-                            typed.access_policies[(owner - 1) as u64] = |tside|::AccessPolicySelection { application: selection, subject: subject };
+                            let policy_slot: u64 = (owner - 1) as u64;
+                            typed.access_policies[policy_slot] = |tside|::AccessPolicySelection { application: selection, subject: subject };
+                            |tside|::mark_symbol_dirty(typed, |tside|::COLD_ACCESS_POLICIES, policy_slot);
                         }
                     }
                 },
@@ -2431,7 +2465,9 @@ public machine bind_byte_sequence_domain(
     let domain: u32 = byte_sequence_domain(tables, resolved, reference, @typed.pool, carrier);
     match domain != 0 && symbol > 0 && (symbol as u64) <= typed.byte_field_domains.length {
         true -> {
-            typed.byte_field_domains[(symbol - 1) as u64] = domain;
+            let byte_slot: u64 = (symbol - 1) as u64;
+            typed.byte_field_domains[byte_slot] = domain;
+            |tside|::mark_symbol_dirty(typed, |tside|::COLD_BYTE_FIELD_DOMAINS, byte_slot);
         },
         false -> {}
     }
@@ -2557,9 +2593,15 @@ public machine type_data_definition(
                 true -> {
                     let parameters: |rel|::PageHandleSpan = definition.generics.type_parameters;
                     let public_count: u32 = |rside|::public_parameter_count(resolved, data_sym, parameters, parameters.count);
-                    typed.data_parameters[id - 1] = |tside|::DataParameters {
-                        arguments: public_count,
-                        lifetimes: definition.generics.lifetime_parameters.count
+                    match public_count != 0 || definition.generics.lifetime_parameters.count != 0 {
+                        true -> {
+                            typed.data_parameters[id - 1] = |tside|::DataParameters {
+                                arguments: public_count,
+                                lifetimes: definition.generics.lifetime_parameters.count
+                            };
+                            |tside|::mark_symbol_dirty(typed, |tside|::COLD_DATA_PARAMETERS, id - 1);
+                        },
+                        false -> {}
                     };
                 },
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, data_sym, 0)
@@ -2704,13 +2746,15 @@ public machine type_data_definition(
                         bind_callable(resolved, value.type_reference, field_ty, field_sym, !value.is_erased, value.name.source_span.span, typed);
                         match field_sym > 0 && (field_sym as u64) <= typed.byte_field_domains.length {
                             true -> {
-                                typed.byte_field_domains[(field_sym - 1) as u64] = byte_sequence_domain(
-                                    tables,
-                                    resolved,
-                                    value.type_reference,
-                                    @typed.pool,
-                                    field_ty
-                                );
+                                let byte_domain: u32 = byte_sequence_domain(tables, resolved, value.type_reference, @typed.pool, field_ty);
+                                match byte_domain != 0 {
+                                    true -> {
+                                        let field_slot: u64 = (field_sym - 1) as u64;
+                                        typed.byte_field_domains[field_slot] = byte_domain;
+                                        |tside|::mark_symbol_dirty(typed, |tside|::COLD_BYTE_FIELD_DOMAINS, field_slot);
+                                    },
+                                    false -> {}
+                                };
                             },
                             false -> {}
                         };
@@ -2729,8 +2773,16 @@ public machine type_data_definition(
                         set_sym_type(typed, variant_sym, data_ty);
                         match variant_sym > 0 && (variant_sym as u64) <= |tside|::MAX_TYPED_SYMBOLS {
                             true -> {
-                                typed.variant_owner[(variant_sym - 1) as u64] = data_sym;
-                                typed.variant_arity[(variant_sym - 1) as u64] = payload.count;
+                                let variant_slot: u64 = (variant_sym - 1) as u64;
+                                typed.variant_owner[variant_slot] = data_sym;
+                                |tside|::mark_symbol_dirty(typed, |tside|::COLD_VARIANT_OWNER, variant_slot);
+                                match payload.count != 0 {
+                                    true -> {
+                                        typed.variant_arity[variant_slot] = payload.count;
+                                        |tside|::mark_symbol_dirty(typed, |tside|::COLD_VARIANT_ARITY, variant_slot);
+                                    },
+                                    false -> {}
+                                };
                                 type_variant_fields(tables, resolved, variant_sym, is_erased_owner, payload, typed);
                             },
                             false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, 0, 0)
@@ -3304,7 +3356,9 @@ machine bind_constrained_scalar_ref(
                             let selected: u32 = resolved.type_syms[slot];
                             match lookup_symbol_kind(resolved, selected) == |rside|::KIND_DOMAIN {
                                 true -> {
-                                    typed.binding_domains[(symbol - 1) as u64] = selected;
+                                    let binding_slot: u64 = (symbol - 1) as u64;
+                                    typed.binding_domains[binding_slot] = selected;
+                                    |tside|::mark_symbol_dirty(typed, |tside|::COLD_BINDING_DOMAINS, binding_slot);
                                 },
                                 false -> {}
                             };
@@ -3406,7 +3460,9 @@ machine lower_state_parameters(
                                 ty
                             ) {
                             true -> {
-                                typed.index_values[(symbol - 1) as u64] = |tside|::IndexValue::Input { symbol: symbol, position: offset as u32 };
+                                let input_slot: u64 = (symbol - 1) as u64;
+                                typed.index_values[input_slot] = |tside|::IndexValue::Input { symbol: symbol, position: offset as u32 };
+                                |tside|::mark_symbol_dirty(typed, |tside|::COLD_INDEX_VALUES, input_slot);
                             },
                             false -> {}
                         };
@@ -3509,9 +3565,16 @@ public machine type_machine_header(
                             bind_byte_sequence_domain(tables, resolved, declaration.return_type, machine_sym, ret, typed);
                             match machine_sym > 0 && (machine_sym as u64) <= typed.waiting.length {
                                 true -> {
-                                    typed.waiting[(machine_sym - 1) as u64] = |tside|::WaitingContract {
-                                        suspend_modality: declaration.suspend_modality,
-                                        block_modality: declaration.block_modality
+                                    match declaration.suspend_modality != 0 || declaration.block_modality != 0 {
+                                        true -> {
+                                            let wait_slot: u64 = (machine_sym - 1) as u64;
+                                            typed.waiting[wait_slot] = |tside|::WaitingContract {
+                                                suspend_modality: declaration.suspend_modality,
+                                                block_modality: declaration.block_modality
+                                            };
+                                            |tside|::mark_symbol_dirty(typed, |tside|::COLD_WAITING, wait_slot);
+                                        },
+                                        false -> {}
                                     };
                                 },
                                 false -> {}
@@ -3782,6 +3845,7 @@ public machine seed_constant_index(
                         true -> |tside|::IndexValue::Literal { value: value },
                         false -> |tside|::IndexValue::NarrowUnsigned { value: value }
                     };
+                    |tside|::mark_symbol_dirty(typed, |tside|::COLD_INDEX_VALUES, slot);
                     true
                 },
                 _ -> false
@@ -3891,6 +3955,7 @@ machine bind_atomic_domain(
                             match lookup_symbol_kind(resolved, domain) == |rside|::KIND_DOMAIN {
                                 true -> {
                                     typed.atomic_domains[target -1] = domain;
+                                    |tside|::mark_symbol_dirty(typed, |tside|::COLD_ATOMIC_DOMAINS, target -1);
                                 },
                                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, 0, domain)
                             };
@@ -3954,7 +4019,13 @@ machine record_plain_scalar_field(
     let plain_int: bool8 = is_plain_integer_field_ref(tables, resolved, @typed.pool, reference, carrier, 16u64);
     match target > 0 && target <= typed.plain_scalar_fields.length {
         true -> {
-            typed.plain_scalar_fields[target -1] = plain_int;
+            match plain_int {
+                true -> {
+                    typed.plain_scalar_fields[target -1] = true;
+                    |tside|::mark_symbol_dirty(typed, |tside|::COLD_PLAIN_SCALAR_FIELDS, target -1);
+                },
+                false -> {}
+            };
         },
         false -> {}
     }

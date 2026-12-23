@@ -97,7 +97,13 @@ public machine validate_and_merge_package_field_storage(
                 true -> {
                     let slot: u64 = (owner_symbol - 1u32) as u64;
                     let merged: u8 = |pkg_fields|::storage_max(typed.sym_storage_usage[slot], field_storage);
-                    typed.sym_storage_usage[slot] = merged;
+                    match merged != 0 {
+                        true -> {
+                            typed.sym_storage_usage[slot] = merged;
+                            |tside|::mark_symbol_dirty(typed, |tside|::COLD_SYM_STORAGE_USAGE, slot);
+                        },
+                        false -> {}
+                    };
                     merged
                 },
                 false -> field_storage

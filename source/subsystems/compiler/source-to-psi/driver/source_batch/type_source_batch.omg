@@ -114,7 +114,9 @@ public machine type_file_headers(
                                 let mask: u8 = |byte_domains|::predicate(source, roots, declaration);
                                 match mask != 0u8 {
                                     true -> {
-                                        typed.domain_predicates[(domain_sym - 1u32) as u64].byte_mask = mask;
+                                        let domain_slot: u64 = (domain_sym - 1u32) as u64;
+                                        typed.domain_predicates[domain_slot].byte_mask = mask;
+                                        |tside|::mark_symbol_dirty(typed, |tside|::COLD_DOMAIN_PREDICATES, domain_slot);
                                     },
                                     false -> {}
                                 };
@@ -595,6 +597,7 @@ machine type_signatures(
                                             match owner != 0 {
                                                 true -> {
                                                     typed.boundary_owner[id - 1] = owner;
+                                                    |tside|::mark_symbol_dirty(typed, |tside|::COLD_BOUNDARY_OWNER, id - 1);
                                                 },
                                                 false -> {}
                                             };
@@ -604,6 +607,7 @@ machine type_signatures(
                                     match !headers_only && id > 0 && id <= typed.result_lifetime_deps.length && declaration.generics.lifetime_parameters.count > 0 {
                                         true -> {
                                             typed.result_lifetime_deps[id - 1] = result_lifetime_deps(source, roots, declaration);
+                                            |tside|::mark_symbol_dirty(typed, |tside|::COLD_RESULT_LIFETIME_DEPS, id - 1);
                                         },
                                         false -> {}
                                     };
@@ -672,8 +676,17 @@ machine type_signatures(
                                     true -> {
                                         |declared|::retain(source, roots, roots.signatures.items[slot], symbol, @mutable typed.boundary_types);
                                         typed.boundary_owner[id - 1] = owner;
+                                        |tside|::mark_symbol_dirty(typed, |tside|::COLD_BOUNDARY_OWNER, id - 1);
                                         typed.boundary_crashes[id - 1] = crash_mask;
+                                        match crash_mask != 0u8 {
+                                            true -> |tside|::mark_symbol_dirty(typed, |tside|::COLD_BOUNDARY_CRASHES, id - 1),
+                                            false -> {}
+                                        };
                                         typed.callable_contracts[id - 1].may_diverge = !roots.signatures.items[slot].terminates_guarantee;
+                                        match !roots.signatures.items[slot].terminates_guarantee {
+                                            true -> |tside|::mark_symbol_dirty(typed, |tside|::COLD_CALLABLE_CONTRACTS, id - 1),
+                                            false -> {}
+                                        };
                                     },
                                     false -> {}
                                 };
@@ -981,7 +994,9 @@ machine type_bodies(
                             let mask: u8 = |byte_domains|::predicate(source, roots, declaration);
                             match mask != 0u8 {
                                 true -> {
-                                    typed.domain_predicates[(domain_sym - 1u32) as u64].byte_mask = mask;
+                                    let domain_slot: u64 = (domain_sym - 1u32) as u64;
+                                    typed.domain_predicates[domain_slot].byte_mask = mask;
+                                    |tside|::mark_symbol_dirty(typed, |tside|::COLD_DOMAIN_PREDICATES, domain_slot);
                                 },
                                 false -> {}
                             };
@@ -2094,10 +2109,14 @@ public machine type_imports(
                                 let scope: u64 = bindings[index].module_scope as u64;
                                 match phase in Pass::Aliases && scope != 0 && scope <= typed.numeric_policy_modules.length {
                                     true -> {
-                                        typed.numeric_policy_modules[scope - 1] = |installed|::is_numeric_policy(
-                                            bytes,
-                                            |packed|::source_file(additional, index)
-                                        );
+                                        let is_policy: bool8 = |installed|::is_numeric_policy(bytes, |packed|::source_file(additional, index));
+                                        match is_policy {
+                                            true -> {
+                                                typed.numeric_policy_modules[scope - 1] = true;
+                                                |tside|::mark_symbol_dirty(typed, |tside|::COLD_NUMERIC_POLICY_MODULES, scope - 1);
+                                            },
+                                            false -> {}
+                                        };
                                     },
                                     false -> {}
                                 };

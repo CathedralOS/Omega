@@ -34,6 +34,12 @@ public machine retain(
                     pool.count = first;
                     pool.used = start;
                     pool.methods[slot] = |types|::DeclaredBoundary::Unsupported;
+                    match ((slot + 1u64) as u32) > pool.methods_dirty_end {
+                        true -> {
+                            pool.methods_dirty_end = (slot + 1u64) as u32;
+                        },
+                        false -> {}
+                    };
                 },
                 _ -> {
                     pool.methods[slot] = |types|::DeclaredBoundary::Method {
@@ -41,6 +47,12 @@ public machine retain(
                         count: declaration.parameters.count,
                         terminates_guarantee: declaration.terminates_guarantee,
                         result: |rel|::SyntaxSpan { start: start, end: end }
+                    };
+                    match ((slot + 1u64) as u32) > pool.methods_dirty_end {
+                        true -> {
+                            pool.methods_dirty_end = (slot + 1u64) as u32;
+                        },
+                        false -> {}
                     };
                 }
             }
