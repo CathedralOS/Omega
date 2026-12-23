@@ -406,6 +406,12 @@ public data ResolvedSyntaxSideTable {
     file_alias_count: u64;
     indexed_file_alias_count: u64;
     has_file_selection: bool8;
+    seeded_intact: bool8;
+    seeded_symbol_count: u32;
+    seeded_name_count: u32;
+    seeded_name_byte_len: u32;
+    seeded_first_fixed_core: u32;
+    seeded_boundary_trait_slot: u32;
     // Owner of the selected Product entry and its same-instance paths.
     // Anonymous and Build batches have no Product package.
     product_package: |provenance|::PackageKeyIdentity;
@@ -2416,6 +2422,12 @@ public machine rebind_symbol_kind_and_decl(
 ) {
     match slot < MAX_SYMBOLS && slot < (resolved.symbol_count as u64) {
         true -> {
+            match slot < (resolved.seeded_symbol_count as u64) {
+                true -> {
+                    resolved.seeded_intact = false;
+                },
+                false -> {}
+            };
             resolved.symbol_kind[slot] = kind;
             resolved.symbol_is_public[slot] = is_public;
             resolved.symbol_decl_index[slot] = decl_index;
@@ -2433,6 +2445,12 @@ public machine set_symbol_decl_index(
     let slot: u64 = (symbol as u64) -| 1u64;
     match symbol > 0u32 && slot < MAX_SYMBOLS && slot < (resolved.symbol_count as u64) {
         true -> {
+            match slot < (resolved.seeded_symbol_count as u64) {
+                true -> {
+                    resolved.seeded_intact = false;
+                },
+                false -> {}
+            };
             resolved.symbol_decl_index[slot] = decl_index;
             rebuild_symbol_index(resolved);
         },
@@ -2448,6 +2466,12 @@ public machine set_symbol_parent(
     let slot: u64 = (symbol as u64) -| 1u64;
     match symbol > 0u32 && slot < MAX_SYMBOLS && slot < (resolved.symbol_count as u64) {
         true -> {
+            match slot < (resolved.seeded_symbol_count as u64) {
+                true -> {
+                    resolved.seeded_intact = false;
+                },
+                false -> {}
+            };
             resolved.symbol_parent[slot] = parent_symbol;
             rebuild_symbol_index(resolved);
         },
@@ -2906,9 +2930,181 @@ machine clear_dirty_cold(
     }
 }
 
+public machine has_intact_builtin_seed(
+    resolved: @ResolvedSyntaxSideTable
+) -> bool8 {
+    resolved.seeded_intact && resolved.seeded_symbol_count > 0u32 && (resolved.seeded_symbol_count as u64) <= MAX_SYMBOLS && resolved.seeded_name_count > 0u32
+        && (resolved.seeded_name_count as u64) <= MAX_NAMES && (resolved.seeded_name_byte_len as u64) <= MAX_NAME_BYTES
+}
+
+public machine record_builtin_seed(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    boundary_trait_slot: u32
+) {
+    match is_ok(resolved) && resolved.symbol_count > 0u32 && (resolved.symbol_count as u64) <= MAX_SYMBOLS && resolved.names.count > 0u32 && (resolved.names.count as u64) <= MAX_NAMES
+            && (resolved.names.byte_len as u64) <= MAX_NAME_BYTES {
+        true -> {
+            resolved.seeded_symbol_count = resolved.symbol_count;
+            resolved.seeded_name_count = resolved.names.count;
+            resolved.seeded_name_byte_len = resolved.names.byte_len;
+            resolved.seeded_first_fixed_core = resolved.first_fixed_core;
+            resolved.seeded_boundary_trait_slot = boundary_trait_slot;
+            resolved.seeded_intact = true;
+        },
+        false -> {
+            resolved.seeded_intact = false;
+        }
+    };
+}
+
+// Re-inserts the already-seeded builtin name prefix using precomputed `pool.hashes`,
+// skipping `hash_name_bytes`, byte copies, and `spelling_equals`.
+machine restore_seeded_name_index(
+    pool: @mutable NamePool,
+    limit: u64
+)
+    requires limit <= MAX_NAMES {
+    bump_name_epoch(pool);
+    place_all(pool, 0u64, limit);
+    pool.count = limit as u32;
+    pool.indexed_count = limit as u32;
+
+    machine place_all(
+        pool: @mutable NamePool,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= MAX_NAMES
+        terminates by limit - slot {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                let start: u64 = pool.starts[slot] as u64;
+                let length: u64 = pool.lengths[slot] as u64;
+                let hash: u32 = pool.hashes[slot];
+                place_one(pool, slot, length, hash, (hash as u64) & NAME_HASH_MASK, 0u64);
+                place_all(pool, slot + 1u64, limit)
+            }
+        }
+    }
+
+    machine place_one(
+        pool: @mutable NamePool,
+        slot: u64,
+        length: u64,
+        hash: u32,
+        bucket: u64,
+        steps: u64
+    )
+        requires slot < MAX_NAMES && bucket < NAME_HASH_BUCKETS && steps <= NAME_HASH_BUCKETS
+        terminates by NAME_HASH_BUCKETS - steps {
+        transition steps == NAME_HASH_BUCKETS {
+            true -> {},
+            false -> {
+                let entry: u64 = pool.buckets[bucket];
+                transition entry != 0u64 && ((entry >> 48u64) as u16) == pool.epoch {
+                    false -> {
+                        pool.buckets[bucket] = pack_name_bucket(pool.epoch, hash, length, (slot + 1u64) as u32);
+                    },
+                    true -> place_one(pool, slot, length, hash, (bucket + 1u64) & NAME_HASH_MASK, steps + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine reset_common_state(
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    resolved.first_fixed_core = SYMBOL_NONE;
+    resolved.active_module = ROOT_SYMBOL;
+    resolved.file_alias_count = 0;
+    resolved.indexed_file_alias_count = 0;
+    clear_non_inheritable_flags(resolved, resolved.non_inheritable_data_value_param_count);
+    resolved.non_inheritable_data_value_param_count = 0u64;
+    resolved.deferred_bodies = |sources|::DeferredBodies::None;
+    resolved.outstanding_bodies = 0;
+    resolved.operator_heads = zero_value::<[u32; |semantics|::OP_COUNT]>();
+    resolved.has_file_selection = false;
+    resolved.product_package = |provenance|::package_key_zero();
+    resolved.imported_file_count = 0;
+    resolved.entry_end = 0;
+    resolved.shared_end = 0;
+    resolved.atomic_outcomes = zero_value::<[u32; |atomic_ops|::OUTCOME_IDENTITY_COUNT]>();
+    resolved.build_plan = SYMBOL_NONE;
+    resolved.build_names = BuildNames { .. };
+    resolved.build_target = SYMBOL_NONE;
+    resolved.build_payloads = BuildPayloadSymbols { .. };
+    resolved.build_targets = zero_value::<[BuildTargetBinding; BUILD_TARGET_COUNT]>();
+    resolved.request_protocol = SYMBOL_NONE;
+    resolved.selection_protocol = SYMBOL_NONE;
+    resolved.selection_receiver = SYMBOL_NONE;
+    resolved.selection_module = SYMBOL_NONE;
+    resolved.selection_target = SYMBOL_NONE;
+    resolved.primitives = |primitives|::Bindings { .. };
+    match resolved.cold_dirty != 0u64 {
+        true -> {
+            let dirty_end: u64 = match (resolved.cold_dirty_end as u64) <= MAX_SYMBOLS {
+                true -> resolved.cold_dirty_end as u64,
+                false -> MAX_SYMBOLS
+            };
+            clear_dirty_cold(resolved, resolved.cold_dirty, dirty_end);
+            resolved.cold_dirty = 0u64;
+            resolved.cold_dirty_end = 0u32;
+        },
+        false -> {}
+    };
+    resolved.boundary_parent_count = 0;
+    resolved.domain_count = 0u64;
+    resolved.refusal = ResolveRefusal {
+        kind: REFUSAL_NONE,
+        span_start: 0u64,
+        span_end: 0u64,
+        existing_symbol: 0u32,
+        related_symbol: 0u32,
+        ..
+    };
+    resolved.occurrence_count = 0;
+    clear_syntax(resolved);
+    clear_expressions(resolved);
+    resolved.expression_extent = ExpressionExtent::Unknown;
+    resolved.syntax_extent = SyntaxExtent::Unknown;
+}
+
+public machine reset_preserving_builtins(
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let sym_limit: u64 = resolved.seeded_symbol_count as u64;
+    let name_limit: u64 = resolved.seeded_name_count as u64;
+    let name_bytes: u32 = resolved.seeded_name_byte_len;
+    let fixed_core: u32 = resolved.seeded_first_fixed_core;
+    let boundary_slot: u64 = resolved.seeded_boundary_trait_slot as u64;
+    match sym_limit > 0u64 && sym_limit <= MAX_SYMBOLS && name_limit > 0u64 && name_limit <= MAX_NAMES && (name_bytes as u64) <= MAX_NAME_BYTES {
+        false -> init_side_table(resolved),
+        true -> {
+            reset_common_state(resolved);
+            resolved.names.byte_len = name_bytes;
+            resolved.names.indexed_byte_len = name_bytes;
+            restore_seeded_name_index(@mutable resolved.names, name_limit);
+            resolved.symbol_count = sym_limit as u32;
+            resolved.indexed_symbol_count = 0u32;
+            rebuild_symbol_index(resolved);
+            resolved.first_fixed_core = fixed_core;
+            match boundary_slot < MAX_SYMBOLS {
+                true -> {
+                    mark_cold(resolved, COLD_IS_BOUNDARY_TRAIT, boundary_slot);
+                    resolved.symbol_is_boundary_trait[boundary_slot] = true;
+                },
+                false -> {}
+            };
+        }
+    };
+}
+
 public machine init_side_table(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
+    resolved.seeded_intact = false;
     resolved.first_fixed_core = SYMBOL_NONE;
     resolved.active_module = ROOT_SYMBOL;
     resolved.file_alias_count = 0;
