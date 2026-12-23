@@ -1071,6 +1071,8 @@ edge	psi_publication_records	omega_record_storage	omega_record_storage
 edge	psi_publication_records	omega_source_text	omega_source_text
 edge	psi_publication_records	wire	wire
 edge	psi_semantics_byte_operations	compiler_foundation	compiler_foundation
+edge	psi_semantics_logical_providers	psi_interfaces_provider_contracts	psi_interfaces_provider_contracts
+edge	psi_semantics_logical_providers	psi_semantics_content_forwarding_and_shape	psi_semantics_content_forwarding_and_shape
 edge	psi_semantics_proof_bearing_scalar	compiler_foundation	compiler_foundation
 edge	psi_semantics_structural_projections	compiler_foundation	compiler_foundation
 edge	psi_semantics_structural_projections	psi_access_capabilities	psi_access_capabilities
@@ -1824,6 +1826,7 @@ package	psi_descriptor_locations	source/subsystems/compiler/psi/types/descriptor
 package	psi_effect_contracts	source/subsystems/compiler/psi/machines/effect-contracts
 package	psi_execution	source/subsystems/compiler/psi/execution
 package	psi_identities_table	source/subsystems/compiler/psi/identities/table
+package	psi_interfaces_provider_contracts	source/subsystems/compiler/psi/interfaces/provider-contracts
 package	psi_interfaces_service_contracts	source/subsystems/compiler/psi/interfaces/service-contracts
 package	psi_layouts_geometry	source/subsystems/compiler/psi/layouts/geometry
 package	psi_layouts_native_layouts	source/subsystems/compiler/psi/layouts/native-layouts
@@ -1839,6 +1842,7 @@ package	psi_publication_records	source/subsystems/compiler/psi/artifact/publicat
 package	psi_scalars	source/subsystems/compiler/psi/scalars
 package	psi_semantics_access_lifecycles	source/subsystems/compiler/psi/semantics/access/lifecycles
 package	psi_semantics_byte_operations	source/subsystems/compiler/psi/semantics/scalars/byte-operations
+package	psi_semantics_content_forwarding_and_shape	source/subsystems/compiler/psi/semantics/structural/content_transformations/forwarding-and-shape
 package	psi_semantics_logical_providers	source/subsystems/compiler/psi/semantics/supply/logical-providers
 package	psi_semantics_membership_presentations	source/subsystems/compiler/psi/semantics/descriptors/membership-presentations
 package	psi_semantics_module_analyses	source/subsystems/compiler/psi/semantics/supply/module-analyses
