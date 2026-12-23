@@ -244,7 +244,7 @@ machine parse_static_argument_list(
         SelectionPosition::Expression -> |input|::cursor_advance(stream, separator),
         _ -> separator
     };
-    transition |input|::after_static_argument_list(stream, less) {
+    transition |input|::after_static_argument_list_with_brace_mode(stream, less, position in SelectionPosition::Expression) {
         |input|::StaticArgumentEnd::Unclosed -> Result::Invalid,
         |input|::StaticArgumentEnd::Closed { rest,.. } -> {
             // Only names can carry an application without a call. Check

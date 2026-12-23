@@ -5229,7 +5229,7 @@ machine primary_name_value(
     let less_code: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS;
     // Fast path: only `<` (generic type operand) or `in <domain><...>` can
     // turn a name into a type operand. Everything else is an ordinary name.
-    transition code != less_code && code != |tokens|::KIND_IDENTIFIER {
+    transition (stack.goal in Goal::ConstInteger) || (code != less_code && code != |tokens|::KIND_IDENTIFIER) {
         true -> ordinary_name(rest, generation, table, depth, name, members),
         false -> {
             let is_in_keyword: bool8 = code == |tokens|::KIND_IDENTIFIER && |input|::at_contextual(source, stream, rest, "in");
@@ -5260,12 +5260,12 @@ machine primary_name_value(
                     let candidate: bool8 = match |input|::cursor_code(stream, opening) == less_code {
                         false -> false,
                         true ->
-                            match |input|::after_static_argument_list(stream, opening) {
+                            match |input|::after_static_argument_list_with_brace_mode(stream, opening, allows_constructor(stack, depth)) {
                                 |input|::StaticArgumentEnd::Closed { rest as after,.. } -> accepts_type_operand(source, stream, stack, depth, after),
                                 _ -> false
                             }
                     };
-                    transition candidate && !(stack.goal in Goal::ConstInteger) {
+                    transition candidate {
                         true -> {
                             stack.pending_type_cursor = cursor;
                             stack.pending_type_depth = depth;

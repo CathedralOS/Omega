@@ -295,16 +295,21 @@ public data StaticArgumentEnd [copy] {
 
 // Look ahead before parsing a nested application. The caller can check
 // the follower without parsing the same arguments again on a failed guess.
-public machine after_static_argument_list(
+public machine after_static_argument_list_with_brace_mode(
     stream: @|cm|::CompactTokenStream,
-    cursor: ParserCursor
+    cursor: ParserCursor,
+    allow_operand_braces: bool8
 ) -> StaticArgumentEnd {
     let limit: u64 = token_limit(stream, cursor.end);
     transition cursor.pos < limit && stream.kinds[cursor.pos] == |cm|::PUNCT_BASE + |punctuation|::PUNCT_LESS {
         false -> StaticArgumentEnd::Unclosed,
         true -> {
             let kinds: @[u8] = @stream.kinds[..limit];
-            let closing: u64 = |delimiters|::closing_angle(kinds, cursor.pos, |delimiters|::BraceRole::OperandGroup);
+            let braces: |delimiters|::BraceRole = match allow_operand_braces {
+                true -> |delimiters|::BraceRole::OperandGroup,
+                false -> |delimiters|::BraceRole::BodyBoundary
+            };
+            let closing: u64 = |delimiters|::closing_angle(kinds, cursor.pos, braces);
             transition closing < limit {
                 false -> StaticArgumentEnd::Unclosed,
                 true -> {
@@ -315,6 +320,13 @@ public machine after_static_argument_list(
             }
         }
     }
+}
+
+public machine after_static_argument_list(
+    stream: @|cm|::CompactTokenStream,
+    cursor: ParserCursor
+) -> StaticArgumentEnd {
+    after_static_argument_list_with_brace_mode(stream, cursor, true)
 }
 
 // A comma in a call such as ready(a, b) cannot start a tuple pattern.

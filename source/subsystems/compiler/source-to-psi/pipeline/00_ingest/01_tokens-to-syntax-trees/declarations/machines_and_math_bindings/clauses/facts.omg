@@ -475,6 +475,64 @@ machine parse_outcome_group_rows(
 // expressions/proof_facts.rs. An authored logical operator owns its
 // operands. A synthetic connector has no operator span, so leave that
 // chain for the standalone fact grammar.
+const FACT_LEFT_PAREN: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_PAREN;
+const FACT_RIGHT_PAREN: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_PAREN;
+const FACT_LEFT_BRACKET: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACKET;
+const FACT_RIGHT_BRACKET: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACKET;
+const FACT_LEFT_BRACE: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACE;
+const FACT_RIGHT_BRACE: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACE;
+const FACT_SEMICOLON: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_SEMICOLON;
+const FACT_COMMA: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COMMA;
+const FACT_AND_AND: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_AND_AND;
+const FACT_PIPE_PIPE: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_PIPE_PIPE;
+const FACT_KW_MATCH: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_MATCH;
+
+machine may_have_top_level_logical_operator(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> bool8 {
+    let stream_len: u64 = match stream.token_len <= stream.kinds.length {
+        true -> stream.token_len,
+        false -> stream.kinds.length
+    };
+    let limit: u64 = match cursor.end <= stream_len {
+        true -> cursor.end,
+        false -> stream_len
+    };
+    match cursor.pos < limit {
+        true -> scan(@stream.kinds[..limit], cursor.pos, 0u64),
+        false -> false
+    }
+
+    machine scan(
+        kinds: @[u8],
+        index: u64,
+        group_depth: u64
+    ) -> bool8
+        requires index <= kinds.length, group_depth <= index
+        terminates by kinds.length - index {
+        transition index < kinds.length {
+            false -> false,
+            true -> {
+                let code: u8 = kinds[index];
+                let next: u64 = index + 1u64;
+                transition {
+                    code == FACT_LEFT_PAREN || code == FACT_LEFT_BRACKET -> scan(kinds, next, group_depth + 1u64),
+                    code == FACT_RIGHT_PAREN || code == FACT_RIGHT_BRACKET ->
+                        match group_depth > 0u64 {
+                            true -> scan(kinds, next, group_depth - 1u64),
+                            false -> false
+                        },
+                    group_depth != 0u64 -> scan(kinds, next, group_depth),
+                    code == FACT_AND_AND || code == FACT_PIPE_PIPE || code == FACT_KW_MATCH -> true,
+                    code == FACT_LEFT_BRACE || code == FACT_RIGHT_BRACE || code == FACT_SEMICOLON || code == FACT_COMMA -> false,
+                    _ -> scan(kinds, next, 0u64)
+                }
+            }
+        }
+    }
+}
+
 machine subject(
     logical_subject: bool8,
     source: @[u8],
@@ -484,24 +542,8 @@ machine subject(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> |expressions|::ExpressionResult {
-    let before: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
-    let trial: |expressions|::ExpressionResult = |refs|::parse_expression_handle_with_stack(
-        source,
-        stream,
-        cursor,
-        generation,
-        |expressions|::Goal::NoStructLiteral { logical: logical_subject },
-        table,
-        stack
-    );
-    let logical: bool8 = match trial {
-        |expressions|::ExpressionResult::Parsed { handle,.. } -> authored_logical(@table.expressions, handle.arena_index as u64),
-        _ -> false
-    };
-    transition logical {
-        true -> trial,
-        false -> {
-            |trees|::rewind_operand(table, before);
+    transition !may_have_top_level_logical_operator(stream, cursor) {
+        true ->
             |refs|::parse_expression_handle_with_stack(
                 source,
                 stream,
@@ -510,7 +552,37 @@ machine subject(
                 |expressions|::Goal::ProofFact { logical: logical_subject },
                 table,
                 stack
-            )
+            ),
+        false -> {
+            let before: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
+            let trial: |expressions|::ExpressionResult = |refs|::parse_expression_handle_with_stack(
+                source,
+                stream,
+                cursor,
+                generation,
+                |expressions|::Goal::NoStructLiteral { logical: logical_subject },
+                table,
+                stack
+            );
+            let logical: bool8 = match trial {
+                |expressions|::ExpressionResult::Parsed { handle,.. } -> authored_logical(@table.expressions, handle.arena_index as u64),
+                _ -> false
+            };
+            transition logical {
+                true -> trial,
+                false -> {
+                    |trees|::rewind_operand(table, before);
+                    |refs|::parse_expression_handle_with_stack(
+                        source,
+                        stream,
+                        cursor,
+                        generation,
+                        |expressions|::Goal::ProofFact { logical: logical_subject },
+                        table,
+                        stack
+                    )
+                }
+            }
         }
     }
 }
@@ -604,7 +676,7 @@ machine suffix(
             transition |input|::cursor_code(stream, arguments) == |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS {
                 false -> connector(stream, arguments),
                 true -> {
-                    transition |input|::after_static_argument_list(stream, arguments) {
+                    transition |input|::after_static_argument_list_with_brace_mode(stream, arguments, false) {
                         |input|::StaticArgumentEnd::Unclosed -> Suffix::Unclosed,
                         |input|::StaticArgumentEnd::Closed { rest as next,.. } -> connector(stream, next)
                     }
