@@ -84,7 +84,7 @@ const FILE_DISPOSITION_DELETE: u32 = 0x0000_0001;
 const FILE_DISPOSITION_POSIX_SEMANTICS: u32 = 0x0000_0002;
 const FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE: u32 = 0x0000_0010;
 
-const FILE_DIRECTORY_INFORMATION_CLASS: i32 = 1;
+const FILE_ID_FULL_DIRECTORY_INFORMATION_CLASS: i32 = 38;
 const STATUS_NO_MORE_FILES: NtStatus = 0x8000_0006u32 as NtStatus;
 
 const FSCTL_GET_REPARSE_POINT: u32 = 0x0009_00A8;
@@ -159,7 +159,7 @@ struct FileRenameOrLinkInfo {
 }
 
 #[repr(C)]
-struct FileDirectoryInformation {
+struct FileIdFullDirectoryInformation {
     next_entry_offset: u32,
     file_index: u32,
     creation_time: i64,
@@ -170,8 +170,17 @@ struct FileDirectoryInformation {
     allocation_size: i64,
     file_attributes: u32,
     file_name_length: u32,
+    ea_size: u32,
+    _padding: u32,
+    file_id: i64,
     file_name: [u16; 1],
 }
+
+const _: () = {
+    assert!(std::mem::align_of::<FileIdFullDirectoryInformation>() == 8);
+    assert!(std::mem::offset_of!(FileIdFullDirectoryInformation, file_id) == 72);
+    assert!(std::mem::offset_of!(FileIdFullDirectoryInformation, file_name) == 80);
+};
 
 #[link(name = "ntdll")]
 unsafe extern "system" {
@@ -975,6 +984,7 @@ pub(super) struct DirEntryInner {
     parent: Arc<OwnedHandle>,
     name: OsString,
     attributes: u32,
+    listing_metadata: Option<MetadataInner>,
 }
 
 impl DirEntryInner {
@@ -986,7 +996,14 @@ impl DirEntryInner {
         Ok(FileTypeInner::from_attributes(self.attributes))
     }
 
+    pub(super) fn listing_metadata(&self) -> Option<&MetadataInner> {
+        self.listing_metadata.as_ref()
+    }
+
     pub(super) fn metadata(&self) -> io::Result<MetadataInner> {
+        if let Some(metadata) = &self.listing_metadata {
+            return Ok(metadata.clone());
+        }
         let wide = encode_wide_component(&self.name)?;
         let handle = nt_create_relative(
             self.parent.as_raw_handle(),
@@ -1253,6 +1270,13 @@ impl DirInner {
     }
 
     pub(super) fn entries(&self) -> io::Result<ReadDirInner> {
+        self.entries_with_volume(None)
+    }
+
+    pub(super) fn entries_with_volume(
+        &self,
+        volume_serial_number: Option<u32>,
+    ) -> io::Result<ReadDirInner> {
         // Reopen this directory handle with a fresh enumeration cursor via empty relative name.
         let scan_handle = nt_create_relative(
             self.handle.as_raw_handle(),
@@ -1281,7 +1305,7 @@ impl DirInner {
                     &raw mut iosb,
                     directory_entry_buffer.as_mut_ptr().cast::<c_void>(),
                     (directory_entry_buffer.len() * 8) as u32,
-                    FILE_DIRECTORY_INFORMATION_CLASS,
+                    FILE_ID_FULL_DIRECTORY_INFORMATION_CLASS,
                     0,
                     std::ptr::null_mut(),
                     restart,
@@ -1299,8 +1323,8 @@ impl DirInner {
                 break;
             }
             let base = directory_entry_buffer.as_ptr().cast::<u8>();
-            let name_field_offset = std::mem::offset_of!(FileDirectoryInformation, file_name);
-            let entry_align = std::mem::align_of::<FileDirectoryInformation>();
+            let name_field_offset = std::mem::offset_of!(FileIdFullDirectoryInformation, file_name);
+            let entry_align = std::mem::align_of::<FileIdFullDirectoryInformation>();
             let mut entry_byte_offset = 0usize;
             loop {
                 if !entry_byte_offset.is_multiple_of(entry_align)
@@ -1317,7 +1341,7 @@ impl DirInner {
                 let entry = unsafe {
                     &*base
                         .add(entry_byte_offset)
-                        .cast::<FileDirectoryInformation>()
+                        .cast::<FileIdFullDirectoryInformation>()
                 };
                 let name_byte_len = entry.file_name_length as usize;
                 if !name_byte_len.is_multiple_of(2)
@@ -1338,10 +1362,35 @@ impl DirInner {
                 let is_dot =
                     name_slice == [b'.' as u16] || name_slice == [b'.' as u16, b'.' as u16];
                 if !is_dot {
+                    let listing_metadata = match volume_serial_number {
+                        Some(volume)
+                            if entry.file_id != 0
+                                && entry.end_of_file >= 0
+                                && entry.last_write_time >= 0
+                                && (entry.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0 =>
+                        {
+                            filetime_to_system_time([
+                                entry.last_write_time as u32,
+                                (entry.last_write_time as u64 >> 32) as u32,
+                            ])
+                            .ok()
+                            .map(|modified| MetadataInner {
+                                file_type: FileTypeInner::from_attributes(entry.file_attributes),
+                                len: entry.end_of_file as u64,
+                                attributes: entry.file_attributes,
+                                modified: Some(modified),
+                                volume_serial_number: Some(volume),
+                                file_index: Some(entry.file_id as u64),
+                                number_of_links: None,
+                            })
+                        }
+                        Some(_) | None => None,
+                    };
                     results.push(DirEntryInner {
                         parent: Arc::clone(&parent),
                         name: OsString::from_wide(name_slice),
                         attributes: entry.file_attributes,
+                        listing_metadata,
                     });
                 }
                 if entry.next_entry_offset == 0 {

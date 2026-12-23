@@ -684,6 +684,10 @@ pub mod fs {
             self.0.file_type().map(FileType)
         }
 
+        pub fn listing_metadata(&self) -> Option<Metadata> {
+            self.0.listing_metadata().cloned().map(Metadata)
+        }
+
         pub fn metadata(&self) -> io::Result<Metadata> {
             self.0.metadata().map(Metadata)
         }
@@ -768,6 +772,15 @@ pub mod fs {
 
         pub fn entries(&self) -> io::Result<ReadDir> {
             self.0.entries().map(ReadDir)
+        }
+
+        pub fn entries_with_volume(
+            &self,
+            volume_serial_number: Option<u32>,
+        ) -> io::Result<ReadDir> {
+            self.0
+                .entries_with_volume(volume_serial_number)
+                .map(ReadDir)
         }
 
         pub fn dir_metadata(&self) -> io::Result<Metadata> {
