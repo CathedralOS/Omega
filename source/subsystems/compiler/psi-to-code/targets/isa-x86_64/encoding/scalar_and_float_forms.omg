@@ -1416,6 +1416,26 @@ public machine encode_swap_bytes(
     }
 }
 
+public machine encode_count_ones_sse42(
+    is_64: bool8,
+    src: u8,
+    dst: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    requires src < 16u8 && dst < 16u8
+    ensures result.next_len <= out.length {
+    match is_64 {
+        true -> p5(out, 0u64, 0xf3u8, |sfe|::rex64(dst, 0u8, src), 0x0fu8, 0xb8u8, |sfe|::modrm(3u8, dst, src)),
+        _ -> {
+            let rb: u8 = |sfe|::rex(false, dst, 0u8, src);
+            match rb != 64u8 {
+                true -> p5(out, 0u64, 0xf3u8, rb, 0x0fu8, 0xb8u8, |sfe|::modrm(3u8, dst, src)),
+                _ -> p4(out, 0u64, 0xf3u8, 0x0fu8, 0xb8u8, |sfe|::modrm(3u8, dst, src))
+            }
+        }
+    }
+}
+
 public machine encode_div_rem_mulhi(
     op: u8,
     dividend: u8,

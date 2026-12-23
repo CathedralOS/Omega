@@ -625,7 +625,7 @@ machine encode_x86_64_instruction(
         },
         op == |machine_forms|::OP_BIT_OP -> {
             let valid_aux: bool8 = inst.auxiliary_kind == |machine_forms|::BIT_OP_LEADING_ZEROS || inst.auxiliary_kind == |machine_forms|::BIT_OP_TRAILING_ZEROS
-                || inst.auxiliary_kind == |machine_forms|::BIT_OP_SWAP_BYTES;
+                || inst.auxiliary_kind == |machine_forms|::BIT_OP_SWAP_BYTES || inst.auxiliary_kind == |machine_forms|::BIT_OP_COUNT_ONES;
             let valid_width: bool8 = inst.shift_amount == 8u8 || inst.shift_amount == 16u8 || inst.shift_amount == 32u8 || inst.shift_amount == 64u8;
             transition {
                 dst >= 16u8 || lhs >= 16u8 ->

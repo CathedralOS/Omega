@@ -5736,10 +5736,12 @@ public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
     //    CTZ u32 (R8  <- R9):  45 0F BC C1  75 06 41 B8 20 00 00 00        (12B)
     //    CTZ u8  (RAX <- RAX): 81 C8 00 01 00 00  0F BC C0                  (9B)
     //    BSWAP u64 (RAX <- RAX): 48 0F C8                                   (3B)
-    //    RET: C3                                                            (1B) => 39B
+    //    POPCNT u64 (RAX <- RDI): F3 48 0F B8 C7                            (5B)
+    //    POPCNT u32 (R8  <- R9):  F3 45 0F B8 C1                            (5B)
+    //    RET: C3                                                            (1B) => 49B
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
-    bufs.bound.instruction_count = 4u64;
-    bufs.bound.blocks[0].instructions_len = 4u64;
+    bufs.bound.instruction_count = 6u64;
+    bufs.bound.blocks[0].instructions_len = 6u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_BIT_OP,
         destination_preg: 0u8,
@@ -5776,6 +5778,24 @@ public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
         auxiliary_kind: |machine_forms|::BIT_OP_SWAP_BYTES,
         ..
     };
+    bufs.bound.instructions[4] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_BIT_OP,
+        destination_preg: 0u8,
+        source_left_preg: 7u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        shift_amount: 64u8,
+        auxiliary_kind: |machine_forms|::BIT_OP_COUNT_ONES,
+        ..
+    };
+    bufs.bound.instructions[5] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_BIT_OP,
+        destination_preg: 8u8,
+        source_left_preg: 9u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        shift_amount: 32u8,
+        auxiliary_kind: |machine_forms|::BIT_OP_COUNT_ONES,
+        ..
+    };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
         terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
@@ -5787,7 +5807,7 @@ public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(x64_img.admitted && x64_img.text_byte_length == 39u64);
+    require_ok(x64_img.admitted && x64_img.text_byte_length == 49u64);
     // CLZ u64: 48 0F BD C7 ... 83 F0 3F
     require_ok(bufs.workspace.text_bytes[0] == 72u8 && bufs.workspace.text_bytes[1] == 15u8 && bufs.workspace.text_bytes[2] == 189u8 && bufs.workspace.text_bytes[3] == 199u8);
     require_ok(bufs.workspace.text_bytes[11] == 131u8 && bufs.workspace.text_bytes[12] == 240u8 && bufs.workspace.text_bytes[13] == 63u8);
@@ -5797,12 +5817,17 @@ public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
     // CTZ u8: 81 C8 00 01 00 00 0F BC C0
     require_ok(bufs.workspace.text_bytes[26] == 129u8 && bufs.workspace.text_bytes[27] == 200u8 && bufs.workspace.text_bytes[29] == 1u8);
     require_ok(bufs.workspace.text_bytes[32] == 15u8 && bufs.workspace.text_bytes[33] == 188u8 && bufs.workspace.text_bytes[34] == 192u8);
-    // BSWAP u64: 48 0F C8; RET: C3
-    require_ok(bufs.workspace.text_bytes[35] == 72u8 && bufs.workspace.text_bytes[36] == 15u8 && bufs.workspace.text_bytes[37] == 200u8 && bufs.workspace.text_bytes[38] == 195u8);
+    // BSWAP u64: 48 0F C8
+    require_ok(bufs.workspace.text_bytes[35] == 72u8 && bufs.workspace.text_bytes[36] == 15u8 && bufs.workspace.text_bytes[37] == 200u8);
+    // POPCNT u64: F3 48 0F B8 C7; POPCNT u32: F3 45 0F B8 C1; RET: C3
+    require_ok(bufs.workspace.text_bytes[38] == 0xf3u8 && bufs.workspace.text_bytes[39] == 0x48u8 && bufs.workspace.text_bytes[40] == 0x0fu8 && bufs.workspace.text_bytes[41] == 0xb8u8
+        && bufs.workspace.text_bytes[42] == 0xc7u8);
+    require_ok(bufs.workspace.text_bytes[43] == 0xf3u8 && bufs.workspace.text_bytes[44] == 0x45u8 && bufs.workspace.text_bytes[45] == 0x0fu8 && bufs.workspace.text_bytes[46] == 0xb8u8
+        && bufs.workspace.text_bytes[47] == 0xc1u8 && bufs.workspace.text_bytes[48] == 195u8);
 
-    // 2. x86-64 narrow widths (CLZ u8/u16, CTZ u16, BSWAP u8/u16/u32) emit cleanly too.
-    bufs.bound.instruction_count = 6u64;
-    bufs.bound.blocks[0].instructions_len = 6u64;
+    // 2. x86-64 narrow widths (CLZ u8/u16, CTZ u16, BSWAP u8/u16/u32, POPCNT u8/u16) emit cleanly too.
+    bufs.bound.instruction_count = 8u64;
+    bufs.bound.blocks[0].instructions_len = 8u64;
     bufs.bound.instructions[0].shift_amount = 8u8;
     bufs.bound.instructions[0].auxiliary_kind = |machine_forms|::BIT_OP_LEADING_ZEROS;
     bufs.bound.instructions[1].shift_amount = 16u8;
@@ -5827,6 +5852,24 @@ public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
         shift_amount: 32u8,
         auxiliary_kind: |machine_forms|::BIT_OP_SWAP_BYTES,
+        ..
+    };
+    bufs.bound.instructions[6] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_BIT_OP,
+        destination_preg: 0u8,
+        source_left_preg: 7u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        shift_amount: 8u8,
+        auxiliary_kind: |machine_forms|::BIT_OP_COUNT_ONES,
+        ..
+    };
+    bufs.bound.instructions[7] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_BIT_OP,
+        destination_preg: 8u8,
+        source_left_preg: 9u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        shift_amount: 16u8,
+        auxiliary_kind: |machine_forms|::BIT_OP_COUNT_ONES,
         ..
     };
     let x64_narrow: |emitter|::EmittedNativeImage = emit_image(
@@ -5858,10 +5901,10 @@ public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
     );
     require_ok(!x64_bad_aux.admitted && x64_bad_aux.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
 
-    // 4. AArch64: verify exact instruction words across CLZ, CTZ, and BSWAP widths.
+    // 4. AArch64: verify exact instruction words across CLZ, CTZ, BSWAP, and POPCNT widths.
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
-    bufs.bound.instruction_count = 8u64;
-    bufs.bound.blocks[0].instructions_len = 8u64;
+    bufs.bound.instruction_count = 10u64;
+    bufs.bound.blocks[0].instructions_len = 10u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_BIT_OP,
         destination_preg: 0u8,
@@ -5934,6 +5977,24 @@ public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
         auxiliary_kind: |machine_forms|::BIT_OP_SWAP_BYTES,
         ..
     };
+    bufs.bound.instructions[8] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_BIT_OP,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        shift_amount: 64u8,
+        auxiliary_kind: |machine_forms|::BIT_OP_COUNT_ONES,
+        ..
+    };
+    bufs.bound.instructions[9] = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_BIT_OP,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        shift_amount: 32u8,
+        auxiliary_kind: |machine_forms|::BIT_OP_COUNT_ONES,
+        ..
+    };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
         terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
@@ -5945,9 +6006,9 @@ public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    // 1 + 3 + 2 + 3 + 1 + 1 + 2 + 1 + 1 (RET) = 15 words = 60 bytes.
-    require_ok(arm_img.admitted && arm_img.text_byte_length == 60u64);
-    let expected_arm: [u32; 14] = [
+    // 1 + 3 + 2 + 3 + 1 + 1 + 2 + 1 + 4 + 4 + 1 (RET) = 23 words = 92 bytes.
+    require_ok(arm_img.admitted && arm_img.text_byte_length == 92u64);
+    let expected_arm: [u32; 22] = [
         0xDAC01020u32, // clz x0, x1
         0x53003C20u32, // uxth w0, w1
         0x5AC01000u32, // clz w0, w0
@@ -5961,7 +6022,15 @@ public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
         0x5AC00820u32, // rev w0, w1
         0x53003C20u32, // uxth w0, w1
         0x5AC00400u32, // rev16 w0, w0
-        0x53001C20u32 // uxtb w0, w1
+        0x53001C20u32, // uxtb w0, w1
+        0x9E67003Fu32, // fmov d31, x1
+        0x0E205BFFu32, // cnt v31.8b, v31.8b
+        0x0E31BBFFu32, // addv b31, v31.8b
+        0x0E013FE0u32, // umov w0, v31.b[0]
+        0x1E27003Fu32, // fmov s31, w1
+        0x0E205BFFu32, // cnt v31.8b, v31.8b
+        0x0E31BBFFu32, // addv b31, v31.8b
+        0x0E013FE0u32 // umov w0, v31.b[0]
     ];
     check_arm_words(@bufs.workspace.text_bytes[..], 0u64, @expected_arm[..], 0u64);
 

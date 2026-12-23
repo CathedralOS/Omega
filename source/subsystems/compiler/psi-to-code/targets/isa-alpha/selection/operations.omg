@@ -1281,7 +1281,8 @@ machine scalar_bit_op(
 ) -> bool8 {
     let aux: u8 = op.auxiliary_kind;
     let width: u8 = op.shift_amount;
-    let valid_aux: bool8 = aux == |machine_forms|::BIT_OP_LEADING_ZEROS || aux == |machine_forms|::BIT_OP_TRAILING_ZEROS || aux == |machine_forms|::BIT_OP_SWAP_BYTES;
+    let valid_aux: bool8 = aux == |machine_forms|::BIT_OP_LEADING_ZEROS || aux == |machine_forms|::BIT_OP_TRAILING_ZEROS || aux == |machine_forms|::BIT_OP_SWAP_BYTES
+        || aux == |machine_forms|::BIT_OP_COUNT_ONES;
     let valid_width: bool8 = width == 8u8 || width == 16u8 || width == 32u8 || width == 64u8;
     transition {
         op.source_right_preg != |bound|::PHYS_REG_NONE || op.source_right_spill_slot != |bound|::SPILL_SLOT_NONE -> false,
@@ -1370,6 +1371,28 @@ machine scalar_bit_op(
                 true -> |tape|::resolve(t, out, done_bit63),
                 false -> {}
             };
+            true
+        },
+        aux == |machine_forms|::BIT_OP_COUNT_ONES -> {
+            |tape|::pair(t, out, |tape|::MOV, 5, 7);
+            |tape|::immediate(t, out, 7, 0u64);
+            |tape|::immediate(t, out, 3, 0u64);
+            |tape|::immediate(t, out, 4, 1u64);
+            let loop_head: u64 = t.length;
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, 5);
+            let done: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::JLT, 5, 3);
+            let is_neg: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JMP);
+            let next_bit: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, is_neg);
+            |tape|::pair(t, out, |tape|::ADD, 7, 4);
+            |tape|::resolve(t, out, next_bit);
+            |tape|::pair(t, out, |tape|::ADD, 5, 5);
+            |tape|::byte(t, out, |tape|::JMP);
+            |tape|::word(t, out, loop_head);
+            |tape|::resolve(t, out, done);
             true
         },
         _ -> {
