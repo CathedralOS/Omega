@@ -37,8 +37,7 @@ use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::item::Item;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
-/// Side-table counterpart of [`ProviderOperatorFamilyCoordinate`] keyed by
-/// Stage 02 [`SymbolId`].
+/// Provider operator-family coordinate keyed by Stage 02 [`SymbolId`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableOperatorFamilyCoordinate {
     pub symbol: SymbolId, // Stage 02 symbol of one bodyless boundary operator overload.
@@ -54,9 +53,8 @@ pub enum SideTableProviderSubjectKind {
     BoundaryOperatorFamily(Vec<SideTableOperatorFamilyCoordinate>), // Same-package family of bodyless boundary operator overloads.
 }
 
-/// Side-table counterpart of a fully formed [`ProviderSelection`], retaining
-/// its validated subject classification and composition mode without
-/// `TypedTrees`.
+/// Fully formed provider selection retaining its validated subject
+/// classification and composition mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableFormedProviderSelection {
     pub selection: SideTableProviderSelection, // Validated subject/provider symbol pair and target.
@@ -64,7 +62,7 @@ pub struct SideTableFormedProviderSelection {
     pub composition_mode: CompositionMode,     // Selected composition mode (`Fused`, etc.).
 }
 
-/// Side-table counterpart of [`operator_family`]: collects every boundary
+/// Collects every boundary
 /// operator/token-requirement overload matching `slot` within `scope` and the
 /// same package instance, refusing non-boundary or non-requirement members
 /// fail-closed.
@@ -148,7 +146,7 @@ pub(crate) fn operator_family_from_side_tables(
     Ok(coordinates)
 }
 
-/// Side-table counterpart of [`form`]: classifies the boundary slot, verifies
+/// Classifies the boundary slot, verifies
 /// the provider is a named conformance in `scope`, enforces generic static
 /// application requirements, and checks non-generic conformance lifetime
 /// spelling directly over frozen `SyntaxTrees` + `ResolvedSideTable` +

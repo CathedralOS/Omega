@@ -22,7 +22,7 @@ source-acquisition/
 ├── source_acquisition.rs session entrance: retain storage and select host Git once
 ├── storage.rs      retained root and lane directory custody
 ├── local/          local-source adapter and issued local observations
-│   ├── recovery.rs     verified historical bytes from the existing snapshot cache
+│   ├── recovery/       verified historical bytes from the existing snapshot cache
 │   ├── staging.rs      proposed file edits with original live-source identity
 │   └── snapshot/       shared captured-tree materialization
 ├── git/            Git transport adapter, object verification, and resolution
@@ -56,14 +56,13 @@ content, read-only snapshot, and checked limits and storage counts. The package
 manager owns declarations, graph reconciliation, review, and acceptance.
 `SourceRelativePath` is a lexical path, not a workspace-member declaration.
 
-New local snapshots live at an address derived from their origin and the content
+Local snapshots live at an address derived from their origin and the content
 digest stored in package locks, owned with its lock name by
-`local/snapshot/address.rs`. Recovery looks up that address first and verifies
-metadata, tree, origin, and stored records. Only a missing entry falls back to
-the bounded legacy search by raw tree key; a corrupt entry fails even if a
-legacy copy exists. Recovery returns historical source, never a fresh live
-observation. Content identity and snapshot payload formats stay unchanged; the
-new addresses and live-observation records have their own versions.
+`local/snapshot/address.rs`. Recovery looks up that direct address and verifies
+metadata, tree, origin, and stored records, never falling back to retired cache
+keys. Recovery returns historical source, never a fresh live observation.
+Content identity and snapshot payload formats stay unchanged; the addresses and
+live-observation records have their own versions.
 
 `source_resolver::SourceResolver` starts a session: it takes the private root,
 finds host Git outside package-controlled directories, and creates and verifies
@@ -79,13 +78,13 @@ caching, process setup, object verification, and publication internals stay
 private.
 
 `local::operations::recover_cached_local_source_in_lane` fetches old bytes for a
-known canonical local origin and accepted content digest. It tries the
-origin/content address first, falls back to the bounded legacy metadata search
-only when missing, and verifies the snapshot under its entry lock. It never
-opens the live origin, so results do not prove the live source still matches. A
-missing snapshot returns none and a corrupt matching tree fails; neither creates
-an archive, index, or replacement baseline. The manager handles diagnostic
-fallback and policy comparison when old source is unavailable.
+known canonical local origin and accepted content digest. It looks up the
+direct origin/content address without scanning retired cache keys, and verifies
+the snapshot under its entry lock. It never opens the live origin, so results
+do not prove the live source still matches. A missing snapshot returns none and
+a corrupt matching tree fails; neither creates an archive, index, or
+replacement baseline. The manager handles diagnostic fallback and policy
+comparison when old source is unavailable.
 
 `local::staging` replaces one regular file in a proposed snapshot after checking
 its expected raw-byte BLAKE3 digest, leaving the live tree untouched while

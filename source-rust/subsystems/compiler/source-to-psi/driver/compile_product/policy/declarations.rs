@@ -67,9 +67,9 @@ pub(in super::super) fn find_unique_boundary_trait_in_syntax<'syntax>(
     }
 }
 
-/// Side-table counterpart of [`admit`]: refuses unsupported wire compatibility
-/// requests and admits `ServiceAudit` + `ServiceDescription` declarations directly
-/// over frozen `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees`.
+/// Refuses unsupported wire compatibility requests and admits `ServiceAudit` +
+/// `ServiceDescription` declarations over frozen `SyntaxTrees`,
+/// `ResolvedSideTable`, and `SourceMap`.
 pub fn admit_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,

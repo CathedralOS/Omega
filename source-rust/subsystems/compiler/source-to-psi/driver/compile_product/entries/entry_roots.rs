@@ -2,8 +2,7 @@
 
 use symbol_resolved_trees::side_table::SymbolId;
 
-/// Resolved root entry binding anchored to a Stage 02 [`SymbolId`] rather than
-/// a legacy `TypedTrees` `SymbolHandle`.
+/// Resolved root entry binding anchored to a Stage 02 [`SymbolId`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableRootBinding {
     pub slot: String, // Target-qualified `<owner>::<slot_name>` parsed by `ProgramEntrySlotName`.

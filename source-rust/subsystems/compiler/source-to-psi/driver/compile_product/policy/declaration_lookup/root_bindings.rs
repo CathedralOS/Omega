@@ -20,9 +20,8 @@ fn rejoin_product_occurrence(
     })
 }
 
-/// Side-table counterpart of [`collect_root_bindings`]: resolves each executed
-/// root binding directly over frozen `SyntaxTrees` + `ResolvedSideTable` +
-/// `SourceMap`, with zero `TypedTrees` dependency.
+/// Resolves each executed root binding over frozen `SyntaxTrees`,
+/// `ResolvedSideTable`, and `SourceMap`.
 pub fn collect_root_bindings_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,

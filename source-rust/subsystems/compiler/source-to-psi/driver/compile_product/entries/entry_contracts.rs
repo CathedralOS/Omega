@@ -10,8 +10,8 @@ use syntax_trees::item::{Item, ItemHandle};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::side_table::{TypeId, TypedSideTable};
 
-/// Source-free entry contract boundary schema selected directly from frozen
-/// `SyntaxTrees` + `ResolvedSideTable`, without `TypedTrees` or `FrozenTypedTrees`.
+/// Source-free entry contract boundary schema selected from frozen
+/// `SyntaxTrees` and `ResolvedSideTable`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableEntryContractSchema {
     pub schema_item: ItemHandle,
@@ -181,8 +181,8 @@ pub(crate) fn find_entry_contract_schema_in_syntax(
     }
 }
 
-/// Resolve the selected target's entry boundary schema symbol directly from
-/// frozen `SyntaxTrees` + `ResolvedSideTable` + `SourceMap` without `TypedTrees`.
+/// Resolve the selected target's entry boundary schema symbol from frozen
+/// `SyntaxTrees`, `ResolvedSideTable`, and `SourceMap`.
 pub(crate) fn selected_program_entry_schema_symbol_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
@@ -202,8 +202,8 @@ pub(crate) fn selected_program_entry_schema_symbol_from_side_tables(
     resolved.item_symbol(dense_index, schema_item)
 }
 
-/// Select the exact entry contract boundary schema directly from frozen
-/// `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`, without `TypedTrees`.
+/// Select the exact entry contract boundary schema from frozen `SyntaxTrees`,
+/// `ResolvedSideTable`, and `SourceMap`.
 pub fn select_program_entry_contract_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
@@ -302,10 +302,9 @@ impl super::super::ProductSourceInputs<'_> {
 /// Resolve the selected target entry schema inside its admitted contract
 /// source without projecting unrelated boundary declarations, conformances, or
 /// calling ABIs.
-/// Side-table counterpart of `selected_program_entry_boundary`: selects the
-/// unique product-scoped boundary trait [`SymbolId`] owned by `profile`'s
-/// physical entry contract over frozen `SyntaxTrees` + `ResolvedSideTable` +
-/// `SourceMap`, with zero `TypedTrees` dependency.
+/// Selects the unique product-scoped boundary trait [`SymbolId`] owned by
+/// `profile`'s physical entry contract over frozen `SyntaxTrees`,
+/// `ResolvedSideTable`, and `SourceMap`.
 #[cfg(test)]
 pub fn selected_program_entry_boundary_from_side_tables(
     syntax: &SyntaxTrees,

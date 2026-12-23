@@ -6,7 +6,7 @@ use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::item::Item;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
-/// Side-table counterpart of [`ProviderSelectionIdentity`] keyed by Stage 02 [`SymbolId`].
+/// Provider selection identity keyed by Stage 02 [`SymbolId`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableProviderSelectionIdentity {
     pub symbol: SymbolId, // Stage 02 symbol of the resolved subject or provider declaration.
@@ -24,8 +24,7 @@ impl SideTableProviderSelectionIdentity {
     }
 }
 
-/// Side-table counterpart of `ProviderSelection` keyed by Stage 02 [`SymbolId`]s,
-/// decoupled from `TypedTrees`.
+/// Provider selection keyed by Stage 02 [`SymbolId`]s.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableProviderSelection {
     pub subject: SideTableProviderSelectionIdentity, // Target boundary trait, requirement, or operator family.
@@ -36,8 +35,8 @@ pub struct SideTableProviderSelection {
 }
 
 /// Resolve a provider slot (boundary trait) or provider implementation
-/// (conformance / data / machine) directly from frozen `SyntaxTrees` +
-/// `ResolvedSideTable` + `SourceMap`, without `TypedTrees`.
+/// (conformance / data / machine) from frozen `SyntaxTrees`,
+/// `ResolvedSideTable`, and `SourceMap`.
 pub(crate) fn resolve_provider_operand_in_syntax(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
@@ -392,7 +391,7 @@ pub(crate) fn item_in_scope(
     None
 }
 
-/// Side-table counterpart of [`for_slot`]: verifies that `provider` resolves to
+/// Verifies that `provider` resolves to
 /// a named conformance in `scope` (never a `data` declaration, and never a
 /// `const` carrying static arguments) and returns its conformance item handle.
 pub(super) fn validate_provider_for_slot_from_side_tables(

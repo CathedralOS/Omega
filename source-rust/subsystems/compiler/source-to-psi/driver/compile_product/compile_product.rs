@@ -200,7 +200,7 @@ struct LoweredExport {
     machine: semantic_vocabulary::MachineId,
 }
 
-/// End-to-end zero-`TypedTrees` Product compilation result combining
+/// End-to-end Product compilation result combining
 /// Product preparation (`prepare_product_from_side_tables`) with Stage 05/06/07
 /// checking, a source-free [`crate::publication::AcceptedTerminalSummary`],
 /// checked runtime permission declarations, published
@@ -318,7 +318,7 @@ impl ReviewedProduct {
 /// Compile a settled [`crate::StageSource`] end-to-end through
 /// `prepare_product_from_side_tables` -> Stage 03/04 side-tables -> Stage 05
 /// lowering -> Stage 06 checking -> Stage 07 [`crate::publication::AcceptedTerminalSummary`]
-/// and sealed portable [`crate::PublishedPsi`], with zero `TypedTrees`.
+/// and sealed portable [`crate::PublishedPsi`].
 pub fn compile_product_via_side_tables(
     source: &crate::StageSource<'_>,
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,

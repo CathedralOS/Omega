@@ -100,7 +100,7 @@ pub(in super::super) fn receiving_file<'a>(
     }
 }
 
-/// Side-table counterpart of [`prepare`]'s source-rejoining step: remaps every
+/// Source-rejoining step: remaps every
 /// span in `retained.graph` onto the receiving compilation's `SourceMap` using
 /// [`receiving_file`], failing closed if any retained file is absent or ambiguous.
 pub fn rejoin_retained_application_graph_from_side_tables(
@@ -132,9 +132,8 @@ pub fn rejoin_retained_application_graph_from_side_tables(
     Ok(graph)
 }
 
-/// Side-table counterpart of [`capture`]: canonicalizes a closed
-/// [`ProductStaticOperandGraph`] directly against the ambient [`SourceMap`]
-/// with zero `TypedTrees` dependency, refusing empty identities and missing
+/// Canonicalizes a closed [`ProductStaticOperandGraph`] against the ambient
+/// [`SourceMap`], refusing empty identities and missing
 /// source anchors fail-closed.
 pub(in super::super) fn capture_from_side_tables(
     mut graph: crate::declaration_selection::product_operands::ProductStaticOperandGraph,
@@ -152,7 +151,7 @@ pub(in super::super) fn capture_from_side_tables(
     })
 }
 
-/// Side-table counterpart of [`prepare`]'s source re-anchoring step: remaps all
+/// Source re-anchoring step: remaps all
 /// declaration anchors in `retained.graph` onto `receiving_files` in `scope`,
 /// failing closed with [`DriverRefusalKind::RetainedDeclarationMissing`] if any
 /// anchor points to an unloaded, foreign, or ambiguous source.

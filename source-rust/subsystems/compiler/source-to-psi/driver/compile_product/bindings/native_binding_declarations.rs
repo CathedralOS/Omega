@@ -13,8 +13,7 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
 use retained_product_selections::CapturedNativeDeclaration;
 
-/// Side-table counterpart of [`NativeBindingSelection`] anchored to Stage 02
-/// [`SymbolId`]s rather than legacy `TypedTrees` `SymbolHandle`s.
+/// Native binding selection anchored to Stage 02 [`SymbolId`]s.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableNativeBindingSelection {
     pub supplier_package: Option<PackageKeyIdentity>,
@@ -625,9 +624,8 @@ impl ResolvedRequirement {
     }
 }
 
-/// Side-table counterpart of `collect`: admits executed `Build::bind_native`
-/// requests directly over frozen `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`,
-/// with zero `TypedTrees` dependency.
+/// Admits executed `Build::bind_native` requests over frozen `SyntaxTrees`,
+/// `ResolvedSideTable`, and `SourceMap`.
 pub(in super::super) fn collect_native_bindings_from_side_tables(
     services: &mut BoundaryServices<'_>,
     supplier_package: Option<PackageKeyIdentity>,
@@ -711,9 +709,8 @@ pub(in super::super) fn collect_native_bindings_from_side_tables(
     Ok(selections)
 }
 
-/// Side-table counterpart of `collect_captured`: rejoins captured dependency
-/// native binding intents directly over frozen `SyntaxTrees` + `ResolvedSideTable`
-/// + `SourceMap`, with zero `TypedTrees` dependency.
+/// Rejoins captured dependency native binding intents over frozen `SyntaxTrees`,
+/// `ResolvedSideTable`, and `SourceMap`.
 pub(in super::super) fn collect_captured_from_side_tables(
     services: &mut BoundaryServices<'_>,
     declarations: &[CapturedNativeDeclaration],
@@ -790,8 +787,7 @@ pub(in super::super) fn collect_captured_from_side_tables(
     Ok(selections)
 }
 
-/// Captured native binding declaration anchored to a Stage 02 [`SymbolId`]
-/// rather than a legacy `TypedTrees` `SymbolHandle`.
+/// Captured native binding declaration anchored to a Stage 02 [`SymbolId`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg(test)]
 pub struct SideTableCapturedNativeDeclaration {
@@ -801,9 +797,8 @@ pub struct SideTableCapturedNativeDeclaration {
     pub source_span: source_text::SourceSpan,
 }
 
-/// Side-table counterpart of `capture_package_intents`: validates native binding
-/// formations and executed selections directly over frozen `SyntaxTrees` +
-/// `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees` dependency.
+/// Validates native binding formations and executed selections over frozen
+/// `SyntaxTrees`, `ResolvedSideTable`, and `SourceMap`.
 #[cfg(test)]
 pub fn capture_package_intents_from_side_tables(
     syntax: &SyntaxTrees,

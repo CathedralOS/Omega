@@ -33,8 +33,8 @@ pub fn program_roots_from_side_tables(bindings: &[SideTableRootBinding]) -> Vec<
     roots
 }
 
-/// Prepared Product roster assembled entirely from frozen `SyntaxTrees` +
-/// Stage 02 `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees`.
+/// Prepared Product roster assembled from frozen `SyntaxTrees`, Stage 02
+/// `ResolvedSideTable`, and `SourceMap`.
 #[derive(Debug, Clone)]
 pub struct SideTablePreparedProductRoster {
     pub layout_scopes: Vec<LayoutTargetScope>, // Per-target layout facts and declaration roots.
@@ -43,7 +43,7 @@ pub struct SideTablePreparedProductRoster {
     pub provider_choices: SideTablePreparedProviderChoices, // Normalized explicit + default provider records.
 }
 
-/// Side-table counterpart of [`prepare_roster`]: computes layout target scopes,
+/// Computes layout target scopes,
 /// entry callable shapes, external root symbols, and normalized provider choices
 /// directly from frozen `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`.
 pub fn prepare_roster_from_side_tables(
