@@ -4,6 +4,8 @@
 
 use {structural_storage}/structural_type_catalog.omg as stc;
 use {operation_operands}/access_references.omg as ar;
+use {psi_semantics_access_lifecycles}/result_contract.omg as rc;
+use {access_view_plans}/access_view_plans.omg as avp;
 use schema.omg as sch;
 use owner_loans.omg as ol;
 use address_joins.omg as aj;
@@ -590,98 +592,117 @@ public machine test_storage_projection_and_access_validation()
 
     // Access reference backing validation & borrowed view formation.
     let commit: [u8; 32] = "cccccccccccccccccccccccccccccccc";
-    let plan: |arv|::AccessViewPlanDesc = |arv|::AccessViewPlanDesc { schema: 50u64, carrier: 30u64, placement_commitment: commit };
+    let key: |avp|::LifecyclePlanKey = |avp|::LifecyclePlanKey {
+        schema: 50,
+        schema_identity: 71,
+        policy_identity: 72,
+        policy_plan_machine_identity: 73,
+        placement_fingerprint: 74
+    };
+    let plan: |arv|::AccessViewPlanDesc = |arv|::AccessViewPlanDesc { key: key, carrier: 30, placement_commitment: commit };
     let res_backing: |ar|::AccessReferenceBacking = |ar|::backing_resident(10u64, 50u64, 30u64, 100u64, 101u64, commit);
     let ok_roles: |arv|::ResidentBackingExtra = |arv|::ResidentBackingExtra { granted_role: 1u64, resident_role: 2u64 };
     let bad_roles: |arv|::ResidentBackingExtra = |arv|::ResidentBackingExtra { granted_role: 1u64, resident_role: 1u64 };
     require_true(|arv|::validate_backing(@decls[0u64..5u64], @fields[0u64..7u64], @plan, 10u64, res_backing, ok_roles) == |arv|::BACKING_OK);
     require_true(|arv|::validate_backing(@decls[0u64..5u64], @fields[0u64..7u64], @plan, 10u64, res_backing, bad_roles) == |arv|::BACKING_ERR_ALIASED_ROLES);
 
-    let views: [|arv|::AccessViewPlanDesc; 1] = [plan];
-    let lifecycles: [|arv|::AccessLifecyclePlanDesc; 1] = [|arv|::AccessLifecyclePlanDesc { boundary_id: 99u64, operation: |arv|::LIFECYCLE_VIEW, schema: 50u64, storage_carrier: 10u64, base_field: 100u64, length_field: 101u64, granted_domain: 77u64, has_vacant: false, has_resident: false, placement_commitment: commit }];
-    let boundary: |arv|::BoundaryViewDecl = |arv|::BoundaryViewDecl {
-        id: 99u64,
-        placement_operation: |arv|::LIFECYCLE_VIEW,
+    mutable views: [|arv|::AccessViewPlanDesc; 1] = [plan];
+    mutable lifecycles: [|arv|::AccessLifecyclePlanDesc; 1];
+    lifecycles[0].boundary_id = 99;
+    lifecycles[0].key = key;
+    lifecycles[0].storage_carrier = 10;
+    lifecycles[0].base_field = 100;
+    lifecycles[0].length_field = 101;
+    lifecycles[0].granted_domain = 77;
+    lifecycles[0].placement_commitment = commit;
+    lifecycles[0].layout_size = 16;
+    lifecycles[0].layout_alignment = 8;
+    mutable boundary: |arv|::BoundaryViewDecl = |arv|::BoundaryViewDecl {
+        id: 99,
+        places_view: true,
         has_structural_result: true,
-        result_structural_type: 20u64
+        result_structural_type: 20u32
     };
+
+    mutable types: [|rc|::RcTypeRow; 4];
+    types[0].type_id = 20u32;
+    types[0].shape = |rc|::RC_SHAPE_SUM;
+    types[0].items_len = 2;
+    types[1].type_id = 21u32;
+    types[1].shape = |rc|::RC_SHAPE_REF;
+    types[1].ref_access = |rc|::RC_ACCESS_SHARED_BORROW;
+    types[1].referent = 30u32;
+    types[2].type_id = 30u32;
+    types[2].shape = |rc|::RC_SHAPE_RECORD;
+    types[2].storage = |rc|::RecordStorage::Other;
+    types[3].type_id = 50u32;
+    types[3].shape = |rc|::RC_SHAPE_RECORD;
+    types[3].storage = |rc|::RecordStorage::TargetLayout;
+    mutable result_cases: [|rc|::RcCaseRow; 2];
+    result_cases[0].case_id = 15u32;
+    result_cases[0].fields_len = 1;
+    result_cases[1].case_id = 16u32;
+    mutable result_fields: [|rc|::RcFieldRow; 1];
+    result_fields[0].field_identity = 200u32;
+    result_fields[0].is_structural = true;
+    result_fields[0].structural_type = 21u32;
+
     let form: |arv|::BorrowedViewFormationResult = |arv|::borrowed_view_formation(
-        @decls[0u64..5u64],
-        @fields[0u64..7u64],
-        @views[0u64..1u64],
-        @lifecycles[0u64..1u64],
+        @types[..],
+        @result_cases[..],
+        @result_fields[..],
+        @views[..],
+        @lifecycles[..],
         boundary,
-        20u64
+        20u32
     );
-    require_true(form.found && form.field_identity == 200u32 && form.backing.kind == |ar|::BACKING_BORROWED_EXTENT && form.backing.owner == 10u64
-        && form.backing.granted_domain == 77u64);
-    require_true(|arv|::validate_backing(@decls[0u64..5u64], @fields[0u64..7u64], @plan, 10u64, form.backing, ok_roles) == |arv|::BACKING_OK);
+    require_true(form.found && form.path[0].kind == |sch|::SEG_CASE && form.path[0].arg0 == 15 && form.path[1].kind == |sch|::SEG_FIELD && form.path[1].tag_or_identity == 200u32);
+    require_true(form.backing.kind == |ar|::BACKING_BORROWED_EXTENT && form.backing.granted_domain == 77);
+    require_true(|arv|::validate_backing(@decls[..], @fields[..], @plan, 10, form.backing, ok_roles) == |arv|::BACKING_OK);
 
-    // Duplicate lifecycle or access view plans must fail closed.
-    let dup_lifecycles: [|arv|::AccessLifecyclePlanDesc; 2] = [lifecycles[0u64], lifecycles[0u64]];
-    let dup_lc_form: |arv|::BorrowedViewFormationResult = |arv|::borrowed_view_formation(
-        @decls[0u64..5u64],
-        @fields[0u64..7u64],
-        @views[0u64..1u64],
-        @dup_lifecycles[0u64..2u64],
-        boundary,
-        20u64
-    );
-    require_true(!dup_lc_form.found);
+    let duplicates: [|arv|::AccessLifecyclePlanDesc; 2] = [lifecycles[0], lifecycles[0]];
+    require_true(!|arv|::borrowed_view_formation(@types[..], @result_cases[..], @result_fields[..], @views[..], @duplicates[..], boundary, 20u32).found);
+    let ambiguous: [|arv|::AccessViewPlanDesc; 2] = [plan, plan];
+    require_true(!|arv|::borrowed_view_formation(@types[..], @result_cases[..], @result_fields[..], @ambiguous[..], @lifecycles[..], boundary, 20u32).found);
+    views[0].key.policy_identity = 88;
+    require_true(!|arv|::borrowed_view_formation(@types[..], @result_cases[..], @result_fields[..], @views[..], @lifecycles[..], boundary, 20u32).found);
+    views[0] = plan;
+    views[0].placement_commitment[31] = 0u8;
+    require_true(!|arv|::borrowed_view_formation(@types[..], @result_cases[..], @result_fields[..], @views[..], @lifecycles[..], boundary, 20u32).found);
+    views[0] = plan;
+    require_true(!|arv|::borrowed_view_formation(@types[..2], @result_cases[..], @result_fields[..], @views[..], @lifecycles[..], boundary, 20u32).found);
+    boundary.places_view = false;
+    require_true(!|arv|::borrowed_view_formation(@types[..], @result_cases[..], @result_fields[..], @views[..], @lifecycles[..], boundary, 20u32).found);
+    boundary.places_view = true;
+    boundary.result_structural_type = 21u32;
+    require_true(!|arv|::borrowed_view_formation(@types[..], @result_cases[..], @result_fields[..], @views[..], @lifecycles[..], boundary, 20u32).found);
+    boundary.result_structural_type = 20u32;
+    types[0].shape = |rc|::RC_SHAPE_RECORD;
+    require_true(!|arv|::borrowed_view_formation(@types[..], @result_cases[..], @result_fields[..], @views[..], @lifecycles[..], boundary, 20u32).found);
+    types[0].shape = |rc|::RC_SHAPE_SUM;
+    result_cases[0].fields_len = 2;
+    require_true(!|arv|::borrowed_view_formation(@types[..], @result_cases[..], @result_fields[..], @views[..], @lifecycles[..], boundary, 20u32).found);
+    result_cases[0].fields_len = 1;
+    result_cases[1].case_id = 15u32;
+    require_true(!|arv|::borrowed_view_formation(@types[..], @result_cases[..], @result_fields[..], @views[..], @lifecycles[..], boundary, 20u32).found);
+    result_cases[1].case_id = 16u32;
+    types[1].ref_access = |rc|::RC_ACCESS_OWNED;
+    require_true(!|arv|::borrowed_view_formation(@types[..], @result_cases[..], @result_fields[..], @views[..], @lifecycles[..], boundary, 20u32).found);
 
-    let dup_views: [|arv|::AccessViewPlanDesc; 2] = [plan, plan];
-    let dup_view_form: |arv|::BorrowedViewFormationResult = |arv|::borrowed_view_formation(
-        @decls[0u64..5u64],
-        @fields[0u64..7u64],
-        @dup_views[0u64..2u64],
-        @lifecycles[0u64..1u64],
-        boundary,
-        20u64
-    );
-    require_true(!dup_view_form.found);
-
-    // Duplicate view slots inside the result record must fail closed.
-    let two_slot_fields: [|sch|::StructuralFieldDesc; 2] = [
-        |sch|::StructuralFieldDesc {
-            id: 200u64,
-            identity: 200u32,
-            erased: false,
-            kind: |sch|::FIELD_STRUCTURAL,
-            target_or_capacity: 30u64,
-            access_or_scalar: 0u8,
-            predicates: 0u32
-        },
-        |sch|::StructuralFieldDesc {
-            id: 201u64,
-            identity: 201u32,
-            erased: false,
-            kind: |sch|::FIELD_STRUCTURAL,
-            target_or_capacity: 30u64,
-            access_or_scalar: 0u8,
-            predicates: 0u32
-        }
-    ];
-    let two_slot_decls: [|sch|::StructuralTypeDesc; 2] = [
-        |sch|::StructuralTypeDesc {
-            id: 20u64,
-            identity: 30u32,
-            shape_kind: |sch|::SHAPE_RECORD,
-            members_range: |sch|::PoolRange { start: 0u64, end: 2u64 },
-            target_type: 0u64,
-            extent: 0u64,
-            access_or_scalar: 0u8
-        },
-        empty_decl(30u64, |sch|::SHAPE_BYTE_BORROWED_VIEW)
-    ];
-    let two_slot_form: |arv|::BorrowedViewFormationResult = |arv|::borrowed_view_formation(
-        @two_slot_decls[0u64..2u64],
-        @two_slot_fields[0u64..2u64],
-        @views[0u64..1u64],
-        @lifecycles[0u64..1u64],
-        boundary,
-        20u64
-    );
-    require_true(!two_slot_form.found);
+    // An unadapted borrowed schema can retain its target layout or carry
+    // the matching fixed realization after target specialization.
+    types[1].ref_access = |rc|::RC_ACCESS_MUTABLE_BORROW;
+    types[1].referent = 50u32;
+    require_true(|arv|::borrowed_view_formation(@types[..], @result_cases[..], @result_fields[..], @views[..0], @lifecycles[..], boundary, 20u32).found);
+    types[3].storage = |rc|::RecordStorage::Authored { size: 16, alignment: 8 };
+    require_true(!|arv|::borrowed_view_formation(@types[..], @result_cases[..], @result_fields[..], @views[..0], @lifecycles[..], boundary, 20u32).found);
+    lifecycles[0].has_target = true;
+    require_true(|arv|::borrowed_view_formation(@types[..], @result_cases[..], @result_fields[..], @views[..0], @lifecycles[..], boundary, 20u32).found);
+    lifecycles[0].layout_size = 15;
+    require_true(!|arv|::borrowed_view_formation(@types[..], @result_cases[..], @result_fields[..], @views[..0], @lifecycles[..], boundary, 20u32).found);
+    lifecycles[0].layout_size = 16;
+    lifecycles[0].layout_alignment = 4;
+    require_true(!|arv|::borrowed_view_formation(@types[..], @result_cases[..], @result_fields[..], @views[..0], @lifecycles[..], boundary, 20u32).found);
 }
 
 public machine test_fail_closed_tags_and_uniqueness()

@@ -25,6 +25,7 @@ public const VC_ERR_CUSTODY: u8 = 3u8;
 public const VC_ERR_SCALAR: u8 = 4u8;
 public const VC_ERR_FIELD: u8 = 5u8;
 public const VC_ERR_SHAPE: u8 = 6u8;
+public const VC_ERR_SCRATCH: u8 = 7u8;
 
 public data PlanOrderKey [copy] {
     boundary: u32;
@@ -279,7 +280,7 @@ machine view_content_loop_3color(
                                                         1u8 -> VC_ERR_SCALAR,
                                                         2u8 -> {
                                                             transition sp < stack.length {
-                                                                false -> VC_ERR_CYCLE,
+                                                                false -> VC_ERR_SCRATCH,
                                                                 true -> {
                                                                     marks[pos] = VC_MARK_GRAY;
                                                                     stack[sp] = VcFrame { node_pos: pos, idx: 0u64, end: 0u64 };
@@ -319,7 +320,7 @@ machine view_content_loop_3color(
                                                                                 },
                                                                                 false -> {
                                                                                     transition sp < stack.length {
-                                                                                        false -> VC_ERR_CYCLE,
+                                                                                        false -> VC_ERR_SCRATCH,
                                                                                         true -> {
                                                                                             marks[pos] = VC_MARK_GRAY;
                                                                                             stack[sp] = VcFrame {
@@ -420,11 +421,9 @@ machine vc_types_strictly_sorted_loop(
     }
 }
 
-/// Unbounded caller-scratch 3-color DFS variant of `validate_access_view_content`:
-/// lifts the 64-type active-mask limit, 16-frame stack limit, and 4096-step
-/// exponential-DAG budget ceiling. Requires `marks.length >= types.length` and
-/// fails closed (`VC_ERR_CYCLE`) if `marks` or `stack` is undersized.
-public machine validate_access_view_content_with_scratch(
+/// The mark table covers every type. Stack space tracks the active path
+/// through arrays and records, independently of the number of siblings.
+public machine validate_access_view_content(
     types: @[ViewContentTypeRow],
     fields: @[ViewContentFieldRow],
     schema_id: u32,
@@ -435,7 +434,7 @@ public machine validate_access_view_content_with_scratch(
         false -> VC_ERR_MISSING,
         true -> {
             transition types.length <= marks.length && types.length <= MAX_VC_BUDGET_COMPONENT {
-                false -> VC_ERR_CYCLE,
+                false -> VC_ERR_SCRATCH,
                 true -> {
                     clear_vc_marks(marks, types.length, 0u64);
                     let total_fields: u64 = sum_vc_record_fields(types, 0u64, 0u64);
@@ -445,16 +444,6 @@ public machine validate_access_view_content_with_scratch(
             }
         }
     }
-}
-
-public machine validate_access_view_content(
-    types: @[ViewContentTypeRow],
-    fields: @[ViewContentFieldRow],
-    schema_id: u32
-) -> u8 {
-    mutable stack: [VcFrame; 64];
-    mutable marks: [u8; 64];
-    validate_access_view_content_with_scratch(types, fields, schema_id, @mutable stack[..], @mutable marks[..])
 }
 
 machine domain_exists_unique_step(

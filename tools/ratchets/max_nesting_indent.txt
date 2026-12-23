@@ -549,7 +549,6 @@
 96 source/subsystems/compiler/psi-to-code/representations/selected-instructions/operations/instructions/instruction_introspection.omg
 60 source/subsystems/compiler/psi-to-code/representations/selected-instructions/program/contracts/program_contracts.omg
 52 source/subsystems/compiler/psi-to-code/representations/selected-instructions/program/ranges_and_sets/sparse_bitset.omg
-76 source/subsystems/compiler/psi-to-code/representations/structural-storage/queries/access_reference_validation.omg
 56 source/subsystems/compiler/psi-to-code/representations/structural-storage/queries/address_joins.omg
 88 source/subsystems/compiler/psi-to-code/representations/structural-storage/queries/owner_loans.omg
 72 source/subsystems/compiler/psi-to-code/representations/structural-storage/queries/storage_projection.omg
@@ -699,10 +698,10 @@
 68 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/installed_interrupt_helpers/installed_interrupt_helpers.omg
 140 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/static_interrupts/static_interrupts.omg
 80 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/task_activations/task_activations.omg
-120 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/access_lifecycles/access_lifecycles.omg
+88 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/access_lifecycles/access_lifecycles.omg
 108 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/call_validation/call_validation.omg
 96 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/provider_installation_and_bindings/provider_installation_and_bindings.omg
-64 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation_and_bindings.omg
+56 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation_and_bindings.omg
 80 source/subsystems/compiler/psi-to-code/verification/provider-admission/task_stack_and_entries.omg
 80 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/bodies.omg
 56 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/boundary.omg

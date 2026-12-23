@@ -7,5 +7,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "structural_storage_queries" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: ".." }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../operation-operands" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/semantics/access/lifecycles" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/semantics/access/view-plans" }));
     _ = builder.tests.group::<|qtest|::QueriesTests::run, |qtest|::run_queries_test>();
 }
