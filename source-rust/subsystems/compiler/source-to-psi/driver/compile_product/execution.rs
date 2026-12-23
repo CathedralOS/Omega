@@ -440,6 +440,27 @@ pub(super) fn compile_product_for_extent_target(
                 subject: source.product.subject,
             },
         );
+        let granted_symbol_ids: Vec<u32> = prepared_product
+            .policy
+            .grants
+            .iter()
+            .filter_map(|grant| match grant.subject {
+                crate::compile_product::policy::declaration_lookup::SideTableRootGrantSubject::AcceptedMachine {
+                    symbol,
+                    ..
+                } => Some(symbol.raw()),
+                _ => None,
+            })
+            .collect();
+        usage.observe_claims_side_tables(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            &source.parsed.files,
+            &[source.product.subject],
+            source_provenance::DependencyScope::Product,
+            &granted_symbol_ids,
+        );
     }
 
     preparation.next(StageMeta::new(
