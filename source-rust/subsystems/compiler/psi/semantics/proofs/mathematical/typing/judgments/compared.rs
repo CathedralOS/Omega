@@ -54,17 +54,27 @@ pub(super) fn finish_identity_motive<'a>(
         }
     }
     let refl = arena.insert_refl(elimination.ty, elimination.fixed);
-    let at_fixed = arena.insert_apply(elimination.motive, elimination.fixed);
-    let base_type = arena.insert_apply(at_fixed, refl);
-    pending.push(Pending::IdentityBase {
-        motive: elimination.motive,
-        endpoint: elimination.endpoint,
-        proof: elimination.proof,
-    });
+    let (base_type, result_type) = if let Term::Lambda { body: outer, .. } =
+        *arena.node(elimination.motive)
+        && let Term::Lambda { body: inner, .. } = *arena.node(outer)
+    {
+        (
+            instantiate(arena, inner, &[elimination.fixed, refl]),
+            instantiate(arena, inner, &[elimination.endpoint, elimination.proof]),
+        )
+    } else {
+        let at_fixed = arena.insert_apply(elimination.motive, elimination.fixed);
+        let at_endpoint = arena.insert_apply(elimination.motive, elimination.endpoint);
+        (
+            arena.insert_apply(at_fixed, refl),
+            arena.insert_apply(at_endpoint, elimination.proof),
+        )
+    };
+    pending.push(Pending::ReturnType { ty: result_type });
     Ok(StepOutcome::Next(Operation::CheckFormed {
         term: elimination.base,
         expected: base_type,
-        sort: None,
+        sort: Some(head),
     }))
 }
 
@@ -166,6 +176,7 @@ pub(super) fn finish_motive_match<'a>(
                 zero_branch,
                 one_branch,
                 scrutinee,
+                motive_sort: head,
             });
             Ok(StepOutcome::Next(Operation::CheckFormed {
                 term: scrutinee,
