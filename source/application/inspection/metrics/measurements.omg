@@ -346,6 +346,59 @@ machine is_utf8_cont(
     b >= 128u8 && b <= 191u8
 }
 
+machine utf8_valid_char_width(
+    bytes: @[u8],
+    idx: u64
+) -> u64
+    requires idx < bytes.length
+    ensures result <= bytes.length - idx {
+    let tail: @[u8] = @bytes[idx..bytes.length];
+    let b0: u8 = tail[0u64];
+    match {
+        b0 <= 127u8 ->
+            match is_ascii_control(b0) {
+                true -> 0u64,
+                false -> 1u64
+            },
+        b0 >= 194u8 && b0 <= 223u8 && tail.length >= 2u64 -> {
+            let b1: u8 = tail[1u64];
+            let c1_control: bool8 = b0 == 194u8 && b1 >= 128u8 && b1 <= 159u8;
+            match is_utf8_cont(b1) && !c1_control {
+                true -> 2u64,
+                false -> 0u64
+            }
+        },
+        b0 >= 224u8 && b0 <= 239u8 && tail.length >= 3u64 -> {
+            let b1: u8 = tail[1u64];
+            let b2: u8 = tail[2u64];
+            let b1_ok: bool8 = match {
+                b0 == 224u8 -> b1 >= 160u8 && b1 <= 191u8,
+                b0 == 237u8 -> b1 >= 128u8 && b1 <= 159u8,
+                _ -> is_utf8_cont(b1)
+            };
+            match b1_ok && is_utf8_cont(b2) {
+                true -> 3u64,
+                false -> 0u64
+            }
+        },
+        b0 >= 240u8 && b0 <= 244u8 && tail.length >= 4u64 -> {
+            let b1: u8 = tail[1u64];
+            let b2: u8 = tail[2u64];
+            let b3: u8 = tail[3u64];
+            let b1_ok: bool8 = match {
+                b0 == 240u8 -> b1 >= 144u8 && b1 <= 191u8,
+                b0 == 244u8 -> b1 >= 128u8 && b1 <= 143u8,
+                _ -> is_utf8_cont(b1)
+            };
+            match b1_ok && is_utf8_cont(b2) && is_utf8_cont(b3) {
+                true -> 4u64,
+                false -> 0u64
+            }
+        },
+        _ -> 0u64
+    }
+}
+
 // Returns true if `bytes` contains invalid RFC 3629 UTF-8, an ASCII control
 // byte (< 0x20 or 0x7F), or a Unicode C1 control character (U+0080..=U+009F).
 machine has_invalid_utf8_or_control_loop(
@@ -357,77 +410,10 @@ machine has_invalid_utf8_or_control_loop(
     match idx < bytes.length {
         false -> false,
         true -> {
-            let tail: @[u8] = @bytes[idx..bytes.length];
-            let b0: u8 = tail[0u64];
-            match b0 <= 127u8 {
-                true ->
-                    match is_ascii_control(b0) {
-                        true -> true,
-                        false -> has_invalid_utf8_or_control_loop(bytes, idx + 1u64)
-                    },
-                false ->
-                    match b0 >= 194u8 && b0 <= 223u8 {
-                        true ->
-                            match tail.length >= 2u64 {
-                                false -> true,
-                                true -> {
-                                    let b1: u8 = tail[1u64];
-                                    let c1_control: bool8 = b0 == 194u8 && b1 >= 128u8 && b1 <= 159u8;
-                                    match is_utf8_cont(b1) && !c1_control {
-                                        true -> has_invalid_utf8_or_control_loop(bytes, idx + 2u64),
-                                        false -> true
-                                    }
-                                }
-                            },
-                        false ->
-                            match b0 >= 224u8 && b0 <= 239u8 {
-                                true ->
-                                    match tail.length >= 3u64 {
-                                        false -> true,
-                                        true -> {
-                                            let b1: u8 = tail[1u64];
-                                            let b2: u8 = tail[2u64];
-                                            let b1_ok: bool8 = match b0 == 224u8 {
-                                                true -> b1 >= 160u8 && b1 <= 191u8,
-                                                false ->
-                                                    match b0 == 237u8 {
-                                                        true -> b1 >= 128u8 && b1 <= 159u8,
-                                                        false -> is_utf8_cont(b1)
-                                                    }
-                                            };
-                                            match b1_ok && is_utf8_cont(b2) {
-                                                true -> has_invalid_utf8_or_control_loop(bytes, idx + 3u64),
-                                                false -> true
-                                            }
-                                        }
-                                    },
-                                false ->
-                                    match b0 >= 240u8 && b0 <= 244u8 {
-                                        true ->
-                                            match tail.length >= 4u64 {
-                                                false -> true,
-                                                true -> {
-                                                    let b1: u8 = tail[1u64];
-                                                    let b2: u8 = tail[2u64];
-                                                    let b3: u8 = tail[3u64];
-                                                    let b1_ok: bool8 = match b0 == 240u8 {
-                                                        true -> b1 >= 144u8 && b1 <= 191u8,
-                                                        false ->
-                                                            match b0 == 244u8 {
-                                                                true -> b1 >= 128u8 && b1 <= 143u8,
-                                                                false -> is_utf8_cont(b1)
-                                                            }
-                                                    };
-                                                    match b1_ok && is_utf8_cont(b2) && is_utf8_cont(b3) {
-                                                        true -> has_invalid_utf8_or_control_loop(bytes, idx + 4u64),
-                                                        false -> true
-                                                    }
-                                                }
-                                            },
-                                        false -> true
-                                    }
-                            }
-                    }
+            let step: u64 = utf8_valid_char_width(bytes, idx);
+            match step == 0u64 {
+                true -> true,
+                false -> has_invalid_utf8_or_control_loop(bytes, idx + step)
             }
         }
     }
@@ -1025,6 +1011,66 @@ data NonZeroRowOutcome [copy] {
     is_inconclusive: bool8;
 }
 
+machine fail_row(
+    error: MeasurementErrorKind,
+    written: u64
+) -> NonZeroRowOutcome
+    ensures result.written == written {
+    NonZeroRowOutcome {
+        ok: false,
+        error: error,
+        written: written,
+        is_regression: false,
+        is_inconclusive: false
+    }
+}
+
+machine write_nonzero_measurement_row(
+    out: @mutable [u8],
+    written: u64,
+    case_slice: @[u8],
+    sample_count: u64,
+    wall_pct: PercentResult,
+    cyc_pct: PercentResult,
+    rel_pct: PercentResult,
+    noise_pct: PercentResult,
+    verdict_code: u64,
+    write_output: bool8
+) -> NonZeroRowOutcome
+    requires written <= out.length
+    ensures result.written <= out.length {
+    let w1: |sum|::SummaryWriteResult = append_bytes_raw(out, written, "  ", write_output);
+    let w2: |sum|::SummaryWriteResult = then_bytes(out, w1, case_slice, write_output);
+    let w3: |sum|::SummaryWriteResult = then_bytes(out, w2, " n=", write_output);
+    let w4: |sum|::SummaryWriteResult = then_u64(out, w3, sample_count, write_output);
+    let w5: |sum|::SummaryWriteResult = then_bytes(out, w4, " wall=", write_output);
+    let w6: |sum|::SummaryWriteResult = then_signed_percent_2dp(out, w5, wall_pct, write_output);
+    let w7: |sum|::SummaryWriteResult = then_bytes(out, w6, " cycles=", write_output);
+    let w8: |sum|::SummaryWriteResult = then_signed_percent_2dp(out, w7, cyc_pct, write_output);
+    let w9: |sum|::SummaryWriteResult = then_bytes(out, w8, " relative=", write_output);
+    let w10: |sum|::SummaryWriteResult = then_signed_percent_2dp(out, w9, rel_pct, write_output);
+    let w11: |sum|::SummaryWriteResult = then_bytes(out, w10, " same_binary=", write_output);
+    let w12: |sum|::SummaryWriteResult = then_signed_percent_2dp(out, w11, noise_pct, write_output);
+    let w13: |sum|::SummaryWriteResult = match verdict_code {
+        0u64 -> then_bytes(out, w12, " below floor\n", write_output),
+        1u64 -> then_bytes(out, w12, " noisy control\n", write_output),
+        2u64 -> then_bytes(out, w12, " regression\n", write_output),
+        3u64 -> then_bytes(out, w12, " improvement\n", write_output),
+        _ -> then_bytes(out, w12, " unresolved\n", write_output)
+    };
+    match w13.ok {
+        false -> fail_row(MeasurementErrorKind::BufferOverflow, written),
+        true ->
+            NonZeroRowOutcome {
+                ok: true,
+                error: MeasurementErrorKind::None,
+                written: w13.written,
+                is_regression: verdict_code == 2u64,
+                is_inconclusive: verdict_code == 0u64 || verdict_code == 1u64 || verdict_code == 4u64
+            }
+    }
+}
+
 machine format_nonzero_measurement_row(
     out: @mutable [u8],
     written: u64,
@@ -1051,41 +1097,19 @@ machine format_nonzero_measurement_row(
     let a_ref128: u128 = a_ref as u128;
     let b_ref128: u128 = b_ref as u128;
     match a_sum <= 2000000000000000u128 && b_sum <= 2000000000000000u128 && a_ref128 <= 1000000000000000u128 && b_ref128 <= 1000000000000000u128 {
-        false ->
-            NonZeroRowOutcome {
-                ok: false,
-                error: MeasurementErrorKind::InvalidMeasurementRow,
-                written: written,
-                is_regression: false,
-                is_inconclusive: false
-            },
+        false -> fail_row(MeasurementErrorKind::InvalidMeasurementRow, written),
         true -> {
             let rel_num: u128 = mul_bounded_u128(b_sum, a_ref128);
             let rel_den: u128 = mul_bounded_u128(a_sum, b_ref128);
             match a_sum > 0u128 && a_cyc > 0u64 && rel_den > 0u128 && aa1 > 0u64 && rel_num <= 100000000000000000000000000000000u128 && rel_den <= 100000000000000000000000000000000u128 {
-                false ->
-                    NonZeroRowOutcome {
-                        ok: false,
-                        error: MeasurementErrorKind::InvalidMeasurementRow,
-                        written: written,
-                        is_regression: false,
-                        is_inconclusive: false
-                    },
+                false -> fail_row(MeasurementErrorKind::InvalidMeasurementRow, written),
                 true -> {
                     let wall_pct: PercentResult = ratio_to_percent_hundredths(b_sum, a_sum);
                     let cyc_pct: PercentResult = ratio_to_percent_hundredths(b_cyc as u128, a_cyc as u128);
                     let rel_pct: PercentResult = ratio_to_percent_hundredths(rel_num, rel_den);
                     let noise_pct: PercentResult = ratio_to_percent_hundredths(aa2 as u128, aa1 as u128);
-
                     match wall_pct.ok && cyc_pct.ok && rel_pct.ok && noise_pct.ok {
-                        false ->
-                            NonZeroRowOutcome {
-                                ok: false,
-                                error: MeasurementErrorKind::InvalidMeasurementRow,
-                                written: written,
-                                is_regression: false,
-                                is_inconclusive: false
-                            },
+                        false -> fail_row(MeasurementErrorKind::InvalidMeasurementRow, written),
                         true -> {
                             let below_floor: bool8 = a_sum < (FLOOR_NS_SCALED as u128) * 2u128 || aa1 < FLOOR_NS_SCALED;
                             let noisy_ctrl: bool8 = ratio_at_least_105(aa2 as u128, aa1 as u128) || ratio_at_most_95(aa2 as u128, aa1 as u128);
@@ -1097,65 +1121,56 @@ machine format_nonzero_measurement_row(
                                 rel_num,
                                 rel_den
                             ) && b1 < a1 && b2 < a2;
-
-                            let verdict_code: u64 = match below_floor {
-                                true -> 0u64,
-                                false ->
-                                    match noisy_ctrl {
-                                        true -> 1u64,
-                                        false ->
-                                            match is_regression {
-                                                true -> 2u64,
-                                                false ->
-                                                    match is_improvement {
-                                                        true -> 3u64,
-                                                        false -> 4u64
-                                                    }
-                                            }
-                                    }
+                            let verdict_code: u64 = match {
+                                below_floor -> 0u64,
+                                noisy_ctrl -> 1u64,
+                                is_regression -> 2u64,
+                                is_improvement -> 3u64,
+                                _ -> 4u64
                             };
-                            let w1: |sum|::SummaryWriteResult = append_bytes_raw(out, written, "  ", write_output);
-                            let w2: |sum|::SummaryWriteResult = then_bytes(out, w1, case_slice, write_output);
-                            let w3: |sum|::SummaryWriteResult = then_bytes(out, w2, " n=", write_output);
-                            let w4: |sum|::SummaryWriteResult = then_u64(out, w3, sample_count, write_output);
-                            let w5: |sum|::SummaryWriteResult = then_bytes(out, w4, " wall=", write_output);
-                            let w6: |sum|::SummaryWriteResult = then_signed_percent_2dp(out, w5, wall_pct, write_output);
-                            let w7: |sum|::SummaryWriteResult = then_bytes(out, w6, " cycles=", write_output);
-                            let w8: |sum|::SummaryWriteResult = then_signed_percent_2dp(out, w7, cyc_pct, write_output);
-                            let w9: |sum|::SummaryWriteResult = then_bytes(out, w8, " relative=", write_output);
-                            let w10: |sum|::SummaryWriteResult = then_signed_percent_2dp(out, w9, rel_pct, write_output);
-                            let w11: |sum|::SummaryWriteResult = then_bytes(out, w10, " same_binary=", write_output);
-                            let w12: |sum|::SummaryWriteResult = then_signed_percent_2dp(out, w11, noise_pct, write_output);
-                            let w13: |sum|::SummaryWriteResult = match verdict_code {
-                                0u64 -> then_bytes(out, w12, " below floor\n", write_output),
-                                1u64 -> then_bytes(out, w12, " noisy control\n", write_output),
-                                2u64 -> then_bytes(out, w12, " regression\n", write_output),
-                                3u64 -> then_bytes(out, w12, " improvement\n", write_output),
-                                _ -> then_bytes(out, w12, " unresolved\n", write_output)
-                            };
-                            match w13.ok {
-                                false ->
-                                    NonZeroRowOutcome {
-                                        ok: false,
-                                        error: MeasurementErrorKind::BufferOverflow,
-                                        written: written,
-                                        is_regression: false,
-                                        is_inconclusive: false
-                                    },
-                                true ->
-                                    NonZeroRowOutcome {
-                                        ok: true,
-                                        error: MeasurementErrorKind::None,
-                                        written: w13.written,
-                                        is_regression: verdict_code == 2u64,
-                                        is_inconclusive: verdict_code == 0u64 || verdict_code == 1u64 || verdict_code == 4u64
-                                    }
-                            }
+                            write_nonzero_measurement_row(
+                                out,
+                                written,
+                                case_slice,
+                                sample_count,
+                                wall_pct,
+                                cyc_pct,
+                                rel_pct,
+                                noise_pct,
+                                verdict_code,
+                                write_output
+                            )
                         }
                     }
                 }
             }
         }
+    }
+}
+
+machine format_zero_measurement_row(
+    out: @mutable [u8],
+    written: u64,
+    case_slice: @[u8],
+    sample_count: u64,
+    write_output: bool8
+) -> NonZeroRowOutcome
+    requires written <= out.length
+    ensures result.written <= out.length {
+    let r1: |sum|::SummaryWriteResult = append_bytes_raw(out, written, "  ", write_output);
+    let r2: |sum|::SummaryWriteResult = then_bytes(out, r1, case_slice, write_output);
+    let r3: |sum|::SummaryWriteResult = then_bytes(out, r2, " n=", write_output);
+    let r4: |sum|::SummaryWriteResult = then_u64(out, r3, sample_count, write_output);
+    let r5: |sum|::SummaryWriteResult = then_bytes(out, r4, " unresolved (zero measurement)\n", write_output);
+    match r5.ok {
+        false -> fail_row(MeasurementErrorKind::BufferOverflow, written),
+        true -> NonZeroRowOutcome {
+                ok: true,
+                error: MeasurementErrorKind::None,
+                written: r5.written,
+                is_regression: false,
+                is_inconclusive: true
+            }
     }
 }
 
@@ -1178,14 +1193,7 @@ machine process_one_measurement_row(
     let f_case: FieldCursor = next_tab_field(line, 0u64, true);
     let case_slice: @[u8] = @line[f_case.field_start..f_case.field_end];
     match !f_case.has_field || case_slice.length == 0u64 || has_invalid_utf8_or_control_loop(case_slice, 0u64) {
-        true ->
-            NonZeroRowOutcome {
-                ok: false,
-                error: MeasurementErrorKind::InvalidMeasurementRow,
-                written: written,
-                is_regression: false,
-                is_inconclusive: false
-            },
+        true -> fail_row(MeasurementErrorKind::InvalidMeasurementRow, written),
         false -> {
             let f_count: FieldCursor = next_tab_field(line, f_case.next_offset, field_had_tab(line, f_case));
             let parsed_count: ParsedU64 = match f_count.has_field {
@@ -1193,80 +1201,25 @@ machine process_one_measurement_row(
                 true -> parse_u64_exact(@line[f_count.field_start..f_count.field_end])
             };
             match !parsed_count.ok || parsed_count.value < 2u64 || (parsed_count.value & 1u64) != 0u64 {
-                true ->
-                    NonZeroRowOutcome {
-                        ok: false,
-                        error: MeasurementErrorKind::InvalidMeasurementRow,
-                        written: written,
-                        is_regression: false,
-                        is_inconclusive: false
-                    },
+                true -> fail_row(MeasurementErrorKind::InvalidMeasurementRow, written),
                 false -> {
                     mutable values: [u64; 10];
                     let after_vals: FieldCursor = parse_10_values_loop(line, f_count.next_offset, field_had_tab(line, f_count), @mutable values[..], 0u64);
-                    match after_vals.has_field {
-                        false ->
-                            NonZeroRowOutcome {
-                                ok: false,
-                                error: MeasurementErrorKind::InvalidMeasurementRow,
-                                written: written,
-                                is_regression: false,
-                                is_inconclusive: false
-                            },
-                        true ->
-                            match seen_case_duplicate_loop(text, @seen_cases[..], case_count, case_slice, 0u64) {
-                                true ->
-                                    NonZeroRowOutcome {
-                                        ok: false,
-                                        error: MeasurementErrorKind::DuplicateOrEmptyCases,
-                                        written: written,
-                                        is_regression: false,
-                                        is_inconclusive: false
-                                    },
-                                false ->
-                                    match case_count < seen_cases.length {
-                                        false ->
-                                            NonZeroRowOutcome {
-                                                ok: false,
-                                                error: MeasurementErrorKind::ScratchOverflow,
-                                                written: written,
-                                                is_regression: false,
-                                                is_inconclusive: false
-                                            },
-                                        true -> {
-                                            let case_span_off: u64 = offset + f_case.field_start;
-                                            seen_cases[case_count] = |sum|::TextSpan { offset: case_span_off, length: case_slice.length };
-                                            match any_zero_10_loop(@values[..], 0u64) {
-                                                true -> {
-                                                    let r1: |sum|::SummaryWriteResult = append_bytes_raw(out, written, "  ", write_output);
-                                                    let r2: |sum|::SummaryWriteResult = then_bytes(out, r1, case_slice, write_output);
-                                                    let r3: |sum|::SummaryWriteResult = then_bytes(out, r2, " n=", write_output);
-                                                    let r4: |sum|::SummaryWriteResult = then_u64(out, r3, parsed_count.value, write_output);
-                                                    let r5: |sum|::SummaryWriteResult = then_bytes(out, r4, " unresolved (zero measurement)\n", write_output);
-                                                    match r5.ok {
-                                                        false ->
-                                                            NonZeroRowOutcome {
-                                                                ok: false,
-                                                                error: MeasurementErrorKind::BufferOverflow,
-                                                                written: written,
-                                                                is_regression: false,
-                                                                is_inconclusive: false
-                                                            },
-                                                        true ->
-                                                            NonZeroRowOutcome {
-                                                                ok: true,
-                                                                error: MeasurementErrorKind::None,
-                                                                written: r5.written,
-                                                                is_regression: false,
-                                                                is_inconclusive: true
-                                                            }
-                                                    }
-                                                },
-                                                false -> format_nonzero_measurement_row(out, written, case_slice, parsed_count.value, @values[..], write_output)
-                                            }
-                                        }
-                                    }
+                    match {
+                        !after_vals.has_field -> fail_row(MeasurementErrorKind::InvalidMeasurementRow, written),
+                        seen_case_duplicate_loop(text, @seen_cases[..], case_count, case_slice, 0u64) ->
+                            fail_row(MeasurementErrorKind::DuplicateOrEmptyCases, written),
+                        case_count >= seen_cases.length -> fail_row(MeasurementErrorKind::ScratchOverflow, written),
+                        _ -> {
+                            seen_cases[case_count] = |sum|::TextSpan {
+                                offset: offset + f_case.field_start,
+                                length: case_slice.length
+                            };
+                            match any_zero_10_loop(@values[..], 0u64) {
+                                true -> format_zero_measurement_row(out, written, case_slice, parsed_count.value, write_output),
+                                false -> format_nonzero_measurement_row(out, written, case_slice, parsed_count.value, @values[..], write_output)
                             }
+                        }
                     }
                 }
             }
@@ -1400,6 +1353,180 @@ machine render_measurement_report(
     }
 }
 
+data HeaderCursorResult [copy] {
+    ok: bool8;
+    error: MeasurementErrorKind;
+    error_line: u64;
+    next_offset: u64;
+}
+
+machine header_err(
+    error: MeasurementErrorKind,
+    line: u64
+) -> HeaderCursorResult
+    ensures result.next_offset == 0u64 {
+    HeaderCursorResult { ok: false, error: error, error_line: line, next_offset: 0u64 }
+}
+
+machine validate_measurement_identity_headers(
+    text: @[u8],
+    identity_pool: @[u8],
+    expected: MeasurementIdentity
+) -> HeaderCursorResult
+    ensures result.next_offset <= text.length {
+    let l1: LineCursor = next_line(text, 0u64);
+    let s1: @[u8] = @text[l1.line_start..l1.line_end];
+    match {
+        !l1.has_line -> header_err(MeasurementErrorKind::MissingHeader, 1u64),
+        starts_with(s1, "pair\t") -> header_err(MeasurementErrorKind::LegacyPairHeader, 1u64),
+        !bytes_eq(s1, "format\tomega-complexity-measurements-v2") -> header_err(MeasurementErrorKind::UnsupportedFormatHeader, 1u64),
+        _ -> {
+            let l2: LineCursor = next_line(text, l1.next_offset);
+            let l3: LineCursor = next_line(text, l2.next_offset);
+            let l4: LineCursor = next_line(text, l3.next_offset);
+            let l5: LineCursor = next_line(text, l4.next_offset);
+            let l6: LineCursor = next_line(text, l5.next_offset);
+            match {
+                !l2.has_line || !match_two_part_header(@text[l2.line_start..l2.line_end], "target", identity_pool, expected.target_name) ->
+                    header_err(MeasurementErrorKind::TargetMismatch, 2u64),
+                !l3.has_line || !match_four_part_header(@text[l3.line_start..l3.line_end], "compiler", identity_pool, expected.compiler_digest_hex, expected.compiler_version, expected.compiler_commit) ->
+                    header_err(MeasurementErrorKind::CompilerMismatch, 3u64),
+                !l4.has_line || !match_four_part_header(@text[l4.line_start..l4.line_end], "selection", identity_pool, expected.selection_kind, expected.baseline_selection, expected.candidate_selection) ->
+                    header_err(MeasurementErrorKind::SelectionMismatch, 4u64),
+                !l5.has_line || !match_three_part_header(@text[l5.line_start..l5.line_end], "psi", identity_pool, expected.baseline_psi_fingerprint, expected.candidate_psi_fingerprint) ->
+                    header_err(MeasurementErrorKind::PsiMismatch, 5u64),
+                !l6.has_line || !match_three_part_header(@text[l6.line_start..l6.line_end], "optimizations", identity_pool, expected.baseline_optimizations_hex, expected.candidate_optimizations_hex) ->
+                    header_err(MeasurementErrorKind::OptimizationsMismatch, 6u64),
+                _ -> HeaderCursorResult {
+                        ok: true,
+                        error: MeasurementErrorKind::None,
+                        error_line: 0u64,
+                        next_offset: l6.next_offset
+                    }
+            }
+        }
+    }
+}
+
+machine validate_measurement_binaries_line(
+    b_line: @[u8],
+    verify_binaries: bool8,
+    actual_baseline_digest_hex: @[u8],
+    actual_candidate_digest_hex: @[u8]
+) -> MeasurementErrorKind {
+    let b0: FieldCursor = next_tab_field(b_line, 0u64, true);
+    let b1: FieldCursor = next_tab_field(b_line, b0.next_offset, field_had_tab(b_line, b0));
+    let b2: FieldCursor = next_tab_field(b_line, b1.next_offset, field_had_tab(b_line, b1));
+    let b3: FieldCursor = next_tab_field(b_line, b2.next_offset, field_had_tab(b_line, b2));
+    match {
+        !b0.has_field || !bytes_eq(@b_line[b0.field_start..b0.field_end], "binaries") -> MeasurementErrorKind::ExpectedBinariesHeader,
+        !b1.has_field -> MeasurementErrorKind::MissingBaselineDigest,
+        !b2.has_field -> MeasurementErrorKind::MissingCandidateDigest,
+        b3.has_field -> MeasurementErrorKind::ExtraBinariesField,
+        _ -> {
+            let decl_base: @[u8] = @b_line[b1.field_start..b1.field_end];
+            let decl_cand: @[u8] = @b_line[b2.field_start..b2.field_end];
+            let err_b: MeasurementErrorKind = validate_non_zero_hex_digest(decl_base, true);
+            match err_b {
+                MeasurementErrorKind::None -> {
+                    let err_c: MeasurementErrorKind = validate_non_zero_hex_digest(decl_cand, false);
+                    match err_c {
+                        MeasurementErrorKind::None ->
+                            match {
+                                !verify_binaries -> MeasurementErrorKind::None,
+                                !bytes_eq(actual_baseline_digest_hex, decl_base) -> MeasurementErrorKind::BaselineBinaryDigestMismatch,
+                                !bytes_eq(actual_candidate_digest_hex, decl_cand) -> MeasurementErrorKind::CandidateBinaryDigestMismatch,
+                                _ -> MeasurementErrorKind::None
+                            },
+                        _ -> err_c
+                    }
+                },
+                _ -> err_b
+            }
+        }
+    }
+}
+
+machine validate_measurement_metadata_and_render(
+    text: @[u8],
+    offset_after_l7: u64,
+    verify_binaries: bool8,
+    out: @mutable [u8],
+    seen_cases_scratch: @mutable [|sum|::TextSpan]
+) -> MeasurementCompareResult
+    requires offset_after_l7 <= text.length
+    ensures result.written <= out.length {
+    let l8: LineCursor = next_line(text, offset_after_l7);
+    match l8.has_line {
+        false -> fail_cmp(MeasurementErrorKind::InvalidDeclaredHardware, 8u64),
+        true -> {
+            let hw_line: @[u8] = @text[l8.line_start..l8.line_end];
+            let hw_err: MeasurementErrorKind = validate_metadata_line(hw_line, "declared_hardware", MeasurementErrorKind::InvalidDeclaredHardware);
+            match hw_err {
+                MeasurementErrorKind::None -> {
+                    let l9: LineCursor = next_line(text, l8.next_offset);
+                    match l9.has_line {
+                        false -> fail_cmp(MeasurementErrorKind::InvalidDeclaredEnvironment, 9u64),
+                        true -> {
+                            let env_line: @[u8] = @text[l9.line_start..l9.line_end];
+                            let env_err: MeasurementErrorKind = validate_metadata_line(
+                                env_line,
+                                "declared_environment",
+                                MeasurementErrorKind::InvalidDeclaredEnvironment
+                            );
+                            match env_err {
+                                MeasurementErrorKind::None ->
+                                    finish_measurement_columns_and_render(text, l9.next_offset, hw_line, env_line, verify_binaries, out, seen_cases_scratch),
+                                _ -> fail_cmp(env_err, 9u64)
+                            }
+                        }
+                    }
+                },
+                _ -> fail_cmp(hw_err, 8u64)
+            }
+        }
+    }
+}
+
+machine finish_measurement_columns_and_render(
+    text: @[u8],
+    offset_after_l9: u64,
+    hw_line: @[u8],
+    env_line: @[u8],
+    verify_binaries: bool8,
+    out: @mutable [u8],
+    seen_cases_scratch: @mutable [|sum|::TextSpan]
+) -> MeasurementCompareResult
+    requires offset_after_l9 <= text.length
+    ensures result.written <= out.length {
+    let l10: LineCursor = next_line(text, offset_after_l9);
+    let hw_tab: u64 = find_byte_loop(hw_line, 9u8, 0u64);
+    let env_tab: u64 = find_byte_loop(env_line, 9u8, 0u64);
+    match {
+        !l10.has_line || !bytes_eq(@text[l10.line_start..l10.line_end], "case\tn\ta1_ns\tb1_ns\tb2_ns\ta2_ns\ta_cycles\tb_cycles\ta_ref_ns\tb_ref_ns\taa1_ns\taa2_ns") ->
+            fail_cmp(MeasurementErrorKind::ColumnsMismatch, 10u64),
+        hw_tab >= hw_line.length || env_tab >= env_line.length -> fail_cmp(MeasurementErrorKind::InvalidDeclaredEnvironment, 9u64),
+        _ -> {
+            let hw_val: @[u8] = @hw_line[hw_tab + 1u64..hw_line.length];
+            let env_val: @[u8] = @env_line[env_tab + 1u64..env_line.length];
+            let check: MeasurementCompareResult = render_measurement_report(
+                text,
+                l10.next_offset,
+                verify_binaries,
+                hw_val,
+                env_val,
+                out,
+                seen_cases_scratch,
+                false
+            );
+            match check.ok {
+                false -> check,
+                true -> render_measurement_report(text, l10.next_offset, verify_binaries, hw_val, env_val, out, seen_cases_scratch, true)
+            }
+        }
+    }
+}
+
 public machine compare_measurements(
     text: @[u8],
     identity_pool: @[u8],
@@ -1414,310 +1541,26 @@ public machine compare_measurements(
     match text.length > MAX_MEASUREMENT_BYTES {
         true -> fail_cmp(MeasurementErrorKind::FileTooLarge, 0u64),
         false -> {
-            let l1: LineCursor = next_line(text, 0u64);
-            match l1.has_line {
-                false -> fail_cmp(MeasurementErrorKind::MissingHeader, 1u64),
+            let hdr: HeaderCursorResult = validate_measurement_identity_headers(text, identity_pool, expected);
+            match hdr.ok {
+                false -> fail_cmp(hdr.error, hdr.error_line),
                 true -> {
-                    let s1: @[u8] = @text[l1.line_start..l1.line_end];
-                    match starts_with(s1, "pair\t") {
-                        true -> fail_cmp(MeasurementErrorKind::LegacyPairHeader, 1u64),
-                        false ->
-                            match bytes_eq(s1, "format\tomega-complexity-measurements-v2") {
-                                false -> fail_cmp(MeasurementErrorKind::UnsupportedFormatHeader, 1u64),
-                                true -> {
-                                    let l2: LineCursor = next_line(text, l1.next_offset);
-                                    match l2.has_line && match_two_part_header(@text[l2.line_start..l2.line_end], "target", identity_pool, expected.target_name) {
-                                        false -> fail_cmp(MeasurementErrorKind::TargetMismatch, 2u64),
-                                        true -> {
-                                            let l3: LineCursor = next_line(text, l2.next_offset);
-                                            match l3.has_line && match_four_part_header(
-                                                    @text[l3.line_start..l3.line_end],
-                                                    "compiler",
-                                                    identity_pool,
-                                                    expected.compiler_digest_hex,
-                                                    expected.compiler_version,
-                                                    expected.compiler_commit
-                                                ) {
-                                                false -> fail_cmp(MeasurementErrorKind::CompilerMismatch, 3u64),
-                                                true -> {
-                                                    let l4: LineCursor = next_line(text, l3.next_offset);
-                                                    match l4.has_line && match_four_part_header(
-                                                            @text[l4.line_start..l4.line_end],
-                                                            "selection",
-                                                            identity_pool,
-                                                            expected.selection_kind,
-                                                            expected.baseline_selection,
-                                                            expected.candidate_selection
-                                                        ) {
-                                                        false -> fail_cmp(MeasurementErrorKind::SelectionMismatch, 4u64),
-                                                        true -> {
-                                                            let l5: LineCursor = next_line(text, l4.next_offset);
-                                                            match l5.has_line && match_three_part_header(
-                                                                    @text[l5.line_start..l5.line_end],
-                                                                    "psi",
-                                                                    identity_pool,
-                                                                    expected.baseline_psi_fingerprint,
-                                                                    expected.candidate_psi_fingerprint
-                                                                ) {
-                                                                false -> fail_cmp(MeasurementErrorKind::PsiMismatch, 5u64),
-                                                                true -> {
-                                                                    let l6: LineCursor = next_line(text, l5.next_offset);
-                                                                    match l6.has_line && match_three_part_header(
-                                                                            @text[l6.line_start..l6.line_end],
-                                                                            "optimizations",
-                                                                            identity_pool,
-                                                                            expected.baseline_optimizations_hex,
-                                                                            expected.candidate_optimizations_hex
-                                                                        ) {
-                                                                        false -> fail_cmp(MeasurementErrorKind::OptimizationsMismatch, 6u64),
-                                                                        true -> {
-                                                                            let l7: LineCursor = next_line(text, l6.next_offset);
-                                                                            match l7.has_line {
-                                                                                false -> fail_cmp(MeasurementErrorKind::MissingBinariesHeader, 7u64),
-                                                                                true -> {
-                                                                                    let b_line: @[u8] = @text[l7.line_start..l7.line_end];
-                                                                                    let b0: FieldCursor = next_tab_field(b_line, 0u64, true);
-                                                                                    let b1: FieldCursor = next_tab_field(
-                                                                                        b_line,
-                                                                                        b0.next_offset,
-                                                                                        field_had_tab(b_line, b0)
-                                                                                    );
-                                                                                    let b2: FieldCursor = next_tab_field(
-                                                                                        b_line,
-                                                                                        b1.next_offset,
-                                                                                        field_had_tab(b_line, b1)
-                                                                                    );
-                                                                                    let b3: FieldCursor = next_tab_field(
-                                                                                        b_line,
-                                                                                        b2.next_offset,
-                                                                                        field_had_tab(b_line, b2)
-                                                                                    );
-                                                                                    match !b0.has_field || !bytes_eq(
-                                                                                            @b_line[b0.field_start..b0.field_end],
-                                                                                            "binaries"
-                                                                                        ) {
-                                                                                        true -> fail_cmp(MeasurementErrorKind::ExpectedBinariesHeader, 7u64),
-                                                                                        false ->
-                                                                                            match !b1.has_field {
-                                                                                                true ->
-                                                                                                    fail_cmp(MeasurementErrorKind::MissingBaselineDigest, 7u64),
-                                                                                                false ->
-                                                                                                    match !b2.has_field {
-                                                                                                        true ->
-                                                                                                            fail_cmp(
-                                                                                                                MeasurementErrorKind::MissingCandidateDigest,
-                                                                                                                7u64
-                                                                                                            ),
-                                                                                                        false ->
-                                                                                                            match b3.has_field {
-                                                                                                                true ->
-                                                                                                                    fail_cmp(
-                                                                                                                        MeasurementErrorKind::ExtraBinariesField,
-                                                                                                                        7u64
-                                                                                                                    ),
-                                                                                                                false -> {
-                                                                                                                    let decl_base: @[u8] = @b_line[b1.field_start..b1.field_end];
-                                                                                                                    let decl_cand: @[u8] = @b_line[b2.field_start..b2.field_end];
-                                                                                                                    let err_b: MeasurementErrorKind = validate_non_zero_hex_digest(
-                                                                                                                        decl_base,
-                                                                                                                        true
-                                                                                                                    );
-                                                                                                                    match err_b {
-                                                                                                                        MeasurementErrorKind::None -> {
-                                                                                                                            let err_c: MeasurementErrorKind = validate_non_zero_hex_digest(
-                                                                                                                                decl_cand,
-                                                                                                                                false
-                                                                                                                            );
-                                                                                                                            match err_c {
-                                                                                                                                MeasurementErrorKind::None -> {
-                                                                                                                                    let bin_match_err: MeasurementErrorKind = match verify_binaries {
-                                                                                                                                        false ->
-                                                                                                                                            MeasurementErrorKind::None,
-                                                                                                                                        true ->
-                                                                                                                                            match bytes_eq(
-                                                                                                                                                    actual_baseline_digest_hex,
-                                                                                                                                                    decl_base
-                                                                                                                                                ) {
-                                                                                                                                                false ->
-                                                                                                                                                    MeasurementErrorKind::BaselineBinaryDigestMismatch,
-                                                                                                                                                true ->
-                                                                                                                                                    match bytes_eq(
-                                                                                                                                                            actual_candidate_digest_hex,
-                                                                                                                                                            decl_cand
-                                                                                                                                                        ) {
-                                                                                                                                                        false ->
-                                                                                                                                                            MeasurementErrorKind::CandidateBinaryDigestMismatch,
-                                                                                                                                                        true ->
-                                                                                                                                                            MeasurementErrorKind::None
-                                                                                                                                                    }
-                                                                                                                                            }
-                                                                                                                                    };
-                                                                                                                                    match bin_match_err {
-                                                                                                                                        MeasurementErrorKind::None -> {
-                                                                                                                                            let l8: LineCursor = next_line(
-                                                                                                                                                text,
-                                                                                                                                                l7.next_offset
-                                                                                                                                            );
-                                                                                                                                            match l8.has_line {
-                                                                                                                                                false ->
-                                                                                                                                                    fail_cmp(
-                                                                                                                                                        MeasurementErrorKind::InvalidDeclaredHardware,
-                                                                                                                                                        8u64
-                                                                                                                                                    ),
-                                                                                                                                                true -> {
-                                                                                                                                                    let hw_line: @[u8] = @text[l8.line_start..l8.line_end];
-                                                                                                                                                    let hw_err: MeasurementErrorKind = validate_metadata_line(
-                                                                                                                                                        hw_line,
-                                                                                                                                                        "declared_hardware",
-                                                                                                                                                        MeasurementErrorKind::InvalidDeclaredHardware
-                                                                                                                                                    );
-                                                                                                                                                    match hw_err {
-                                                                                                                                                        MeasurementErrorKind::None -> {
-                                                                                                                                                            let l9: LineCursor = next_line(
-                                                                                                                                                                text,
-                                                                                                                                                                l8.next_offset
-                                                                                                                                                            );
-                                                                                                                                                            match l9.has_line {
-                                                                                                                                                                false ->
-                                                                                                                                                                    fail_cmp(
-                                                                                                                                                                        MeasurementErrorKind::InvalidDeclaredEnvironment,
-                                                                                                                                                                        9u64
-                                                                                                                                                                    ),
-                                                                                                                                                                true -> {
-                                                                                                                                                                    let env_line: @[u8] = @text[l9.line_start..l9.line_end];
-                                                                                                                                                                    let env_err: MeasurementErrorKind = validate_metadata_line(
-                                                                                                                                                                        env_line,
-                                                                                                                                                                        "declared_environment",
-                                                                                                                                                                        MeasurementErrorKind::InvalidDeclaredEnvironment
-                                                                                                                                                                    );
-                                                                                                                                                                    match env_err {
-                                                                                                                                                                        MeasurementErrorKind::None -> {
-                                                                                                                                                                            let l10: LineCursor = next_line(
-                                                                                                                                                                                text,
-                                                                                                                                                                                l9.next_offset
-                                                                                                                                                                            );
-                                                                                                                                                                            match l10.has_line
-                                                                                                                                                                                    && bytes_eq(
-                                                                                                                                                                                    @text[l10.line_start..l10.line_end],
-                                                                                                                                                                                    "case\tn\ta1_ns\tb1_ns\tb2_ns\ta2_ns\ta_cycles\tb_cycles\ta_ref_ns\tb_ref_ns\taa1_ns\taa2_ns"
-                                                                                                                                                                                ) {
-                                                                                                                                                                                false ->
-                                                                                                                                                                                    fail_cmp(
-                                                                                                                                                                                        MeasurementErrorKind::ColumnsMismatch,
-                                                                                                                                                                                        10u64
-                                                                                                                                                                                    ),
-                                                                                                                                                                                true -> {
-                                                                                                                                                                                    let hw_tab: u64 = find_byte_loop(
-                                                                                                                                                                                        hw_line,
-                                                                                                                                                                                        9u8,
-                                                                                                                                                                                        0u64
-                                                                                                                                                                                    );
-                                                                                                                                                                                    let env_tab: u64 = find_byte_loop(
-                                                                                                                                                                                        env_line,
-                                                                                                                                                                                        9u8,
-                                                                                                                                                                                        0u64
-                                                                                                                                                                                    );
-                                                                                                                                                                                    match hw_tab < hw_line.length
-                                                                                                                                                                                            && env_tab < env_line.length {
-                                                                                                                                                                                        false ->
-                                                                                                                                                                                            fail_cmp(
-                                                                                                                                                                                                MeasurementErrorKind::InvalidDeclaredEnvironment,
-                                                                                                                                                                                                9u64
-                                                                                                                                                                                            ),
-                                                                                                                                                                                        true -> {
-                                                                                                                                                                                            let hw_start: u64 = hw_tab + 1u64;
-                                                                                                                                                                                            let env_start: u64 = env_tab + 1u64;
-                                                                                                                                                                                            match hw_start <= hw_line.length
-                                                                                                                                                                                                    && env_start <= env_line.length {
-                                                                                                                                                                                                false ->
-                                                                                                                                                                                                    fail_cmp(
-                                                                                                                                                                                                        MeasurementErrorKind::InvalidDeclaredEnvironment,
-                                                                                                                                                                                                        9u64
-                                                                                                                                                                                                    ),
-                                                                                                                                                                                                true -> {
-                                                                                                                                                                                                    let hw_val: @[u8] = @hw_line[hw_start..hw_line.length];
-                                                                                                                                                                                                    let env_val: @[u8] = @env_line[env_start..env_line.length];
-                                                                                                                                                                                                    let check: MeasurementCompareResult = render_measurement_report(
-                                                                                                                                                                                                        text,
-                                                                                                                                                                                                        l10.next_offset,
-                                                                                                                                                                                                        verify_binaries,
-                                                                                                                                                                                                        hw_val,
-                                                                                                                                                                                                        env_val,
-                                                                                                                                                                                                        out,
-                                                                                                                                                                                                        seen_cases_scratch,
-                                                                                                                                                                                                        false
-                                                                                                                                                                                                    );
-                                                                                                                                                                                                    match check.ok {
-                                                                                                                                                                                                        false ->
-                                                                                                                                                                                                            check,
-                                                                                                                                                                                                        true ->
-                                                                                                                                                                                                            render_measurement_report(
-                                                                                                                                                                                                                text,
-                                                                                                                                                                                                                l10.next_offset,
-                                                                                                                                                                                                                verify_binaries,
-                                                                                                                                                                                                                hw_val,
-                                                                                                                                                                                                                env_val,
-                                                                                                                                                                                                                out,
-                                                                                                                                                                                                                seen_cases_scratch,
-                                                                                                                                                                                                                true
-                                                                                                                                                                                                            )
-                                                                                                                                                                                                    }
-                                                                                                                                                                                                }
-                                                                                                                                                                                            }
-                                                                                                                                                                                        }
-                                                                                                                                                                                    }
-                                                                                                                                                                                }
-                                                                                                                                                                            }
-                                                                                                                                                                        },
-                                                                                                                                                                        _ ->
-                                                                                                                                                                            fail_cmp(
-                                                                                                                                                                                env_err,
-                                                                                                                                                                                9u64
-                                                                                                                                                                            )
-                                                                                                                                                                    }
-                                                                                                                                                                }
-                                                                                                                                                            }
-                                                                                                                                                        },
-                                                                                                                                                        _ ->
-                                                                                                                                                            fail_cmp(
-                                                                                                                                                                hw_err,
-                                                                                                                                                                8u64
-                                                                                                                                                            )
-                                                                                                                                                    }
-                                                                                                                                                }
-                                                                                                                                            }
-                                                                                                                                        },
-                                                                                                                                        _ ->
-                                                                                                                                            fail_cmp(
-                                                                                                                                                bin_match_err,
-                                                                                                                                                7u64
-                                                                                                                                            )
-                                                                                                                                    }
-                                                                                                                                },
-                                                                                                                                _ -> fail_cmp(err_c, 7u64)
-                                                                                                                            }
-                                                                                                                        },
-                                                                                                                        _ -> fail_cmp(err_b, 7u64)
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                    let l7: LineCursor = next_line(text, hdr.next_offset);
+                    match l7.has_line {
+                        false -> fail_cmp(MeasurementErrorKind::MissingBinariesHeader, 7u64),
+                        true -> {
+                            let bin_err: MeasurementErrorKind = validate_measurement_binaries_line(
+                                @text[l7.line_start..l7.line_end],
+                                verify_binaries,
+                                actual_baseline_digest_hex,
+                                actual_candidate_digest_hex
+                            );
+                            match bin_err {
+                                MeasurementErrorKind::None ->
+                                    validate_measurement_metadata_and_render(text, l7.next_offset, verify_binaries, out, seen_cases_scratch),
+                                _ -> fail_cmp(bin_err, 7u64)
                             }
+                        }
                     }
                 }
             }

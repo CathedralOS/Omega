@@ -18,7 +18,6 @@
 72 source/application/commands/run/run.omg
 88 source/application/execution/observation_and_cases.omg
 80 source/application/inspection/diagnostics/diagnostic_output.omg
-208 source/application/inspection/metrics/measurements.omg
 56 source/application/project_build/build_sources.omg
 88 source/application/project_build/child_selections.omg
 52 source/application/project_build/entry/host/native_frontier.omg
