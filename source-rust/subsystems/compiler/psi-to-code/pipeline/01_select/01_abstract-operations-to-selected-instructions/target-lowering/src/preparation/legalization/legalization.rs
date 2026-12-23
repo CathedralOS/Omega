@@ -762,7 +762,7 @@ fn verify_target_source_correspondence(
                 TargetControlTerminator::Jump { successor } => matches!(
                     (
                         &source_terminal.operation,
-                        source_terminal.successors.as_slice(),
+                        source_terminal.successors.as_ref(),
                     ),
                     (
                         AbstractOperation::Jump {
@@ -788,7 +788,7 @@ fn verify_target_source_correspondence(
                 } => matches!(
                     (
                         &source_terminal.operation,
-                        source_terminal.successors.as_slice(),
+                        source_terminal.successors.as_ref(),
                     ),
                     (
                         AbstractOperation::Conditional {

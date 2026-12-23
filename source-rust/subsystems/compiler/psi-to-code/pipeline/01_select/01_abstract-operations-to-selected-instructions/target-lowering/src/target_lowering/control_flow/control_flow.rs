@@ -1249,12 +1249,12 @@ pub(crate) fn lower(
             if identity != source.psi_edge {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
-            *target = source.work.clone();
+            *target = source.work.to_vec();
             Ok(())
         };
         match &mut pending.terminator {
             TargetControlTerminator::Jump { successor } => {
-                let [source] = source_terminal.successors.as_slice() else {
+                let [source] = source_terminal.successors.as_ref() else {
                     return Err(LoweringError::unsupported_control_flow(function.machine));
                 };
                 retain_work(&mut successor.work, successor.psi_edge, source)?;
@@ -1264,7 +1264,7 @@ pub(crate) fn lower(
                 when_false,
                 ..
             } => {
-                let [source_true, source_false] = source_terminal.successors.as_slice() else {
+                let [source_true, source_false] = source_terminal.successors.as_ref() else {
                     return Err(LoweringError::unsupported_control_flow(function.machine));
                 };
                 retain_work(&mut when_true.work, when_true.psi_edge, source_true)?;
@@ -1298,9 +1298,9 @@ pub(crate) fn lower(
             )?,
             terminator: pending.terminator,
             terminator_metadata: target_operations::TargetOperationMetadata {
-                work: source_terminal.work.clone(),
+                work: source_terminal.work.to_vec(),
                 effect: source_terminal.effect,
-                ownership: source_terminal.ownership.clone(),
+                ownership: source_terminal.ownership.to_vec(),
             },
         });
     }

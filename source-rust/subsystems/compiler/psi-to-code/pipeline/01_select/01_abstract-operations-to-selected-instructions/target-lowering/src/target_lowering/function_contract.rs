@@ -58,9 +58,9 @@ pub(crate) fn instructions(
                     .ok_or_else(|| invalid("nonterminal instruction has no operation identity"))?,
                 result,
                 metadata: TargetOperationMetadata {
-                    work: node.work.clone(),
+                    work: node.work.to_vec(),
                     effect: node.effect,
-                    ownership: node.ownership.clone(),
+                    ownership: node.ownership.to_vec(),
                 },
             })
         } else {
@@ -178,16 +178,16 @@ mod tests {
             .collect();
         OptimizationNode {
             operation,
-            provenance: vec![],
+            provenance: optimization_unit::InlineList::Empty,
             work,
             effect: EffectLink {
                 input: 3,
                 output: 3,
             },
-            definitions: vec![],
-            uses: vec![],
-            successors: vec![],
-            ownership: vec![],
+            definitions: optimization_unit::InlineList::Empty,
+            uses: optimization_unit::InlineList::Empty,
+            successors: Box::new([]),
+            ownership: optimization_unit::InlineList::Empty,
         }
     }
 

@@ -52,77 +52,114 @@ impl VerifiedPsiOptimizationInput {
             private_entries: self.collect_private_entries()?,
             ..NativeCalls::default()
         };
-        let mut pending = Vec::new();
-        let mut inline_views_by_type: terminal_semantics::descriptor_results::FlatIdMap<
-            semantic_vocabulary::StructuralTypeId,
-            Option<bool>,
-        > = terminal_semantics::descriptor_results::FlatIdMap::new();
-
-        for function in &plan.functions {
-            for operation in function.operations() {
-                let (site, result) = if let AbstractOperation::BoundaryCall {
-                    psi_operation,
-                    boundary,
-                    result,
-                    ..
-                } = operation
-                {
-                    let key = (function.machine, (*psi_operation).into(), *boundary);
-                    let provider = installed
-                        .binary_search_by_key(&key, |call| {
-                            (call.caller, call.invocation_site, call.boundary)
-                        })
-                        .ok()
-                        .map(|index| installed[index].provider.candidate);
-                    let Some(machine) = provider else {
+        let scan_function =
+            |function: &abstract_operations::AbstractFunction,
+             inline_views_by_type: &mut terminal_semantics::descriptor_results::FlatIdMap<
+                semantic_vocabulary::StructuralTypeId,
+                Option<bool>,
+            >|
+             -> Result<
+                (
+                    Vec<CheckedBinding>,
+                    Vec<CallableBoundaryImplementation>,
+                    Vec<CallResult>,
+                    Vec<usize>,
+                ),
+                String,
+            > {
+                let mut local_bindings = Vec::new();
+                let mut local_bodies = Vec::new();
+                let mut local_results = Vec::new();
+                let mut local_pending = Vec::new();
+                for operation in function.operations() {
+                    let (site, result) = if let AbstractOperation::BoundaryCall {
+                        psi_operation,
+                        boundary,
+                        result,
+                        ..
+                    } = operation
+                    {
+                        let key = (function.machine, (*psi_operation).into(), *boundary);
+                        let provider = installed
+                            .binary_search_by_key(&key, |call| {
+                                (call.caller, call.invocation_site, call.boundary)
+                            })
+                            .ok()
+                            .map(|index| installed[index].provider.candidate);
+                        let Some(machine) = provider else {
+                            continue;
+                        };
+                        plan.function(machine)
+                            .ok_or("missing checked boundary implementation")?;
+                        local_bindings.push(CheckedBinding {
+                            key: (function.machine, *psi_operation, *boundary),
+                            machine,
+                        });
+                        local_bodies.push(CallableBoundaryImplementation {
+                            boundary: *boundary,
+                            machine,
+                        });
+                        let AbstractBoundaryResult::Structural(result) = result else {
+                            continue;
+                        };
+                        (*psi_operation, result)
+                    } else if let AbstractOperation::CallStructural {
+                        psi_operation,
+                        result: AbstractStructuralCallResult::Structural { result, .. },
+                        ..
+                    } = operation
+                    {
+                        (*psi_operation, result)
+                    } else {
                         continue;
                     };
-                    plan.function(machine)
-                        .ok_or("missing checked boundary implementation")?;
-                    calls.bindings.push(CheckedBinding {
-                        key: (function.machine, *psi_operation, *boundary),
-                        machine,
-                    });
-                    calls.bodies.push(CallableBoundaryImplementation {
-                        boundary: *boundary,
-                        machine,
-                    });
-                    let AbstractBoundaryResult::Structural(result) = result else {
-                        continue;
-                    };
-                    (*psi_operation, result)
-                } else if let AbstractOperation::CallStructural {
-                    psi_operation,
-                    result: AbstractStructuralCallResult::Structural { result, .. },
-                    ..
-                } = operation
-                {
-                    (*psi_operation, result)
-                } else {
-                    continue;
-                };
-                if matches!(
-                    result.multiplicity,
-                    terminal_psi::nonlinear_multiplicity_pair_pattern!()
-                ) {
-                    let has_views = match inline_views_by_type.get(&result.structural_type) {
-                        Some(&existing) => existing,
-                        None => {
-                            let computed = has_inline_views(&plan.structural_types, result);
-                            inline_views_by_type.insert(result.structural_type, computed);
-                            computed
+                    if matches!(
+                        result.multiplicity,
+                        terminal_psi::nonlinear_multiplicity_pair_pattern!()
+                    ) {
+                        let has_views = match inline_views_by_type.get(&result.structural_type) {
+                            Some(&existing) => existing,
+                            None => {
+                                let computed = has_inline_views(&plan.structural_types, result);
+                                inline_views_by_type.insert(result.structural_type, computed);
+                                computed
+                            }
+                        }
+                        .ok_or("call result has unresolved descriptor slots")?;
+                        if has_views {
+                            local_pending.push(local_results.len());
                         }
                     }
-                    .ok_or("call result has unresolved descriptor slots")?;
-                    if has_views {
-                        pending.push(calls.results.len());
-                    }
+                    local_results.push(CallResult {
+                        key: (function.machine, site, result.place),
+                        origins: Vec::new(),
+                    });
                 }
-                calls.results.push(CallResult {
-                    key: (function.machine, site, result.place),
-                    origins: Vec::new(),
-                });
-            }
+                Ok((local_bindings, local_bodies, local_results, local_pending))
+            };
+        let mut pending = Vec::new();
+        let scanned = if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
+            use worker_budget::prelude::*;
+            plan.functions
+                .par_iter()
+                .map_init(
+                    terminal_semantics::descriptor_results::FlatIdMap::new,
+                    |inline_views_by_type, function| scan_function(function, inline_views_by_type),
+                )
+                .collect::<Result<Vec<_>, String>>()?
+        } else {
+            let mut inline_views_by_type = terminal_semantics::descriptor_results::FlatIdMap::new();
+            plan.functions
+                .iter()
+                .map(|function| scan_function(function, &mut inline_views_by_type))
+                .collect::<Result<Vec<_>, String>>()?
+        };
+        for (local_bindings, local_bodies, local_results, local_pending) in scanned {
+            calls.bindings.extend(local_bindings);
+            calls.bodies.extend(local_bodies);
+            let result_base = calls.results.len();
+            pending.extend(local_pending.into_iter().map(|offset| result_base + offset));
+            calls.results.extend(local_results);
         }
         calls.bindings.sort_unstable_by_key(|row| row.key);
         if calls

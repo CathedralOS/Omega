@@ -2,11 +2,12 @@
 
 use super::{
     AbstractFunction, AbstractOperation, AbstractOperationPlan, Arc, BlockId, EffectLink,
-    MachineId, ObligationId, OperationId, OptimizationBlock, OptimizationEdge, OptimizationFact,
-    OptimizationNode, OptimizationUnitIdentity, OwnershipEvent, PlaceId, PsiOptimizationFunction,
-    PsiOptimizationUnit, PsiProvenance, ScalarType, StructuralPlaceDeclaration,
-    StructuralPlaceKind, TerminalRootServiceReach, ValueDefinition, ValueDefinitionSite, ValueId,
-    ValueUse, WorkScheduleIdentity, WorkSettlement, recompute_psi_optimization_unit_identity,
+    InlineList, MachineId, ObligationId, OperationId, OptimizationBlock, OptimizationEdge,
+    OptimizationFact, OptimizationNode, OptimizationUnitIdentity, OwnershipEvent, PlaceId,
+    PsiOptimizationFunction, PsiOptimizationUnit, PsiProvenance, ScalarType,
+    StructuralPlaceDeclaration, StructuralPlaceKind, TerminalRootServiceReach, ValueDefinition,
+    ValueDefinitionSite, ValueId, ValueUse, WorkScheduleIdentity, WorkSettlement,
+    recompute_psi_optimization_unit_identity,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -375,6 +376,7 @@ pub fn reconstruct_psi_optimization_function_seed(
             declared_places.push(parameter.place);
         }
     }
+    let mut scratch_uses = Vec::new();
     let mut blocks = Vec::with_capacity(function.blocks.len());
     for entry in &function.blocks {
         let block_parameter_rows = entry
@@ -399,30 +401,26 @@ pub fn reconstruct_psi_optimization_function_seed(
             let node = u32::try_from(local_index)
                 .map_err(|_| OptimizationUnitBuildError::NodeIndexOverflow(function.machine))?;
             let provenance = operation_node_provenance(operation);
-            let work = provenance
-                .iter()
-                .copied()
-                .map(|site| WorkSettlement { site, units: 1 })
-                .collect();
-            let definitions = match operation_definition(operation) {
-                Some((value, scalar_type)) => vec![ValueDefinition {
+            let work = provenance.map_ref(|&site| WorkSettlement { site, units: 1 });
+            let definitions = InlineList::from_option(operation_definition(operation).map(
+                |(value, scalar_type)| ValueDefinition {
                     value,
                     scalar_type,
                     site: ValueDefinitionSite::Node {
                         block: entry.block,
                         node,
                     },
-                }],
-                None => Vec::new(),
-            };
-            let mut uses = Vec::new();
+                },
+            ));
+            scratch_uses.clear();
             for_each_operation_use(operation, |value| {
-                uses.push(ValueUse {
+                scratch_uses.push(ValueUse {
                     value,
                     block: entry.block,
                     node,
                 });
             });
+            let uses = InlineList::from_slice_cloned(&scratch_uses);
             collect_places(operation, &mut declared_places);
             collect_operation_structural_places(operation, &mut structural_places);
             collect_fact(operation, &mut facts);
@@ -556,6 +554,7 @@ pub fn reconstruct_psi_optimization_function_seed_taking(
             declared_places.push(parameter.place);
         }
     }
+    let mut scratch_uses = Vec::new();
     let mut blocks = Vec::with_capacity(source_blocks.len());
     for entry in source_blocks {
         let block_id = entry.block;
@@ -581,30 +580,26 @@ pub fn reconstruct_psi_optimization_function_seed_taking(
             let node = u32::try_from(local_index)
                 .map_err(|_| OptimizationUnitBuildError::NodeIndexOverflow(function.machine))?;
             let provenance = operation_node_provenance(&operation);
-            let work = provenance
-                .iter()
-                .copied()
-                .map(|site| WorkSettlement { site, units: 1 })
-                .collect();
-            let definitions = match operation_definition(&operation) {
-                Some((value, scalar_type)) => vec![ValueDefinition {
+            let work = provenance.map_ref(|&site| WorkSettlement { site, units: 1 });
+            let definitions = InlineList::from_option(operation_definition(&operation).map(
+                |(value, scalar_type)| ValueDefinition {
                     value,
                     scalar_type,
                     site: ValueDefinitionSite::Node {
                         block: block_id,
                         node,
                     },
-                }],
-                None => Vec::new(),
-            };
-            let mut uses = Vec::new();
+                },
+            ));
+            scratch_uses.clear();
             for_each_operation_use(&operation, |value| {
-                uses.push(ValueUse {
+                scratch_uses.push(ValueUse {
                     value,
                     block: block_id,
                     node,
                 });
             });
+            let uses = InlineList::from_slice_cloned(&scratch_uses);
             collect_places(&operation, &mut declared_places);
             collect_operation_structural_places(&operation, &mut structural_places);
             collect_fact(&operation, &mut facts);
@@ -663,7 +658,7 @@ pub fn reconstruct_psi_optimization_function_seed_taking(
     })
 }
 
-pub(super) fn operation_edges(operation: &AbstractOperation) -> Vec<OptimizationEdge> {
+pub(super) fn operation_edges(operation: &AbstractOperation) -> Box<[OptimizationEdge]> {
     use AbstractOperation as O;
     match operation {
         O::Jump {
@@ -672,29 +667,33 @@ pub(super) fn operation_edges(operation: &AbstractOperation) -> Vec<Optimization
             bindings,
             structural_bindings,
             cleanup_actions,
-        } => vec![edge(
+        } => Box::new([edge(
             *psi_edge,
             *target,
             bindings,
             structural_bindings,
             cleanup_actions,
-        )],
+        )]),
         O::Conditional {
             when_true,
             when_false,
             ..
-        } => [when_true, when_false]
-            .into_iter()
-            .map(|successor| {
-                edge(
-                    successor.psi_edge,
-                    successor.target,
-                    &successor.bindings,
-                    &successor.structural_bindings,
-                    &successor.cleanup_actions,
-                )
-            })
-            .collect(),
+        } => Box::new([
+            edge(
+                when_true.psi_edge,
+                when_true.target,
+                &when_true.bindings,
+                &when_true.structural_bindings,
+                &when_true.cleanup_actions,
+            ),
+            edge(
+                when_false.psi_edge,
+                when_false.target,
+                &when_false.bindings,
+                &when_false.structural_bindings,
+                &when_false.cleanup_actions,
+            ),
+        ]),
         O::StructuralCase { cases, .. } => cases
             .iter()
             .map(|case| {
@@ -807,7 +806,7 @@ pub(super) fn operation_edges(operation: &AbstractOperation) -> Vec<Optimization
         | O::InvokeNoNormal { .. }
         | O::ExternalCompletion { .. }
         | O::Crash { .. }
-        | O::PrivilegeExit { .. } => Vec::new(),
+        | O::PrivilegeExit { .. } => Box::new([]),
     }
 }
 
@@ -825,11 +824,11 @@ fn edge(
         target,
         bindings: bindings.to_vec(),
         cleanup_actions: cleanup_actions.to_vec(),
-        provenance: vec![PsiProvenance::Edge(psi_edge)],
-        work: vec![WorkSettlement {
+        provenance: InlineList::One(PsiProvenance::Edge(psi_edge)),
+        work: InlineList::One(WorkSettlement {
             site: PsiProvenance::Edge(psi_edge),
             units: 1,
-        }],
+        }),
     }
 }
 
@@ -1182,11 +1181,13 @@ fn operation_obligation(operation: &AbstractOperation) -> Option<(ObligationId, 
     }
 }
 
-pub(super) fn operation_node_provenance(operation: &AbstractOperation) -> Vec<PsiProvenance> {
+pub(super) fn operation_node_provenance(
+    operation: &AbstractOperation,
+) -> InlineList<PsiProvenance> {
     use AbstractOperation as O;
     let site = match operation {
         abstract_operations::jump_or_conditional_pattern!() | O::StructuralCase { .. } => {
-            return Vec::new();
+            return InlineList::Empty;
         }
         abstract_operations::return_or_return_unit_pattern!(psi_edge, ..)
         | O::InvokeNoNormal { psi_edge, .. }
@@ -1305,7 +1306,7 @@ pub(super) fn operation_node_provenance(operation: &AbstractOperation) -> Vec<Ps
                 .expect("non-control operation names its authored psi operation"),
         ),
     };
-    vec![site]
+    InlineList::One(site)
 }
 
 use abstract_operations::AbstractStructuralCallResult;
@@ -2037,7 +2038,7 @@ pub(super) fn collect_operation_structural_places(
     }
 }
 
-pub fn operation_ownership(operation: &AbstractOperation) -> Vec<OwnershipEvent> {
+pub fn operation_ownership(operation: &AbstractOperation) -> InlineList<OwnershipEvent> {
     use AbstractOperation as O;
     match operation {
         O::CallStructural {
@@ -2045,49 +2046,43 @@ pub fn operation_ownership(operation: &AbstractOperation) -> Vec<OwnershipEvent>
         }
         | O::InvokeNoNormal {
             claim_transfers, ..
-        } => vec![OwnershipEvent::ClaimTransfer(
+        } => InlineList::One(OwnershipEvent::ClaimTransfer(
             claim_transfers
                 .iter()
                 .map(|transfer| transfer.claim)
                 .collect(),
-        )],
+        )),
         O::BoundaryCall {
             completion_receipts,
             ..
-        } => vec![OwnershipEvent::ClaimCompletion(completion_receipts.clone())],
+        } => InlineList::One(OwnershipEvent::ClaimCompletion(completion_receipts.clone())),
         abstract_operations::return_or_return_unit_pattern!(cleanup_actions, ..) => {
-            vec![OwnershipEvent::Cleanup(cleanup_actions.clone())]
+            InlineList::One(OwnershipEvent::Cleanup(cleanup_actions.clone()))
         }
         O::ReturnStructural {
             returned_claims,
             cleanup_actions,
             ..
-        } => {
-            vec![
-                OwnershipEvent::StructuralReturn(
-                    returned_claims
-                        .iter()
-                        .map(|binding| binding.claim)
-                        .collect(),
-                ),
-                OwnershipEvent::Cleanup(cleanup_actions.clone()),
-            ]
-        }
+        } => InlineList::Many(Box::new([
+            OwnershipEvent::StructuralReturn(
+                returned_claims
+                    .iter()
+                    .map(|binding| binding.claim)
+                    .collect(),
+            ),
+            OwnershipEvent::Cleanup(cleanup_actions.clone()),
+        ])),
         O::ExternalCompletion {
             frontier_lower_bound,
             ..
-        } => {
-            vec![OwnershipEvent::ExternalCompletionFrontier(
-                frontier_lower_bound.clone(),
-            )]
-        }
+        } => InlineList::One(OwnershipEvent::ExternalCompletionFrontier(
+            frontier_lower_bound.clone(),
+        )),
         O::Crash {
             frontier_lower_bound,
             ..
-        } => {
-            vec![OwnershipEvent::CrashFrontier(frontier_lower_bound.clone())]
-        }
-        O::PrivilegeExit { .. } => Vec::new(),
+        } => InlineList::One(OwnershipEvent::CrashFrontier(frontier_lower_bound.clone())),
+        O::PrivilegeExit { .. } => InlineList::Empty,
         O::EstablishActivationClaim { .. }
         | O::ReleaseActivationClaim { .. }
         | O::SplitActivationClaim { .. }
@@ -2182,7 +2177,7 @@ pub fn operation_ownership(operation: &AbstractOperation) -> Vec<OwnershipEvent>
         | O::UpgradeMutability { .. }
         | O::EstablishReference { .. }
         | O::ReleaseReference { .. }
-        | O::EliminateEmpty { .. } => Vec::new(),
+        | O::EliminateEmpty { .. } => InlineList::Empty,
     }
 }
 

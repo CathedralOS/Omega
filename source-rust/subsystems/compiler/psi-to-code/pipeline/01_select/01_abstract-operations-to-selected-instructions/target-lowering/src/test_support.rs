@@ -89,9 +89,9 @@ pub fn target_plan(
                 operation: node.operation.psi_operation().expect("source instruction"),
                 result: node.definitions.first().copied(),
                 metadata: target_operations::TargetOperationMetadata {
-                    work: node.work.clone(),
+                    work: node.work.to_vec(),
                     effect: node.effect,
-                    ownership: node.ownership.clone(),
+                    ownership: node.ownership.to_vec(),
                 },
             });
         }
@@ -102,9 +102,9 @@ pub fn target_plan(
             .last()
             .unwrap();
         block.terminator_metadata = target_operations::TargetOperationMetadata {
-            work: terminal.work.clone(),
+            work: terminal.work.to_vec(),
             effect: terminal.effect,
-            ownership: terminal.ownership.clone(),
+            ownership: terminal.ownership.to_vec(),
         };
         let edge_work = |edge| {
             terminal
@@ -113,7 +113,7 @@ pub fn target_plan(
                 .find(|candidate| candidate.psi_edge == edge)
                 .unwrap()
                 .work
-                .clone()
+                .to_vec()
         };
         match &mut block.terminator {
             TargetControlTerminator::Jump { successor } => {
