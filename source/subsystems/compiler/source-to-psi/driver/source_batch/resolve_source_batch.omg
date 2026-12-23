@@ -289,6 +289,7 @@ machine index_roots(
                     };
                     match declaration.bodyless && !(origin in PageOrigin::User) && machine_sym > 0 && (machine_sym as u64) <= resolved.installed_machine_header.length {
                         true -> {
+                            |rside|::mark_cold(resolved, |rside|::COLD_INSTALLED_MACHINE_HEADER, (machine_sym - 1) as u64);
                             resolved.installed_machine_header[(machine_sym - 1) as u64] = true;
                         },
                         false -> {}
@@ -330,6 +331,7 @@ machine index_roots(
                     match {
                         !resolved.symbol_is_public[slot] || resolved.symbol_parent[slot] != |rside|::ROOT_SYMBOL || name == 0 -> {},
                         resolved.symbol_kind[slot] == |rside|::KIND_DATA -> {
+                            |rside|::mark_cold(resolved, |rside|::COLD_BUILD_PRELUDE_DATA, slot);
                             resolved.build_prelude_data[slot] = true;
                             match |rside|::name_equals(@resolved.names, name, "BuildPlan") {
                                 true -> {
@@ -870,6 +872,7 @@ machine index_vocabulary(
                         true -> {
                             match id <= resolved.symbol_kind.length && id <= resolved.symbol_name.length && resolved.symbol_kind[id - 1] == |rside|::KIND_DATA {
                                 true -> {
+                                    |rside|::mark_cold(resolved, |rside|::COLD_LAYOUT_TYPES, id - 1);
                                     resolved.layout_types[id - 1] = |rside|::bundled_layout_type(file, @source[start..end]);
                                     let name_id: u32 = resolved.symbol_name[id - 1];
                                     index_outcome(resolved, symbol, name_id, start, end, 0);
@@ -1090,6 +1093,7 @@ machine record_expression_references(
             let symbol: u64 = resolved.expr_syms[index] as u64;
             match symbol > 0 && symbol <= resolved.expression_references.length {
                 true -> {
+                    |rside|::mark_cold(resolved, |rside|::COLD_EXPRESSION_REFERENCES, symbol - 1);
                     resolved.expression_references[symbol - 1] = true;
                 },
                 false -> {}
@@ -1334,6 +1338,7 @@ machine resolve_exact(
             };
             resolved.has_file_selection = true;
             entry_binding.module_scope = |rside|::ROOT_SYMBOL;
+            |rside|::mark_cold(resolved, |rside|::COLD_MODULE_IN_BUILD_SCOPE, 0u64);
             resolved.module_in_build_scope[0] = entry_file.dependency_scope == |provenance|::DEP_SCOPE_BUILD;
             match resolved.module_in_build_scope[0] {
                 true -> |rside|::intern_build_names(@mutable resolved.names, @mutable resolved.build_names),
@@ -1452,8 +1457,11 @@ machine resolve_exact(
                     true -> {
                         // assembly/toolchain.rs::append_build_prelude selects by
                         // dependency scope, including files reached through imports.
+                        |rside|::mark_cold(resolved, |rside|::COLD_MODULE_IN_BUILD_SCOPE, (owner - 1) as u64);
                         resolved.module_in_build_scope[(owner - 1) as u64] = |packed|::source_file(pages, index).dependency_scope == |provenance|::DEP_SCOPE_BUILD;
+                        |rside|::mark_cold(resolved, |rside|::COLD_MODULE_IS_TOOLCHAIN, (owner - 1) as u64);
                         resolved.module_is_toolchain[(owner - 1) as u64] = |custody|::source_origin_is_toolchain(|packed|::source_file(pages, index).origin);
+                        |rside|::mark_cold(resolved, |rside|::COLD_MODULE_IS_FOUNDATION, (owner - 1) as u64);
                         resolved.module_is_foundation[(owner - 1) as u64] = |foundation|::is_foundation(bytes, |packed|::source_file(pages, index));
                         match |foundation|::is_assembly_model(bytes, |packed|::source_file(pages, index)) {
                             true -> {
@@ -1463,6 +1471,7 @@ machine resolve_exact(
                             },
                             false -> {}
                         };
+                        |rside|::mark_cold(resolved, |rside|::COLD_MODULE_INTRINSIC_FILE, (owner - 1) as u64);
                         resolved.module_intrinsic_file[(owner - 1) as u64] = |foundation|::intrinsic_file(bytes, |packed|::source_file(pages, index));
                     },
                     false -> {}
@@ -1712,6 +1721,7 @@ machine resolve_exact(
                     seen[slot] -> ModuleResult::InvalidPage { index: index },
                     _ -> {
                         seen[slot] = true;
+                        |rside|::mark_cold(resolved, |rside|::COLD_MODULE_FILENAME, (owner - 1) as u64);
                         resolved.module_filename[(owner - 1) as u64] = id;
                         ModuleResult::Complete
                     }

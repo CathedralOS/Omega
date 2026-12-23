@@ -435,6 +435,7 @@ public machine init_side_table(
                 let sym: u32 = insert_symbol_raw(resolved, kind, ROOT_SYMBOL, name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
                 match mark_boundary_trait && sym > 0 && (sym as u64) <= resolved.symbol_is_boundary_trait.length {
                     true -> {
+                        |rside|::mark_cold(resolved, |rside|::COLD_IS_BOUNDARY_TRAIT, (sym - 1) as u64);
                         resolved.symbol_is_boundary_trait[(sym - 1) as u64] = true;
                     },
                     false -> {}
@@ -736,6 +737,7 @@ machine index_generic_parameters(
                         match binder != 0 && (binder as u64) <= resolved.multiplicity.length {
                             true -> {
                                 resolved.multiplicity[(binder - 1) as u64] = param.bounds.multiplicity;
+                                |rside|::mark_cold(resolved, |rside|::COLD_PARAMETER_ROLE, (binder - 1) as u64);
                                 resolved.parameter_role[(binder - 1) as u64] = match param.kind {
                                     |decl|::TypeParameterKind::SomeType -> |rside|::PARAMETER_WITNESS,
                                     |decl|::TypeParameterKind::Const { .. } -> |rside|::PARAMETER_VALUE,
@@ -803,9 +805,11 @@ machine index_field(
                     let symbol: u32 = insert_symbol_raw(resolved, KIND_FIELD, scope.parent, name, true, slot, span.start, span.end);
                     match symbol > 0 && (symbol as u64) <= resolved.stored_view_owner.length {
                         true -> {
+                            |rside|::mark_cold(resolved, |rside|::COLD_ERASED_FIELD, (symbol - 1) as u64);
                             resolved.erased_field[(symbol - 1) as u64] = value.is_erased;
                             match |stored_view|::uses_binder(source, @tables.type_references, value, scope.binder) {
                                 true -> {
+                                    |rside|::mark_cold(resolved, |rside|::COLD_STORED_VIEW_OWNER, (symbol - 1) as u64);
                                     resolved.stored_view_owner[(symbol - 1) as u64] = scope.data_symbol;
                                 },
                                 false -> {}
@@ -1179,6 +1183,7 @@ public machine index_type_alias(
                             let target: |rside|::AliasTarget = |declarations|::alias_target(source, tables, definition.expansion, resolved);
                             resolved.alias_targets[(alias_sym - 1) as u64] = target;
                             let expansion: u64 = definition.expansion.arena_index as u64;
+                            |rside|::mark_cold(resolved, |rside|::COLD_CALLABLE_ALIAS, (alias_sym - 1) as u64);
                             resolved.callable_alias[(alias_sym - 1) as u64] = expansion > 0 && expansion <= tables.type_references.count && expansion <= tables.type_references.nodes.length
                                 && tables.type_references.nodes[expansion - 1] in |types|::TypeReferenceNode::Callable;
                             resolved.data_lifetime_count[(alias_sym - 1) as u64] = definition.generics.lifetime_parameters.count;
@@ -1753,6 +1758,7 @@ public machine index_trait_declaration(
                 true -> {
                     match trait_sym > 0 && (trait_sym as u64) <= MAX_SYMBOLS {
                         true -> {
+                            |rside|::mark_cold(resolved, |rside|::COLD_IS_BOUNDARY_TRAIT, (trait_sym - 1) as u64);
                             resolved.symbol_is_boundary_trait[(trait_sym - 1) as u64] = declaration.is_boundary;
                         },
                         false -> {}
@@ -1953,6 +1959,7 @@ public machine resolve_machine_attachment(
                 true -> {
                     let id: u32 = lookup_name_id(@resolved.names, @scratch.owned_bytes[..scratch.owned_len]);
                     let data_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, resolved.active_module, id, |rside|::KIND_DATA);
+                    |rside|::mark_cold(resolved, |rside|::COLD_MACHINE_ATTACHED_DATA, index - 1);
                     resolved.machine_attached_data[index - 1] = data_sym;
                     let entry: |ids|::Identifier = |machines|::entry_name(declaration.path, members);
                     let leaf: u32 = intern_identifier(source, @scratch, entry, resolved);
@@ -2428,6 +2435,7 @@ machine request_body(
     let member: u64 = symbol as u64;
     match !(demand in BodyDemand::Reference) && member > 0 && member <= MAX_SYMBOLS && resolved.symbol_kind[member - 1] == |rside|::KIND_STATE {
         true -> {
+            |rside|::mark_cold(resolved, |rside|::COLD_INVOKED_REQUIREMENTS, member - 1);
             resolved.invoked_requirements[member - 1] = true;
         },
         false -> {}
@@ -4720,6 +4728,7 @@ machine resolve_named_width(
                                         true -> false,
                                         false -> {
                                             resolved.type_syms[index - 1] = binder;
+                                            |rside|::mark_cold(resolved, |rside|::COLD_WIDTH_PARAMETER, id - 1);
                                             resolved.width_parameter[id - 1] = true;
                                             true
                                         }
@@ -5660,6 +5669,7 @@ public machine resolve_data_types(
                                 let field: u32 = |rside|::find_child_by_decl_and_kind(resolved, data_sym, (start_slot + offset) as u32, KIND_FIELD);
                                 match field > 0 && (field as u64) <= MAX_SYMBOLS {
                                     true -> {
+                                        |rside|::mark_cold(resolved, |rside|::COLD_TYPE_FIELD, (field - 1) as u64);
                                         resolved.type_field[(field - 1) as u64] = true;
                                     },
                                     false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, data_sym, 0)
@@ -6181,6 +6191,7 @@ public machine resolve_boundary_parents(
                     applied ->
                         match owner != 0 && (owner as u64) <= resolved.has_applied_boundary_parent.length {
                             true -> {
+                                |rside|::mark_cold(resolved, |rside|::COLD_APPLIED_BOUNDARY_PARENT, (owner - 1) as u64);
                                 resolved.has_applied_boundary_parent[(owner - 1) as u64] = true;
                             },
                             false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0)

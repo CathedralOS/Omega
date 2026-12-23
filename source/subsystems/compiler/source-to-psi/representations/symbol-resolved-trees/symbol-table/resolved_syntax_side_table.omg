@@ -154,6 +154,34 @@ const NAME_HASH_MASK: u64 = NAME_HASH_BUCKETS - 1u64;
 const SYMBOL_HASH_BUCKETS: u64 = 2097152u64;
 const SYMBOL_HASH_MASK: u64 = SYMBOL_HASH_BUCKETS - 1u64;
 
+// Dirty bitmask for rarely-written per-symbol columns so `register_symbol`
+// skips clearing them on every symbol reuse and `init_side_table` clears only
+// columns actually written by the previous file up to `cold_dirty_end`.
+public const COLD_NON_INHERITABLE_VALUE_PARAM: u32 = 1u32 << 0u32;
+public const COLD_MODULE_CONTRACT: u32 = 1u32 << 1u32;
+public const COLD_PARAMETER_ROLE: u32 = 1u32 << 2u32;
+public const COLD_ERASED_FIELD: u32 = 1u32 << 3u32;
+public const COLD_INVOKED_REQUIREMENTS: u32 = 1u32 << 4u32;
+public const COLD_CALLABLE_ALIAS: u32 = 1u32 << 5u32;
+public const COLD_MODULE_INTRINSIC_FILE: u32 = 1u32 << 6u32;
+public const COLD_LAYOUT_TYPES: u32 = 1u32 << 7u32;
+public const COLD_APPLIED_BOUNDARY_PARENT: u32 = 1u32 << 8u32;
+public const COLD_WIDTH_PARAMETER: u32 = 1u32 << 9u32;
+public const COLD_TYPE_FIELD: u32 = 1u32 << 10u32;
+public const COLD_MODULE_IS_FOUNDATION: u32 = 1u32 << 11u32;
+public const COLD_MODULE_FILENAME: u32 = 1u32 << 12u32;
+public const COLD_INSTALLED_MACHINE_HEADER: u32 = 1u32 << 13u32;
+public const COLD_MACHINE_ATTACHED_DATA: u32 = 1u32 << 14u32;
+public const COLD_EXPRESSION_REFERENCES: u32 = 1u32 << 15u32;
+public const COLD_RANKING_VIEWS: u32 = 1u32 << 16u32;
+public const COLD_NATURAL_RANKING_VIEW: u32 = 1u32 << 17u32;
+public const COLD_MODULE_IS_TOOLCHAIN: u32 = 1u32 << 18u32;
+public const COLD_MODULE_IN_BUILD_SCOPE: u32 = 1u32 << 19u32;
+public const COLD_BUILD_PRELUDE_DATA: u32 = 1u32 << 20u32;
+public const COLD_STORED_VIEW_OWNER: u32 = 1u32 << 21u32;
+public const COLD_PROVIDER_ALIASES: u32 = 1u32 << 22u32;
+public const COLD_IS_BOUNDARY_TRAIT: u32 = 1u32 << 23u32;
+
 public data NamePool {
     bytes: [u8; MAX_NAME_BYTES];
     starts: [u32; MAX_NAMES];
@@ -389,6 +417,8 @@ public data ResolvedSyntaxSideTable {
     // High-water mark of symbols ever populated in this table (never reset by `init_side_table`).
     // Fresh slots at `>= high_water_symbol_count` rely on Omega zero-initialization instead of faulting cold columns.
     high_water_symbol_count: u32;
+    cold_dirty: u32;
+    cold_dirty_end: u32;
     indexed_symbol_count: u32;
     symbol_epoch: u16;
     imported_file_count: u64;
@@ -645,6 +675,7 @@ public machine retain_contract_module(
         slot >= MAX_SYMBOLS -> false,
         !file_scope(resolved, module_symbol) || isa_module_prefix(resolved, module_symbol).length != 0 -> false,
         _ -> {
+            mark_cold(resolved, COLD_MODULE_CONTRACT, slot);
             resolved.module_contract[slot] = true;
             true
         }
@@ -1762,6 +1793,7 @@ public machine record_non_inheritable_data_value_param(
             let slot: u64 = (symbol as u64) -| 1u64;
             match symbol > 0u32 && slot < MAX_SYMBOLS {
                 true -> {
+                    mark_cold(resolved, COLD_NON_INHERITABLE_VALUE_PARAM, slot);
                     resolved.symbol_non_inheritable_data_value_param[slot] = true;
                 },
                 false -> {}
@@ -2341,41 +2373,16 @@ public machine insert_symbol_raw(
             // only clear them when reusing a previously populated slot.
             match slot < (resolved.high_water_symbol_count as u64) {
                 true -> {
-                    resolved.symbol_is_boundary_trait[slot] = false;
-                    resolved.has_applied_boundary_parent[slot] = false;
-                    resolved.symbol_non_inheritable_data_value_param[slot] = false;
                     resolved.generic_binders[slot] = GenericBinders { .. };
-                    resolved.parameter_role[slot] = PARAMETER_TYPE;
-                    resolved.width_parameter[slot] = false;
-                    resolved.type_field[slot] = false;
-                    resolved.erased_field[slot] = false;
                     resolved.implementation_heads[slot] = ImplementationHead { .. };
-                    resolved.provider_aliases[slot] = ProviderAlias { .. };
-                    resolved.module_is_toolchain[slot] = false;
-                    resolved.module_is_foundation[slot] = false;
-                    resolved.module_intrinsic_file[slot] = 0;
-                    resolved.module_filename[slot] = 0;
-                    resolved.module_contract[slot] = false;
-                    resolved.build_prelude_data[slot] = false;
-                    resolved.module_in_build_scope[slot] = false;
                     resolved.type_parameters[slot] = |rel|::PageHandleSpan { .. };
                     resolved.data_lifetime_count[slot] = 0;
-                    resolved.stored_view_owner[slot] = SYMBOL_NONE;
-                    resolved.installed_machine_header[slot] = false;
                     resolved.core_vocabulary[slot] = |vocabulary|::CoreVocabularyResult { found: false, .. };
-                    resolved.machine_attached_data[slot] = SYMBOL_NONE;
                     resolved.machine_bodies[slot] = MachineBody::Complete;
                     resolved.call_demanded[slot] = false;
-                    resolved.expression_references[slot] = false;
-                    resolved.invoked_requirements[slot] = false;
                     resolved.machine_overloads[slot] = MachineOverload { .. };
-                    resolved.checked_termination_kind[slot] = |contracts|::TERM_NO_GUARANTEE;
-                    resolved.ranking_views[slot] = RankingViewSelection::Unresolved;
-                    resolved.natural_ranking_view[slot] = 0;
                     resolved.machine_name_spans[slot] = |rel|::SyntaxSourceSpan { .. };
                     resolved.alias_targets[slot] = AliasTarget { .. };
-                    resolved.layout_types[slot] = LAYOUT_TYPE_NONE;
-                    resolved.callable_alias[slot] = false;
                 },
                 false -> {
                     resolved.high_water_symbol_count = new_id;
@@ -2514,6 +2521,189 @@ machine clear_non_inheritable_flags(
     }
 }
 
+public machine mark_cold(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    bit: u32,
+    slot: u64
+) {
+    resolved.cold_dirty = resolved.cold_dirty | bit;
+    match slot < MAX_SYMBOLS && ((slot + 1u64) as u32) > resolved.cold_dirty_end {
+        true -> {
+            resolved.cold_dirty_end = (slot + 1u64) as u32;
+        },
+        false -> {}
+    };
+}
+
+machine clear_dirty_cold(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    mask: u32,
+    limit: u64
+)
+    requires limit <= MAX_SYMBOLS {
+    walk(resolved, mask, 0u64, limit);
+
+    machine walk(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        mask: u32,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= MAX_SYMBOLS
+        terminates by limit - slot {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                match (mask & COLD_NON_INHERITABLE_VALUE_PARAM) != 0u32 {
+                    true -> {
+                        resolved.symbol_non_inheritable_data_value_param[slot] = false;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_MODULE_CONTRACT) != 0u32 {
+                    true -> {
+                        resolved.module_contract[slot] = false;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_PARAMETER_ROLE) != 0u32 {
+                    true -> {
+                        resolved.parameter_role[slot] = PARAMETER_TYPE;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_ERASED_FIELD) != 0u32 {
+                    true -> {
+                        resolved.erased_field[slot] = false;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_INVOKED_REQUIREMENTS) != 0u32 {
+                    true -> {
+                        resolved.invoked_requirements[slot] = false;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_CALLABLE_ALIAS) != 0u32 {
+                    true -> {
+                        resolved.callable_alias[slot] = false;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_MODULE_INTRINSIC_FILE) != 0u32 {
+                    true -> {
+                        resolved.module_intrinsic_file[slot] = 0u8;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_LAYOUT_TYPES) != 0u32 {
+                    true -> {
+                        resolved.layout_types[slot] = LAYOUT_TYPE_NONE;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_APPLIED_BOUNDARY_PARENT) != 0u32 {
+                    true -> {
+                        resolved.has_applied_boundary_parent[slot] = false;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_WIDTH_PARAMETER) != 0u32 {
+                    true -> {
+                        resolved.width_parameter[slot] = false;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_TYPE_FIELD) != 0u32 {
+                    true -> {
+                        resolved.type_field[slot] = false;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_MODULE_IS_FOUNDATION) != 0u32 {
+                    true -> {
+                        resolved.module_is_foundation[slot] = false;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_MODULE_FILENAME) != 0u32 {
+                    true -> {
+                        resolved.module_filename[slot] = 0u32;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_INSTALLED_MACHINE_HEADER) != 0u32 {
+                    true -> {
+                        resolved.installed_machine_header[slot] = false;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_MACHINE_ATTACHED_DATA) != 0u32 {
+                    true -> {
+                        resolved.machine_attached_data[slot] = SYMBOL_NONE;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_EXPRESSION_REFERENCES) != 0u32 {
+                    true -> {
+                        resolved.expression_references[slot] = false;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_RANKING_VIEWS) != 0u32 {
+                    true -> {
+                        resolved.ranking_views[slot] = RankingViewSelection::Unresolved;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_NATURAL_RANKING_VIEW) != 0u32 {
+                    true -> {
+                        resolved.natural_ranking_view[slot] = 0u32;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_MODULE_IS_TOOLCHAIN) != 0u32 {
+                    true -> {
+                        resolved.module_is_toolchain[slot] = false;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_MODULE_IN_BUILD_SCOPE) != 0u32 {
+                    true -> {
+                        resolved.module_in_build_scope[slot] = false;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_BUILD_PRELUDE_DATA) != 0u32 {
+                    true -> {
+                        resolved.build_prelude_data[slot] = false;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_STORED_VIEW_OWNER) != 0u32 {
+                    true -> {
+                        resolved.stored_view_owner[slot] = SYMBOL_NONE;
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_PROVIDER_ALIASES) != 0u32 {
+                    true -> {
+                        resolved.provider_aliases[slot] = ProviderAlias { .. };
+                    },
+                    false -> {}
+                };
+                match (mask & COLD_IS_BOUNDARY_TRAIT) != 0u32 {
+                    true -> {
+                        resolved.symbol_is_boundary_trait[slot] = false;
+                    },
+                    false -> {}
+                };
+                walk(resolved, mask, slot + 1u64, limit)
+            }
+        }
+    }
+}
+
 public machine init_side_table(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
@@ -2548,6 +2738,18 @@ public machine init_side_table(
     resolved.names.indexed_count = 0u32;
     resolved.names.indexed_byte_len = 0u32;
     bump_name_epoch(@mutable resolved.names);
+    match resolved.cold_dirty != 0u32 {
+        true -> {
+            let dirty_end: u64 = match (resolved.cold_dirty_end as u64) <= MAX_SYMBOLS {
+                true -> resolved.cold_dirty_end as u64,
+                false -> MAX_SYMBOLS
+            };
+            clear_dirty_cold(resolved, resolved.cold_dirty, dirty_end);
+            resolved.cold_dirty = 0u32;
+            resolved.cold_dirty_end = 0u32;
+        },
+        false -> {}
+    };
     resolved.symbol_count = 0u32;
     resolved.indexed_symbol_count = 0u32;
     bump_symbol_epoch(resolved);
