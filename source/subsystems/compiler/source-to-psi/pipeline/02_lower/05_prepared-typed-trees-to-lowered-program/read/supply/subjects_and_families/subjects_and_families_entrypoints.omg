@@ -3,18 +3,6 @@ use domain_declarations.omg;
 use families.omg;
 use selected_declarations.omg;
 
-public machine empty_world(
-) -> |domain_declarations|::DomainWorld {
-    |domain_declarations|::empty_world()
-}
-
-public machine is_admitted_index(
-    world: @|domain_declarations|::DomainWorld,
-    idx: u64
-) -> bool8 {
-    |domain_declarations|::is_admitted_index(world, idx)
-}
-
 public machine empty_domain_world_counters(
 ) -> |domain_declarations|::DomainWorldCounters {
     |domain_declarations|::empty_domain_world_counters()

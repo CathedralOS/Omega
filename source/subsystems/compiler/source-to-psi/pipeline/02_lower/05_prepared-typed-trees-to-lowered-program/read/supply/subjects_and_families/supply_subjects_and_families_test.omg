@@ -23,13 +23,20 @@ machine assert_true(
 public machine test_subject_domain_fast_paths_and_refusals()
     satisfies Stage05SupplySubjectsAndFamiliesTests::run
     crashes? Trap {
-    mutable w: |dom|::DomainWorld = |dom|::empty_world();
+    mutable domains: [|dom|::DomainDef; 8];
+    mutable constituents: [|dom|::AliasConstituent; 2];
+    mutable schemas: [|dom|::DomainSchemaRow; 1];
+    mutable forms: [|dom|::DomainFormEntry; 8];
+    mutable admitted: [bool8; 8];
+    mutable stack: [|dom|::DomainWorkItem; 16];
+    mutable counters: |dom|::DomainWorldCounters = |dom|::empty_domain_world_counters();
+
     // 0: Base (non-alias generic domain with schema 77)
     mutable base: |dom|::DomainDef = |dom|::empty_domain_def();
     base.symbol = 10u64;
     base.type_param_count = 1u64;
     base.has_generic_carrier = true;
-    w.domains[0u64] = base;
+    domains[0u64] = base;
 
     // 1: CleanupAlias
     mutable cleanup_a: |dom|::DomainDef = |dom|::empty_domain_def();
@@ -38,7 +45,7 @@ public machine test_subject_domain_fast_paths_and_refusals()
     cleanup_a.constituent_start = 0u64;
     cleanup_a.constituent_len = 1u64;
     cleanup_a.has_cleanup = true;
-    w.domains[1u64] = cleanup_a;
+    domains[1u64] = cleanup_a;
 
     // 2: PredicateAlias (non-alias obligations bit 2)
     mutable pred_a: |dom|::DomainDef = |dom|::empty_domain_def();
@@ -47,7 +54,7 @@ public machine test_subject_domain_fast_paths_and_refusals()
     pred_a.constituent_start = 0u64;
     pred_a.constituent_len = 1u64;
     pred_a.obligation_mask = 2u64;
-    w.domains[2u64] = pred_a;
+    domains[2u64] = pred_a;
 
     // 3: GenericAlias
     mutable gen_a: |dom|::DomainDef = |dom|::empty_domain_def();
@@ -56,7 +63,7 @@ public machine test_subject_domain_fast_paths_and_refusals()
     gen_a.constituent_start = 0u64;
     gen_a.constituent_len = 1u64;
     gen_a.type_param_count = 1u64;
-    w.domains[3u64] = gen_a;
+    domains[3u64] = gen_a;
 
     // 4: ValidAlias -> Base with applied carrier matching unconstrained_target_type (1u64)
     mutable valid_a: |dom|::DomainDef = |dom|::empty_domain_def();
@@ -64,13 +71,13 @@ public machine test_subject_domain_fast_paths_and_refusals()
     valid_a.has_alias = true;
     valid_a.constituent_start = 0u64;
     valid_a.constituent_len = 1u64;
-    w.domains[4u64] = valid_a;
+    domains[4u64] = valid_a;
 
     // 5: PrivateBase
     mutable priv_b: |dom|::DomainDef = |dom|::empty_domain_def();
     priv_b.symbol = 60u64;
     priv_b.is_public = false;
-    w.domains[5u64] = priv_b;
+    domains[5u64] = priv_b;
 
     // 6: PublicNamesPrivateAlias
     mutable pub_priv: |dom|::DomainDef = |dom|::empty_domain_def();
@@ -79,7 +86,7 @@ public machine test_subject_domain_fast_paths_and_refusals()
     pub_priv.has_alias = true;
     pub_priv.constituent_start = 1u64;
     pub_priv.constituent_len = 1u64;
-    w.domains[6u64] = pub_priv;
+    domains[6u64] = pub_priv;
 
     // 7: EmptyAlias
     mutable empty_a: |dom|::DomainDef = |dom|::empty_domain_def();
@@ -87,136 +94,246 @@ public machine test_subject_domain_fast_paths_and_refusals()
     empty_a.has_alias = true;
     empty_a.constituent_start = 0u64;
     empty_a.constituent_len = 0u64;
-    w.domains[7u64] = empty_a;
-    w.domain_count = 8u64;
+    domains[7u64] = empty_a;
 
     mutable c0: |dom|::AliasConstituent = |dom|::empty_constituent();
     c0.domain_symbol = 10u64;
     c0.has_applied_carrier = true;
     c0.applied_carrier = 1u64;
-    w.constituents[0u64] = c0;
+    constituents[0u64] = c0;
 
     mutable c1: |dom|::AliasConstituent = |dom|::empty_constituent();
     c1.domain_symbol = 60u64;
-    w.constituents[1u64] = c1;
-    w.constituent_count = 2u64;
+    constituents[1u64] = c1;
 
-    w.schemas[0u64] = |dom|::DomainSchemaRow { domain_position: 0u64, schema_id: 77u64 };
-    w.schema_count = 1u64;
+    schemas[0u64] = |dom|::DomainSchemaRow { domain_position: 0u64, schema_id: 77u64 };
 
     // Non-alias fast path: zero stack allocations, finds schema 77 via binary search.
-    assert_true(|dom|::subject_domain(@mutable w, 10u64) == 0u64);
-    assert_true(w.stack_allocations == 0u64);
-    assert_true(w.last_schema_id == 77u64);
-    assert_true(|dom|::is_admitted_index(@w, 0u64));
+    assert_true(|dom|::subject_domain_with_slices(
+        @domains[..],
+        @constituents[..],
+        @schemas[..],
+        @mutable forms[..],
+        @mutable admitted[..],
+        @mutable stack[..],
+        @mutable counters,
+        10u64
+    ) == 0u64);
+    assert_true(counters.stack_allocations == 0u64);
+    assert_true(counters.last_schema_id == 77u64);
+    assert_true(admitted[0u64]);
 
     // Re-visiting checked domain is an immediate zero-allocation fast path.
-    assert_true(|dom|::subject_domain(@mutable w, 10u64) == 0u64);
-    assert_true(w.stack_allocations == 0u64);
+    assert_true(|dom|::subject_domain_with_slices(
+        @domains[..],
+        @constituents[..],
+        @schemas[..],
+        @mutable forms[..],
+        @mutable admitted[..],
+        @mutable stack[..],
+        @mutable counters,
+        10u64
+    ) == 0u64);
+    assert_true(counters.stack_allocations == 0u64);
 
     // Exact refusal classification parity with Rust unit test:
     // 5=CleanupViolation, 6=NonAliasObligationsForeign, 7=GenericAliasUnsupported,
     // 10=PublicNamesPrivateViolation, 4=EmptyAliasViolation.
-    assert_true(|dom|::subject_domain(@mutable w, 20u64) == 5u64);
-    assert_true(|dom|::subject_domain(@mutable w, 30u64) == 6u64);
-    assert_true(|dom|::subject_domain(@mutable w, 40u64) == 7u64);
-    assert_true(|dom|::subject_domain(@mutable w, 70u64) == 10u64);
-    assert_true(|dom|::subject_domain(@mutable w, 80u64) == 4u64);
+    assert_true(|dom|::subject_domain_with_slices(
+        @domains[..],
+        @constituents[..],
+        @schemas[..],
+        @mutable forms[..],
+        @mutable admitted[..],
+        @mutable stack[..],
+        @mutable counters,
+        20u64
+    ) == 5u64);
+    assert_true(|dom|::subject_domain_with_slices(
+        @domains[..],
+        @constituents[..],
+        @schemas[..],
+        @mutable forms[..],
+        @mutable admitted[..],
+        @mutable stack[..],
+        @mutable counters,
+        30u64
+    ) == 6u64);
+    assert_true(|dom|::subject_domain_with_slices(
+        @domains[..],
+        @constituents[..],
+        @schemas[..],
+        @mutable forms[..],
+        @mutable admitted[..],
+        @mutable stack[..],
+        @mutable counters,
+        40u64
+    ) == 7u64);
+    assert_true(|dom|::subject_domain_with_slices(
+        @domains[..],
+        @constituents[..],
+        @schemas[..],
+        @mutable forms[..],
+        @mutable admitted[..],
+        @mutable stack[..],
+        @mutable counters,
+        70u64
+    ) == 10u64);
+    assert_true(|dom|::subject_domain_with_slices(
+        @domains[..],
+        @constituents[..],
+        @schemas[..],
+        @mutable forms[..],
+        @mutable admitted[..],
+        @mutable stack[..],
+        @mutable counters,
+        80u64
+    ) == 4u64);
 
     // Valid alias over generic constituent admits carrier instance + predicates.
-    assert_true(|dom|::subject_domain(@mutable w, 50u64) == 0u64);
-    assert_true(w.declared_instances == 1u64);
-    assert_true(w.declared_predicates == 1u64);
-    assert_true(|dom|::is_admitted_index(@w, 4u64));
+    assert_true(|dom|::subject_domain_with_slices(
+        @domains[..],
+        @constituents[..],
+        @schemas[..],
+        @mutable forms[..],
+        @mutable admitted[..],
+        @mutable stack[..],
+        @mutable counters,
+        50u64
+    ) == 0u64);
+    assert_true(counters.declared_instances == 1u64);
+    assert_true(counters.declared_predicates == 1u64);
+    assert_true(admitted[4u64]);
 }
 
 public machine test_subject_domain_alias_cycles_and_ancestor_isolation()
     satisfies Stage05SupplySubjectsAndFamiliesTests::run
     crashes? Trap {
-    mutable w: |dom|::DomainWorld = |dom|::empty_world();
+    mutable domains: [|dom|::DomainDef; 6];
+    mutable constituents: [|dom|::AliasConstituent; 5];
+    let schemas: [|dom|::DomainSchemaRow; 0] = [];
+    mutable forms: [|dom|::DomainFormEntry; 6];
+    mutable admitted: [bool8; 6];
+    mutable stack: [|dom|::DomainWorkItem; 16];
+    mutable counters: |dom|::DomainWorldCounters = |dom|::empty_domain_world_counters();
+
     mutable a: |dom|::DomainDef = |dom|::empty_domain_def();
     a.symbol = 100u64;
     a.has_alias = true;
     a.constituent_start = 0u64;
     a.constituent_len = 1u64;
-    w.domains[0u64] = a;
+    domains[0u64] = a;
 
     mutable b: |dom|::DomainDef = |dom|::empty_domain_def();
     b.symbol = 200u64;
     b.has_alias = true;
     b.constituent_start = 1u64;
     b.constituent_len = 1u64;
-    w.domains[1u64] = b;
+    domains[1u64] = b;
 
     mutable broken: |dom|::DomainDef = |dom|::empty_domain_def();
     broken.symbol = 300u64;
     broken.has_alias = true;
     broken.constituent_start = 2u64;
     broken.constituent_len = 1u64;
-    w.domains[2u64] = broken;
+    domains[2u64] = broken;
 
     mutable mid: |dom|::DomainDef = |dom|::empty_domain_def();
     mid.symbol = 400u64;
     mid.has_alias = true;
     mid.constituent_start = 3u64;
     mid.constituent_len = 1u64;
-    w.domains[3u64] = mid;
+    domains[3u64] = mid;
 
     mutable leaf: |dom|::DomainDef = |dom|::empty_domain_def();
     leaf.symbol = 500u64;
-    w.domains[4u64] = leaf;
+    domains[4u64] = leaf;
 
     mutable other: |dom|::DomainDef = |dom|::empty_domain_def();
     other.symbol = 600u64;
     other.has_alias = true;
     other.constituent_start = 4u64;
     other.constituent_len = 1u64;
-    w.domains[5u64] = other;
-    w.domain_count = 6u64;
+    domains[5u64] = other;
 
     mutable c0: |dom|::AliasConstituent = |dom|::empty_constituent();
     c0.domain_symbol = 200u64;
-    w.constituents[0u64] = c0;
+    constituents[0u64] = c0;
 
     mutable c1: |dom|::AliasConstituent = |dom|::empty_constituent();
     c1.domain_symbol = 100u64;
-    w.constituents[1u64] = c1;
+    constituents[1u64] = c1;
 
     mutable c2: |dom|::AliasConstituent = |dom|::empty_constituent();
     c2.domain_symbol = 400u64;
-    w.constituents[2u64] = c2;
+    constituents[2u64] = c2;
 
     mutable c3: |dom|::AliasConstituent = |dom|::empty_constituent();
     c3.domain_symbol = 500u64;
     c3.carrier_compatible = false;
     c3.carriers_known = false;
-    w.constituents[3u64] = c3;
+    constituents[3u64] = c3;
 
     mutable c4: |dom|::AliasConstituent = |dom|::empty_constituent();
     c4.domain_symbol = 400u64;
-    w.constituents[4u64] = c4;
-    w.constituent_count = 5u64;
+    constituents[4u64] = c4;
 
     // Direct 2-cycle -> 3 (CycleViolation).
-    assert_true(|dom|::subject_domain(@mutable w, 100u64) == 3u64);
+    assert_true(|dom|::subject_domain_with_slices(
+        @domains[..],
+        @constituents[..],
+        @schemas[..],
+        @mutable forms[..],
+        @mutable admitted[..],
+        @mutable stack[..],
+        @mutable counters,
+        100u64
+    ) == 3u64);
 
     // Failed traversal leaves SharedMid in Visiting(300) -> 13 (UnresolvedCarrier).
-    assert_true(|dom|::subject_domain(@mutable w, 300u64) == 13u64);
-    assert_true(w.forms[3u64].state == 1u64);
-    assert_true(w.forms[3u64].visiting_root == 300u64);
+    assert_true(|dom|::subject_domain_with_slices(
+        @domains[..],
+        @constituents[..],
+        @schemas[..],
+        @mutable forms[..],
+        @mutable admitted[..],
+        @mutable stack[..],
+        @mutable counters,
+        300u64
+    ) == 13u64);
+    assert_true(forms[3u64].state == 1u64);
+    assert_true(forms[3u64].visiting_root == 300u64);
 
     // Known incompatible carrier starting from SharedMid (400) -> 14 (IncompatibleCarrier),
     // leaving SharedMid in Visiting(400).
-    w.constituents[3u64].carriers_known = true;
-    assert_true(|dom|::subject_domain(@mutable w, 400u64) == 14u64);
-    assert_true(w.forms[3u64].visiting_root == 400u64);
+    constituents[3u64].carriers_known = true;
+    assert_true(|dom|::subject_domain_with_slices(
+        @domains[..],
+        @constituents[..],
+        @schemas[..],
+        @mutable forms[..],
+        @mutable admitted[..],
+        @mutable stack[..],
+        @mutable counters,
+        400u64
+    ) == 14u64);
+    assert_true(forms[3u64].visiting_root == 400u64);
 
     // Compatible carrier: starting from root 600 must NOT treat Visiting(400) as a cycle.
-    w.constituents[3u64].carrier_compatible = true;
-    assert_true(|dom|::subject_domain(@mutable w, 600u64) == 0u64);
-    assert_true(|dom|::is_admitted_index(@w, 5u64));
-    assert_true(|dom|::is_admitted_index(@w, 3u64));
-    assert_true(|dom|::is_admitted_index(@w, 4u64));
+    constituents[3u64].carrier_compatible = true;
+    assert_true(|dom|::subject_domain_with_slices(
+        @domains[..],
+        @constituents[..],
+        @schemas[..],
+        @mutable forms[..],
+        @mutable admitted[..],
+        @mutable stack[..],
+        @mutable counters,
+        600u64
+    ) == 0u64);
+    assert_true(admitted[5u64]);
+    assert_true(admitted[3u64]);
+    assert_true(admitted[4u64]);
 }
 
 public machine test_selected_declarations_and_applied_boundaries()
@@ -298,34 +415,12 @@ public machine test_selected_declarations_and_applied_boundaries()
     st.closed_app_count = 4u64;
 
     let empty_sel: [u64; 12] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     assert_true(|sel|::selected_declarations(@mutable st, @empty_sel[..], 0u64) == 0u64);
 
     let batch: [u64; 12] = [
-        10u64,
-        11u64,
-        12u64,
-        13u64,
-        14u64,
-        15u64,
-        16u64,
-        17u64,
-        18u64,
-        0u64,
-        0u64,
-        0u64
+        10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64, 0u64, 0u64, 0u64
     ];
     assert_true(|sel|::selected_declarations(@mutable st, @batch[..], 9u64) == 0u64);
     assert_true(st.boundary_traits_claimed == 1u64);
@@ -337,34 +432,12 @@ public machine test_selected_declarations_and_applied_boundaries()
     assert_true(st.last_boundary_symbol == 903u64);
 
     let bad_zero: [u64; 12] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     assert_true(|sel|::selected_declarations(@mutable st, @bad_zero[..], 1u64) == 1u64);
 
     let bad_kind: [u64; 12] = [
-        777u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        777u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     assert_true(|sel|::selected_declarations(@mutable st, @bad_kind[..], 1u64) == 2u64);
 }
@@ -418,57 +491,107 @@ public machine test_family_record_binary_search_and_term_rewrites()
     assert_true((wit.scalar_kind == 1u64) && (wit.qualification == 0u64));
 
     // Build FamilyTerm: (2 * Name(10)) + (Name(20) - 1)
-    mutable src: |fam|::FamilyTermArena = |fam|::empty_term_arena();
-    let n_two: u64 = |fam|::push_term(@mutable src, |fam|::FamilyTermNode { kind: 2u64, payload: 2u64, op: 0u64, left: 0u64, right: 0u64 });
-    let n_sym10: u64 = |fam|::push_term(@mutable src, |fam|::FamilyTermNode { kind: 3u64, payload: 10u64, op: 0u64, left: 0u64, right: 0u64 });
-    let n_mul: u64 = |fam|::push_term(@mutable src, |fam|::FamilyTermNode { kind: 4u64, payload: 0u64, op: 2u64, left: n_two, right: n_sym10 });
-    let n_sym20: u64 = |fam|::push_term(@mutable src, |fam|::FamilyTermNode { kind: 3u64, payload: 20u64, op: 0u64, left: 0u64, right: 0u64 });
-    let n_one: u64 = |fam|::push_term(@mutable src, |fam|::FamilyTermNode { kind: 2u64, payload: 1u64, op: 0u64, left: 0u64, right: 0u64 });
-    let n_sub: u64 = |fam|::push_term(@mutable src, |fam|::FamilyTermNode { kind: 4u64, payload: 0u64, op: 1u64, left: n_sym20, right: n_one });
-    let n_add: u64 = |fam|::push_term(@mutable src, |fam|::FamilyTermNode { kind: 4u64, payload: 0u64, op: 0u64, left: n_mul, right: n_sub });
+    mutable src_nodes: [|fam|::FamilyTermNode; 7];
+    src_nodes[0u64] = |fam|::FamilyTermNode { kind: 2u64, payload: 2u64, op: 0u64, left: 0u64, right: 0u64 };
+    src_nodes[1u64] = |fam|::FamilyTermNode {
+        kind: 3u64,
+        payload: 10u64,
+        op: 0u64,
+        left: 0u64,
+        right: 0u64
+    };
+    src_nodes[2u64] = |fam|::FamilyTermNode { kind: 4u64, payload: 0u64, op: 2u64, left: 0u64, right: 1u64 };
+    src_nodes[3u64] = |fam|::FamilyTermNode {
+        kind: 3u64,
+        payload: 20u64,
+        op: 0u64,
+        left: 0u64,
+        right: 0u64
+    };
+    src_nodes[4u64] = |fam|::FamilyTermNode { kind: 2u64, payload: 1u64, op: 0u64, left: 0u64, right: 0u64 };
+    src_nodes[5u64] = |fam|::FamilyTermNode { kind: 4u64, payload: 0u64, op: 1u64, left: 3u64, right: 4u64 };
+    src_nodes[6u64] = |fam|::FamilyTermNode { kind: 4u64, payload: 0u64, op: 0u64, left: 2u64, right: 5u64 };
+    let n_add: u64 = 6u64;
 
     // Lowering to evidence BEFORE mapping names must reject Name leaf (4).
-    mutable ev_fail: |fam|::EvidenceArena = |fam|::empty_evidence_arena();
-    let r_fail: |fam|::LowerResult = |fam|::try_to_evidence(@src, @mutable ev_fail, n_add);
+    mutable ev_fail_nodes: [|fam|::EvidenceTermNode; 16];
+    mutable ev_fail_count: u64 = 0u64;
+    mutable mapped_scratch: [u64; 16];
+    let r_fail: |fam|::LowerResult = |fam|::try_to_evidence_slices(
+        @src_nodes[..],
+        7u64,
+        @mutable ev_fail_nodes[..],
+        @mutable ev_fail_count,
+        @mutable mapped_scratch[..],
+        n_add
+    );
     assert_true(r_fail.status == 4u64);
 
     // Pre-populate replacement leaves in dst: Index(0) at 0, Payload(3) at 1.
-    mutable dst: |fam|::FamilyTermArena = |fam|::empty_term_arena();
-    let rep10: u64 = |fam|::push_term(@mutable dst, |fam|::FamilyTermNode { kind: 0u64, payload: 0u64, op: 0u64, left: 0u64, right: 0u64 });
-    let rep20: u64 = |fam|::push_term(@mutable dst, |fam|::FamilyTermNode { kind: 1u64, payload: 3u64, op: 0u64, left: 0u64, right: 0u64 });
+    mutable dst_nodes: [|fam|::FamilyTermNode; 16];
+    dst_nodes[0u64] = |fam|::FamilyTermNode { kind: 0u64, payload: 0u64, op: 0u64, left: 0u64, right: 0u64 };
+    dst_nodes[1u64] = |fam|::FamilyTermNode { kind: 1u64, payload: 3u64, op: 0u64, left: 0u64, right: 0u64 };
     let subs: [|fam|::NameSubstitution; 4] = [
-        |fam|::NameSubstitution { symbol: 10u64, replacement_node: rep10 },
-        |fam|::NameSubstitution { symbol: 20u64, replacement_node: rep20 },
+        |fam|::NameSubstitution { symbol: 10u64, replacement_node: 0u64 },
+        |fam|::NameSubstitution { symbol: 20u64, replacement_node: 1u64 },
         |fam|::NameSubstitution { symbol: 0u64, replacement_node: 0u64 },
         |fam|::NameSubstitution { symbol: 0u64, replacement_node: 0u64 }
     ];
 
     // Partial substitution missing symbol 20 fails with UnboundName (1).
-    mutable dst_bad: |fam|::FamilyTermArena = dst;
-    let r_unbound: |fam|::LowerResult = |fam|::map_names(@src, @mutable dst_bad, @subs[..], 1u64, n_add);
+    mutable dst_bad_nodes: [|fam|::FamilyTermNode; 16] = dst_nodes;
+    mutable dst_bad_count: u64 = 2u64;
+    let r_unbound: |fam|::LowerResult = |fam|::map_names_slices(
+        @src_nodes[..],
+        7u64,
+        @mutable dst_bad_nodes[..],
+        @mutable dst_bad_count,
+        @mutable mapped_scratch[..],
+        @subs[..],
+        1u64,
+        n_add
+    );
     assert_true(r_unbound.status == 1u64);
 
-    // Full substitution succeeds and lowers cleanly to EvidenceArena.
-    let r_map: |fam|::LowerResult = |fam|::map_names(@src, @mutable dst, @subs[..], 2u64, n_add);
+    // Full substitution succeeds and lowers cleanly to EvidenceTermNode slices.
+    mutable dst_count: u64 = 2u64;
+    let r_map: |fam|::LowerResult = |fam|::map_names_slices(
+        @src_nodes[..],
+        7u64,
+        @mutable dst_nodes[..],
+        @mutable dst_count,
+        @mutable mapped_scratch[..],
+        @subs[..],
+        2u64,
+        n_add
+    );
     assert_true(r_map.status == 0u64);
 
-    mutable ev: |fam|::EvidenceArena = |fam|::empty_evidence_arena();
-    let r_ev: |fam|::LowerResult = |fam|::try_to_evidence(@dst, @mutable ev, r_map.root);
+    mutable ev_nodes: [|fam|::EvidenceTermNode; 16];
+    mutable ev_count: u64 = 0u64;
+    let r_ev: |fam|::LowerResult = |fam|::try_to_evidence_slices(
+        @dst_nodes[..],
+        dst_count,
+        @mutable ev_nodes[..],
+        @mutable ev_count,
+        @mutable mapped_scratch[..],
+        r_map.root
+    );
     assert_true((r_ev.status == 0u64) && (r_ev.root < 16u64));
     match r_ev.root < 16u64 {
         true -> {
-            let root_node: |fam|::EvidenceTermNode = ev.nodes[r_ev.root];
+            let root_node: |fam|::EvidenceTermNode = ev_nodes[r_ev.root];
             assert_true((root_node.kind == 2u64) && (root_node.op == 0u64));
             match (root_node.left < 16u64) && (root_node.right < 16u64) {
                 true -> {
-                    let left_mul: |fam|::EvidenceTermNode = ev.nodes[root_node.left];
-                    let right_sub: |fam|::EvidenceTermNode = ev.nodes[root_node.right];
+                    let left_mul: |fam|::EvidenceTermNode = ev_nodes[root_node.left];
+                    let right_sub: |fam|::EvidenceTermNode = ev_nodes[root_node.right];
                     assert_true((left_mul.kind == 2u64) && (left_mul.op == 2u64));
                     assert_true((right_sub.kind == 2u64) && (right_sub.op == 1u64));
                     match (left_mul.right < 16u64) && (right_sub.left < 16u64) {
                         true -> {
-                            let l_rhs: |fam|::EvidenceTermNode = ev.nodes[left_mul.right];
-                            let r_lhs: |fam|::EvidenceTermNode = ev.nodes[right_sub.left];
+                            let l_rhs: |fam|::EvidenceTermNode = ev_nodes[left_mul.right];
+                            let r_lhs: |fam|::EvidenceTermNode = ev_nodes[right_sub.left];
                             assert_true((l_rhs.kind == 0u64) && (l_rhs.payload == 1u64));
                             assert_true((r_lhs.kind == 0u64) && (r_lhs.payload == 103u64));
                         },
@@ -491,10 +614,8 @@ public machine test_family_record_binary_search_and_term_rewrites()
 public machine test_wired_subjects_and_families_entrypoints()
     satisfies Stage05SupplySubjectsAndFamiliesTests::run
     crashes? Trap {
-    mutable world: |dom|::DomainWorld = |entrypoints|::empty_world();
-    assert_true(!|entrypoints|::is_admitted_index(@world, 0u64));
-    world.admitted_mask = 1u64;
-    assert_true(|entrypoints|::is_admitted_index(@world, 0u64));
+    let counters: |dom|::DomainWorldCounters = |entrypoints|::empty_domain_world_counters();
+    assert_true(counters.declared_instances == 0u64 && counters.stack_allocations == 0u64);
 
     mutable fam_rec: |fam|::FamilyRecord = |entrypoints|::empty_family_record(1u64, 2u64);
     assert_true(|entrypoints|::family_arity(@fam_rec) == 0u64);

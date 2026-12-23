@@ -433,16 +433,6 @@ public machine representation_read_authorized_into(
     }
 }
 
-public machine representation_read_authorized(
-    root: ValueDesc,
-    domain_table: @[DomainInfo],
-    records: @[RecordShapeDesc]
-) -> u64 {
-    mutable pending: [ValueDesc; 16];
-    mutable visited: [bool8; 16];
-    representation_read_authorized_into(root, domain_table, records, @mutable pending[..], @mutable visited[..])
-}
-
 machine check_zero_domains_loop(
     domains: @[u64],
     count: u64,
@@ -750,17 +740,6 @@ public machine check_zero_established_into(
                 }
             }
     }
-}
-
-public machine check_zero_established(
-    root: ValueDesc,
-    is_establishment: bool8,
-    domain_table: @[DomainInfo],
-    records: @[RecordShapeDesc]
-) -> u64 {
-    mutable pending: [ZeroItem; 16];
-    mutable visited: [bool8; 32];
-    check_zero_established_into(root, is_establishment, domain_table, records, @mutable pending[..], @mutable visited[..])
 }
 
 machine domain_needs_field_construction_loop(

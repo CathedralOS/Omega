@@ -125,10 +125,12 @@ public machine test_authorized_and_representation_reads()
         domain_count: 0u64,
         domains: [0u64, 0u64, 0u64, 0u64]
     };
-    assert_true(|auth|::representation_read_authorized(v_ok, @domains[..], @records[..]) == |auth|::auth_ok());
-    assert_true(|auth|::representation_read_authorized(v_pl, @domains[..], @records[..]) == |auth|::err_planned_read());
-    assert_true(|auth|::representation_read_authorized(v_op, @domains[..], @records[..]) == |auth|::err_opaque_rep_read());
-    assert_true(|auth|::representation_read_authorized(v_rf, @domains[..], @records[..]) == |auth|::err_unserved_rep_read());
+    mutable rep_pending: [|auth|::ValueDesc; 16];
+    mutable rep_visited: [bool8; 16];
+    assert_true(|auth|::representation_read_authorized_into(v_ok, @domains[..], @records[..], @mutable rep_pending[..], @mutable rep_visited[..]) == |auth|::auth_ok());
+    assert_true(|auth|::representation_read_authorized_into(v_pl, @domains[..], @records[..], @mutable rep_pending[..], @mutable rep_visited[..]) == |auth|::err_planned_read());
+    assert_true(|auth|::representation_read_authorized_into(v_op, @domains[..], @records[..], @mutable rep_pending[..], @mutable rep_visited[..]) == |auth|::err_opaque_rep_read());
+    assert_true(|auth|::representation_read_authorized_into(v_rf, @domains[..], @records[..], @mutable rep_pending[..], @mutable rep_visited[..]) == |auth|::err_unserved_rep_read());
 }
 
 public machine test_zero_established_and_field_construction()
@@ -197,11 +199,13 @@ public machine test_zero_established_and_field_construction()
         domains: [0u64, 0u64, 0u64, 0u64]
     };
 
-    assert_true(|auth|::check_zero_established(empty_v, true, @domains[..], @records[..]) == |auth|::auth_ok());
-    assert_true(|auth|::check_zero_established(sh_view_v, true, @domains[..], @records[..]) == |auth|::auth_ok());
-    assert_true(|auth|::check_zero_established(erased_v, true, @domains[..], @records[..]) == |auth|::err_zero_erased_witness());
-    assert_true(|auth|::check_zero_established(mut_view_v, true, @domains[..], @records[..]) == |auth|::err_zero_mutable_view());
-    assert_true(|auth|::check_zero_established(restricted_rec, false, @domains[..], @records[..]) == |auth|::err_zero_authority());
+    mutable zero_pending: [|auth|::ZeroItem; 16];
+    mutable zero_visited: [bool8; 32];
+    assert_true(|auth|::check_zero_established_into(empty_v, true, @domains[..], @records[..], @mutable zero_pending[..], @mutable zero_visited[..]) == |auth|::auth_ok());
+    assert_true(|auth|::check_zero_established_into(sh_view_v, true, @domains[..], @records[..], @mutable zero_pending[..], @mutable zero_visited[..]) == |auth|::auth_ok());
+    assert_true(|auth|::check_zero_established_into(erased_v, true, @domains[..], @records[..], @mutable zero_pending[..], @mutable zero_visited[..]) == |auth|::err_zero_erased_witness());
+    assert_true(|auth|::check_zero_established_into(mut_view_v, true, @domains[..], @records[..], @mutable zero_pending[..], @mutable zero_visited[..]) == |auth|::err_zero_mutable_view());
+    assert_true(|auth|::check_zero_established_into(restricted_rec, false, @domains[..], @records[..], @mutable zero_pending[..], @mutable zero_visited[..]) == |auth|::err_zero_authority());
 
     // Standalone predicated scalar fails establishment; plain scalar needs no field construction.
     let pred_scalar: |auth|::ValueDesc = |auth|::ValueDesc {
@@ -211,7 +215,7 @@ public machine test_zero_established_and_field_construction()
         domain_count: 1u64,
         domains: [2u64, 0u64, 0u64, 0u64]
     };
-    assert_true(|auth|::check_zero_established(pred_scalar, true, @domains[..], @records[..]) == |auth|::err_zero_unestablished_domain());
+    assert_true(|auth|::check_zero_established_into(pred_scalar, true, @domains[..], @records[..], @mutable zero_pending[..], @mutable zero_visited[..]) == |auth|::err_zero_unestablished_domain());
     assert_true(!|auth|::zero_needs_field_construction(plain_scalar(), @domains[..], @records[..]));
     assert_true(|auth|::zero_needs_field_construction(restricted_rec, @domains[..], @records[..]));
 }
@@ -404,10 +408,6 @@ public machine test_authority_unbounded_rep_read_and_zero_established_into()
         domain_count: 0u64,
         domains: [0u64, 0u64, 0u64, 0u64]
     };
-
-    // Legacy 16-slot wrappers now fail closed with err_capacity() instead of silently admitting!
-    assert_true(|auth|::representation_read_authorized(root, @domains[..], @records[..]) == |auth|::err_capacity());
-    assert_true(|auth|::check_zero_established(root, true, @domains[..], @records[..]) == |auth|::err_capacity());
 
     // Caller-owned 64-slot pending and 40/80-slot visited slices admit the 40-record cycle cleanly.
     mutable rep_pending: [|auth|::ValueDesc; 64];
