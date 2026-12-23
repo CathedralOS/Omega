@@ -35,28 +35,60 @@ machine require_true(
     }
 }
 
-machine make_valid_input(
-) -> |ta|::ValidateActivationsInput
+data TestActivationsFixture [copy] {
+    reach_target: u64;
+    profile_target: u64;
+    plan_count: u64;
+    plans: [|ta|::FlatRuntimePlanRow; 4];
+    methods: [|ta|::ProviderMethodRow; 4];
+    demand_count: u64;
+    demands: [|ta|::FlatTaskActivationDemand; 4];
+    args: [|ta|::ArgumentShape; 4];
+    crossings: [|ta|::FlatSuspensionCrossingRow; 4];
+    carries: [|ta|::FlatLiveCarryRow; 4];
+    claims: [u64; 4];
+}
+
+machine make_valid_fixture(
+) -> TestActivationsFixture
     reaches none {
-    mutable inp: |ta|::ValidateActivationsInput;
-    inp.reach_target = 1;
-    inp.profile_target = 1;
+    mutable fx: TestActivationsFixture;
+    fx.reach_target = 1;
+    fx.profile_target = 1;
 
     // Runtime plan matching owner=10, pkg=20, req=30 with 1 covering row
-    inp.plans[0].trait_name = 10;
-    inp.plans[0].trait_pkg = 20;
-    inp.plans[0].report_fingerprint = 777;
-    inp.plans[0].method_count = 1;
-    inp.plans[0].methods[0] = |ta|::ProviderMethodRow {
+    fx.plans[0] = |ta|::FlatRuntimePlanRow {
+        trait_name: 10,
+        trait_pkg: 20,
+        report_fingerprint: 777,
+        method_start: 0,
+        method_count: 1
+    };
+    fx.methods[0] = |ta|::ProviderMethodRow {
         requirement_owner: 10,
         requirement_owner_pkg: 20,
         requirement_identity: 30,
         covering_row_count: 1
     };
-    inp.plan_count = 1;
+    fx.plan_count = 1;
 
-    // Demand 0: TaskRuntime Fixed, 3 args (1B align 1, 8B align 8, 2B align 2 -> padded to 24B align 8), suspending with 2 crossings
-    mutable d0: |ta|::TaskActivationDemand;
+    // Args for demand 0: 1B align 1, 8B align 8, 2B align 2 -> padded to 24B align 8
+    fx.args[0] = |ta|::ArgumentShape { bytes: 1, alignment: 1 };
+    fx.args[1] = |ta|::ArgumentShape { bytes: 8, alignment: 8 };
+    fx.args[2] = |ta|::ArgumentShape { bytes: 2, alignment: 2 };
+
+    // Claims + carries + crossings for demand 0 (2 crossings)
+    fx.claims[0] = 5;
+    fx.claims[1] = 6;
+    fx.claims[2] = 7;
+    fx.carries[0] = |ta|::FlatLiveCarryRow { place: 1, value_type: 11, claim_start: 0, claim_count: 2 };
+    fx.carries[1] = |ta|::FlatLiveCarryRow { place: 2, value_type: 12, claim_start: 2, claim_count: 1 };
+    fx.carries[2] = |ta|::FlatLiveCarryRow { place: 1, value_type: 11, claim_start: 0, claim_count: 0 };
+    fx.crossings[0] = |ta|::FlatSuspensionCrossingRow { identity: 10, carry_start: 0, carry_count: 2 };
+    fx.crossings[1] = |ta|::FlatSuspensionCrossingRow { identity: 20, carry_start: 2, carry_count: 1 };
+
+    // Demand 0: TaskRuntime Fixed, 3 args, suspending with 2 crossings
+    mutable d0: |ta|::FlatTaskActivationDemand;
     d0.origin = |ta|::ORIGIN_TASK_RUNTIME;
     d0.storage = |ta|::STORAGE_FIXED;
     d0.runtime = |ta|::TaskRuntimeSelection {
@@ -68,37 +100,14 @@ machine make_valid_input(
     d0.root_frame = 1;
     d0.contract_fingerprint = 100;
     d0.entry_fingerprint = 200;
+    d0.arg_start = 0;
     d0.arg_count = 3;
-    d0.args[0] = |ta|::ArgumentShape { bytes: 1, alignment: 1 };
-    d0.args[1] = |ta|::ArgumentShape { bytes: 8, alignment: 8 };
-    d0.args[2] = |ta|::ArgumentShape { bytes: 2, alignment: 2 };
     d0.may_suspend = true;
+    d0.crossing_start = 0;
     d0.crossing_count = 2;
-    d0.crossings[0].identity = 10;
-    d0.crossings[0].carry_count = 2;
-    d0.crossings[0].carries[0] = |ta|::LiveCarryRow {
-        place: 1,
-        value_type: 11,
-        claim_count: 2,
-        claims: [5, 6, 0, 0]
-    };
-    d0.crossings[0].carries[1] = |ta|::LiveCarryRow {
-        place: 2,
-        value_type: 12,
-        claim_count: 1,
-        claims: [7, 0, 0, 0]
-    };
-    d0.crossings[1].identity = 20;
-    d0.crossings[1].carry_count = 1;
-    d0.crossings[1].carries[0] = |ta|::LiveCarryRow {
-        place: 1,
-        value_type: 11,
-        claim_count: 0,
-        claims: [0, 0, 0, 0]
-    };
 
     // Demand 1: Caller Split (allowed for Caller origin!)
-    mutable d1: |ta|::TaskActivationDemand;
+    mutable d1: |ta|::FlatTaskActivationDemand;
     d1.origin = |ta|::ORIGIN_CALLER;
     d1.storage = |ta|::STORAGE_SPLIT;
     d1.caller_boundary_reached = true;
@@ -111,15 +120,38 @@ machine make_valid_input(
     d1.may_suspend = false;
 
     // Demand 2: Unreached Caller (skipped even with invalid fields)
-    mutable d2: |ta|::TaskActivationDemand;
+    mutable d2: |ta|::FlatTaskActivationDemand;
     d2.origin = |ta|::ORIGIN_CALLER;
     d2.caller_boundary_reached = false;
 
-    inp.demands[0] = d0;
-    inp.demands[1] = d1;
-    inp.demands[2] = d2;
-    inp.demand_count = 3;
-    inp
+    fx.demands[0] = d0;
+    fx.demands[1] = d1;
+    fx.demands[2] = d2;
+    fx.demand_count = 3;
+    fx
+}
+
+machine run_fixture(
+    fx: @TestActivationsFixture
+) -> u64
+    reaches none {
+    mutable scratch_fields: [|ta|::TaskArgumentExtent; 4];
+    mutable u64_scratch: [u64; 4];
+    |ta|::validate_task_activations_csr(
+        fx.reach_target,
+        fx.profile_target,
+        @fx.plans[..],
+        fx.plan_count,
+        @fx.methods[..],
+        @fx.demands[..],
+        fx.demand_count,
+        @fx.args[..],
+        @fx.crossings[..],
+        @fx.carries[..],
+        @fx.claims[..],
+        @mutable scratch_fields[..],
+        @mutable u64_scratch[..]
+    )
 }
 
 public machine test_argument_packing_and_crossings()
@@ -127,49 +159,51 @@ public machine test_argument_packing_and_crossings()
     crashes? Trap
     reaches none {
     // 1. Argument packing offsets & trailing alignment
-    let inp: |ta|::ValidateActivationsInput = make_valid_input();
-    let lay: |ta|::TaskArgumentLayout = |ta|::pack_task_argument_layout(@inp.demands[0].args[..], 3);
-    require_true(lay.status == |ta|::TA_OK && lay.alignment == 8 && lay.bytes == 24);
-    require_true(lay.fields[0].offset == 0 && lay.fields[1].offset == 8 && lay.fields[2].offset == 16);
-    require_true(|ta|::verify_canonical_argument_layout(@lay) == |ta|::TA_OK);
+    let fx: TestActivationsFixture = make_valid_fixture();
+    mutable fields: [|ta|::TaskArgumentExtent; 4];
+    let lay: |ta|::TaskArgumentLayoutHeader = |ta|::pack_task_argument_layout_into(@fx.args[..], 0, 3, @mutable fields[..]);
+    require_true(lay.status == |ta|::TA_OK && lay.alignment == 8 && lay.bytes == 24 && lay.field_count == 3);
+    require_true(fields[0].offset == 0 && fields[1].offset == 8 && fields[2].offset == 16);
+    require_true(|ta|::verify_canonical_argument_layout_slice(lay.bytes, lay.alignment, @fields[..], lay.field_count) == |ta|::TA_OK);
 
     // Tampered field offset fails in-place canonical check
-    mutable bad_lay: |ta|::TaskArgumentLayout = lay;
-    bad_lay.fields[1].offset = 4;
-    require_true(|ta|::verify_canonical_argument_layout(@bad_lay) == |ta|::TA_ERR_LAYOUT_NOT_CANONICAL);
+    mutable bad_fields: [|ta|::TaskArgumentExtent; 4] = fields;
+    bad_fields[1].offset = 4;
+    require_true(|ta|::verify_canonical_argument_layout_slice(lay.bytes, lay.alignment, @bad_fields[..], lay.field_count) == |ta|::TA_ERR_LAYOUT_NOT_CANONICAL);
 
     // Non-power-of-two & over-bound alignment refused
-    mutable bad_args: [|ta|::ArgumentShape; 8];
+    mutable bad_args: [|ta|::ArgumentShape; 4];
     bad_args[0] = |ta|::ArgumentShape { bytes: 4, alignment: 3 };
-    require_true(|ta|::pack_task_argument_layout(@bad_args[..], 1).status == |ta|::TA_ERR_ALIGN_NOT_POW2);
+    require_true(|ta|::pack_task_argument_layout_into(@bad_args[..], 0, 1, @mutable fields[..]).status == |ta|::TA_ERR_ALIGN_NOT_POW2);
     bad_args[0] = |ta|::ArgumentShape { bytes: 4, alignment: 131072 };
-    require_true(|ta|::pack_task_argument_layout(@bad_args[..], 1).status == |ta|::TA_ERR_ALIGN_EXCEEDS_BOUND);
+    require_true(|ta|::pack_task_argument_layout_into(@bad_args[..], 0, 1, @mutable fields[..]).status == |ta|::TA_ERR_ALIGN_EXCEEDS_BOUND);
 
     // 2. Crossing identities & ordering & duplicate live place / claim checks
-    require_true(|ta|::validate_crossing_identities(@inp.demands[0].crossings[..], 2) == |ta|::TA_OK);
-    require_true(|ta|::validate_crossings(true, @inp.demands[0].crossings[..], 2) == |ta|::TA_OK);
+    mutable u64_scratch: [u64; 4];
+    require_true(|ta|::validate_crossing_identities_csr(@fx.crossings[..], 0, 2, @fx.carries[..], @fx.claims[..]) == |ta|::TA_OK);
+    require_true(|ta|::validate_crossings_csr_indexed_into(true, @fx.crossings[..], 0, 2, @fx.carries[..], @fx.claims[..], @mutable u64_scratch[..]) == |ta|::TA_OK);
 
-    mutable bad_cr: [|ta|::SuspensionCrossingRow; 8] = inp.demands[0].crossings;
-    bad_cr[0].carries[0].claims[1] = 0;
-    require_true(|ta|::validate_crossing_identities(@bad_cr[..], 2) == |ta|::TA_ERR_ZERO_CARRY_CLAIM);
+    mutable bad_claims: [u64; 4] = fx.claims;
+    bad_claims[1] = 0;
+    require_true(|ta|::validate_crossing_identities_csr(@fx.crossings[..], 0, 2, @fx.carries[..], @bad_claims[..]) == |ta|::TA_ERR_ZERO_CARRY_CLAIM);
 
-    bad_cr = inp.demands[0].crossings;
-    bad_cr[0].carries[0].claims[1] = 5;
-    require_true(|ta|::validate_crossings(true, @bad_cr[..], 2) == |ta|::TA_ERR_DUPLICATE_LIVE_CLAIM);
+    bad_claims = fx.claims;
+    bad_claims[1] = 5;
+    require_true(|ta|::validate_crossings_csr_indexed_into(true, @fx.crossings[..], 0, 2, @fx.carries[..], @bad_claims[..], @mutable u64_scratch[..]) == |ta|::TA_ERR_DUPLICATE_LIVE_CLAIM);
 
-    bad_cr = inp.demands[0].crossings;
-    bad_cr[0].carries[1].place = 1;
-    require_true(|ta|::validate_crossings(true, @bad_cr[..], 2) == |ta|::TA_ERR_DUPLICATE_LIVE_PLACE);
+    mutable bad_carries: [|ta|::FlatLiveCarryRow; 4] = fx.carries;
+    bad_carries[1].place = 1;
+    require_true(|ta|::validate_crossings_csr_indexed_into(true, @fx.crossings[..], 0, 2, @bad_carries[..], @fx.claims[..], @mutable u64_scratch[..]) == |ta|::TA_ERR_DUPLICATE_LIVE_PLACE);
 
-    bad_cr = inp.demands[0].crossings;
+    mutable bad_cr: [|ta|::FlatSuspensionCrossingRow; 4] = fx.crossings;
     bad_cr[1].identity = 10;
-    require_true(|ta|::validate_crossings(true, @bad_cr[..], 2) == |ta|::TA_ERR_DUPLICATE_CROSSING);
+    require_true(|ta|::validate_crossings_csr_indexed_into(true, @bad_cr[..], 0, 2, @fx.carries[..], @fx.claims[..], @mutable u64_scratch[..]) == |ta|::TA_ERR_DUPLICATE_CROSSING);
 
     bad_cr[1].identity = 5;
-    require_true(|ta|::validate_crossings(true, @bad_cr[..], 2) == |ta|::TA_ERR_CROSSING_ORDER);
+    require_true(|ta|::validate_crossings_csr_indexed_into(true, @bad_cr[..], 0, 2, @fx.carries[..], @fx.claims[..], @mutable u64_scratch[..]) == |ta|::TA_ERR_CROSSING_ORDER);
 
-    require_true(|ta|::validate_crossings(true, @inp.demands[0].crossings[..], 0) == |ta|::TA_ERR_SUSPEND_NO_CROSSINGS);
-    require_true(|ta|::validate_crossings(false, @inp.demands[0].crossings[..], 1) == |ta|::TA_ERR_NONSUSPEND_HAS_CROSSINGS);
+    require_true(|ta|::validate_crossings_csr_indexed_into(true, @fx.crossings[..], 0, 0, @fx.carries[..], @fx.claims[..], @mutable u64_scratch[..]) == |ta|::TA_ERR_SUSPEND_NO_CROSSINGS);
+    require_true(|ta|::validate_crossings_csr_indexed_into(false, @fx.crossings[..], 0, 1, @fx.carries[..], @fx.claims[..], @mutable u64_scratch[..]) == |ta|::TA_ERR_NONSUSPEND_HAS_CROSSINGS);
 }
 
 public machine test_validate_task_activations()
@@ -177,81 +211,82 @@ public machine test_validate_task_activations()
     crashes? Trap
     reaches none {
     // 1. Empty demands fast path (even with mismatched targets!)
-    mutable empty: |ta|::ValidateActivationsInput;
+    mutable empty: TestActivationsFixture;
     empty.reach_target = 1;
     empty.profile_target = 2;
-    require_true(|ta|::validate_task_activations(@empty) == |ta|::TA_OK);
+    require_true(run_fixture(@empty) == |ta|::TA_OK);
 
     // 2. Valid full batch
-    let valid: |ta|::ValidateActivationsInput = make_valid_input();
-    require_true(|ta|::validate_task_activations(@valid) == |ta|::TA_OK);
+    let valid: TestActivationsFixture = make_valid_fixture();
+    require_true(run_fixture(@valid) == |ta|::TA_OK);
 
     // 3. Target mismatch
-    mutable bad_t: |ta|::ValidateActivationsInput = make_valid_input();
+    mutable bad_t: TestActivationsFixture = make_valid_fixture();
     bad_t.profile_target = 9;
-    require_true(|ta|::validate_task_activations(@bad_t) == |ta|::TA_ERR_TARGET_MISMATCH);
+    require_true(run_fixture(@bad_t) == |ta|::TA_ERR_TARGET_MISMATCH);
 
     // 4. Split storage refused on TaskRuntime
-    mutable split_rt: |ta|::ValidateActivationsInput = make_valid_input();
+    mutable split_rt: TestActivationsFixture = make_valid_fixture();
     split_rt.demands[0].storage = |ta|::STORAGE_SPLIT;
-    require_true(|ta|::validate_task_activations(@split_rt) == |ta|::TA_ERR_SPLIT_TASK_RUNTIME_UNSUPPORTED);
+    require_true(run_fixture(@split_rt) == |ta|::TA_ERR_SPLIT_TASK_RUNTIME_UNSUPPORTED);
 
     // 5. Caller prepared worker mismatch
-    mutable bad_caller: |ta|::ValidateActivationsInput = make_valid_input();
+    mutable bad_caller: TestActivationsFixture = make_valid_fixture();
     bad_caller.demands[1].prepared_worker_entry_id = 99;
-    require_true(|ta|::validate_task_activations(@bad_caller) == |ta|::TA_ERR_CALLER_PREPARED_MISMATCH);
+    require_true(run_fixture(@bad_caller) == |ta|::TA_ERR_CALLER_PREPARED_MISMATCH);
 
     // 6. Runtime provider refusals: out of scope, multiple plans, multiple methods, covering rows != 1, zero fp
-    mutable oos: |ta|::ValidateActivationsInput = make_valid_input();
+    mutable oos: TestActivationsFixture = make_valid_fixture();
     oos.demands[0].runtime.requirement_in_scope = false;
-    require_true(|ta|::validate_task_activations(@oos) == |ta|::TA_ERR_RUNTIME_NO_PLAN);
+    require_true(run_fixture(@oos) == |ta|::TA_ERR_RUNTIME_NO_PLAN);
 
-    mutable dup_p: |ta|::ValidateActivationsInput = make_valid_input();
+    mutable dup_p: TestActivationsFixture = make_valid_fixture();
     dup_p.plans[1] = dup_p.plans[0];
     dup_p.plan_count = 2;
-    require_true(|ta|::validate_task_activations(@dup_p) == |ta|::TA_ERR_RUNTIME_MULTIPLE_PLANS);
+    require_true(run_fixture(@dup_p) == |ta|::TA_ERR_RUNTIME_MULTIPLE_PLANS);
 
-    mutable dup_m: |ta|::ValidateActivationsInput = make_valid_input();
-    dup_m.plans[0].methods[1] = dup_m.plans[0].methods[0];
+    mutable dup_m: TestActivationsFixture = make_valid_fixture();
+    dup_m.methods[1] = dup_m.methods[0];
     dup_m.plans[0].method_count = 2;
-    require_true(|ta|::validate_task_activations(@dup_m) == |ta|::TA_ERR_RUNTIME_MULTIPLE_METHODS);
+    require_true(run_fixture(@dup_m) == |ta|::TA_ERR_RUNTIME_MULTIPLE_METHODS);
 
-    mutable bad_cov: |ta|::ValidateActivationsInput = make_valid_input();
-    bad_cov.plans[0].methods[0].covering_row_count = 2;
-    require_true(|ta|::validate_task_activations(@bad_cov) == |ta|::TA_ERR_RUNTIME_COVERING_ROWS);
+    mutable bad_cov: TestActivationsFixture = make_valid_fixture();
+    bad_cov.methods[0].covering_row_count = 2;
+    require_true(run_fixture(@bad_cov) == |ta|::TA_ERR_RUNTIME_COVERING_ROWS);
 
-    mutable zero_fp: |ta|::ValidateActivationsInput = make_valid_input();
+    mutable zero_fp: TestActivationsFixture = make_valid_fixture();
     zero_fp.plans[0].report_fingerprint = 0;
-    require_true(|ta|::validate_task_activations(@zero_fp) == |ta|::TA_ERR_RUNTIME_ZERO_FINGERPRINT);
+    require_true(run_fixture(@zero_fp) == |ta|::TA_ERR_RUNTIME_ZERO_FINGERPRINT);
 
     // 7. Unknown origin and storage tags refused fail-closed
-    mutable bad_origin: |ta|::ValidateActivationsInput = make_valid_input();
+    mutable bad_origin: TestActivationsFixture = make_valid_fixture();
     bad_origin.demands[0].origin = 99;
-    require_true(|ta|::validate_task_activations(@bad_origin) == |ta|::TA_ERR_UNKNOWN_TAG);
+    require_true(run_fixture(@bad_origin) == |ta|::TA_ERR_UNKNOWN_TAG);
 
-    mutable bad_storage: |ta|::ValidateActivationsInput = make_valid_input();
+    mutable bad_storage: TestActivationsFixture = make_valid_fixture();
     bad_storage.demands[0].storage = 99;
-    require_true(|ta|::validate_task_activations(@bad_storage) == |ta|::TA_ERR_UNKNOWN_TAG);
+    require_true(run_fixture(@bad_storage) == |ta|::TA_ERR_UNKNOWN_TAG);
 
-    // 8. Oversized counts refused with TA_ERR_CAPACITY_EXCEEDED instead of clamped
-    mutable over_demands: |ta|::ValidateActivationsInput = make_valid_input();
-    over_demands.demand_count = 9;
-    require_true(|ta|::validate_task_activations(@over_demands) == |ta|::TA_ERR_CAPACITY_EXCEEDED);
+    // 8. Oversized counts/spans refused with TA_ERR_CAPACITY_EXCEEDED instead of clamped
+    mutable over_demands: TestActivationsFixture = make_valid_fixture();
+    over_demands.demand_count = 5;
+    require_true(run_fixture(@over_demands) == |ta|::TA_ERR_CAPACITY_EXCEEDED);
 
-    mutable over_plans: |ta|::ValidateActivationsInput = make_valid_input();
-    over_plans.plan_count = 9;
-    require_true(|ta|::validate_task_activations(@over_plans) == |ta|::TA_ERR_CAPACITY_EXCEEDED);
+    mutable over_plans: TestActivationsFixture = make_valid_fixture();
+    over_plans.plan_count = 5;
+    require_true(run_fixture(@over_plans) == |ta|::TA_ERR_CAPACITY_EXCEEDED);
 
-    mutable over_methods: |ta|::ValidateActivationsInput = make_valid_input();
-    over_methods.plans[0].method_count = 9;
-    require_true(|ta|::validate_task_activations(@over_methods) == |ta|::TA_ERR_CAPACITY_EXCEEDED);
+    mutable over_methods: TestActivationsFixture = make_valid_fixture();
+    over_methods.plans[0].method_count = 5;
+    require_true(run_fixture(@over_methods) == |ta|::TA_ERR_CAPACITY_EXCEEDED);
 
-    mutable over_crossings: |ta|::ValidateActivationsInput = make_valid_input();
-    over_crossings.demands[0].crossing_count = 9;
-    require_true(|ta|::validate_task_activations(@over_crossings) == |ta|::TA_ERR_CAPACITY_EXCEEDED);
+    mutable over_crossings: TestActivationsFixture = make_valid_fixture();
+    over_crossings.demands[0].crossing_count = 5;
+    require_true(run_fixture(@over_crossings) == |ta|::TA_ERR_CAPACITY_EXCEEDED);
 
-    mutable dummy_args: [|ta|::ArgumentShape; 8];
-    require_true(|ta|::pack_task_argument_layout(@dummy_args[..], 9).status == |ta|::TA_ERR_CAPACITY_EXCEEDED);
+    mutable dummy_args: [|ta|::ArgumentShape; 4];
+    mutable dummy_fields: [|ta|::TaskArgumentExtent; 4];
+    require_true(|ta|::pack_task_argument_layout_into(@dummy_args[..], 0, 5, @mutable dummy_fields[..]).status == |ta|::TA_ERR_CAPACITY_EXCEEDED);
 }
 
 machine fill_unbounded_args(
@@ -423,6 +458,7 @@ public machine test_unbounded_task_activations_csr()
     mutable args: [|ta|::ArgumentShape; 12];
     mutable scratch: [|ta|::TaskArgumentExtent; 16];
     mutable small_scratch: [|ta|::TaskArgumentExtent; 4];
+    mutable u64_scratch: [u64; 16];
     mutable plans: [|ta|::FlatRuntimePlanRow; 12];
     mutable methods: [|ta|::ProviderMethodRow; 12];
     mutable claims: [u64; 8];
@@ -437,7 +473,7 @@ public machine test_unbounded_task_activations_csr()
     fill_unbounded_crossings(@mutable crossings[..], 0u64);
     fill_unbounded_demands(@mutable demands[..], 0u64);
 
-    // 1. Packing 12 arguments (> MAX_ARGS = 8) succeeds into caller-owned scratch and verifies canonically.
+    // 1. Packing 12 arguments succeeds into caller-owned scratch and verifies canonically.
     let header: |ta|::TaskArgumentLayoutHeader = |ta|::pack_task_argument_layout_into(@args[..], 0u64, 12u64, @mutable scratch[..]);
     require_true(header.status == |ta|::TA_OK && header.field_count == 12u64 && header.alignment == 8u64 && header.bytes == 56u64);
     require_true(scratch[11].offset == 48u64);
@@ -461,11 +497,12 @@ public machine test_unbounded_task_activations_csr()
         @crossings[..],
         @carries[..],
         @claims[..],
-        @mutable scratch[..]
+        @mutable scratch[..],
+        @mutable u64_scratch[..]
     ) == |ta|::TA_OK);
 
-    // 3. Fail-closed negative twins beyond legacy fixed-8 / fixed-4 boundaries:
-    // Duplicate claim at index 7 (> MAX_CLAIMS = 4).
+    // 3. Fail-closed negative twins on large CSR batches:
+    // Duplicate claim at index 7.
     claims[7] = claims[0];
     require_true(|ta|::validate_task_activations_csr(
         1u64,
@@ -479,11 +516,12 @@ public machine test_unbounded_task_activations_csr()
         @crossings[..],
         @carries[..],
         @claims[..],
-        @mutable scratch[..]
+        @mutable scratch[..],
+        @mutable u64_scratch[..]
     ) == |ta|::TA_ERR_DUPLICATE_LIVE_CLAIM);
     claims[7] = 107u64;
 
-    // Duplicate live place at index 11 (> MAX_CARRIES = 8).
+    // Duplicate live place at index 11.
     carries[11].place = carries[0].place;
     require_true(|ta|::validate_task_activations_csr(
         1u64,
@@ -497,11 +535,12 @@ public machine test_unbounded_task_activations_csr()
         @crossings[..],
         @carries[..],
         @claims[..],
-        @mutable scratch[..]
+        @mutable scratch[..],
+        @mutable u64_scratch[..]
     ) == |ta|::TA_ERR_DUPLICATE_LIVE_PLACE);
     carries[11].place = 12u64;
 
-    // Out-of-order crossing at index 11 (> MAX_CROSSINGS = 8).
+    // Out-of-order crossing at index 11.
     crossings[11].identity = 19u64;
     require_true(|ta|::validate_task_activations_csr(
         1u64,
@@ -515,7 +554,8 @@ public machine test_unbounded_task_activations_csr()
         @crossings[..],
         @carries[..],
         @claims[..],
-        @mutable scratch[..]
+        @mutable scratch[..],
+        @mutable u64_scratch[..]
     ) == |ta|::TA_ERR_CROSSING_ORDER);
     crossings[11].identity = 21u64;
 
@@ -533,11 +573,12 @@ public machine test_unbounded_task_activations_csr()
         @crossings[..],
         @carries[..],
         @claims[..],
-        @mutable scratch[..]
+        @mutable scratch[..],
+        @mutable u64_scratch[..]
     ) == |ta|::TA_ERR_CAPACITY_EXCEEDED);
     plans[11].method_count = 1u64;
 
-    // Duplicate matching runtime plan beyond index 8 refuses fail-closed.
+    // Duplicate matching runtime plan refuses fail-closed.
     plans[0].trait_name = 111u64;
     methods[0].requirement_owner = 111u64;
     require_true(|ta|::validate_task_activations_csr(
@@ -552,7 +593,8 @@ public machine test_unbounded_task_activations_csr()
         @crossings[..],
         @carries[..],
         @claims[..],
-        @mutable scratch[..]
+        @mutable scratch[..],
+        @mutable u64_scratch[..]
     ) == |ta|::TA_ERR_RUNTIME_MULTIPLE_PLANS);
 }
 
@@ -570,7 +612,6 @@ public machine test_crossings_csr_indexed_48_sorted_and_reversed()
     let crossing: [|ta|::FlatSuspensionCrossingRow; 1] = [|ta|::FlatSuspensionCrossingRow { identity: 1u64, carry_start: 0u64, carry_count: 48u64 }];
 
     // 1. Strictly sorted 48 carries + 48 claims pass in O(N) even with zero scratch!
-    require_true(|ta|::validate_crossings_csr(true, @crossing[..], 0u64, 1u64, @sorted_carries[..], @sorted_claims[..]) == |ta|::TA_OK);
     require_true(|ta|::validate_crossings_csr_indexed_into(
         true,
         @crossing[..],

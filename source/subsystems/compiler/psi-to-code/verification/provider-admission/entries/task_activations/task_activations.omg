@@ -9,14 +9,6 @@ validation modules:
 All loops are structurally total (`terminates by`, zero `terminates?`).
 */
 
-public const MAX_ARGS: u64 = 8;
-public const MAX_CROSSINGS: u64 = 8;
-public const MAX_CARRIES: u64 = 8;
-public const MAX_CLAIMS: u64 = 4;
-public const MAX_PLANS: u64 = 8;
-public const MAX_METHODS: u64 = 8;
-public const MAX_DEMANDS: u64 = 8;
-
 public const MAX_TASK_ARGUMENT_ALIGNMENT: u64 = 65536;
 public const MAX_SAFE_EXTENT: u64 = 1099511627776; // 1 TiB bound for exact u64 arithmetic
 
@@ -75,32 +67,11 @@ public data TaskArgumentLayoutHeader [copy] {
     field_count: u64;
 }
 
-public data TaskArgumentLayout [copy] {
-    status: u64;
-    bytes: u64;
-    alignment: u64;
-    field_count: u64;
-    fields: [TaskArgumentExtent; 8];
-}
-
-public data LiveCarryRow [copy] {
-    place: u64;
-    value_type: u64;
-    claim_count: u64;
-    claims: [u64; 4];
-}
-
 public data FlatLiveCarryRow [copy] {
     place: u64;
     value_type: u64;
     claim_start: u64;
     claim_count: u64;
-}
-
-public data SuspensionCrossingRow [copy] {
-    identity: u64;
-    carry_count: u64;
-    carries: [LiveCarryRow; 8];
 }
 
 public data FlatSuspensionCrossingRow [copy] {
@@ -116,14 +87,6 @@ public data ProviderMethodRow [copy] {
     covering_row_count: u64;
 }
 
-public data RuntimePlanRow [copy] {
-    trait_name: u64;
-    trait_pkg: u64;
-    report_fingerprint: u64;
-    method_count: u64;
-    methods: [ProviderMethodRow; 8];
-}
-
 public data FlatRuntimePlanRow [copy] {
     trait_name: u64;
     trait_pkg: u64;
@@ -137,27 +100,6 @@ public data TaskRuntimeSelection [copy] {
     requirement_owner_path: u64;
     requirement_owner_pkg: u64;
     authored_requirement_identity: u64;
-}
-
-public data TaskActivationDemand [copy] {
-    origin: u64;
-    storage: u64;
-    // Caller origin fields
-    caller_boundary_reached: bool8;
-    caller_entry_id: u64;
-    prepared_worker_entry_id: u64;
-    has_prepared_worker: bool8;
-    // TaskRuntime origin fields
-    runtime: TaskRuntimeSelection;
-    // Demand metadata
-    root_frame: u64;
-    contract_fingerprint: u64;
-    entry_fingerprint: u64;
-    arg_count: u64;
-    args: [ArgumentShape; 8];
-    may_suspend: bool8;
-    crossing_count: u64;
-    crossings: [SuspensionCrossingRow; 8];
 }
 
 public data FlatTaskActivationDemand [copy] {
@@ -181,29 +123,9 @@ public data FlatTaskActivationDemand [copy] {
     crossing_count: u64;
 }
 
-public data ValidateActivationsInput [copy] {
-    reach_target: u64;
-    profile_target: u64;
-    plan_count: u64;
-    plans: [RuntimePlanRow; 8];
-    demand_count: u64;
-    demands: [TaskActivationDemand; 8];
-}
-
 // =========================================================================
 // Pure helpers
 // =========================================================================
-
-machine clamp_u64(
-    v: u64,
-    lim: u64
-) -> u64
-    ensures result <= lim {
-    transition v > lim {
-        true -> lim,
-        _ -> v
-    }
-}
 
 public machine is_power_of_two_u64(
     v: u64
@@ -326,27 +248,6 @@ public machine pack_task_argument_layout_into(
     }
 }
 
-public machine pack_task_argument_layout(
-    args: @[ArgumentShape],
-    count: u64
-) -> TaskArgumentLayout {
-    mutable out: TaskArgumentLayout;
-    transition count > MAX_ARGS || count > args.length {
-        true -> {
-            out.status = TA_ERR_CAPACITY_EXCEEDED;
-            out
-        },
-        _ -> {
-            let header: TaskArgumentLayoutHeader = pack_task_argument_layout_into(args, 0, count, @mutable out.fields[..]);
-            out.status = header.status;
-            out.bytes = header.bytes;
-            out.alignment = header.alignment;
-            out.field_count = header.field_count;
-            out
-        }
-    }
-}
-
 machine verify_canonical_slice_loop(
     bytes: u64,
     alignment: u64,
@@ -433,517 +334,14 @@ public machine verify_canonical_argument_layout_slice(
     }
 }
 
-public machine verify_canonical_argument_layout(
-    layout: @TaskArgumentLayout
-) -> u64 {
-    transition layout.field_count > MAX_ARGS {
-        true -> TA_ERR_CAPACITY_EXCEEDED,
-        _ -> verify_canonical_argument_layout_slice(layout.bytes, layout.alignment, @layout.fields[..], layout.field_count)
-    }
-}
-
 // =========================================================================
-// carry.rs: validate_crossing_identities & validate_crossings
-// =========================================================================
-
-machine claims_has_zero(
-    arr: @[u64],
-    i: u64,
-    n: u64
-) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
-        true ->
-            match arr[i] == 0 {
-                true -> true,
-                _ -> claims_has_zero(arr, i + 1, n)
-            },
-        _ -> false
-    }
-}
-
-machine check_carries_ids_loop(
-    carries: @[LiveCarryRow],
-    i: u64,
-    n: u64
-) -> u64
-    requires i <= n && n <= carries.length
-    terminates by n - i {
-    transition i < n {
-        true -> {
-            let c: LiveCarryRow = carries[i];
-            match c.place == 0 {
-                true -> TA_ERR_ZERO_CARRY_PLACE,
-                _ ->
-                    match c.value_type == 0 {
-                        true -> TA_ERR_ZERO_CARRY_TYPE,
-                        _ ->
-                            match c.claim_count > MAX_CLAIMS {
-                                true -> TA_ERR_CAPACITY_EXCEEDED,
-                                _ ->
-                                    match claims_has_zero(@c.claims[..], 0, c.claim_count) {
-                                        true -> TA_ERR_ZERO_CARRY_CLAIM,
-                                        _ -> check_carries_ids_loop(carries, i + 1, n)
-                                    }
-                            }
-                    }
-            }
-        },
-        _ -> TA_OK
-    }
-}
-
-machine check_crossings_ids_loop(
-    crossings: @[SuspensionCrossingRow],
-    i: u64,
-    n: u64
-) -> u64
-    requires i <= n && n <= crossings.length
-    terminates by n - i {
-    transition i < n {
-        true -> {
-            let cr: SuspensionCrossingRow = crossings[i];
-            match cr.carry_count > MAX_CARRIES {
-                true -> TA_ERR_CAPACITY_EXCEEDED,
-                _ -> {
-                    let st: u64 = check_carries_ids_loop(@cr.carries[..], 0, cr.carry_count);
-                    match st != TA_OK {
-                        true -> st,
-                        _ ->
-                            match cr.identity == 0 {
-                                true -> TA_ERR_ZERO_CROSSING_ID,
-                                _ -> check_crossings_ids_loop(crossings, i + 1, n)
-                            }
-                    }
-                }
-            }
-        },
-        _ -> TA_OK
-    }
-}
-
-public machine validate_crossing_identities(
-    crossings: @[SuspensionCrossingRow],
-    count: u64
-) -> u64 {
-    transition count > MAX_CROSSINGS || count > crossings.length {
-        true -> TA_ERR_CAPACITY_EXCEEDED,
-        _ -> check_crossings_ids_loop(crossings, 0, count)
-    }
-}
-
-machine prefix_has_place(
-    carries: @[LiveCarryRow],
-    j: u64,
-    limit: u64,
-    place: u64
-) -> bool8
-    requires j <= limit && limit <= carries.length
-    terminates by limit - j {
-    transition j < limit {
-        true ->
-            match carries[j].place == place {
-                true -> true,
-                _ -> prefix_has_place(carries, j + 1, limit, place)
-            },
-        _ -> false
-    }
-}
-
-machine prefix_has_claim(
-    claims: @[u64],
-    j: u64,
-    limit: u64,
-    claim: u64
-) -> bool8
-    requires j <= limit && limit <= claims.length
-    terminates by limit - j {
-    transition j < limit {
-        true ->
-            match claims[j] == claim {
-                true -> true,
-                _ -> prefix_has_claim(claims, j + 1, limit, claim)
-            },
-        _ -> false
-    }
-}
-
-machine check_claims_unique_loop(
-    claims: @[u64],
-    i: u64,
-    n: u64
-) -> bool8
-    requires i <= n && n <= claims.length
-    terminates by n - i {
-    transition i < n {
-        true ->
-            match prefix_has_claim(claims, 0, i, claims[i]) {
-                true -> false,
-                _ -> check_claims_unique_loop(claims, i + 1, n)
-            },
-        _ -> true
-    }
-}
-
-machine check_carries_unique_loop(
-    carries: @[LiveCarryRow],
-    i: u64,
-    n: u64
-) -> u64
-    requires i <= n && n <= carries.length
-    terminates by n - i {
-    transition i < n {
-        true -> {
-            let c: LiveCarryRow = carries[i];
-            match prefix_has_place(carries, 0, i, c.place) {
-                true -> TA_ERR_DUPLICATE_LIVE_PLACE,
-                _ ->
-                    match c.claim_count > MAX_CLAIMS {
-                        true -> TA_ERR_CAPACITY_EXCEEDED,
-                        _ ->
-                            match !check_claims_unique_loop(@c.claims[..], 0, c.claim_count) {
-                                true -> TA_ERR_DUPLICATE_LIVE_CLAIM,
-                                _ -> check_carries_unique_loop(carries, i + 1, n)
-                            }
-                    }
-            }
-        },
-        _ -> TA_OK
-    }
-}
-
-machine check_crossings_order_loop(
-    crossings: @[SuspensionCrossingRow],
-    i: u64,
-    n: u64,
-    has_prev: bool8,
-    prev_id: u64
-) -> u64
-    requires i <= n && n <= crossings.length
-    terminates by n - i {
-    transition i < n {
-        true -> {
-            let cr: SuspensionCrossingRow = crossings[i];
-            let id: u64 = cr.identity;
-            match has_prev && id == prev_id {
-                true -> TA_ERR_DUPLICATE_CROSSING,
-                _ ->
-                    match has_prev && id < prev_id {
-                        true -> TA_ERR_CROSSING_ORDER,
-                        _ ->
-                            match cr.carry_count > MAX_CARRIES {
-                                true -> TA_ERR_CAPACITY_EXCEEDED,
-                                _ -> {
-                                    let st: u64 = check_carries_unique_loop(@cr.carries[..], 0, cr.carry_count);
-                                    match st != TA_OK {
-                                        true -> st,
-                                        _ -> check_crossings_order_loop(crossings, i + 1, n, true, id)
-                                    }
-                                }
-                            }
-                    }
-            }
-        },
-        _ -> TA_OK
-    }
-}
-
-public machine validate_crossings(
-    may_suspend: bool8,
-    crossings: @[SuspensionCrossingRow],
-    count: u64
-) -> u64 {
-    transition count > MAX_CROSSINGS || count > crossings.length {
-        true -> TA_ERR_CAPACITY_EXCEEDED,
-        _ ->
-            match may_suspend && count == 0 {
-                true -> TA_ERR_SUSPEND_NO_CROSSINGS,
-                _ ->
-                    match !may_suspend && count > 0 {
-                        true -> TA_ERR_NONSUSPEND_HAS_CROSSINGS,
-                        _ -> check_crossings_order_loop(crossings, 0, count, false, 0)
-                    }
-            }
-    }
-}
-
-// =========================================================================
-// provider.rs: validate_selected_runtime
+// Unbounded flat CSR kernels
 // =========================================================================
 
 data MatchAcc [copy] {
     count: u64;
     first_idx: u64;
 }
-
-machine plans_method_counts_valid(
-    plans: @[RuntimePlanRow],
-    i: u64,
-    n: u64
-) -> bool8
-    requires i <= n && n <= plans.length
-    terminates by n - i {
-    transition i < n {
-        true ->
-            match plans[i].method_count > MAX_METHODS {
-                true -> false,
-                _ -> plans_method_counts_valid(plans, i + 1, n)
-            },
-        _ -> true
-    }
-}
-
-machine plan_has_method(
-    methods: @[ProviderMethodRow],
-    i: u64,
-    n: u64,
-    owner: u64,
-    pkg: u64,
-    req_id: u64
-) -> bool8
-    requires i <= n && n <= methods.length
-    terminates by n - i {
-    transition i < n {
-        true ->
-            match methods[i].requirement_owner == owner && methods[i].requirement_owner_pkg == pkg && methods[i].requirement_identity == req_id {
-                true -> true,
-                _ -> plan_has_method(methods, i + 1, n, owner, pkg, req_id)
-            },
-        _ -> false
-    }
-}
-
-machine scan_matching_plans(
-    plans: @[RuntimePlanRow],
-    i: u64,
-    n: u64,
-    owner: u64,
-    pkg: u64,
-    req_id: u64,
-    acc: MatchAcc
-) -> MatchAcc
-    requires i <= n && n <= plans.length && acc.count <= i
-    terminates by n - i {
-    transition i < n {
-        true -> {
-            let p: RuntimePlanRow = plans[i];
-            let m_n: u64 = clamp_u64(p.method_count, MAX_METHODS);
-            match p.trait_name == owner && p.trait_pkg == pkg && plan_has_method(@p.methods[..], 0, m_n, owner, pkg, req_id) {
-                true -> {
-                    let first: u64 = match acc.count == 0 {
-                        true -> i,
-                        _ -> acc.first_idx
-                    };
-                    scan_matching_plans(plans, i + 1, n, owner, pkg, req_id, MatchAcc { count: acc.count + 1, first_idx: first })
-                },
-                _ -> scan_matching_plans(plans, i + 1, n, owner, pkg, req_id, acc)
-            }
-        },
-        _ -> acc
-    }
-}
-
-machine scan_matching_methods(
-    methods: @[ProviderMethodRow],
-    i: u64,
-    n: u64,
-    owner: u64,
-    pkg: u64,
-    req_id: u64,
-    acc: MatchAcc
-) -> MatchAcc
-    requires i <= n && n <= methods.length && acc.count <= i
-    terminates by n - i {
-    transition i < n {
-        true ->
-            match methods[i].requirement_owner == owner && methods[i].requirement_owner_pkg == pkg && methods[i].requirement_identity == req_id {
-                true -> {
-                    let first: u64 = match acc.count == 0 {
-                        true -> i,
-                        _ -> acc.first_idx
-                    };
-                    scan_matching_methods(methods, i + 1, n, owner, pkg, req_id, MatchAcc { count: acc.count + 1, first_idx: first })
-                },
-                _ -> scan_matching_methods(methods, i + 1, n, owner, pkg, req_id, acc)
-            },
-        _ -> acc
-    }
-}
-
-public machine validate_selected_runtime(
-    plans: @[RuntimePlanRow],
-    plan_count: u64,
-    sel: @TaskRuntimeSelection
-) -> u64 {
-    transition plan_count > MAX_PLANS || plan_count > plans.length {
-        true -> TA_ERR_CAPACITY_EXCEEDED,
-        _ ->
-            match !plans_method_counts_valid(plans, 0, plan_count) {
-                true -> TA_ERR_CAPACITY_EXCEEDED,
-                _ ->
-                    match !sel.requirement_in_scope {
-                        true -> TA_ERR_RUNTIME_NO_PLAN,
-                        _ -> {
-                            let found_p: MatchAcc = scan_matching_plans(
-                                plans,
-                                0,
-                                plan_count,
-                                sel.requirement_owner_path,
-                                sel.requirement_owner_pkg,
-                                sel.authored_requirement_identity,
-                                MatchAcc { count: 0, first_idx: plans.length }
-                            );
-                            match found_p.count == 0 {
-                                true -> TA_ERR_RUNTIME_NO_PLAN,
-                                _ ->
-                                    match found_p.count > 1 || found_p.first_idx >= plan_count {
-                                        true -> TA_ERR_RUNTIME_MULTIPLE_PLANS,
-                                        _ -> {
-                                            let p: RuntimePlanRow = plans[found_p.first_idx];
-                                            match p.method_count > MAX_METHODS {
-                                                true -> TA_ERR_CAPACITY_EXCEEDED,
-                                                _ -> {
-                                                    let found_m: MatchAcc = scan_matching_methods(
-                                                        @p.methods[..],
-                                                        0,
-                                                        p.method_count,
-                                                        sel.requirement_owner_path,
-                                                        sel.requirement_owner_pkg,
-                                                        sel.authored_requirement_identity,
-                                                        MatchAcc { count: 0, first_idx: MAX_METHODS }
-                                                    );
-                                                    match found_m.count == 0 {
-                                                        true -> TA_ERR_RUNTIME_NO_METHOD,
-                                                        _ ->
-                                                            match found_m.count > 1 || found_m.first_idx >= p.method_count {
-                                                                true -> TA_ERR_RUNTIME_MULTIPLE_METHODS,
-                                                                _ ->
-                                                                    match p.methods[found_m.first_idx].covering_row_count != 1 {
-                                                                        true -> TA_ERR_RUNTIME_COVERING_ROWS,
-                                                                        _ ->
-                                                                            match p.report_fingerprint == 0 {
-                                                                                true -> TA_ERR_RUNTIME_ZERO_FINGERPRINT,
-                                                                                _ -> TA_OK
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
-                        }
-                    }
-            }
-    }
-}
-
-// =========================================================================
-// task_activations.rs: validate_task_activations
-// =========================================================================
-
-machine validate_single_demand(
-    input: @ValidateActivationsInput,
-    d: @TaskActivationDemand
-) -> u64 {
-    transition (d.origin != ORIGIN_CALLER && d.origin != ORIGIN_TASK_RUNTIME) || (d.storage != STORAGE_FIXED && d.storage != STORAGE_SPLIT) {
-        true -> TA_ERR_UNKNOWN_TAG,
-        _ -> {
-            let origin_st: u64 = match d.origin == ORIGIN_TASK_RUNTIME {
-                true -> validate_selected_runtime(@input.plans[..], input.plan_count, @d.runtime),
-                _ ->
-                    match !d.has_prepared_worker || d.caller_entry_id != d.prepared_worker_entry_id {
-                        true -> TA_ERR_CALLER_PREPARED_MISMATCH,
-                        _ -> TA_OK
-                    }
-            };
-            match origin_st != TA_OK {
-                true -> origin_st,
-                _ ->
-                    match d.root_frame == 0 || d.contract_fingerprint == 0 || d.entry_fingerprint == 0 {
-                        true -> TA_ERR_ZERO_DEMAND_IDENTITY,
-                        _ -> {
-                            let layout: TaskArgumentLayout = pack_task_argument_layout(@d.args[..], d.arg_count);
-                            match layout.status != TA_OK {
-                                true -> layout.status,
-                                _ -> {
-                                    let cid_st: u64 = validate_crossing_identities(@d.crossings[..], d.crossing_count);
-                                    match cid_st != TA_OK {
-                                        true -> cid_st,
-                                        _ -> {
-                                            let c_st: u64 = validate_crossings(d.may_suspend, @d.crossings[..], d.crossing_count);
-                                            match c_st != TA_OK {
-                                                true -> c_st,
-                                                _ -> {
-                                                    let can_st: u64 = verify_canonical_argument_layout(@layout);
-                                                    match can_st != TA_OK {
-                                                        true -> can_st,
-                                                        _ ->
-                                                            match d.storage == STORAGE_SPLIT && d.origin == ORIGIN_TASK_RUNTIME {
-                                                                true -> TA_ERR_SPLIT_TASK_RUNTIME_UNSUPPORTED,
-                                                                _ -> TA_OK
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-            }
-        }
-    }
-}
-
-machine validate_demands_loop(
-    input: @ValidateActivationsInput,
-    i: u64,
-    n: u64
-) -> u64
-    requires i <= n && n <= 8
-    terminates by n - i {
-    transition i < n {
-        true -> {
-            let d: TaskActivationDemand = input.demands[i];
-            match d.origin == ORIGIN_CALLER && !d.caller_boundary_reached {
-                true -> validate_demands_loop(input, i + 1, n),
-                _ -> {
-                    let st: u64 = validate_single_demand(input, @d);
-                    match st != TA_OK {
-                        true -> st,
-                        _ -> validate_demands_loop(input, i + 1, n)
-                    }
-                }
-            }
-        },
-        _ -> TA_OK
-    }
-}
-
-public machine validate_task_activations(
-    input: @ValidateActivationsInput
-) -> u64 {
-    transition input.demand_count > MAX_DEMANDS || input.plan_count > MAX_PLANS {
-        true -> TA_ERR_CAPACITY_EXCEEDED,
-        _ ->
-            match input.demand_count == 0 {
-                true -> TA_OK,
-                _ ->
-                    match input.reach_target != input.profile_target {
-                        true -> TA_ERR_TARGET_MISMATCH,
-                        _ -> validate_demands_loop(input, 0, input.demand_count)
-                    }
-            }
-    }
-}
-
-// =========================================================================
-// Unbounded flat CSR kernels (arbitrary counts beyond fixed-8 wrappers)
-// =========================================================================
 
 machine claims_span_has_zero(
     claims: @[u64],
@@ -1234,77 +632,6 @@ machine sort_u64_has_dup(
     }
 }
 
-machine prefix_has_flat_place(
-    carries: @[FlatLiveCarryRow],
-    carry_start: u64,
-    carry_count: u64,
-    prior_offset: u64,
-    limit_offset: u64,
-    place: u64
-) -> bool8
-    requires carry_start <= carries.length && carry_count <= carries.length - carry_start && limit_offset <= carry_count && prior_offset <= limit_offset
-    terminates by limit_offset - prior_offset {
-    transition prior_offset < limit_offset {
-        true ->
-            match carries[carry_start + prior_offset].place == place {
-                true -> true,
-                _ -> prefix_has_flat_place(carries, carry_start, carry_count, prior_offset + 1, limit_offset, place)
-            },
-        _ -> false
-    }
-}
-
-machine prefix_has_claim_span(
-    claims: @[u64],
-    claim_start: u64,
-    claim_count: u64,
-    prior_offset: u64,
-    limit_offset: u64,
-    claim: u64
-) -> bool8
-    requires claim_start <= claims.length && claim_count <= claims.length - claim_start && limit_offset <= claim_count && prior_offset <= limit_offset
-    terminates by limit_offset - prior_offset {
-    transition prior_offset < limit_offset {
-        true ->
-            match claims[claim_start + prior_offset] == claim {
-                true -> true,
-                _ -> prefix_has_claim_span(claims, claim_start, claim_count, prior_offset + 1, limit_offset, claim)
-            },
-        _ -> false
-    }
-}
-
-machine check_claims_span_unique_linear(
-    claims: @[u64],
-    claim_start: u64,
-    offset: u64,
-    claim_count: u64
-) -> bool8
-    requires claim_start <= claims.length && claim_count <= claims.length - claim_start && offset <= claim_count
-    terminates by claim_count - offset {
-    transition offset < claim_count {
-        true ->
-            match prefix_has_claim_span(claims, claim_start, claim_count, 0, offset, claims[claim_start + offset]) {
-                true -> false,
-                _ -> check_claims_span_unique_linear(claims, claim_start, offset + 1, claim_count)
-            },
-        _ -> true
-    }
-}
-
-machine check_claims_span_unique_loop(
-    claims: @[u64],
-    claim_start: u64,
-    offset: u64,
-    claim_count: u64
-) -> bool8
-    requires claim_start <= claims.length && claim_count <= claims.length - claim_start && offset <= claim_count {
-    match claims_span_strictly_sorted(claims, claim_start, offset, claim_count) {
-        true -> true,
-        false -> check_claims_span_unique_linear(claims, claim_start, offset, claim_count)
-    }
-}
-
 machine check_claims_span_unique_indexed(
     claims: @[u64],
     claim_start: u64,
@@ -1325,31 +652,6 @@ machine check_claims_span_unique_indexed(
                     }
                 }
             }
-    }
-}
-
-machine check_flat_carries_claims_only_loop(
-    carries: @[FlatLiveCarryRow],
-    carry_start: u64,
-    offset: u64,
-    carry_count: u64,
-    claims: @[u64]
-) -> u64
-    requires carry_start <= carries.length && carry_count <= carries.length - carry_start && offset <= carry_count
-    terminates by carry_count - offset {
-    transition offset < carry_count {
-        true -> {
-            let c: FlatLiveCarryRow = carries[carry_start + offset];
-            match c.claim_start <= claims.length && c.claim_count <= claims.length - c.claim_start {
-                false -> TA_ERR_CAPACITY_EXCEEDED,
-                true ->
-                    match !check_claims_span_unique_loop(claims, c.claim_start, 0, c.claim_count) {
-                        true -> TA_ERR_DUPLICATE_LIVE_CLAIM,
-                        _ -> check_flat_carries_claims_only_loop(carries, carry_start, offset + 1, carry_count, claims)
-                    }
-            }
-        },
-        _ -> TA_OK
     }
 }
 
@@ -1381,49 +683,6 @@ machine check_flat_carries_claims_indexed_loop(
     }
 }
 
-machine check_flat_carries_unique_linear(
-    carries: @[FlatLiveCarryRow],
-    carry_start: u64,
-    offset: u64,
-    carry_count: u64,
-    claims: @[u64]
-) -> u64
-    requires carry_start <= carries.length && carry_count <= carries.length - carry_start && offset <= carry_count
-    terminates by carry_count - offset {
-    transition offset < carry_count {
-        true -> {
-            let c: FlatLiveCarryRow = carries[carry_start + offset];
-            match prefix_has_flat_place(carries, carry_start, carry_count, 0, offset, c.place) {
-                true -> TA_ERR_DUPLICATE_LIVE_PLACE,
-                _ ->
-                    match c.claim_start <= claims.length && c.claim_count <= claims.length - c.claim_start {
-                        false -> TA_ERR_CAPACITY_EXCEEDED,
-                        true ->
-                            match !check_claims_span_unique_loop(claims, c.claim_start, 0, c.claim_count) {
-                                true -> TA_ERR_DUPLICATE_LIVE_CLAIM,
-                                _ -> check_flat_carries_unique_linear(carries, carry_start, offset + 1, carry_count, claims)
-                            }
-                    }
-            }
-        },
-        _ -> TA_OK
-    }
-}
-
-machine check_flat_carries_unique_loop(
-    carries: @[FlatLiveCarryRow],
-    carry_start: u64,
-    offset: u64,
-    carry_count: u64,
-    claims: @[u64]
-) -> u64
-    requires carry_start <= carries.length && carry_count <= carries.length - carry_start && offset <= carry_count {
-    match flat_carries_places_strictly_sorted(carries, carry_start, offset, carry_count) {
-        true -> check_flat_carries_claims_only_loop(carries, carry_start, offset, carry_count, claims),
-        false -> check_flat_carries_unique_linear(carries, carry_start, offset, carry_count, claims)
-    }
-}
-
 machine check_flat_carries_unique_indexed(
     carries: @[FlatLiveCarryRow],
     carry_start: u64,
@@ -1449,45 +708,6 @@ machine check_flat_carries_unique_indexed(
     match places_st != TA_OK {
         true -> places_st,
         false -> check_flat_carries_claims_indexed_loop(carries, carry_start, 0u64, carry_count, claims, scratch)
-    }
-}
-
-machine check_flat_crossings_order_loop(
-    crossings: @[FlatSuspensionCrossingRow],
-    crossing_start: u64,
-    offset: u64,
-    crossing_count: u64,
-    carries: @[FlatLiveCarryRow],
-    claims: @[u64],
-    has_prev: bool8,
-    prev_id: u64
-) -> u64
-    requires crossing_start <= crossings.length && crossing_count <= crossings.length - crossing_start && offset <= crossing_count
-    terminates by crossing_count - offset {
-    transition offset < crossing_count {
-        true -> {
-            let cr: FlatSuspensionCrossingRow = crossings[crossing_start + offset];
-            let id: u64 = cr.identity;
-            match has_prev && id == prev_id {
-                true -> TA_ERR_DUPLICATE_CROSSING,
-                _ ->
-                    match has_prev && id < prev_id {
-                        true -> TA_ERR_CROSSING_ORDER,
-                        _ ->
-                            match cr.carry_start <= carries.length && cr.carry_count <= carries.length - cr.carry_start {
-                                false -> TA_ERR_CAPACITY_EXCEEDED,
-                                true -> {
-                                    let st: u64 = check_flat_carries_unique_loop(carries, cr.carry_start, 0, cr.carry_count, claims);
-                                    match st != TA_OK {
-                                        true -> st,
-                                        _ -> check_flat_crossings_order_loop(crossings, crossing_start, offset + 1, crossing_count, carries, claims, true, id)
-                                    }
-                                }
-                            }
-                    }
-            }
-        },
-        _ -> TA_OK
     }
 }
 
@@ -1539,28 +759,6 @@ machine check_flat_crossings_order_indexed_loop(
             }
         },
         _ -> TA_OK
-    }
-}
-
-public machine validate_crossings_csr(
-    may_suspend: bool8,
-    crossings: @[FlatSuspensionCrossingRow],
-    crossing_start: u64,
-    crossing_count: u64,
-    carries: @[FlatLiveCarryRow],
-    claims: @[u64]
-) -> u64 {
-    transition crossing_start > crossings.length || crossing_count > crossings.length - crossing_start {
-        true -> TA_ERR_CAPACITY_EXCEEDED,
-        _ ->
-            match may_suspend && crossing_count == 0 {
-                true -> TA_ERR_SUSPEND_NO_CROSSINGS,
-                _ ->
-                    match !may_suspend && crossing_count > 0 {
-                        true -> TA_ERR_NONSUSPEND_HAS_CROSSINGS,
-                        _ -> check_flat_crossings_order_loop(crossings, crossing_start, 0, crossing_count, carries, claims, false, 0)
-                    }
-            }
     }
 }
 
@@ -1773,7 +971,8 @@ machine validate_single_flat_demand(
     crossings: @[FlatSuspensionCrossingRow],
     carries: @[FlatLiveCarryRow],
     claims: @[u64],
-    scratch_fields: @mutable [TaskArgumentExtent]
+    scratch_fields: @mutable [TaskArgumentExtent],
+    u64_scratch: @mutable [u64]
 ) -> u64 {
     transition (d.origin != ORIGIN_CALLER && d.origin != ORIGIN_TASK_RUNTIME) || (d.storage != STORAGE_FIXED && d.storage != STORAGE_SPLIT) {
         true -> TA_ERR_UNKNOWN_TAG,
@@ -1800,13 +999,14 @@ machine validate_single_flat_demand(
                                     match cid_st != TA_OK {
                                         true -> cid_st,
                                         _ -> {
-                                            let c_st: u64 = validate_crossings_csr(
+                                            let c_st: u64 = validate_crossings_csr_indexed_into(
                                                 d.may_suspend,
                                                 crossings,
                                                 d.crossing_start,
                                                 d.crossing_count,
                                                 carries,
-                                                claims
+                                                claims,
+                                                u64_scratch
                                             );
                                             match c_st != TA_OK {
                                                 true -> c_st,
@@ -1849,7 +1049,8 @@ machine validate_flat_demands_loop(
     crossings: @[FlatSuspensionCrossingRow],
     carries: @[FlatLiveCarryRow],
     claims: @[u64],
-    scratch_fields: @mutable [TaskArgumentExtent]
+    scratch_fields: @mutable [TaskArgumentExtent],
+    u64_scratch: @mutable [u64]
 ) -> u64
     requires demand_index <= demand_count && demand_count <= demands.length
     terminates by demand_count - demand_index {
@@ -1869,10 +1070,11 @@ machine validate_flat_demands_loop(
                         crossings,
                         carries,
                         claims,
-                        scratch_fields
+                        scratch_fields,
+                        u64_scratch
                     ),
                 _ -> {
-                    let st: u64 = validate_single_flat_demand(plans, plan_count, methods, @d, args, crossings, carries, claims, scratch_fields);
+                    let st: u64 = validate_single_flat_demand(plans, plan_count, methods, @d, args, crossings, carries, claims, scratch_fields, u64_scratch);
                     match st != TA_OK {
                         true -> st,
                         _ ->
@@ -1887,7 +1089,8 @@ machine validate_flat_demands_loop(
                                 crossings,
                                 carries,
                                 claims,
-                                scratch_fields
+                                scratch_fields,
+                                u64_scratch
                             )
                     }
                 }
@@ -1909,7 +1112,8 @@ public machine validate_task_activations_csr(
     crossings: @[FlatSuspensionCrossingRow],
     carries: @[FlatLiveCarryRow],
     claims: @[u64],
-    scratch_fields: @mutable [TaskArgumentExtent]
+    scratch_fields: @mutable [TaskArgumentExtent],
+    u64_scratch: @mutable [u64]
 ) -> u64 {
     transition demand_count > demands.length || plan_count > plans.length {
         true -> TA_ERR_CAPACITY_EXCEEDED,
@@ -1919,7 +1123,21 @@ public machine validate_task_activations_csr(
                 _ ->
                     match reach_target != profile_target {
                         true -> TA_ERR_TARGET_MISMATCH,
-                        _ -> validate_flat_demands_loop(plans, plan_count, methods, demands, 0, demand_count, args, crossings, carries, claims, scratch_fields)
+                        _ ->
+                            validate_flat_demands_loop(
+                                plans,
+                                plan_count,
+                                methods,
+                                demands,
+                                0,
+                                demand_count,
+                                args,
+                                crossings,
+                                carries,
+                                claims,
+                                scratch_fields,
+                                u64_scratch
+                            )
                     }
             }
     }
