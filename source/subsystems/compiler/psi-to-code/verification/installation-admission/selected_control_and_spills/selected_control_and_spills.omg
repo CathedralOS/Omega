@@ -13,7 +13,6 @@ All loops, bitmask fixpoints, and binary searches are structurally total
 
 public const MAX_BLOCKS: u64 = 16;
 public const MAX_INSTRS: u64 = 32;
-public const MAX_STORES: u64 = 16;
 
 // Status codes.
 public const SCS_OK: u64 = 0;
@@ -88,11 +87,6 @@ public data SpillWriter [copy] {
     store_id: u64;
 }
 
-public data SpillFlowResult [copy] {
-    status: u64;
-    entries: [SpillWriter; 16];
-}
-
 public data BlockStore [copy] {
     position: u64;
     store_id: u64;
@@ -106,18 +100,6 @@ public data ResolvedWriter [copy] {
 public data CpuOriginInstr [copy] {
     instr_id: u64;
     kind: u64;
-}
-
-public data FunctionCpuOrigins [copy] {
-    status: u64;
-    unmask_count: u64;
-    unmask_ids: [u64; 16];
-    unmask_kinds: [u64; 16];
-    indirect_call_count: u64;
-    indirect_call_ids: [u64; 16];
-    msr_count: u64;
-    msr_ids: [u64; 16];
-    msr_access: [u64; 16];
 }
 
 public data FunctionCpuOriginsCounts [copy] {
@@ -770,114 +752,6 @@ public machine graph_block_dominates_slice(
     }
 }
 
-public machine graph_precedes(
-    graph: @ControlGraph,
-    first_id: u64,
-    last_id: u64
-) -> PrecedesResult {
-    match graph.status != SCS_OK {
-        true -> PrecedesResult { status: graph.status, value: 0 },
-        _ ->
-            match graph.pos_count > MAX_INSTRS || graph.block_count > MAX_BLOCKS {
-                true -> PrecedesResult { status: ERR_CAPACITY, value: 0 },
-                _ ->
-                    match !is_positions_sorted(@graph.positions[..], graph.pos_count, 0) {
-                        true -> PrecedesResult { status: ERR_INVALID_INPUT, value: 0 },
-                        _ ->
-                            match has_dup_pos(@graph.positions[..], graph.pos_count, 0) {
-                                true -> PrecedesResult { status: ERR_DUPLICATE_INSTR_ID, value: 0 },
-                                _ -> {
-                                    let p_n: u64 = graph.pos_count;
-                                    let b_n: u64 = graph.block_count;
-                                    let ai: u64 = binary_search_pos(@graph.positions[..], 0, p_n, first_id);
-                                    let bi: u64 = binary_search_pos(@graph.positions[..], 0, p_n, last_id);
-                                    match ai >= p_n || bi >= p_n {
-                                        true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
-                                        _ -> {
-                                            let a: InstrPos = graph.positions[ai];
-                                            let b: InstrPos = graph.positions[bi];
-                                            match a.block_idx < b_n && b.block_idx < b_n {
-                                                false -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
-                                                true -> {
-                                                    let both_reach: bool8 = (graph.reachable_mask & bit_for_block(a.block_idx)) != 0 && (graph.reachable_mask & bit_for_block(b.block_idx)) != 0;
-                                                    match !both_reach {
-                                                        true -> PrecedesResult { status: SCS_OK, value: 0 },
-                                                        _ -> {
-                                                            let prec: bool8 = match a.block_idx == b.block_idx {
-                                                                true -> a.pos_idx < b.pos_idx,
-                                                                _ -> (graph.dominators[b.block_idx] & bit_for_block(a.block_idx)) != 0
-                                                            };
-                                                            PrecedesResult {
-                                                                status: SCS_OK,
-                                                                value: match prec {
-                                                                    true -> 1,
-                                                                    _ -> 0
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    }
-            }
-    }
-}
-
-public machine graph_block_dominates(
-    graph: @ControlGraph,
-    block_id: u64,
-    instr_id: u64
-) -> PrecedesResult {
-    match graph.status != SCS_OK {
-        true -> PrecedesResult { status: graph.status, value: 0 },
-        _ ->
-            match graph.pos_count > MAX_INSTRS || graph.block_count > MAX_BLOCKS {
-                true -> PrecedesResult { status: ERR_CAPACITY, value: 0 },
-                _ ->
-                    match !is_positions_sorted(@graph.positions[..], graph.pos_count, 0) {
-                        true -> PrecedesResult { status: ERR_INVALID_INPUT, value: 0 },
-                        _ ->
-                            match has_dup_pos(@graph.positions[..], graph.pos_count, 0) {
-                                true -> PrecedesResult { status: ERR_DUPLICATE_INSTR_ID, value: 0 },
-                                _ -> {
-                                    let p_n: u64 = graph.pos_count;
-                                    let b_n: u64 = graph.block_count;
-                                    let idx: u64 = binary_search_pos(@graph.positions[..], 0, p_n, instr_id);
-                                    match idx >= p_n {
-                                        true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
-                                        _ -> {
-                                            let dst: u64 = graph.positions[idx].block_idx;
-                                            match dst >= b_n {
-                                                true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
-                                                _ ->
-                                                    match block_id >= b_n {
-                                                        true -> PrecedesResult { status: SCS_OK, value: 0 },
-                                                        _ -> {
-                                                            let ok: bool8 = (graph.reachable_mask & bit_for_block(block_id)) != 0 && (graph.reachable_mask & bit_for_block(dst)) != 0
-                                                                && (graph.dominators[dst] & bit_for_block(block_id)) != 0;
-                                                            PrecedesResult {
-                                                                status: SCS_OK,
-                                                                value: match ok {
-                                                                    true -> 1,
-                                                                    _ -> 0
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    }
-            }
-    }
-}
-
 // =========================================================================
 // spill_values.rs: reaching-writer dataflow lattice & reload resolution
 // =========================================================================
@@ -1170,25 +1044,6 @@ public machine compute_spill_entries_csr_slice(
     }
 }
 
-public machine compute_spill_entries(
-    blocks: @[SelectedBlockInput],
-    block_count: u64,
-    entry: u64,
-    last_stores: @[u64]
-) -> SpillFlowResult {
-    mutable out: SpillFlowResult;
-    match block_count > MAX_BLOCKS {
-        true -> {
-            out.status = ERR_CAPACITY;
-            out
-        },
-        _ -> {
-            out.status = compute_spill_entries_slice(blocks, block_count, entry, last_stores, @mutable out.entries[..]);
-            out
-        }
-    }
-}
-
 machine stores_is_sorted(
     stores: @[BlockStore],
     n: u64,
@@ -1290,23 +1145,6 @@ public machine resolve_spill_writer_slice(
                             }
                         }
                     }
-            }
-    }
-}
-
-public machine resolve_spill_writer(
-    flow: @SpillFlowResult,
-    block_idx: u64,
-    stores_in_block: @[BlockStore],
-    store_count: u64,
-    load_pos: u64
-) -> ResolvedWriter {
-    match flow.status != SCS_OK {
-        true -> ResolvedWriter { status: flow.status, store_id: 0u64 },
-        _ ->
-            match store_count > MAX_STORES {
-                true -> ResolvedWriter { status: ERR_CAPACITY, store_id: 0u64 },
-                _ -> resolve_spill_writer_slice(@flow.entries[..], MAX_BLOCKS, block_idx, stores_in_block, store_count, load_pos)
             }
     }
 }
@@ -1513,35 +1351,6 @@ public machine capture_function_cpu_origins_slice(
     }
 }
 
-public machine capture_function_cpu_origins(
-    instrs: @[CpuOriginInstr],
-    count: u64
-) -> FunctionCpuOrigins {
-    mutable out: FunctionCpuOrigins;
-    match count > MAX_BLOCKS {
-        true -> {
-            out.status = ERR_CAPACITY;
-            out
-        },
-        _ -> {
-            let counts: FunctionCpuOriginsCounts = capture_function_cpu_origins_slice(
-                instrs,
-                count,
-                @mutable out.unmask_ids[..],
-                @mutable out.unmask_kinds[..],
-                @mutable out.indirect_call_ids[..],
-                @mutable out.msr_ids[..],
-                @mutable out.msr_access[..]
-            );
-            out.status = counts.status;
-            out.unmask_count = counts.unmask_count;
-            out.indirect_call_count = counts.indirect_call_count;
-            out.msr_count = counts.msr_count;
-            out
-        }
-    }
-}
-
 machine verify_priv_term_blocks(
     blocks: @[SelectedBlockInput],
     n: u64,
@@ -1605,36 +1414,6 @@ public machine verify_privileged_termination_slice(
                         }
                     }
             }
-    }
-}
-
-public machine verify_privileged_termination(
-    has_execution: u64,
-    exec_psi: u64,
-    exec_target: u64,
-    exec_machine: u64,
-    has_bootstrap_assumption: u64,
-    selected_psi: u64,
-    selected_target: u64,
-    selected_entry: u64,
-    blocks: @[SelectedBlockInput],
-    block_count: u64
-) -> u64 {
-    match block_count > MAX_BLOCKS {
-        true -> ERR_CAPACITY,
-        _ ->
-            verify_privileged_termination_slice(
-                has_execution,
-                exec_psi,
-                exec_target,
-                exec_machine,
-                has_bootstrap_assumption,
-                selected_psi,
-                selected_target,
-                selected_entry,
-                blocks,
-                block_count
-            )
     }
 }
 

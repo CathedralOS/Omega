@@ -9,7 +9,6 @@ structurally total recursion (`terminates by`, zero `terminates?`).
 */
 
 public const MAX_NODES: u64 = 32;
-public const MAX_OPERANDS: u64 = 8;
 public const MAX_EQ_DEPTH: u64 = 16;
 public const U32_MAX: u64 = 4294967295;
 public const U64_MAX_VAL: u64 = 18446744073709551615;
@@ -139,19 +138,6 @@ public machine get_node_slice(
     }
 }
 
-public machine get_node(
-    arena: @ExprArena,
-    id: u64
-) -> ExprNode {
-    match arena.count <= MAX_NODES {
-        true -> get_node_slice(@arena.nodes[..], arena.count, id),
-        _ -> {
-            mutable empty: ExprNode;
-            empty
-        }
-    }
-}
-
 public machine expr_constant_slice(
     nodes: @mutable [ExprNode],
     count: @mutable u64,
@@ -163,16 +149,6 @@ public machine expr_constant_slice(
     push_node_slice(nodes, count, n)
 }
 
-public machine expr_constant(
-    arena: @mutable ExprArena,
-    value: u64
-) -> ExprRef {
-    mutable cnt: u64 = arena.count;
-    let res: ExprRef = expr_constant_slice(@mutable arena.nodes[..], @mutable cnt, value);
-    arena.count = cnt;
-    res
-}
-
 public machine expr_parameter_slice(
     nodes: @mutable [ExprNode],
     count: @mutable u64,
@@ -182,16 +158,6 @@ public machine expr_parameter_slice(
     n.kind = WORD_PARAMETER;
     n.imm_or_id = place_id;
     push_node_slice(nodes, count, n)
-}
-
-public machine expr_parameter(
-    arena: @mutable ExprArena,
-    place_id: u64
-) -> ExprRef {
-    mutable cnt: u64 = arena.count;
-    let res: ExprRef = expr_parameter_slice(@mutable arena.nodes[..], @mutable cnt, place_id);
-    arena.count = cnt;
-    res
 }
 
 public machine expr_root_boundary_slice(
@@ -210,17 +176,6 @@ public machine expr_root_boundary_slice(
             push_node_slice(nodes, count, n)
         }
     }
-}
-
-public machine expr_root_boundary(
-    arena: @mutable ExprArena,
-    boundary_kind: u64,
-    provenance_instr: u64
-) -> ExprRef {
-    mutable cnt: u64 = arena.count;
-    let res: ExprRef = expr_root_boundary_slice(@mutable arena.nodes[..], @mutable cnt, boundary_kind, provenance_instr);
-    arena.count = cnt;
-    res
 }
 
 public machine expr_load_slice(
@@ -246,18 +201,6 @@ public machine expr_load_slice(
                 }
             }
     }
-}
-
-public machine expr_load(
-    arena: @mutable ExprArena,
-    address_id: u64,
-    bytes: u64,
-    provenance_instr: u64
-) -> ExprRef {
-    mutable cnt: u64 = arena.count;
-    let res: ExprRef = expr_load_slice(@mutable arena.nodes[..], @mutable cnt, address_id, bytes, provenance_instr);
-    arena.count = cnt;
-    res
 }
 
 machine is_pow2_ge2(
@@ -567,18 +510,6 @@ public machine expr_binary_slice(
     }
 }
 
-public machine expr_binary(
-    arena: @mutable ExprArena,
-    op: u64,
-    left_id: u64,
-    right_id: u64
-) -> ExprRef {
-    mutable cnt: u64 = arena.count;
-    let res: ExprRef = expr_binary_slice(@mutable arena.nodes[..], @mutable cnt, op, left_id, right_id);
-    arena.count = cnt;
-    res
-}
-
 public machine expr_offset_slice(
     nodes: @mutable [ExprNode],
     count: @mutable u64,
@@ -645,43 +576,6 @@ public machine expr_offset_slice(
                     }
             }
     }
-}
-
-public machine expr_offset(
-    arena: @mutable ExprArena,
-    base_id: u64,
-    offset: u64
-) -> ExprRef {
-    mutable cnt: u64 = arena.count;
-    let res: ExprRef = expr_offset_slice(@mutable arena.nodes[..], @mutable cnt, base_id, offset);
-    arena.count = cnt;
-    res
-}
-
-machine eq_pow2_step(
-    exp: u64,
-    acc: u64
-) -> u64
-    requires exp <= MAX_EQ_DEPTH && acc >= 1 && acc <= 65536
-    ensures result >= 1 && result <= 65536
-    terminates by exp {
-    transition exp == 0 {
-        true -> acc,
-        _ -> {
-            transition acc <= 32768 {
-                true -> eq_pow2_step(exp - 1, acc * 2),
-                _ -> 65536
-            }
-        }
-    }
-}
-
-machine eq_depth_weight(
-    d: u64
-) -> u64
-    requires d <= MAX_EQ_DEPTH
-    ensures result >= 1 && result <= 131071 {
-    (2 * eq_pow2_step(d, 1)) - 1
 }
 
 machine expr_eq_worklist_slice(
@@ -787,35 +681,6 @@ public machine expr_eq_slice(
     }
 }
 
-// Structural equality ignoring provenance `instruction` on RootBoundary and Load.
-public machine expr_eq(
-    arena: @ExprArena,
-    a_id: u64,
-    b_id: u64,
-    depth: u64
-) -> bool8
-    requires depth <= MAX_EQ_DEPTH {
-    match arena.count > MAX_NODES {
-        true -> false,
-        _ -> {
-            mutable stack_a: [u64; 17];
-            mutable stack_b: [u64; 17];
-            mutable stack_d: [u64; 17];
-            expr_eq_slice(
-                @arena.nodes[..],
-                arena.count,
-                a_id,
-                b_id,
-                depth,
-                eq_depth_weight(depth),
-                @mutable stack_a[..],
-                @mutable stack_b[..],
-                @mutable stack_d[..]
-            )
-        }
-    }
-}
-
 machine find_unique_operand_loop(
     operands: @[InstrOperand],
     count: u64,
@@ -849,15 +714,4 @@ public machine lookup_unique_operand_slice(
     target_index: u64
 ) -> OperandLookup {
     find_unique_operand_loop(operands, operands.length, target_index, 0, 0, 0)
-}
-
-public machine lookup_unique_operand(
-    operands: @[InstrOperand],
-    count: u64,
-    target_index: u64
-) -> OperandLookup {
-    match count > MAX_OPERANDS || count > operands.length {
-        true -> OperandLookup { status: ERR_CAPACITY, virtual_register: 0 },
-        _ -> lookup_unique_operand_slice(@operands[0u64..count], target_index)
-    }
 }

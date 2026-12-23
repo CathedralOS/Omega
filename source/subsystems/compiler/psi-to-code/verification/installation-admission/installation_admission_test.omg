@@ -646,11 +646,13 @@ public machine test_wired_bound_installations_conditions_control_and_expressions
     ];
 
     mutable expr_arena: |sel_exprs|::ExprArena;
-    let p_a: |sel_exprs|::ExprRef = |sel_exprs|::expr_parameter(@mutable expr_arena, 3u64);
-    let c_a: |sel_exprs|::ExprRef = |sel_exprs|::expr_constant(@mutable expr_arena, 16u64);
-    let off_a: |sel_exprs|::ExprRef = |sel_exprs|::expr_offset(@mutable expr_arena, p_a.node_id, 16u64);
-    let off_b: |sel_exprs|::ExprRef = |sel_exprs|::expr_offset(@mutable expr_arena, p_a.node_id, 16u64);
-    let off_diff: |sel_exprs|::ExprRef = |sel_exprs|::expr_offset(@mutable expr_arena, p_a.node_id, 32u64);
+    mutable expr_count: u64 = 0u64;
+    let p_a: |sel_exprs|::ExprRef = |sel_exprs|::expr_parameter_slice(@mutable expr_arena.nodes[..], @mutable expr_count, 3u64);
+    let c_a: |sel_exprs|::ExprRef = |sel_exprs|::expr_constant_slice(@mutable expr_arena.nodes[..], @mutable expr_count, 16u64);
+    let off_a: |sel_exprs|::ExprRef = |sel_exprs|::expr_offset_slice(@mutable expr_arena.nodes[..], @mutable expr_count, p_a.node_id, 16u64);
+    let off_b: |sel_exprs|::ExprRef = |sel_exprs|::expr_offset_slice(@mutable expr_arena.nodes[..], @mutable expr_count, p_a.node_id, 16u64);
+    let off_diff: |sel_exprs|::ExprRef = |sel_exprs|::expr_offset_slice(@mutable expr_arena.nodes[..], @mutable expr_count, p_a.node_id, 32u64);
+    expr_arena.count = expr_count;
     require_true(p_a.status == |sel_exprs|::EXPR_OK && c_a.status == |sel_exprs|::EXPR_OK && off_a.status == |sel_exprs|::EXPR_OK && off_b.status == |sel_exprs|::EXPR_OK
         && off_diff.status == |sel_exprs|::EXPR_OK);
 

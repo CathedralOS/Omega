@@ -717,8 +717,8 @@ public data SelectedSpillExpressionOutcome [copy] {
 }
 
 // Wires `installation_admission_selected_control_and_spills` (`build_control_graph`,
-// `compute_spill_entries`, `resolve_spill_writer`) and
-// `installation_admission_selected_expressions` (`lookup_unique_operand`, `expr_eq`)
+// `compute_spill_entries_slice`, `resolve_spill_writer_slice`) and
+// `installation_admission_selected_expressions` (`lookup_unique_operand_slice`, `expr_eq_slice`)
 // into one fail-closed selected-code verification helper.
 public machine verify_selected_control_spill_and_expression_equivalence(
     blocks: @[|ctrl_spills|::SelectedBlockInput],
@@ -751,8 +751,12 @@ public machine verify_selected_control_spill_and_expression_equivalence(
                 expressions_equivalent: false
             },
         false -> {
-            let flow: |ctrl_spills|::SpillFlowResult = |ctrl_spills|::compute_spill_entries(blocks, block_count, entry_block, last_stores);
-            let writer: |ctrl_spills|::ResolvedWriter = |ctrl_spills|::resolve_spill_writer(@flow, reload_block, stores_in_reload_block, store_count, load_pos);
+            mutable spill_entries: [|ctrl_spills|::SpillWriter; 16];
+            let flow_status: u64 = |ctrl_spills|::compute_spill_entries_slice(blocks, block_count, entry_block, last_stores, @mutable spill_entries[..]);
+            let writer: |ctrl_spills|::ResolvedWriter = match flow_status != |ctrl_spills|::SCS_OK {
+                true -> |ctrl_spills|::ResolvedWriter { status: flow_status, store_id: 0u64 },
+                false -> |ctrl_spills|::resolve_spill_writer_slice(@spill_entries[..], block_count, reload_block, stores_in_reload_block, store_count, load_pos)
+            };
             match writer.status != |ctrl_spills|::SCS_OK {
                 true ->
                     SelectedSpillExpressionOutcome {
@@ -765,7 +769,10 @@ public machine verify_selected_control_spill_and_expression_equivalence(
                         expressions_equivalent: false
                     },
                 false -> {
-                    let lookup: |sel_exprs|::OperandLookup = |sel_exprs|::lookup_unique_operand(operands, operand_count, target_operand_index);
+                    let lookup: |sel_exprs|::OperandLookup = match operand_count > operands.length {
+                        true -> |sel_exprs|::OperandLookup { status: |sel_exprs|::ERR_CAPACITY, virtual_register: 0u64 },
+                        false -> |sel_exprs|::lookup_unique_operand_slice(@operands[0u64..operand_count], target_operand_index)
+                    };
                     match lookup.status != |sel_exprs|::EXPR_OK {
                         true ->
                             SelectedSpillExpressionOutcome {
@@ -778,7 +785,20 @@ public machine verify_selected_control_spill_and_expression_equivalence(
                                 expressions_equivalent: false
                             },
                         false -> {
-                            let eq: bool8 = |sel_exprs|::expr_eq(expr_arena, lhs_expr_id, rhs_expr_id, |sel_exprs|::MAX_EQ_DEPTH);
+                            mutable stack_a: [u64; 17];
+                            mutable stack_b: [u64; 17];
+                            mutable stack_d: [u64; 17];
+                            let eq: bool8 = |sel_exprs|::expr_eq_slice(
+                                @expr_arena.nodes[..],
+                                expr_arena.count,
+                                lhs_expr_id,
+                                rhs_expr_id,
+                                |sel_exprs|::MAX_EQ_DEPTH,
+                                131071u64,
+                                @mutable stack_a[..],
+                                @mutable stack_b[..],
+                                @mutable stack_d[..]
+                            );
                             let final_status: u32 = match eq {
                                 true -> SEL_OK,
                                 false -> SEL_ERR_TRAP_REALIZATION_DIFFERS
