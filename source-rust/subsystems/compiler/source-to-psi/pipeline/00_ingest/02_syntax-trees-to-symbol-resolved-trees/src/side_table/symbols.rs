@@ -62,65 +62,61 @@ impl SideTableSymbolKind {
         matches!(self, Self::Local | Self::Parameter | Self::PatternBinding)
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) const fn in_namespace(self, namespace_mask: u32) -> bool {
-        let is_type = matches!(
-            self,
-            Self::Data
-                | Self::Trait
-                | Self::BuiltinType
-                | Self::TypeAlias
-                | Self::Capability
-                | Self::GenericParam
-                | Self::GenericConstParam
-                | Self::FixedCore
-                | Self::Namespace
-        );
-        let is_value = matches!(
-            self,
-            Self::Machine
-                | Self::State
-                | Self::Constant
-                | Self::Parameter
-                | Self::Local
-                | Self::PatternBinding
-                | Self::Variant
-                | Self::GenericConstParam
-                | Self::Data
-                | Self::TypeAlias
-                | Self::Trait
-                | Self::BuiltinFunction
-                | Self::FixedCore
-                | Self::Namespace
-        );
-        let is_domain = matches!(self, Self::Domain);
-        let is_mathematical = matches!(
-            self,
-            Self::MathematicalDefinition | Self::Proposition | Self::FixedCore
-        );
-
-        ((namespace_mask & NS_TYPE) != 0 && is_type)
-            || ((namespace_mask & NS_VALUE) != 0 && is_value)
-            || ((namespace_mask & NS_DOMAIN) != 0 && is_domain)
-            || ((namespace_mask & NS_MATHEMATICAL) != 0 && is_mathematical)
-            || ((namespace_mask & NS_BUILTIN_FUNCTION) != 0
-                && matches!(self, Self::BuiltinFunction))
-            || ((namespace_mask & NS_CONFORMANCE) != 0 && matches!(self, Self::Conformance))
-            || ((namespace_mask & NS_MEASURE) != 0 && matches!(self, Self::Measure))
-            || ((namespace_mask & NS_FIELD) != 0 && matches!(self, Self::Field))
+        const T: u8 = NS_TYPE as u8;
+        const V: u8 = NS_VALUE as u8;
+        const D: u8 = NS_DOMAIN as u8;
+        const M: u8 = NS_MATHEMATICAL as u8;
+        const B: u8 = NS_BUILTIN_FUNCTION as u8;
+        const C: u8 = NS_CONFORMANCE as u8;
+        const E: u8 = NS_MEASURE as u8;
+        const F: u8 = NS_FIELD as u8;
+        // Indexed directly by `#[repr(u8)]` discriminant (0..=29).
+        const TABLE: [u8; 30] = [
+            0,         // 0: Root
+            0,         // 1: Module
+            V,         // 2: Machine
+            V,         // 3: State
+            T | V,     // 4: Data
+            T | V,     // 5: Trait
+            0,         // 6: (unused)
+            D,         // 7: Domain
+            T,         // 8: BuiltinType
+            T | V,     // 9: TypeAlias
+            V,         // 10: Constant
+            T,         // 11: Capability
+            T,         // 12: GenericParam
+            V,         // 13: Parameter
+            V,         // 14: Local
+            V,         // 15: Variant
+            F,         // 16: Field
+            0,         // 17: LifetimeParam
+            0,         // 18: BlockScope
+            V,         // 19: PatternBinding
+            0,         // 20: (unused)
+            M,         // 21: MathematicalDefinition
+            M,         // 22: Proposition
+            0,         // 23: (unused)
+            V | B,     // 24: BuiltinFunction
+            C,         // 25: Conformance
+            E,         // 26: Measure
+            T | V,     // 27: GenericConstParam
+            T | V | M, // 28: FixedCore
+            T | V,     // 29: Namespace
+        ];
+        ((TABLE[self as usize] as u32) & namespace_mask) != 0
     }
 }
 
-#[inline]
+#[inline(always)]
 const fn mix_u64(mut value: u64) -> u64 {
     value ^= value >> 33;
     value = value.wrapping_mul(0xff51_afd7_ed55_8ccd);
-    value ^= value >> 33;
-    value = value.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
     value ^ (value >> 33)
 }
 
-#[inline]
+#[inline(always)]
 fn hash_name_bytes(bytes: &[u8]) -> u64 {
     const K: u64 = 0x517c_c1b7_2722_0a95;
     let mut hash = (bytes.len() as u64).wrapping_mul(K);
@@ -148,9 +144,175 @@ fn hash_name_bytes(bytes: &[u8]) -> u64 {
     mix_u64(hash)
 }
 
-#[inline]
+/// Computes `hash_name_bytes(bytes) as u32` and detects any `':'` or `'|'` separator
+/// in one 8-byte SWAR pass so single-component identifiers never rescan bytes.
+#[inline(always)]
+pub(crate) fn hash_and_check_sep(bytes: &[u8]) -> (u32, bool) {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    const COLON_MASK: u64 = 0x3a3a_3a3a_3a3a_3a3a;
+    const PIPE_MASK: u64 = 0x7c7c_7c7c_7c7c_7c7c;
+    const LO_ONES: u64 = 0x0101_0101_0101_0101;
+    const HI_BITS: u64 = 0x8080_8080_8080_8080;
+
+    let mut hash = (bytes.len() as u64).wrapping_mul(K);
+    let mut sep_bits = 0u64;
+    let mut rest = bytes;
+    while rest.len() >= 8 {
+        let word = u64::from_ne_bytes([
+            rest[0], rest[1], rest[2], rest[3], rest[4], rest[5], rest[6], rest[7],
+        ]);
+        let colons = word ^ COLON_MASK;
+        let pipes = word ^ PIPE_MASK;
+        sep_bits |=
+            (colons.wrapping_sub(LO_ONES) & !colons) | (pipes.wrapping_sub(LO_ONES) & !pipes);
+        hash = (hash.rotate_left(5) ^ word).wrapping_mul(K);
+        rest = &rest[8..];
+    }
+    let mut has_sep = (sep_bits & HI_BITS) != 0;
+    if rest.len() >= 4 {
+        let b0 = rest[0];
+        let b1 = rest[1];
+        let b2 = rest[2];
+        let b3 = rest[3];
+        has_sep |= matches!(b0, b':' | b'|')
+            | matches!(b1, b':' | b'|')
+            | matches!(b2, b':' | b'|')
+            | matches!(b3, b':' | b'|');
+        let word = u32::from_ne_bytes([b0, b1, b2, b3]) as u64;
+        hash = (hash.rotate_left(5) ^ word).wrapping_mul(K);
+        rest = &rest[4..];
+    }
+    if rest.len() >= 2 {
+        let b0 = rest[0];
+        let b1 = rest[1];
+        has_sep |= matches!(b0, b':' | b'|') | matches!(b1, b':' | b'|');
+        let word = u16::from_ne_bytes([b0, b1]) as u64;
+        hash = (hash.rotate_left(5) ^ word).wrapping_mul(K);
+        rest = &rest[2..];
+    }
+    if let Some(&tail) = rest.first() {
+        has_sep |= matches!(tail, b':' | b'|');
+        hash = (hash.rotate_left(5) ^ u64::from(tail)).wrapping_mul(K);
+    }
+    (mix_u64(hash) as u32, has_sep)
+}
+
+#[inline(always)]
+fn name_bytes_equal(left: &[u8], right: &[u8]) -> bool {
+    let len = left.len();
+    if len != right.len() {
+        return false;
+    }
+    if len <= 8 {
+        if len == 0 {
+            return true;
+        }
+        if len >= 4 {
+            let head = u32::from_ne_bytes([left[0], left[1], left[2], left[3]])
+                == u32::from_ne_bytes([right[0], right[1], right[2], right[3]]);
+            let tail =
+                u32::from_ne_bytes([left[len - 4], left[len - 3], left[len - 2], left[len - 1]])
+                    == u32::from_ne_bytes([
+                        right[len - 4],
+                        right[len - 3],
+                        right[len - 2],
+                        right[len - 1],
+                    ]);
+            return head & tail;
+        }
+        if left[0] != right[0] {
+            return false;
+        }
+        if len >= 2 && left[1] != right[1] {
+            return false;
+        }
+        return len < 3 || left[2] == right[2];
+    }
+    if len <= 16 {
+        let head = u64::from_ne_bytes([
+            left[0], left[1], left[2], left[3], left[4], left[5], left[6], left[7],
+        ]) == u64::from_ne_bytes([
+            right[0], right[1], right[2], right[3], right[4], right[5], right[6], right[7],
+        ]);
+        let tail = u64::from_ne_bytes([
+            left[len - 8],
+            left[len - 7],
+            left[len - 6],
+            left[len - 5],
+            left[len - 4],
+            left[len - 3],
+            left[len - 2],
+            left[len - 1],
+        ]) == u64::from_ne_bytes([
+            right[len - 8],
+            right[len - 7],
+            right[len - 6],
+            right[len - 5],
+            right[len - 4],
+            right[len - 3],
+            right[len - 2],
+            right[len - 1],
+        ]);
+        return head & tail;
+    }
+    if len <= 64 {
+        let mut offset = 0usize;
+        while offset + 8 < len {
+            let lw = u64::from_ne_bytes([
+                left[offset],
+                left[offset + 1],
+                left[offset + 2],
+                left[offset + 3],
+                left[offset + 4],
+                left[offset + 5],
+                left[offset + 6],
+                left[offset + 7],
+            ]);
+            let rw = u64::from_ne_bytes([
+                right[offset],
+                right[offset + 1],
+                right[offset + 2],
+                right[offset + 3],
+                right[offset + 4],
+                right[offset + 5],
+                right[offset + 6],
+                right[offset + 7],
+            ]);
+            if lw != rw {
+                return false;
+            }
+            offset += 8;
+        }
+        let tail = len - 8;
+        return u64::from_ne_bytes([
+            left[tail],
+            left[tail + 1],
+            left[tail + 2],
+            left[tail + 3],
+            left[tail + 4],
+            left[tail + 5],
+            left[tail + 6],
+            left[tail + 7],
+        ]) == u64::from_ne_bytes([
+            right[tail],
+            right[tail + 1],
+            right[tail + 2],
+            right[tail + 3],
+            right[tail + 4],
+            right[tail + 5],
+            right[tail + 6],
+            right[tail + 7],
+        ]);
+    }
+    left == right
+}
+
+#[inline(always)]
 const fn hash_parent_name(parent: SymbolId, name_id: u32) -> u64 {
-    mix_u64(((parent.raw() as u64) << 32) | (name_id as u64))
+    let p = (parent.raw() as u64).wrapping_mul(0x9e37_79b1_85eb_ca87);
+    let n = (name_id as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
+    let mixed = p ^ n;
+    mixed ^ (mixed >> 32)
 }
 
 #[inline]
@@ -165,6 +327,9 @@ struct NameBucket {
     hash_low: u32,
     /// 1-based name ID (`0` = empty slot).
     entry_id: u32,
+    /// Inline byte span in `NamePool::bytes` so lookups skip `spans` indirection.
+    offset: u32,
+    length: u32,
 }
 
 /// Flat contiguous byte pool assigning deterministic 1-based `u32` name IDs
@@ -226,24 +391,35 @@ impl NamePool {
         std::str::from_utf8(self.bytes.get(start..start + length as usize)?).ok()
     }
 
+    #[inline]
     pub(crate) fn lookup(&self, text: &str) -> Option<u32> {
-        if let Some(installed) = &self.installed {
-            if let Some(id) = installed.lookup(text) {
-                return Some(id);
-            }
-            return self
-                .lookup_local(text)
-                .map(|id| id + installed.spans.len() as u32);
-        }
-        self.lookup_local(text)
+        let needle = text.as_bytes();
+        let hash_low = hash_name_bytes(needle) as u32;
+        self.lookup_hashed(needle, hash_low)
     }
 
-    fn lookup_local(&self, text: &str) -> Option<u32> {
+    #[inline]
+    pub(crate) fn lookup_hashed(&self, needle: &[u8], hash_low: u32) -> Option<u32> {
+        if let Some(installed) = &self.installed {
+            if let Some(id) = installed.lookup_hashed(needle, hash_low) {
+                return Some(id);
+            }
+            if self.buckets.is_empty() {
+                return None;
+            }
+            return self
+                .lookup_local_hashed(needle, hash_low)
+                .map(|id| id + installed.spans.len() as u32);
+        }
+        self.lookup_local_hashed(needle, hash_low)
+    }
+
+    #[inline]
+    fn lookup_local_hashed(&self, needle: &[u8], hash_low: u32) -> Option<u32> {
         if self.buckets.is_empty() {
             return None;
         }
-        let needle = text.as_bytes();
-        let hash_low = hash_name_bytes(needle) as u32;
+        let needle_len = needle.len() as u32;
         let mask = self.buckets.len() - 1;
         let mut bucket = (hash_low as usize) & mask;
         loop {
@@ -251,15 +427,11 @@ impl NamePool {
             if entry.entry_id == 0 {
                 return None;
             }
-            if entry.hash_low == hash_low {
-                let slot = (entry.entry_id - 1) as usize;
-                let (start, length) = self.spans[slot];
-                if length as usize == needle.len() {
-                    let start_index = start as usize;
-                    let end_index = start_index + length as usize;
-                    if &self.bytes[start_index..end_index] == needle {
-                        return Some(entry.entry_id);
-                    }
+            if entry.hash_low == hash_low && entry.length == needle_len {
+                let start_index = entry.offset as usize;
+                let end_index = start_index + entry.length as usize;
+                if name_bytes_equal(&self.bytes[start_index..end_index], needle) {
+                    return Some(entry.entry_id);
                 }
             }
             bucket = (bucket + 1) & mask;
@@ -267,27 +439,28 @@ impl NamePool {
     }
 
     pub(crate) fn intern(&mut self, text: &str) -> u32 {
+        let needle = text.as_bytes();
+        let hash_low = hash_name_bytes(needle) as u32;
         let offset = if let Some(installed) = &self.installed {
-            if let Some(id) = installed.lookup(text) {
+            if let Some(id) = installed.lookup_hashed(needle, hash_low) {
                 return id;
             }
             installed.spans.len() as u32
         } else {
             0
         };
-        self.intern_local(text)
+        self.intern_local_hashed(needle, hash_low)
             .checked_add(offset)
             .expect("name pool entry count exceeds u32")
     }
 
-    fn intern_local(&mut self, text: &str) -> u32 {
-        let needle = text.as_bytes();
-        let hash_low = hash_name_bytes(needle) as u32;
+    fn intern_local_hashed(&mut self, needle: &[u8], hash_low: u32) -> u32 {
         // Keep load factor strictly below 70% (`(count + 1) * 10 >= cap * 7`) using integer math instead of floating-point division.
         if self.buckets.is_empty() || (self.spans.len() + 1) * 10 >= self.buckets.len() * 7 {
             let next_capacity = self.buckets.len().saturating_mul(2).max(64);
             self.grow_buckets(next_capacity);
         }
+        let needle_len = needle.len() as u32;
         let mask = self.buckets.len() - 1;
         let mut bucket = (hash_low as usize) & mask;
         loop {
@@ -303,18 +476,16 @@ impl NamePool {
                 self.buckets[bucket] = NameBucket {
                     hash_low,
                     entry_id: new_id,
+                    offset: start,
+                    length,
                 };
                 return new_id;
             }
-            if entry.hash_low == hash_low {
-                let slot = (entry.entry_id - 1) as usize;
-                let (start, length) = self.spans[slot];
-                if length as usize == needle.len() {
-                    let start_index = start as usize;
-                    let end_index = start_index + length as usize;
-                    if &self.bytes[start_index..end_index] == needle {
-                        return entry.entry_id;
-                    }
+            if entry.hash_low == hash_low && entry.length == needle_len {
+                let start_index = entry.offset as usize;
+                let end_index = start_index + entry.length as usize;
+                if name_bytes_equal(&self.bytes[start_index..end_index], needle) {
+                    return entry.entry_id;
                 }
             }
             bucket = (bucket + 1) & mask;
@@ -322,25 +493,75 @@ impl NamePool {
     }
 }
 
+const SYMBOL_FLAG_PUBLIC: u8 = 1 << 0;
+const SYMBOL_FLAG_OVERLOAD_FREE: u8 = 1 << 1;
+const SYMBOL_FLAG_HAS_OVERLOAD_GROUP: u8 = 1 << 2;
+const SYMBOL_FLAG_NON_INHERITABLE_DATA_VALUE_PARAM: u8 = 1 << 3;
+
+/// Hot 32-byte symbol record (2 records per 64B cache line, power-of-2 stride).
+/// Cold declaration-only metadata (`item_handle`, overload group/arity, domain carrier)
+/// lives in a parallel `DeclMeta` table indexed only for permanent declarations.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SymbolRecord {
-    pub(crate) kind: SideTableSymbolKind,
-    pub(crate) parent: Option<SymbolId>,
-    pub(crate) name_id: u32,
+    /// Two-bit-per-name 64-bit Bloom filter over direct named children of this scope.
+    pub(crate) child_name_bloom: u64,
     pub(crate) source_id: SourceId,
-    pub(crate) is_public: bool,
-    pub(crate) overload_free: bool,
+    parent_raw: u32,
+    pub(crate) name_id: u32,
+    alias_target_raw: u32,
+    pub(crate) kind: SideTableSymbolKind,
+    flags: u8,
+}
+
+impl SymbolRecord {
+    #[inline(always)]
+    pub(crate) const fn parent(&self) -> Option<SymbolId> {
+        SymbolId::new(self.parent_raw)
+    }
+
+    #[inline(always)]
+    pub(crate) const fn is_public(&self) -> bool {
+        (self.flags & SYMBOL_FLAG_PUBLIC) != 0
+    }
+
+    #[inline(always)]
+    pub(crate) const fn overload_free(&self) -> bool {
+        (self.flags & SYMBOL_FLAG_OVERLOAD_FREE) != 0
+    }
+
+    #[inline(always)]
+    pub(crate) const fn has_overload_group(&self) -> bool {
+        (self.flags & SYMBOL_FLAG_HAS_OVERLOAD_GROUP) != 0
+    }
+
+    #[inline(always)]
+    pub(crate) const fn is_non_inheritable_data_value_param(&self) -> bool {
+        (self.flags & SYMBOL_FLAG_NON_INHERITABLE_DATA_VALUE_PARAM) != 0
+    }
+
+    #[inline(always)]
+    pub(crate) const fn alias_target_symbol(&self) -> Option<SymbolId> {
+        SymbolId::new(self.alias_target_raw)
+    }
+
+    #[inline(always)]
+    pub(crate) fn set_alias_target_symbol(&mut self, target: Option<SymbolId>) {
+        self.alias_target_raw = target.map_or(0, SymbolId::raw);
+    }
+}
+
+/// Cold declaration-only metadata stored parallel to permanent `SymbolRecord`s
+/// (never allocated for transient body-local symbols).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct DeclMeta {
+    pub(crate) item_handle: Option<ItemHandle>,
     pub(crate) overload_group: Option<SymbolId>,
     pub(crate) parameter_count: u32,
     pub(crate) first_parameter_slot: u32,
-    pub(crate) alias_target_symbol: Option<SymbolId>,
-    pub(crate) item_handle: Option<ItemHandle>,
-    /// Two-bit-per-name 64-bit Bloom filter over direct named children of this scope.
-    pub(crate) child_name_bloom: u64,
     /// For carrier-qualified domains (e.g. `Capacity::Available`), the interned
     /// carrier prefix name (`Capacity`); `0` for unqualified domains.
     pub(crate) domain_carrier_name_id: u32,
-    /// A refinement is itself the qualified owner of its children.
+    /// A refinement is itself the qualified owner of its children (`0` => use `record.name_id`).
     pub(crate) domain_path_name_id: u32,
 }
 
@@ -365,6 +586,7 @@ pub(crate) struct SideTableSymbolIndex {
     nat_name_id: u32,
     installed: Option<Arc<InstalledDeclarations>>,
     records: Vec<SymbolRecord>,
+    decl_meta: Vec<DeclMeta>,
     /// Open-addressed index keyed by `(parent, name_id)` storing inline keys and the
     /// 1-based slot of the newest symbol for that key (`0` = empty bucket).
     parent_name_buckets: Vec<ParentNameBucket>,
@@ -389,6 +611,9 @@ pub(crate) struct SideTableSymbolIndex {
     /// Per-body widened bloom masks `(decl_slot, added_bloom)` for permanent
     /// declaration parents so `installed` stays strictly immutable during body resolution.
     transient_decl_blooms: Vec<(usize, u64)>,
+    /// Bitwise OR of all active `transient_decl_blooms` masks so permanent-scope lookups
+    /// skip `transient_decl_blooms` and `transient_buckets` in one register test.
+    transient_decl_bloom_union: u64,
     /// Sorted `(overload_group, member_symbol)` pairs for O(log M + group_size) arity selection.
     overload_group_members: Vec<(SymbolId, SymbolId)>,
     /// Direct `(trait_symbol, parent_trait_symbol)` inheritance edges from `refines` and `parents`.
@@ -426,9 +651,6 @@ pub(crate) struct SideTableSymbolIndex {
     pub(super) code_layout_modules: Vec<SymbolId>,
     /// Selected hardware modules authenticated against the installed core sources.
     pub(super) cpu_feature_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
-    /// Runtime value-index parameters on `data` declarations (e.g. `Frame<Limit: u32>`),
-    /// which nested `data` declarations do not inherit across a `Data` scope boundary.
-    pub(super) non_inheritable_data_value_params: Vec<SymbolId>,
 }
 
 const STANDARD_BUILTIN_TYPES: &[&str] = &[
@@ -483,8 +705,25 @@ const EXTRA_BUILTIN_FUNCTIONS: &[&str] = &["size_of", "align_of", "no_wrap"];
 #[derive(Clone)]
 struct InstalledDeclarations {
     records: Vec<SymbolRecord>,
+    decl_meta: Vec<DeclMeta>,
     previous: Vec<u32>,
     buckets: Vec<ParentNameBucket>,
+    parent_name_key_count: usize,
+    overload_group_members: Vec<(SymbolId, SymbolId)>,
+    trait_parents: Vec<(SymbolId, SymbolId)>,
+    source_modules_dense: Vec<u32>,
+    source_modules: Vec<(SourceId, SymbolId)>,
+    toolchain_sources: Vec<SourceId>,
+    build_prelude_namespaces: Vec<(u32, SourceId)>,
+    build_members: Vec<(SymbolId, symbol_resolved_trees::side_table::BuildCall)>,
+    build_scope_sources: Vec<SourceId>,
+    build_package_product_modules: Vec<(SourceId, SymbolId)>,
+    core_service_modules: Vec<SymbolId>,
+    build_reflection_modules: Vec<SymbolId>,
+    builtin_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
+    layout_modules: Vec<SymbolId>,
+    code_layout_modules: Vec<SymbolId>,
+    cpu_feature_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
 }
 
 impl SideTableSymbolIndex {
@@ -508,13 +747,25 @@ impl SideTableSymbolIndex {
         if let Some(installed) = self.installed.take() {
             let prefix = Arc::unwrap_or_clone(installed);
             self.records = prefix.records;
+            self.decl_meta = prefix.decl_meta;
             self.parent_name_prev = prefix.previous;
             self.parent_name_buckets = prefix.buckets;
-            self.parent_name_key_count = self
-                .parent_name_buckets
-                .iter()
-                .filter(|bucket| bucket.last != 0)
-                .count();
+            self.parent_name_key_count = prefix.parent_name_key_count;
+            self.overload_group_members = prefix.overload_group_members;
+            self.trait_parents = prefix.trait_parents;
+            self.source_modules_dense = prefix.source_modules_dense;
+            self.source_modules = prefix.source_modules;
+            self.toolchain_sources = prefix.toolchain_sources;
+            self.build_prelude_namespaces = prefix.build_prelude_namespaces;
+            self.build_members = prefix.build_members;
+            self.build_scope_sources = prefix.build_scope_sources;
+            self.build_package_product_modules = prefix.build_package_product_modules;
+            self.core_service_modules = prefix.core_service_modules;
+            self.build_reflection_modules = prefix.build_reflection_modules;
+            self.builtin_modules = prefix.builtin_modules;
+            self.layout_modules = prefix.layout_modules;
+            self.code_layout_modules = prefix.code_layout_modules;
+            self.cpu_feature_modules = prefix.cpu_feature_modules;
         }
         if let Some(installed_names) = self.names.installed.take() {
             debug_assert!(self.names.spans.is_empty());
@@ -561,13 +812,35 @@ impl SideTableSymbolIndex {
         self.transient_builtin_types.clear();
         self.installed = Some(Arc::new(InstalledDeclarations {
             records: std::mem::take(&mut self.records),
+            decl_meta: std::mem::take(&mut self.decl_meta),
             previous: std::mem::take(&mut self.parent_name_prev),
             buckets: std::mem::take(&mut self.parent_name_buckets),
+            parent_name_key_count: self.parent_name_key_count,
+            overload_group_members: std::mem::take(&mut self.overload_group_members),
+            trait_parents: std::mem::take(&mut self.trait_parents),
+            source_modules_dense: std::mem::take(&mut self.source_modules_dense),
+            source_modules: std::mem::take(&mut self.source_modules),
+            toolchain_sources: std::mem::take(&mut self.toolchain_sources),
+            build_prelude_namespaces: std::mem::take(&mut self.build_prelude_namespaces),
+            build_members: std::mem::take(&mut self.build_members),
+            build_scope_sources: std::mem::take(&mut self.build_scope_sources),
+            build_package_product_modules: std::mem::take(&mut self.build_package_product_modules),
+            core_service_modules: std::mem::take(&mut self.core_service_modules),
+            build_reflection_modules: std::mem::take(&mut self.build_reflection_modules),
+            builtin_modules: std::mem::take(&mut self.builtin_modules),
+            layout_modules: std::mem::take(&mut self.layout_modules),
+            code_layout_modules: std::mem::take(&mut self.code_layout_modules),
+            cpu_feature_modules: std::mem::take(&mut self.cpu_feature_modules),
         }));
         self.parent_name_key_count = 0;
         let installed = Arc::new(std::mem::take(&mut self.names));
         self.names.installed = Some(installed);
-        self.transient_buckets.clear();
+        self.transient_buckets = Vec::new();
+        self.transient_records = Vec::new();
+        self.transient_parent_name_prev = Vec::new();
+        self.dirty_transient_buckets = Vec::new();
+        self.transient_decl_blooms = Vec::new();
+        self.transient_decl_bloom_union = 0;
     }
 
     #[inline]
@@ -614,6 +887,7 @@ impl SideTableSymbolIndex {
             nat_name_id,
             installed: None,
             records: Vec::with_capacity(estimated_symbols),
+            decl_meta: Vec::with_capacity(estimated_symbols),
             parent_name_buckets: vec![ParentNameBucket::default(); bucket_capacity],
             parent_name_key_count: 0,
             parent_name_prev: Vec::with_capacity(estimated_symbols),
@@ -626,6 +900,7 @@ impl SideTableSymbolIndex {
             transient_key_count: 0,
             dirty_transient_buckets: Vec::new(),
             transient_decl_blooms: Vec::new(),
+            transient_decl_bloom_union: 0,
             overload_group_members: Vec::new(),
             trait_parents: Vec::new(),
             source_modules_dense: Vec::new(),
@@ -644,7 +919,6 @@ impl SideTableSymbolIndex {
             layout_modules: Vec::new(),
             code_layout_modules: Vec::new(),
             cpu_feature_modules: Vec::new(),
-            non_inheritable_data_value_params: Vec::new(),
         };
         let root = index.insert_symbol(
             SideTableSymbolKind::Root,
@@ -807,8 +1081,9 @@ impl SideTableSymbolIndex {
                 self.transient_buckets[bucket] = ParentNameBucket::default();
             }
         }
-        if !self.transient_decl_blooms.is_empty() {
+        if self.transient_decl_bloom_union != 0 {
             self.transient_decl_blooms.clear();
+            self.transient_decl_bloom_union = 0;
         }
         self.transient_records.clear();
         self.transient_parent_name_prev.clear();
@@ -843,6 +1118,77 @@ impl SideTableSymbolIndex {
         } else {
             slot.checked_sub(self.transient_base_index)
                 .and_then(|offset| self.transient_records.get_mut(offset))
+        }
+    }
+
+    #[inline]
+    fn decl_meta_by_slot(&self, slot: usize) -> Option<&DeclMeta> {
+        let installed = self.installed_count();
+        if slot < installed {
+            self.installed.as_ref()?.decl_meta.get(slot)
+        } else if slot < installed + self.decl_meta.len() {
+            self.decl_meta.get(slot - installed)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn decl_meta_mut_by_slot(&mut self, slot: usize) -> Option<&mut DeclMeta> {
+        let installed = self.installed_count();
+        if slot < installed {
+            Arc::make_mut(self.installed.as_mut()?)
+                .decl_meta
+                .get_mut(slot)
+        } else if slot < installed + self.decl_meta.len() {
+            self.decl_meta.get_mut(slot - installed)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub(crate) fn item_handle(&self, symbol: SymbolId) -> Option<ItemHandle> {
+        self.decl_meta_by_slot(symbol.zero_based_index())?
+            .item_handle
+    }
+
+    #[inline]
+    pub(crate) fn domain_path_name_id(&self, symbol: SymbolId) -> u32 {
+        let slot = symbol.zero_based_index();
+        if let Some(meta) = self.decl_meta_by_slot(slot)
+            && meta.domain_path_name_id != 0
+        {
+            return meta.domain_path_name_id;
+        }
+        self.record_by_slot(slot).map_or(0, |record| record.name_id)
+    }
+
+    #[inline]
+    pub(crate) fn mark_non_inheritable_data_value_param(&mut self, symbol: SymbolId) {
+        if let Some(record) = self.record_mut(symbol) {
+            record.flags |= SYMBOL_FLAG_NON_INHERITABLE_DATA_VALUE_PARAM;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn set_machine_signature_metadata(
+        &mut self,
+        symbol: SymbolId,
+        overload_free: bool,
+        parameter_count: u32,
+        first_parameter_slot: u32,
+    ) {
+        if let Some(record) = self.record_mut(symbol) {
+            if overload_free {
+                record.flags |= SYMBOL_FLAG_OVERLOAD_FREE;
+            } else {
+                record.flags &= !SYMBOL_FLAG_OVERLOAD_FREE;
+            }
+        }
+        if let Some(meta) = self.decl_meta_mut_by_slot(symbol.zero_based_index()) {
+            meta.parameter_count = parameter_count;
+            meta.first_parameter_slot = first_parameter_slot;
         }
     }
 
@@ -924,24 +1270,44 @@ impl SideTableSymbolIndex {
         self.transient_buckets = buckets;
     }
 
-    #[inline]
-    fn lookup_decl_parent_name_last(&self, parent: SymbolId, name_id: u32) -> u32 {
-        let local = Self::lookup_bucket(&self.parent_name_buckets, parent, name_id);
-        if local != 0 {
-            return local;
+    #[inline(always)]
+    fn lookup_decl_parent_name_last_hashed(
+        &self,
+        parent_raw: u32,
+        name_id: u32,
+        hash: usize,
+    ) -> u32 {
+        if !self.parent_name_buckets.is_empty() {
+            let local =
+                Self::lookup_bucket_hashed(&self.parent_name_buckets, parent_raw, name_id, hash);
+            if local != 0 {
+                return local;
+            }
         }
-        self.installed.as_ref().map_or(0, |prefix| {
-            Self::lookup_bucket(&prefix.buckets, parent, name_id)
-        })
+        if let Some(prefix) = &self.installed {
+            return Self::lookup_bucket_hashed(&prefix.buckets, parent_raw, name_id, hash);
+        }
+        0
     }
 
-    fn lookup_bucket(buckets: &[ParentNameBucket], parent: SymbolId, name_id: u32) -> u32 {
+    #[inline(always)]
+    fn lookup_decl_parent_name_last(&self, parent: SymbolId, name_id: u32) -> u32 {
+        let hash = hash_parent_name(parent, name_id) as usize;
+        self.lookup_decl_parent_name_last_hashed(parent.raw(), name_id, hash)
+    }
+
+    #[inline(always)]
+    fn lookup_bucket_hashed(
+        buckets: &[ParentNameBucket],
+        parent_raw: u32,
+        name_id: u32,
+        hash: usize,
+    ) -> u32 {
         if buckets.is_empty() {
             return 0;
         }
-        let parent_raw = parent.raw();
         let mask = buckets.len() - 1;
-        let mut bucket = (hash_parent_name(parent, name_id) as usize) & mask;
+        let mut bucket = hash & mask;
         loop {
             let entry = buckets[bucket];
             if entry.last == 0 {
@@ -954,43 +1320,87 @@ impl SideTableSymbolIndex {
         }
     }
 
-    #[inline]
+    #[inline(always)]
+    fn lookup_bucket(buckets: &[ParentNameBucket], parent: SymbolId, name_id: u32) -> u32 {
+        Self::lookup_bucket_hashed(
+            buckets,
+            parent.raw(),
+            name_id,
+            hash_parent_name(parent, name_id) as usize,
+        )
+    }
+
+    #[inline(always)]
     fn lookup_parent_name_last(&self, parent: SymbolId, name_id: u32) -> u32 {
         if name_id == 0 {
             return 0;
         }
-        let Some(parent_record) = self.record(parent) else {
-            return 0;
-        };
-        let bloom_mask = name_bloom_mask(name_id);
-        let parent_slot = parent.zero_based_index();
-        let effective_bloom = if parent_slot < self.declaration_count() {
-            parent_record.child_name_bloom | self.transient_decl_bloom(parent_slot)
-        } else {
-            parent_record.child_name_bloom
-        };
-        if (effective_bloom & bloom_mask) != bloom_mask {
-            return 0;
+        self.lookup_parent_name_last_with_bloom(parent, name_id, name_bloom_mask(name_id))
+    }
+
+    #[inline(always)]
+    fn lookup_parent_name_last_for_record(
+        &self,
+        parent: SymbolId,
+        parent_slot: usize,
+        parent_bloom: u64,
+        decl_count: usize,
+        name_id: u32,
+        bloom_mask: u64,
+    ) -> u32 {
+        if parent_slot >= decl_count {
+            if (parent_bloom & bloom_mask) != bloom_mask || self.transient_key_count == 0 {
+                return 0;
+            }
+            let hash = hash_parent_name(parent, name_id) as usize;
+            return Self::lookup_bucket_hashed(
+                &self.transient_buckets,
+                parent.raw(),
+                name_id,
+                hash,
+            );
         }
-        if self.transient_key_count > 0 {
-            let parent_raw = parent.raw();
-            let mask = self.transient_buckets.len() - 1;
-            let mut bucket = (hash_parent_name(parent, name_id) as usize) & mask;
-            loop {
-                let entry = self.transient_buckets[bucket];
-                if entry.last == 0 {
-                    break;
-                }
-                if entry.parent_raw == parent_raw && entry.name_id == name_id {
-                    return entry.last;
-                }
-                bucket = (bucket + 1) & mask;
+        let mut hash: usize = 0;
+        let mut hashed = false;
+        if (self.transient_decl_bloom_union & bloom_mask) == bloom_mask
+            && (self.transient_decl_bloom(parent_slot) & bloom_mask) == bloom_mask
+        {
+            hash = hash_parent_name(parent, name_id) as usize;
+            hashed = true;
+            let found =
+                Self::lookup_bucket_hashed(&self.transient_buckets, parent.raw(), name_id, hash);
+            if found != 0 {
+                return found;
             }
         }
-        if parent.zero_based_index() >= self.declaration_count() {
+        if (parent_bloom & bloom_mask) != bloom_mask {
             return 0;
         }
-        self.lookup_decl_parent_name_last(parent, name_id)
+        if !hashed {
+            hash = hash_parent_name(parent, name_id) as usize;
+        }
+        self.lookup_decl_parent_name_last_hashed(parent.raw(), name_id, hash)
+    }
+
+    #[inline(always)]
+    fn lookup_parent_name_last_with_bloom(
+        &self,
+        parent: SymbolId,
+        name_id: u32,
+        bloom_mask: u64,
+    ) -> u32 {
+        let parent_slot = parent.zero_based_index();
+        let Some(parent_record) = self.record_by_slot(parent_slot) else {
+            return 0;
+        };
+        self.lookup_parent_name_last_for_record(
+            parent,
+            parent_slot,
+            parent_record.child_name_bloom,
+            self.declaration_count(),
+            name_id,
+            bloom_mask,
+        )
     }
 
     pub(crate) fn insert_symbol(
@@ -1003,25 +1413,26 @@ impl SideTableSymbolIndex {
         item_handle: Option<ItemHandle>,
     ) -> SymbolId {
         let record = SymbolRecord {
-            kind,
-            parent,
-            name_id,
-            source_id,
-            is_public,
-            overload_free: false,
-            overload_group: None,
-            parameter_count: 0,
-            first_parameter_slot: 0,
-            alias_target_symbol: None,
-            item_handle,
             child_name_bloom: 0,
-            domain_carrier_name_id: 0,
-            domain_path_name_id: name_id,
+            source_id,
+            parent_raw: parent.map_or(0, SymbolId::raw),
+            name_id,
+            alias_target_raw: 0,
+            kind,
+            flags: if is_public { SYMBOL_FLAG_PUBLIC } else { 0 },
         };
         if !self.transient_active {
             let local_slot = self.records.len();
             let slot_index = self.declaration_count();
             self.records.push(record);
+            self.decl_meta.push(DeclMeta {
+                item_handle,
+                overload_group: None,
+                parameter_count: 0,
+                first_parameter_slot: 0,
+                domain_carrier_name_id: 0,
+                domain_path_name_id: name_id,
+            });
             self.parent_name_prev.push(0);
             if let Some(parent_id) = parent
                 && name_id != 0
@@ -1081,20 +1492,15 @@ impl SideTableSymbolIndex {
             let parent_slot = parent_id.zero_based_index();
             let bloom_mask = name_bloom_mask(name_id);
             if parent_slot < self.declaration_count() {
-                let base_bloom = self
-                    .record_by_slot(parent_slot)
-                    .expect("declaration parent")
-                    .child_name_bloom;
-                if (base_bloom & bloom_mask) != bloom_mask {
-                    if let Some((_, added)) = self
-                        .transient_decl_blooms
-                        .iter_mut()
-                        .find(|(slot, _)| *slot == parent_slot)
-                    {
-                        *added |= bloom_mask;
-                    } else {
-                        self.transient_decl_blooms.push((parent_slot, bloom_mask));
-                    }
+                self.transient_decl_bloom_union |= bloom_mask;
+                if let Some((_, added)) = self
+                    .transient_decl_blooms
+                    .iter_mut()
+                    .find(|(slot, _)| *slot == parent_slot)
+                {
+                    *added |= bloom_mask;
+                } else {
+                    self.transient_decl_blooms.push((parent_slot, bloom_mask));
                 }
             } else if let Some(parent_record) = self.record_mut_by_slot(parent_slot) {
                 parent_record.child_name_bloom |= bloom_mask;
@@ -1149,6 +1555,8 @@ impl SideTableSymbolIndex {
         if self.next_transient_symbol_index > self.declaration_count() {
             self.records
                 .resize(self.next_transient_symbol_index, self.records[0]);
+            self.decl_meta
+                .resize(self.next_transient_symbol_index, DeclMeta::default());
             self.parent_name_prev
                 .resize(self.next_transient_symbol_index, 0);
         }
@@ -1163,15 +1571,28 @@ impl SideTableSymbolIndex {
 
     pub(super) fn publish_intrinsics_from(&self, resolved: &mut ResolvedSideTable, first: usize) {
         use symbol_resolved_trees::side_table::IntrinsicDeclaration as Intrinsic;
+        let total_decls = self.declaration_count();
+        if first >= total_decls {
+            resolved
+                .builtin_types
+                .extend_from_slice(&self.transient_builtin_types);
+            return;
+        }
         // Module symbols are allocated before declarations. Limit the
         // lookup table to that prefix and preserve the first owner match.
+        let installed_builtins = self
+            .installed
+            .as_ref()
+            .map_or(&[][..], |prefix| prefix.builtin_modules.as_slice());
         let mut modules = Vec::new();
-        for &(owner, file) in &self.builtin_modules {
-            let slot = owner.zero_based_index();
-            if slot >= modules.len() {
-                modules.resize(slot + 1, None);
+        if first == 0 || !self.builtin_modules.is_empty() {
+            for &(owner, file) in installed_builtins.iter().chain(&self.builtin_modules) {
+                let slot = owner.zero_based_index();
+                if slot >= modules.len() {
+                    modules.resize(slot + 1, None);
+                }
+                modules[slot].get_or_insert(file);
             }
-            modules[slot].get_or_insert(file);
         }
         for (slot, record) in self.declarations().enumerate().skip(first) {
             let symbol = SymbolId::from_zero_based(slot);
@@ -1186,7 +1607,7 @@ impl SideTableSymbolIndex {
             };
             use language_core::bundled_files::BundledFile;
             let module = record
-                .parent
+                .parent()
                 .and_then(|parent| modules.get(parent.zero_based_index()).copied().flatten());
             if record.kind == SideTableSymbolKind::Machine
                 && let Some(lemma_kind) =
@@ -1195,9 +1616,11 @@ impl SideTableSymbolIndex {
                 resolved.natural_order_lemmas.push((lemma_kind, symbol));
             }
             if record.kind == SideTableSymbolKind::Machine
-                && record.parameter_count == 2
+                && self
+                    .decl_meta_by_slot(symbol.zero_based_index())
+                    .is_some_and(|meta| meta.parameter_count == 2)
                 && record
-                    .parent
+                    .parent()
                     .and_then(|parent| self.record(parent))
                     .is_some_and(|owner| owner.kind == SideTableSymbolKind::Module)
             {
@@ -1226,7 +1649,7 @@ impl SideTableSymbolIndex {
                 SideTableSymbolKind::BuiltinFunction
                     if name == "lift"
                         && record
-                            .parent
+                            .parent()
                             .and_then(|parent| self.record(parent))
                             .is_some_and(|owner| {
                                 owner.kind == SideTableSymbolKind::BuiltinType
@@ -1238,7 +1661,7 @@ impl SideTableSymbolIndex {
                 SideTableSymbolKind::MathematicalDefinition
                     if name == "Bound"
                         && record
-                            .parent
+                            .parent()
                             .and_then(|parent| self.record(parent))
                             .is_some_and(|owner| {
                                 owner.kind == SideTableSymbolKind::BuiltinType
@@ -1248,8 +1671,8 @@ impl SideTableSymbolIndex {
                     Intrinsic::AddressBound
                 }
                 SideTableSymbolKind::Data
-                    if record.parent.is_some()
-                        && record.parent == self.build_prelude_module
+                    if record.parent().is_some()
+                        && record.parent() == self.build_prelude_module
                         && self.is_toolchain_source(record.source_id) =>
                 {
                     if name == "CompositionMode" {
@@ -1269,10 +1692,10 @@ impl SideTableSymbolIndex {
                     Intrinsic::AtomicFence
                 }
                 SideTableSymbolKind::Machine
-                    if record.is_public
+                    if record.is_public()
                         && self.is_toolchain_source(record.source_id)
                         && record
-                            .parent
+                            .parent()
                             .and_then(|parent| self.record(parent))
                             .is_some_and(|owner| owner.kind == SideTableSymbolKind::Module)
                         && let Some(namespace) = self
@@ -1312,8 +1735,8 @@ impl SideTableSymbolIndex {
                     }
                 }
                 SideTableSymbolKind::Data
-                    if record.parent.is_some()
-                        && record.parent == self.core_nat_module
+                    if record.parent().is_some()
+                        && record.parent() == self.core_nat_module
                         && name == "Nat" =>
                 {
                     Intrinsic::Natural
@@ -1365,12 +1788,12 @@ impl SideTableSymbolIndex {
                 }
                 SideTableSymbolKind::Variant
                     if record
-                        .parent
+                        .parent()
                         .and_then(|parent| self.record(parent))
                         .is_some_and(|data| {
                             data.kind == SideTableSymbolKind::Data
-                                && data.parent.is_some()
-                                && data.parent == self.core_nat_module
+                                && data.parent().is_some()
+                                && data.parent() == self.core_nat_module
                                 && self.names.spelling(data.name_id) == Some("Nat")
                         }) =>
                 {
@@ -1402,7 +1825,7 @@ impl SideTableSymbolIndex {
                         .contains(&record.source_id) =>
                 {
                     let owner = record
-                        .parent
+                        .parent()
                         .and_then(|parent| self.record(parent))
                         .and_then(|parent| self.names.spelling(parent.name_id));
                     match (owner, name) {
@@ -1431,7 +1854,7 @@ impl SideTableSymbolIndex {
                 }
                 SideTableSymbolKind::Data
                     if record
-                        .parent
+                        .parent()
                         .is_some_and(|scope| self.layout_modules.contains(&scope)) =>
                 {
                     let Some(kind) = Intrinsic::layout_data(name) else {
@@ -1441,7 +1864,7 @@ impl SideTableSymbolIndex {
                 }
                 SideTableSymbolKind::Data
                     if record
-                        .parent
+                        .parent()
                         .is_some_and(|scope| self.code_layout_modules.contains(&scope))
                         && name == "CodeLayout" =>
                 {
@@ -1581,9 +2004,123 @@ impl SideTableSymbolIndex {
     }
 
     pub(crate) fn is_toolchain_source(&self, source_id: SourceId) -> bool {
+        if let Some(prefix) = &self.installed
+            && prefix
+                .toolchain_sources
+                .binary_search_by_key(&source_id.0, |existing| existing.0)
+                .is_ok()
+        {
+            return true;
+        }
         self.toolchain_sources
             .binary_search_by_key(&source_id.0, |existing| existing.0)
             .is_ok()
+    }
+
+    #[inline]
+    pub(crate) fn has_build_members(&self) -> bool {
+        !self.build_members.is_empty()
+            || self
+                .installed
+                .as_ref()
+                .is_some_and(|prefix| !prefix.build_members.is_empty())
+    }
+
+    #[inline]
+    pub(crate) fn find_build_member(
+        &self,
+        selected: SymbolId,
+    ) -> Option<symbol_resolved_trees::side_table::BuildCall> {
+        if let Some(op) = self
+            .build_members
+            .iter()
+            .find_map(|&(symbol, operation)| (symbol == selected).then_some(operation))
+        {
+            return Some(op);
+        }
+        self.installed.as_ref().and_then(|prefix| {
+            prefix
+                .build_members
+                .iter()
+                .find_map(|&(symbol, operation)| (symbol == selected).then_some(operation))
+        })
+    }
+
+    #[inline]
+    pub(crate) fn find_build_member_for_owner(
+        &self,
+        owner: SymbolId,
+        name: u32,
+    ) -> Option<symbol_resolved_trees::side_table::BuildCall> {
+        let lookup = |entries: &[(SymbolId, symbol_resolved_trees::side_table::BuildCall)]| {
+            entries.iter().find_map(|&(member, operation)| {
+                let declaration = self.record(member)?;
+                (declaration.parent() == Some(owner) && declaration.name_id == name)
+                    .then_some(operation)
+            })
+        };
+        lookup(&self.build_members).or_else(|| {
+            self.installed
+                .as_ref()
+                .and_then(|prefix| lookup(&prefix.build_members))
+        })
+    }
+
+    #[inline]
+    pub(crate) fn has_build_reflection_modules(&self) -> bool {
+        !self.build_reflection_modules.is_empty()
+            || self
+                .installed
+                .as_ref()
+                .is_some_and(|prefix| !prefix.build_reflection_modules.is_empty())
+    }
+
+    #[inline]
+    pub(crate) fn is_build_reflection_module(&self, module: SymbolId) -> bool {
+        self.build_reflection_modules.contains(&module)
+            || self
+                .installed
+                .as_ref()
+                .is_some_and(|prefix| prefix.build_reflection_modules.contains(&module))
+    }
+
+    #[inline]
+    pub(crate) fn has_cpu_feature_modules(&self) -> bool {
+        !self.cpu_feature_modules.is_empty()
+            || self
+                .installed
+                .as_ref()
+                .is_some_and(|prefix| !prefix.cpu_feature_modules.is_empty())
+    }
+
+    #[inline]
+    pub(crate) fn cpu_feature_module_for(
+        &self,
+        module: SymbolId,
+    ) -> Option<language_core::bundled_files::BundledFile> {
+        if let Some(&(_, hardware)) = self
+            .cpu_feature_modules
+            .iter()
+            .find(|(registered, _)| *registered == module)
+        {
+            return Some(hardware);
+        }
+        self.installed.as_ref().and_then(|prefix| {
+            prefix
+                .cpu_feature_modules
+                .iter()
+                .find(|(registered, _)| *registered == module)
+                .map(|&(_, hardware)| hardware)
+        })
+    }
+
+    #[inline]
+    pub(crate) fn is_layout_module(&self, module: SymbolId) -> bool {
+        self.layout_modules.contains(&module)
+            || self
+                .installed
+                .as_ref()
+                .is_some_and(|prefix| prefix.layout_modules.contains(&module))
     }
 
     pub(crate) fn insert_build_member(
@@ -1615,9 +2152,19 @@ impl SideTableSymbolIndex {
     }
 
     pub(super) fn build_namespace_source(&self, name: u32) -> Option<SourceId> {
-        self.build_prelude_namespaces
+        if let Some(source) = self
+            .build_prelude_namespaces
             .iter()
             .find_map(|&(namespace, source)| (namespace == name).then_some(source))
+        {
+            return Some(source);
+        }
+        self.installed.as_ref().and_then(|prefix| {
+            prefix
+                .build_prelude_namespaces
+                .iter()
+                .find_map(|&(namespace, source)| (namespace == name).then_some(source))
+        })
     }
 
     pub(crate) fn mark_build_scope_source(&mut self, source_id: SourceId) {
@@ -1629,10 +2176,31 @@ impl SideTableSymbolIndex {
         }
     }
 
+    #[inline]
+    pub(crate) fn has_build_scope_sources(&self) -> bool {
+        !self.build_scope_sources.is_empty()
+            || self
+                .installed
+                .as_ref()
+                .is_some_and(|prefix| !prefix.build_scope_sources.is_empty())
+    }
+
     pub(crate) fn is_build_scope_source(&self, source_id: SourceId) -> bool {
-        self.build_scope_sources
-            .binary_search_by_key(&source_id.0, |existing| existing.0)
-            .is_ok()
+        if !self.build_scope_sources.is_empty()
+            && self
+                .build_scope_sources
+                .binary_search_by_key(&source_id.0, |existing| existing.0)
+                .is_ok()
+        {
+            return true;
+        }
+        self.installed.as_ref().is_some_and(|prefix| {
+            !prefix.build_scope_sources.is_empty()
+                && prefix
+                    .build_scope_sources
+                    .binary_search_by_key(&source_id.0, |existing| existing.0)
+                    .is_ok()
+        })
     }
 
     pub(crate) fn set_core_nat_module(&mut self, module_scope: SymbolId) {
@@ -1661,6 +2229,15 @@ impl SideTableSymbolIndex {
 
     pub(crate) fn lookup_core_service_in_reaches(&self, name: &str) -> Option<SymbolId> {
         let name_id = self.names.lookup(name)?;
+        if let Some(prefix) = &self.installed {
+            for &module_scope in &prefix.core_service_modules {
+                if let Some(found) =
+                    self.find_public_direct_child_in_namespace(module_scope, name_id, NS_TYPE)
+                {
+                    return Some(found);
+                }
+            }
+        }
         for &module_scope in &self.core_service_modules {
             if let Some(found) =
                 self.find_public_direct_child_in_namespace(module_scope, name_id, NS_TYPE)
@@ -1684,7 +2261,7 @@ impl SideTableSymbolIndex {
             let Some(record) = self.record_by_slot(slot) else {
                 break;
             };
-            if record.is_public && record.kind.in_namespace(namespace_mask) {
+            if record.is_public() && record.kind.in_namespace(namespace_mask) {
                 found = Some(SymbolId::from_zero_based(slot));
             }
             cursor = self.parent_name_prev_slot(slot);
@@ -1695,7 +2272,7 @@ impl SideTableSymbolIndex {
     // A domain owns the qualified member, but its declaring file supplies
     // the lexical scope for the member's signature and body.
     fn lexical_parent(&self, record: &SymbolRecord) -> Option<SymbolId> {
-        let parent = record.parent?;
+        let parent = record.parent()?;
         if record.kind == SideTableSymbolKind::Machine
             && self.record(parent)?.kind == SideTableSymbolKind::Domain
         {
@@ -1705,8 +2282,31 @@ impl SideTableSymbolIndex {
     }
 
     fn source_module(&self, source_id: SourceId) -> Option<SymbolId> {
-        if source_id.0 < DENSE_SOURCE_MODULE_LIMIT {
-            return SymbolId::new(*self.source_modules_dense.get(source_id.0)?);
+        let dense_slot = source_id.0;
+        if let Some(prefix) = &self.installed {
+            if dense_slot < DENSE_SOURCE_MODULE_LIMIT {
+                if let Some(&raw) = prefix.source_modules_dense.get(dense_slot)
+                    && let Some(existing) = SymbolId::new(raw)
+                {
+                    return Some(existing);
+                }
+            } else if let Ok(position) = prefix
+                .source_modules
+                .binary_search_by_key(&source_id.0, |(existing, _)| existing.0)
+            {
+                return Some(prefix.source_modules[position].1);
+            }
+            if !self.source_modules.is_empty()
+                && let Ok(position) = self
+                    .source_modules
+                    .binary_search_by_key(&source_id.0, |(existing, _)| existing.0)
+            {
+                return Some(self.source_modules[position].1);
+            }
+            return None;
+        }
+        if dense_slot < DENSE_SOURCE_MODULE_LIMIT {
+            return SymbolId::new(*self.source_modules_dense.get(dense_slot)?);
         }
         let position = self
             .source_modules
@@ -1717,6 +2317,39 @@ impl SideTableSymbolIndex {
 
     pub(crate) fn ensure_source_module(&mut self, source_id: SourceId) -> SymbolId {
         let dense_slot = source_id.0;
+        if let Some(prefix) = &self.installed {
+            if dense_slot < DENSE_SOURCE_MODULE_LIMIT {
+                if let Some(&raw) = prefix.source_modules_dense.get(dense_slot)
+                    && let Some(existing) = SymbolId::new(raw)
+                {
+                    return existing;
+                }
+            } else if let Ok(position) = prefix
+                .source_modules
+                .binary_search_by_key(&source_id.0, |(existing, _)| existing.0)
+            {
+                return prefix.source_modules[position].1;
+            }
+            return match self
+                .source_modules
+                .binary_search_by_key(&source_id.0, |(existing, _)| existing.0)
+            {
+                Ok(position) => self.source_modules[position].1,
+                Err(position) => {
+                    let module_symbol = self.insert_symbol(
+                        SideTableSymbolKind::Module,
+                        Some(SymbolId::ROOT),
+                        self.empty_name_id,
+                        source_id,
+                        true,
+                        None,
+                    );
+                    self.source_modules
+                        .insert(position, (source_id, module_symbol));
+                    module_symbol
+                }
+            };
+        }
         if dense_slot < DENSE_SOURCE_MODULE_LIMIT {
             if let Some(&raw) = self.source_modules_dense.get(dense_slot)
                 && let Some(existing) = SymbolId::new(raw)
@@ -1785,9 +2418,9 @@ impl SideTableSymbolIndex {
         carrier_name_id: u32,
         path_name_id: u32,
     ) {
-        if let Some(record) = self.record_mut(symbol) {
-            record.domain_carrier_name_id = carrier_name_id;
-            record.domain_path_name_id = path_name_id;
+        if let Some(meta) = self.decl_meta_mut_by_slot(symbol.zero_based_index()) {
+            meta.domain_carrier_name_id = carrier_name_id;
+            meta.domain_path_name_id = path_name_id;
         }
     }
 
@@ -1810,13 +2443,16 @@ impl SideTableSymbolIndex {
             };
             if record.kind == SideTableSymbolKind::Domain {
                 let symbol = SymbolId::from_zero_based(slot);
+                let domain_carrier_name_id = self
+                    .decl_meta_by_slot(slot)
+                    .map_or(0, |meta| meta.domain_carrier_name_id);
                 total_domains += 1;
-                if record.domain_carrier_name_id == carrier_name_id
-                    || alias_carrier_name_id.is_some_and(|id| record.domain_carrier_name_id == id)
+                if domain_carrier_name_id == carrier_name_id
+                    || alias_carrier_name_id.is_some_and(|id| domain_carrier_name_id == id)
                 {
                     matched = Some(symbol);
                     matched_count += 1;
-                } else if record.domain_carrier_name_id == 0 {
+                } else if domain_carrier_name_id == 0 {
                     unqualified = Some(symbol);
                 }
             }
@@ -1868,7 +2504,7 @@ impl SideTableSymbolIndex {
                         carrier_name_id,
                         raw_carrier_name_id,
                     )
-                    && self.record(found).is_some_and(|row| row.is_public)
+                    && self.record(found).is_some_and(|row| row.is_public())
                 {
                     return Some(found);
                 }
@@ -1885,10 +2521,10 @@ impl SideTableSymbolIndex {
         let Some(domain) = self.record(symbol) else {
             return false;
         };
-        if domain.kind != SideTableSymbolKind::Domain || domain.item_handle.is_none() {
+        if domain.kind != SideTableSymbolKind::Domain || self.item_handle(symbol).is_none() {
             return false;
         }
-        let Some(parent) = domain.parent else {
+        let Some(parent) = domain.parent() else {
             return false;
         };
         let mut cursor = self.lookup_parent_name_last(parent, domain.name_id);
@@ -1980,6 +2616,35 @@ impl SideTableSymbolIndex {
         self.find_lexical_child_in_scope(parent, name_id, namespace_mask, allow_runtime, false)
     }
 
+    #[inline(always)]
+    fn find_lexical_child_in_scope_with_bloom(
+        &self,
+        parent: SymbolId,
+        name_id: u32,
+        bloom_mask: u64,
+        namespace_mask: u32,
+        allow_runtime: bool,
+        crossed_data_boundary: bool,
+    ) -> Option<SymbolId> {
+        let mut cursor = self.lookup_parent_name_last_with_bloom(parent, name_id, bloom_mask);
+        while cursor != 0 {
+            let slot = (cursor - 1) as usize;
+            let Some(record) = self.record_by_slot(slot) else {
+                break;
+            };
+            let blocked_by_data_boundary =
+                crossed_data_boundary && record.is_non_inheritable_data_value_param();
+            if !blocked_by_data_boundary
+                && (allow_runtime || !record.kind.is_runtime_binding())
+                && record.kind.in_namespace(namespace_mask)
+            {
+                return Some(SymbolId::from_zero_based(slot));
+            }
+            cursor = self.parent_name_prev_slot(slot);
+        }
+        None
+    }
+
     fn find_lexical_child_in_scope(
         &self,
         parent: SymbolId,
@@ -1988,77 +2653,87 @@ impl SideTableSymbolIndex {
         allow_runtime: bool,
         crossed_data_boundary: bool,
     ) -> Option<SymbolId> {
-        let mut cursor = self.lookup_parent_name_last(parent, name_id);
-        while cursor != 0 {
-            let slot = (cursor - 1) as usize;
-            let Some(record) = self.record_by_slot(slot) else {
-                break;
-            };
-            let candidate = SymbolId::from_zero_based(slot);
-            let blocked_by_data_boundary = crossed_data_boundary
-                && self.non_inheritable_data_value_params.contains(&candidate);
-            if !blocked_by_data_boundary
-                && (allow_runtime || !record.kind.is_runtime_binding())
-                && record.kind.in_namespace(namespace_mask)
-            {
-                return Some(candidate);
-            }
-            cursor = self.parent_name_prev_slot(slot);
+        if name_id == 0 {
+            return None;
         }
-        None
+        self.find_lexical_child_in_scope_with_bloom(
+            parent,
+            name_id,
+            name_bloom_mask(name_id),
+            namespace_mask,
+            allow_runtime,
+            crossed_data_boundary,
+        )
     }
 
-    pub(crate) fn lexical_candidate(
-        &mut self,
+    #[inline]
+    fn lexical_candidate_by_id(
+        &self,
         scope: SymbolId,
-        name: &str,
+        name_id: u32,
         namespace_mask: u32,
     ) -> Option<SymbolId> {
-        let name_id = self.names.lookup(name);
-        if let Some(name_id) = name_id {
-            let mut current_scope = Some(scope);
-            let mut allow_runtime = true;
-            let mut crossed_data_boundary = false;
-            let mut depth = 0usize;
-            while let Some(scope_symbol) = current_scope {
-                if depth >= MAX_SCOPE_WALK_DEPTH {
-                    break;
-                }
-                depth += 1;
-                if let Some(found) = self.find_lexical_child_in_scope(
-                    scope_symbol,
-                    name_id,
-                    namespace_mask,
-                    allow_runtime,
-                    crossed_data_boundary,
-                ) {
-                    return Some(found);
-                }
-                let Some(record) = self.record(scope_symbol) else {
+        let bloom_mask = name_bloom_mask(name_id);
+        let decl_count = self.declaration_count();
+        let has_build_scopes = self.has_build_scope_sources();
+        let mut current_scope = Some(scope);
+        let mut allow_runtime = true;
+        let mut crossed_data_boundary = false;
+        let mut depth = 0usize;
+        while let Some(scope_symbol) = current_scope {
+            if depth >= MAX_SCOPE_WALK_DEPTH {
+                break;
+            }
+            depth += 1;
+            let scope_slot = scope_symbol.zero_based_index();
+            let Some(record) = self.record_by_slot(scope_slot) else {
+                break;
+            };
+            let mut cursor = self.lookup_parent_name_last_for_record(
+                scope_symbol,
+                scope_slot,
+                record.child_name_bloom,
+                decl_count,
+                name_id,
+                bloom_mask,
+            );
+            while cursor != 0 {
+                let slot = (cursor - 1) as usize;
+                let Some(child) = self.record_by_slot(slot) else {
                     break;
                 };
-                if record.kind == SideTableSymbolKind::Trait
-                    && let Some(found) =
-                        self.find_inherited_trait_member(scope_symbol, name_id, namespace_mask)
+                let blocked_by_data_boundary =
+                    crossed_data_boundary && child.is_non_inheritable_data_value_param();
+                if !blocked_by_data_boundary
+                    && (allow_runtime || !child.kind.is_runtime_binding())
+                    && child.kind.in_namespace(namespace_mask)
                 {
-                    return Some(found);
+                    return Some(SymbolId::from_zero_based(slot));
                 }
-                if record.kind == SideTableSymbolKind::Module {
-                    if self.is_build_scope_source(record.source_id) {
-                        if let Some(prelude_module) = self.build_prelude_module
-                            && prelude_module != scope_symbol
-                            && let Some(found) = self.find_public_direct_child_in_namespace(
-                                prelude_module,
-                                name_id,
-                                namespace_mask,
-                            )
-                        {
-                            return Some(found);
-                        }
-                        let start = self
-                            .build_package_product_modules
-                            .partition_point(|&(src, _)| src.0 < record.source_id.0);
-                        for &(src, product_module) in &self.build_package_product_modules[start..] {
+                cursor = self.parent_name_prev_slot(slot);
+            }
+            let kind = record.kind;
+            if kind == SideTableSymbolKind::Trait
+                && let Some(found) =
+                    self.find_inherited_trait_member(scope_symbol, name_id, namespace_mask)
+            {
+                return Some(found);
+            }
+            if kind == SideTableSymbolKind::Module {
+                if has_build_scopes && self.is_build_scope_source(record.source_id) {
+                    if let Some(prelude_module) = self.build_prelude_module
+                        && prelude_module != scope_symbol
+                        && let Some(found) = self.find_public_direct_child_in_namespace(
+                            prelude_module,
+                            name_id,
+                            namespace_mask,
+                        )
+                    {
+                        return Some(found);
+                    }
+                    let scan_product_modules = |entries: &[(SourceId, SymbolId)]| {
+                        let start = entries.partition_point(|&(src, _)| src.0 < record.source_id.0);
+                        for &(src, product_module) in &entries[start..] {
                             if src.0 != record.source_id.0 {
                                 break;
                             }
@@ -2072,51 +2747,83 @@ impl SideTableSymbolIndex {
                                 return Some(found);
                             }
                         }
+                        None
+                    };
+                    if let Some(found) = scan_product_modules(&self.build_package_product_modules) {
+                        return Some(found);
                     }
-                    if name_id == self.nat_name_id
-                        && let Some(nat_module) = self.core_nat_module
-                        && nat_module != scope_symbol
-                        && let Some(found) = self.find_public_direct_child_in_namespace(
-                            nat_module,
-                            name_id,
-                            namespace_mask,
-                        )
+                    if let Some(prefix) = &self.installed
+                        && !prefix.build_package_product_modules.is_empty()
+                        && let Some(found) =
+                            scan_product_modules(&prefix.build_package_product_modules)
                     {
                         return Some(found);
                     }
                 }
-                if matches!(
-                    record.kind,
-                    SideTableSymbolKind::Machine | SideTableSymbolKind::State
-                ) {
-                    allow_runtime = false;
+                if name_id == self.nat_name_id
+                    && let Some(nat_module) = self.core_nat_module
+                    && nat_module != scope_symbol
+                    && let Some(found) = self.find_public_direct_child_in_namespace(
+                        nat_module,
+                        name_id,
+                        namespace_mask,
+                    )
+                {
+                    return Some(found);
                 }
-                if record.kind == SideTableSymbolKind::Data {
-                    crossed_data_boundary = true;
-                }
-                current_scope = self.lexical_parent(record);
             }
+            if matches!(
+                kind,
+                SideTableSymbolKind::Machine | SideTableSymbolKind::State
+            ) {
+                allow_runtime = false;
+            }
+            if kind == SideTableSymbolKind::Data {
+                crossed_data_boundary = true;
+            }
+            current_scope = self.lexical_parent(record);
         }
+        None
+    }
 
+    #[cold]
+    #[inline(never)]
+    fn resolve_dynamic_builtin_type(&mut self, name: &str) -> Option<SymbolId> {
+        if !BuiltinTypeAtom::is_resolvable_type_spelling(name) {
+            return None;
+        }
+        let interned = self.names.intern(name);
+        if let Some(existing) =
+            self.find_direct_child_in_namespace(SymbolId::ROOT, interned, NS_TYPE)
+        {
+            return Some(existing);
+        }
+        Some(self.insert_symbol(
+            SideTableSymbolKind::BuiltinType,
+            Some(SymbolId::ROOT),
+            interned,
+            SourceId(0),
+            true,
+            None,
+        ))
+    }
+
+    pub(crate) fn lexical_candidate(
+        &mut self,
+        scope: SymbolId,
+        name: &str,
+        namespace_mask: u32,
+    ) -> Option<SymbolId> {
+        if let Some(name_id) = self.names.lookup(name)
+            && let Some(found) = self.lexical_candidate_by_id(scope, name_id, namespace_mask)
+        {
+            return Some(found);
+        }
         // Invalid decimal widths are reserved at declarations but cannot
         // acquire a symbol here and reach typing as ordinary data.
-        if (namespace_mask & NS_TYPE) != 0 && BuiltinTypeAtom::is_resolvable_type_spelling(name) {
-            let interned = self.names.intern(name);
-            if let Some(existing) =
-                self.find_direct_child_in_namespace(SymbolId::ROOT, interned, NS_TYPE)
-            {
-                return Some(existing);
-            }
-            return Some(self.insert_symbol(
-                SideTableSymbolKind::BuiltinType,
-                Some(SymbolId::ROOT),
-                interned,
-                SourceId(0),
-                true,
-                None,
-            ));
+        if (namespace_mask & NS_TYPE) != 0 {
+            return self.resolve_dynamic_builtin_type(name);
         }
-
         None
     }
 
@@ -2161,9 +2868,10 @@ impl SideTableSymbolIndex {
         None
     }
 
+    #[inline(always)]
     pub(crate) fn is_overloaded_machine(&self, symbol: SymbolId) -> bool {
         self.record(symbol)
-            .is_some_and(|record| record.overload_group.is_some())
+            .is_some_and(|record| record.has_overload_group())
     }
 
     pub(crate) fn select_overload_by_arity(
@@ -2171,23 +2879,38 @@ impl SideTableSymbolIndex {
         candidate: SymbolId,
         argument_count: usize,
     ) -> Option<SymbolId> {
-        let group = self.record(candidate)?.overload_group?;
-        let start = self
-            .overload_group_members
-            .partition_point(|&(existing_group, _)| existing_group < group);
+        let group = self
+            .decl_meta_by_slot(candidate.zero_based_index())?
+            .overload_group?;
         let mut matched: Option<SymbolId> = None;
-        for &(existing_group, member) in &self.overload_group_members[start..] {
-            if existing_group != group {
-                break;
-            }
-            if let Some(record) = self.record(member)
-                && record.parameter_count as usize == argument_count
-            {
-                if matched.is_some() {
-                    return None;
+        let mut scan = |entries: &[(SymbolId, SymbolId)]| -> bool {
+            let start = entries.partition_point(|&(existing_group, _)| existing_group < group);
+            for &(existing_group, member) in &entries[start..] {
+                if existing_group != group {
+                    break;
                 }
-                matched = Some(member);
+                if let Some(meta) = self.decl_meta_by_slot(member.zero_based_index())
+                    && meta.parameter_count as usize == argument_count
+                {
+                    if let Some(prev) = matched {
+                        if prev != member {
+                            return false;
+                        }
+                    } else {
+                        matched = Some(member);
+                    }
+                }
             }
+            true
+        };
+        if let Some(prefix) = &self.installed
+            && !prefix.overload_group_members.is_empty()
+            && !scan(&prefix.overload_group_members)
+        {
+            return None;
+        }
+        if !self.overload_group_members.is_empty() && !scan(&self.overload_group_members) {
+            return None;
         }
         matched
     }
@@ -2208,13 +2931,16 @@ impl SideTableSymbolIndex {
         new_first_parameter_slot: u32,
     ) {
         let group = self
-            .record(prior_symbol)
-            .and_then(|record| record.overload_group)
+            .decl_meta_by_slot(prior_symbol.zero_based_index())
+            .and_then(|meta| meta.overload_group)
             .unwrap_or(prior_symbol);
 
         if let Some(prior_record) = self.record_mut(prior_symbol) {
-            prior_record.overload_group = Some(group);
-            let prior_first_slot = prior_record.first_parameter_slot;
+            prior_record.flags |= SYMBOL_FLAG_HAS_OVERLOAD_GROUP;
+        }
+        if let Some(prior_meta) = self.decl_meta_mut_by_slot(prior_symbol.zero_based_index()) {
+            prior_meta.overload_group = Some(group);
+            let prior_first_slot = prior_meta.first_parameter_slot;
             side_table.record_machine_overload(MachineOverloadEntry {
                 machine_symbol: prior_symbol,
                 free: true,
@@ -2225,10 +2951,12 @@ impl SideTableSymbolIndex {
         }
 
         if let Some(new_record) = self.record_mut(new_symbol) {
-            new_record.overload_free = true;
-            new_record.overload_group = Some(group);
-            new_record.parameter_count = new_parameter_count;
-            new_record.first_parameter_slot = new_first_parameter_slot;
+            new_record.flags |= SYMBOL_FLAG_OVERLOAD_FREE | SYMBOL_FLAG_HAS_OVERLOAD_GROUP;
+        }
+        if let Some(new_meta) = self.decl_meta_mut_by_slot(new_symbol.zero_based_index()) {
+            new_meta.overload_group = Some(group);
+            new_meta.parameter_count = new_parameter_count;
+            new_meta.first_parameter_slot = new_first_parameter_slot;
             self.record_overload_group_member(group, new_symbol);
         }
         side_table.record_machine_overload(MachineOverloadEntry {
@@ -2258,9 +2986,9 @@ impl SideTableSymbolIndex {
         for (slot, record) in self.declarations().enumerate() {
             if record.kind == SideTableSymbolKind::Trait
                 && record.name_id == name_id
-                && record.is_public
+                && record.is_public()
                 && record
-                    .parent
+                    .parent()
                     .and_then(|parent| self.record(parent))
                     .is_some_and(|parent| parent.kind == SideTableSymbolKind::Module)
             {
@@ -2312,26 +3040,22 @@ impl SideTableSymbolIndex {
             );
         }
         if segments.len() == 1 {
-            if let Some(symbol) = self.lexical_candidate(scope, segments[0], final_namespace_mask) {
-                return QualifiedNameLookup::Resolved {
-                    symbol,
-                    call_route: None,
-                    public_only: false,
-                };
-            }
-            if let Some(alias_entry) = self.lookup_file_alias(side_table, source_id, segments[0]) {
-                return QualifiedNameLookup::Resolved {
-                    symbol: alias_entry.target_scope,
-                    call_route: None,
-                    public_only: !alias_entry.same_instance,
-                };
-            }
-            return QualifiedNameLookup::NotFound;
+            let seg = segments[0];
+            let hash_low = hash_name_bytes(seg.as_bytes()) as u32;
+            return self.resolve_single_segment_hashed(
+                side_table,
+                scope,
+                source_id,
+                seg,
+                hash_low,
+                final_namespace_mask,
+            );
         }
 
-        // Multi-segment path: first check if segment 0 is an inline `|alias|::Member`
-        // prefix (e.g. `["|nat|::Nat", "Zero"]`), or a pipe-delimited / bare file alias.
-        if let Some(alias_name) = semantic_vocabulary::SourceLocator::alias_component(raw_head) {
+        // Multi-segment path: first check if segment 0 is a pipe-delimited file alias.
+        if names_file_alias(raw_head)
+            && let Some(alias_name) = semantic_vocabulary::SourceLocator::alias_component(raw_head)
+        {
             let mut stack = [""; 8];
             let mut len = 0usize;
             let mut overflow: Option<Vec<&str>> = None;
@@ -2349,14 +3073,18 @@ impl SideTableSymbolIndex {
         }
         // Source declarations own bare paths such as `cell::Stored` even
         // when a same-named import is visible through `|cell|::Stored`.
-        let lexical_head = self
-            .lexical_candidate(scope, raw_head, NS_TYPE | NS_DOMAIN | NS_CONFORMANCE)
-            .or_else(|| self.lexical_candidate(scope, raw_head, NS_VALUE));
+        let head_name_id = self.names.lookup(raw_head);
+        let lexical_head = if let Some(name_id) = head_name_id {
+            self.lexical_candidate_by_id(scope, name_id, NS_TYPE | NS_DOMAIN | NS_CONFORMANCE)
+                .or_else(|| self.lexical_candidate_by_id(scope, name_id, NS_VALUE))
+        } else {
+            None
+        }
+        .or_else(|| self.resolve_dynamic_builtin_type(raw_head));
         let mut current = if let Some(found) = lexical_head {
             found
-        } else if self
-            .lookup_file_alias(side_table, source_id, raw_head)
-            .is_some()
+        } else if let Some(name_id) = head_name_id
+            && side_table.file_alias(source_id, name_id).is_some()
         {
             return self.resolve_alias_qualified_path(
                 side_table,
@@ -2399,7 +3127,7 @@ impl SideTableSymbolIndex {
                         matches!(
                             owner.kind,
                             SideTableSymbolKind::Data | SideTableSymbolKind::TypeAlias
-                        ) && owner.parent == self.build_prelude_module
+                        ) && owner.parent() == self.build_prelude_module
                     })
                     && let Some(alias) = self.lookup_file_alias(side_table, source_id, raw_head)
                     && let Some(installed) = self.build_namespace_source(alias.alias_name)
@@ -2451,7 +3179,7 @@ impl SideTableSymbolIndex {
                     && let Some(domain) = self.lexical_domain_for_carrier(
                         scope,
                         segment,
-                        owner.domain_path_name_id,
+                        self.domain_path_name_id(lookup_parent),
                         (owner.kind != SideTableSymbolKind::Domain)
                             .then_some(segments[segment_index]),
                     )
@@ -2530,7 +3258,7 @@ impl SideTableSymbolIndex {
                 carrier_name_id,
                 None,
             ) {
-                if require_public && !self.record(domain).is_some_and(|record| record.is_public) {
+                if require_public && !self.record(domain).is_some_and(|record| record.is_public()) {
                     return QualifiedNameLookup::NotFound;
                 }
                 return QualifiedNameLookup::Resolved {
@@ -2560,7 +3288,7 @@ impl SideTableSymbolIndex {
                     // are indexed directly in the module's `NS_DOMAIN` namespace.
                     if segment_index > 0 && (final_namespace_mask & NS_DOMAIN) != 0 {
                         let owner = self.record(lookup_parent)?;
-                        let carrier_name_id = owner.domain_path_name_id;
+                        let carrier_name_id = self.domain_path_name_id(lookup_parent);
                         let raw_carrier_name_id = (owner.kind != SideTableSymbolKind::Domain)
                             .then(|| self.names.lookup(segments[segment_index]))
                             .flatten();
@@ -2573,7 +3301,7 @@ impl SideTableSymbolIndex {
                         if require_public
                             && !self
                                 .record(domain_sym)
-                                .is_some_and(|record| record.is_public)
+                                .is_some_and(|record| record.is_public())
                         {
                             return None;
                         }
@@ -2589,7 +3317,7 @@ impl SideTableSymbolIndex {
             };
             if segment_index == 0
                 && require_public
-                && !self.record(member).is_some_and(|record| record.is_public)
+                && !self.record(member).is_some_and(|record| record.is_public())
             {
                 return QualifiedNameLookup::NotFound;
             }
@@ -2650,7 +3378,7 @@ impl SideTableSymbolIndex {
             queue[*tail] = candidate;
             *tail += 1;
         }
-        if let Some(target) = parent_record.alias_target_symbol {
+        if let Some(target) = parent_record.alias_target_symbol() {
             enqueue_parent(
                 &mut queue,
                 &mut visited,
@@ -2660,8 +3388,14 @@ impl SideTableSymbolIndex {
                 self.follow_alias_target(target),
             );
         }
+        let installed_trait_parents = self
+            .installed
+            .as_ref()
+            .map_or(&[][..], |prefix| prefix.trait_parents.as_slice());
         if parent_record.kind == SideTableSymbolKind::Trait {
-            for &(child_trait, parent_trait) in &self.trait_parents {
+            for &(child_trait, parent_trait) in
+                installed_trait_parents.iter().chain(&self.trait_parents)
+            {
                 if child_trait == lookup_parent {
                     enqueue_parent(
                         &mut queue,
@@ -2685,7 +3419,7 @@ impl SideTableSymbolIndex {
             if let Some(record) = self.record(trait_target)
                 && record.kind == SideTableSymbolKind::Trait
             {
-                if let Some(next_target) = record.alias_target_symbol {
+                if let Some(next_target) = record.alias_target_symbol() {
                     enqueue_parent(
                         &mut queue,
                         &mut visited,
@@ -2695,7 +3429,9 @@ impl SideTableSymbolIndex {
                         self.follow_alias_target(next_target),
                     );
                 }
-                for &(child_trait, parent_trait) in &self.trait_parents {
+                for &(child_trait, parent_trait) in
+                    installed_trait_parents.iter().chain(&self.trait_parents)
+                {
                     if child_trait == trait_target {
                         enqueue_parent(
                             &mut queue,
@@ -2722,7 +3458,7 @@ impl SideTableSymbolIndex {
             if matches!(
                 record.kind,
                 SideTableSymbolKind::TypeAlias | SideTableSymbolKind::GenericConstParam
-            ) && let Some(target) = record.alias_target_symbol
+            ) && let Some(target) = record.alias_target_symbol()
             {
                 symbol = target;
                 continue;
@@ -2732,6 +3468,56 @@ impl SideTableSymbolIndex {
         symbol
     }
 
+    #[inline]
+    pub(crate) fn resolve_single_segment_hashed(
+        &mut self,
+        side_table: &ResolvedSideTable,
+        scope: SymbolId,
+        source_id: SourceId,
+        segment: &str,
+        hash_low: u32,
+        final_namespace_mask: u32,
+    ) -> QualifiedNameLookup {
+        if let Some(name_id) = self.names.lookup_hashed(segment.as_bytes(), hash_low) {
+            if let Some(symbol) = self.lexical_candidate_by_id(scope, name_id, final_namespace_mask)
+            {
+                return QualifiedNameLookup::Resolved {
+                    symbol,
+                    call_route: None,
+                    public_only: false,
+                };
+            }
+            if (final_namespace_mask & NS_TYPE) != 0
+                && let Some(symbol) = self.resolve_dynamic_builtin_type(segment)
+            {
+                return QualifiedNameLookup::Resolved {
+                    symbol,
+                    call_route: None,
+                    public_only: false,
+                };
+            }
+            if let Some(alias_entry) = side_table.file_alias(source_id, name_id) {
+                return QualifiedNameLookup::Resolved {
+                    symbol: alias_entry.target_scope,
+                    call_route: None,
+                    public_only: !alias_entry.same_instance,
+                };
+            }
+            return QualifiedNameLookup::NotFound;
+        }
+        if (final_namespace_mask & NS_TYPE) != 0
+            && let Some(symbol) = self.resolve_dynamic_builtin_type(segment)
+        {
+            return QualifiedNameLookup::Resolved {
+                symbol,
+                call_route: None,
+                public_only: false,
+            };
+        }
+        QualifiedNameLookup::NotFound
+    }
+
+    #[inline]
     pub(crate) fn resolve_path_str(
         &mut self,
         side_table: &ResolvedSideTable,
@@ -2740,6 +3526,21 @@ impl SideTableSymbolIndex {
         text: &str,
         final_namespace_mask: u32,
     ) -> QualifiedNameLookup {
+        let bytes = text.as_bytes();
+        if bytes.is_empty() {
+            return QualifiedNameLookup::NotFound;
+        }
+        let (hash_low, has_sep) = hash_and_check_sep(bytes);
+        if !has_sep {
+            return self.resolve_single_segment_hashed(
+                side_table,
+                scope,
+                source_id,
+                text,
+                hash_low,
+                final_namespace_mask,
+            );
+        }
         with_str_path_segments(text, |segments| {
             self.resolve_qualified_path(
                 side_table,
@@ -2761,9 +3562,9 @@ impl SideTableSymbolIndex {
                     | SideTableSymbolKind::Data
                     | SideTableSymbolKind::TypeAlias
             ) {
-                return row.item_handle;
+                return self.item_handle(scope);
             }
-            scope = row.parent?;
+            scope = row.parent()?;
         }
         None
     }
@@ -2835,9 +3636,10 @@ pub(crate) fn names_file_alias(text: &str) -> bool {
 }
 
 /// A nonempty spelling without separators is its own single locator component.
-#[inline]
+#[inline(always)]
 fn is_single_component(text: &str) -> bool {
-    !text.is_empty() && !text.bytes().any(|byte| matches!(byte, b':' | b'|'))
+    let bytes = text.as_bytes();
+    !bytes.is_empty() && !semantic_vocabulary::SourceLocator::has_colon_or_pipe(bytes)
 }
 
 #[inline]
@@ -3120,7 +3922,7 @@ mod tests {
             true,
             None,
         );
-        index.record_mut(m1).unwrap().parameter_count = 1;
+        index.set_machine_signature_metadata(m1, true, 1, 0);
         let m2 = index.insert_symbol(
             SideTableSymbolKind::Machine,
             Some(module),
@@ -3516,6 +4318,45 @@ mod tests {
             assert_eq!(small_pool.spelling(id), Some(name.as_str()));
         }
         assert_eq!(small_pool.lookup("ident_999"), None);
+    }
+
+    #[test]
+    fn symbol_record_stays_compact_and_swar_separator_scan_matches_scalar() {
+        assert_eq!(std::mem::size_of::<SymbolRecord>(), 32);
+        // Verify exact parity for all 256 byte values across lengths 0..=24.
+        for length in 0..=24usize {
+            let plain = vec![b'a'; length];
+            let (hash_swar, has_sep) = hash_and_check_sep(&plain);
+            assert_eq!(hash_swar, hash_name_bytes(&plain) as u32);
+            assert!(!has_sep);
+            assert!(!semantic_vocabulary::SourceLocator::has_colon_or_pipe(
+                &plain
+            ));
+            for pos in 0..length {
+                for sep in *b":|" {
+                    let mut buf = plain.clone();
+                    buf[pos] = sep;
+                    let (h, s) = hash_and_check_sep(&buf);
+                    assert_eq!(h, hash_name_bytes(&buf) as u32);
+                    assert!(s, "missed separator {sep} at pos {pos} in len {length}");
+                    assert!(semantic_vocabulary::SourceLocator::has_colon_or_pipe(&buf));
+                }
+            }
+        }
+        for byte in 0u8..=255 {
+            let expected = matches!(byte, b':' | b'|');
+            for pos in 0..10 {
+                let mut buf = vec![b'x'; 10];
+                buf[pos] = byte;
+                let (h, s) = hash_and_check_sep(&buf);
+                assert_eq!(h, hash_name_bytes(&buf) as u32);
+                assert_eq!(s, expected);
+                assert_eq!(
+                    semantic_vocabulary::SourceLocator::has_colon_or_pipe(&buf),
+                    expected
+                );
+            }
+        }
     }
 
     #[test]

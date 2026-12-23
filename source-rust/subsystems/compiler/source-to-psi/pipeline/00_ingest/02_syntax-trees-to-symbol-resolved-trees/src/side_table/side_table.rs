@@ -200,8 +200,26 @@ impl ResolveSink<'_> {
     }
 
     #[inline]
+    pub(super) fn read_side_table(&self) -> &ResolvedSideTable {
+        match &self.parallel_overlay {
+            Some(overlay) => overlay.base_side_table,
+            None => self.side_table,
+        }
+    }
+
+    #[inline]
+    pub(super) fn parameter_symbol(&self, span: source_text::SourceSpan) -> Option<SymbolId> {
+        if let Some(symbol) = self.side_table.parameter_symbol(span) {
+            return Some(symbol);
+        }
+        self.parallel_overlay
+            .as_ref()
+            .and_then(|overlay| overlay.base_side_table.parameter_symbol(span))
+    }
+
+    #[inline]
     pub(super) fn item_symbol(&self, item: ItemHandle) -> Option<SymbolId> {
-        self.side_table.item_symbol(self.dense_index, item)
+        self.read_side_table().item_symbol(self.dense_index, item)
     }
 
     #[inline]
@@ -715,7 +733,7 @@ fn resolve_member_dependencies(
         let Some(record) = symbols.record(symbol).copied() else {
             continue;
         };
-        let Some(item) = record.item_handle else {
+        let Some(item) = symbols.item_handle(symbol) else {
             continue;
         };
         let Some(index) = sink.dense_index.item_index(item) else {
