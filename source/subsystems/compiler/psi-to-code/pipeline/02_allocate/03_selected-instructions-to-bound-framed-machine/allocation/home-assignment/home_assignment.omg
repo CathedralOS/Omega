@@ -97,17 +97,6 @@ public machine ha_pick_best_consecutive_view_into(
     )
 }
 
-public machine ha_score_view_consecutive_mask(
-    ws: @|ct|::ConsecutiveTuplesWorkspace,
-    domain_index: u64,
-    class_pos: u64,
-    class_views: @[u16],
-    viable_masks: @[u64],
-    homes: @[u16]
-) -> |ct|::TupleScore {
-    |ct|::score_view_consecutive_mask(ws, domain_index, class_pos, class_views, viable_masks, homes)
-}
-
 public machine ha_point_lt(
     a: |dm|::LiveRangePoint,
     b: |dm|::LiveRangePoint
