@@ -617,29 +617,16 @@ impl TerminalExecution<'_> {
             let (value, backing) = self
                 .present_structural_argument(argument, parameter.structural_type)
                 .map_err(|error| error.in_argument_preparation("resolve source storage"))?;
-            let values = [value];
             resolved.aggregate_backings.push(backing);
-            let mut bytes = self
-                .bind_byte_sequence_arguments(
-                    std::slice::from_ref(parameter),
-                    std::slice::from_ref(argument),
-                    &values,
-                    None,
-                )
+            let binding = self
+                .bind_byte_sequence_argument(parameter, argument, &value, None)
                 .map_err(|error| error.in_argument_preparation("bind byte descriptor"))?;
-            let binding = bytes.remove(&parameter.place);
             resolved.byte_sequences.push(binding);
-            let mut element_views = self
-                .bind_element_view_arguments(
-                    std::slice::from_ref(parameter),
-                    std::slice::from_ref(argument),
-                    &values,
-                )
+            let element_view = self
+                .bind_element_view_argument(parameter, argument, &value)
                 .map_err(|error| error.in_argument_preparation("bind element descriptor"))?;
-            resolved
-                .element_views
-                .push(element_views.remove(&parameter.place));
-            resolved.values.extend(values);
+            resolved.element_views.push(element_view);
+            resolved.values.push(value);
         }
         Ok(resolved)
     }

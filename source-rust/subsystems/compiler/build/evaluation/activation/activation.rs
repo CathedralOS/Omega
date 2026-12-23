@@ -521,6 +521,7 @@ impl TerminalBuildHost {
                 ..Default::default()
             })
             .map_err(describe)?;
+        instance.stop_recording_effects();
         let module = artifact.module();
         for &(boundary, binding) in &self.providers.host_bindings {
             let declaration = module

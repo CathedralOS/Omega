@@ -39,8 +39,8 @@ use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::results::TerminalExecutionStatus;
 use crate::boundary::values::StructuralRuntimePlace;
 use crate::engine::custody::{
-    bind_active_structural_arguments, bind_arguments_with_slab, bind_boundary_arguments,
-    complete_claims, remove_affine_root, validate_boundary_requirements,
+    bind_arguments_with_slab, bind_boundary_arguments, complete_claims, remove_affine_root,
+    validate_active_structural_arguments, validate_boundary_requirements,
 };
 use crate::engine::execution::{
     OperationFlow, SuspendedCall, SuspendedCallResult, TerminalExecution, dispatched_operation,
@@ -432,12 +432,11 @@ impl<'artifact> TerminalExecution<'artifact> {
                     &boundary_declaration.structural_parameters,
                     structural_arguments,
                 )?;
-                bind_active_structural_arguments(
+                validate_active_structural_arguments(
                     &boundary_declaration.structural_parameters,
                     &args.values,
                     &types,
                     &cases,
-                    self.account.as_ref(),
                 )?;
                 validate_boundary_requirements(boundary_declaration, |index| {
                     args.values.get(index)
@@ -452,12 +451,11 @@ impl<'artifact> TerminalExecution<'artifact> {
                     &opaque_parameters,
                     &select_positions(structural_arguments, &opaque_positions)?,
                 )?;
-                bind_active_structural_arguments(
+                validate_active_structural_arguments(
                     &opaque_parameters,
                     &args.values,
                     &types,
                     &cases,
-                    self.account.as_ref(),
                 )?;
                 validate_boundary_requirements(boundary_declaration, |index| {
                     let first = *opaque_positions.first()?;
@@ -623,12 +621,11 @@ impl<'artifact> TerminalExecution<'artifact> {
                 original_storage,
             )
             .map_err(|error| error.in_argument_preparation("resolve host argument tuple"))?;
-        bind_active_structural_arguments(
+        validate_active_structural_arguments(
             &boundary_declaration.structural_parameters,
             &boundary_arguments.values,
             &self.structural_types(),
             &self.array_initialization.cases(&self.structural_cases),
-            self.account.as_ref(),
         )
         .map_err(|error| error.in_argument_preparation("bind host argument declarations"))?;
         validate_boundary_requirements(boundary_declaration, |index| {

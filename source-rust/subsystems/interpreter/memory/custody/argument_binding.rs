@@ -97,6 +97,22 @@ pub(crate) fn bind_boundary_arguments(
     Ok(())
 }
 
+pub(crate) fn validate_active_structural_arguments(
+    parameters: &[StructuralParameterDeclaration],
+    arguments: &[TerminalStructuralValue],
+    types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
+    cases: &impl CaseSelections,
+) -> Result<(), TerminalInterpretError> {
+    validate_existing_structural_places(parameters, arguments, &[], &[], None, &|index, path| {
+        crate::boundary::structural_inputs::case_membership::case_projection_in_value_is_active(
+            types,
+            &arguments[index],
+            cases,
+            path,
+        )
+    })
+}
+
 pub(crate) fn bind_active_structural_arguments(
     parameters: &[StructuralParameterDeclaration],
     arguments: &[TerminalStructuralValue],
@@ -344,15 +360,14 @@ fn retains_source_lender(
     false
 }
 
-fn bind_existing_structural_places(
+fn validate_existing_structural_places(
     parameters: &[StructuralParameterDeclaration],
     arguments: &[TerminalStructuralValue],
     sources: &[terminal_psi::StructuralArgument],
     provenance: &[StructuralArgumentProvenance<'_>],
     types: Option<&crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>>,
-    account: Option<&EvaluationInvocationAccount>,
     is_active: &impl Fn(usize, &[StructuralPathSegment]) -> Result<bool, TerminalInterpretError>,
-) -> Result<RuntimeRows<PlaceId, TerminalStructuralValue>, TerminalInterpretError> {
+) -> Result<(), TerminalInterpretError> {
     if arguments.len() != parameters.len() {
         return Err(TerminalInterpretError::StructuralArgumentCount {
             expected: parameters.len(),
@@ -360,7 +375,6 @@ fn bind_existing_structural_places(
         });
     }
     let missing_projection = first_missing_active_qualification(parameters, arguments, is_active)?;
-    let mut values = RuntimeRows::new(account);
     for (argument_index, (parameter, argument)) in parameters.iter().zip(arguments).enumerate() {
         // Qualifications must already be strictly sorted and deduplicated.
         if argument
@@ -397,6 +411,9 @@ fn bind_existing_structural_places(
             .zip(&arguments[..argument_index])
             .enumerate()
         {
+            if previous_parameter.place == parameter.place {
+                return Err(malformed());
+            }
             if previous_argument.opaque_identity != argument.opaque_identity {
                 continue;
             }
@@ -432,6 +449,24 @@ fn bind_existing_structural_places(
                 ));
             }
         }
+    }
+    Ok(())
+}
+
+fn bind_existing_structural_places(
+    parameters: &[StructuralParameterDeclaration],
+    arguments: &[TerminalStructuralValue],
+    sources: &[terminal_psi::StructuralArgument],
+    provenance: &[StructuralArgumentProvenance<'_>],
+    types: Option<&crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>>,
+    account: Option<&EvaluationInvocationAccount>,
+    is_active: &impl Fn(usize, &[StructuralPathSegment]) -> Result<bool, TerminalInterpretError>,
+) -> Result<RuntimeRows<PlaceId, TerminalStructuralValue>, TerminalInterpretError> {
+    validate_existing_structural_places(
+        parameters, arguments, sources, provenance, types, is_active,
+    )?;
+    let mut values = RuntimeRows::new(account);
+    for (parameter, argument) in parameters.iter().zip(arguments) {
         if values.insert(parameter.place, argument.clone())?.is_some() {
             return Err(malformed());
         }

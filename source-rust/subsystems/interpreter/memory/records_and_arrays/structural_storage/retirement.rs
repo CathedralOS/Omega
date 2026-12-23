@@ -901,8 +901,20 @@ impl TerminalExecution<'_> {
                     .any(|(_, array)| array.has_residents()))
     }
 
+    fn is_permanently_retained_entry_root(&self, root: &StructuralRuntimePlace) -> bool {
+        self.borrowed_entry_storage.iter().any(|(_, _, value)| {
+            value.opaque_identity == root.opaque_identity && root.path.starts_with(&value.path)
+        }) || self.private_entry_ram.iter().any(|original| {
+            original.allocation.opaque_identity == root.opaque_identity
+                && root.path.starts_with(&original.allocation.path)
+        })
+    }
+
     pub(crate) fn queue_retired_descriptor_home(&mut self, root: StructuralRuntimePlace) {
-        if self.descriptor_cells_exist(&root) && !self.retired_descriptor_homes.contains(&root) {
+        if !self.is_permanently_retained_entry_root(&root)
+            && self.descriptor_cells_exist(&root)
+            && !self.retired_descriptor_homes.contains(&root)
+        {
             self.retired_descriptor_homes.push(root);
             self.retired_storage_dirty = true;
         }
