@@ -1187,6 +1187,7 @@ impl PlaceAliasingFacts {
         //     `deferred_locals`, so the store can zero its destination directly in place.
         let mut direct_zero_stores = Vec::new();
         if direct_zero_store_eligible && mention_index.opaque_sites.is_empty() {
+            let mut checked_zero_shapes: Vec<(StructuralTypeId, bool)> = Vec::new();
             for (block_idx, block) in source.blocks.iter().enumerate() {
                 let block_u32 = block_idx as u32;
                 for (inst_idx, row) in block.instructions.iter().enumerate() {
@@ -1210,13 +1211,24 @@ impl PlaceAliasingFacts {
                         ..
                     } = &row.kind
                     {
-                        if !fields.is_empty()
-                            || source.structural.is_none()
-                            || !terminal_semantics::zeroed_structural_shape(
-                                source.geometry().iter(),
-                                result.structural_type,
-                            )
+                        if !fields.is_empty() || source.structural.is_none() {
+                            continue;
+                        }
+                        let is_zeroed = match checked_zero_shapes
+                            .iter()
+                            .find(|&&(ty, _)| ty == result.structural_type)
                         {
+                            Some(&(_, ok)) => ok,
+                            None => {
+                                let ok = terminal_semantics::zeroed_structural_shape(
+                                    source.geometry().iter(),
+                                    result.structural_type,
+                                );
+                                checked_zero_shapes.push((result.structural_type, ok));
+                                ok
+                            }
+                        };
+                        if !is_zeroed {
                             continue;
                         }
                         (result, *shape)

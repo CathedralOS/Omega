@@ -89,7 +89,12 @@ pub fn stage_optimized_live_ranges_compact(
         ));
     }
     let function_count = plan.functions.len();
-    let compute_one = |function_index: usize| -> Result<
+    let compute_one = |scratches: &mut (
+        crate::liveness::compute::FlowScratch,
+        crate::live_ranges::compute::FromFlowScratch,
+    ),
+                       function_index: usize|
+     -> Result<
         (
             std::sync::Arc<selected_instructions::FunctionLiveness>,
             std::sync::Arc<selected_instructions::FunctionLiveRanges>,
@@ -98,18 +103,21 @@ pub fn stage_optimized_live_ranges_compact(
     > {
         let function = &plan.functions[function_index];
         let abi = plan.contracts.function_abi(function.machine);
-        let flow =
-            crate::liveness::compute::compute_function_flow_compact(function_index, function)
-                .map_err(|error| {
-                    CompactLiveRangeStageError::Liveness(OptimizedLivenessCustodyError::Analysis(
-                        error,
-                    ))
-                })?;
-        let ranges = crate::live_ranges::compute::compute_function_from_flow(
+        let (flow_scratch, from_flow_scratch) = scratches;
+        let flow = crate::liveness::compute::compute_function_flow_compact_with_scratch(
+            function_index,
+            function,
+            flow_scratch,
+        )
+        .map_err(|error| {
+            CompactLiveRangeStageError::Liveness(OptimizedLivenessCustodyError::Analysis(error))
+        })?;
+        let ranges = crate::live_ranges::compute::compute_function_from_flow_with_scratch(
             function_index,
             function,
             &flow,
             abi,
+            from_flow_scratch,
         )
         .map_err(|error| {
             CompactLiveRangeStageError::LiveRanges(OptimizedLiveRangeCustodyError::Analysis(error))
@@ -145,12 +153,28 @@ pub fn stage_optimized_live_ranges_compact(
         let mut indexed: Vec<_> = order
             .into_par_iter()
             .with_max_len(1)
-            .map(|function_index| (function_index, compute_one(function_index)))
+            .map_init(
+                || {
+                    (
+                        crate::liveness::compute::FlowScratch::default(),
+                        crate::live_ranges::compute::FromFlowScratch::default(),
+                    )
+                },
+                |scratches, function_index| {
+                    (function_index, compute_one(scratches, function_index))
+                },
+            )
             .collect();
         indexed.sort_unstable_by_key(|(function_index, _)| *function_index);
         indexed.into_iter().map(|(_, result)| result).collect()
     } else {
-        (0..function_count).map(compute_one).collect()
+        let mut scratches = (
+            crate::liveness::compute::FlowScratch::default(),
+            crate::live_ranges::compute::FromFlowScratch::default(),
+        );
+        (0..function_count)
+            .map(|function_index| compute_one(&mut scratches, function_index))
+            .collect()
     };
     let mut liveness_functions = Vec::with_capacity(function_count);
     let mut range_functions = Vec::with_capacity(function_count);

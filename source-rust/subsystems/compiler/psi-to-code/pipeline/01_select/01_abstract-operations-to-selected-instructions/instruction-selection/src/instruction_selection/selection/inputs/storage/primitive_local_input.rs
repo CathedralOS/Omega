@@ -68,6 +68,15 @@ pub(crate) fn read_parameter<'input>(
     source: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
     place: PlaceId,
 ) -> Option<&'input terminal_psi::StructuralParameterDeclaration> {
+    if let Some((places_unique, parameters_unique)) =
+        crate::instruction_selection::selection::place_declaration::active_place_uniqueness(source)
+        && places_unique
+        && parameters_unique
+    {
+        return crate::instruction_selection::selection::arrival_parameter_input::parameter(
+            source, place,
+        );
+    }
     source
         .structural
         .as_ref()?
@@ -83,6 +92,26 @@ fn block_arrival<'input>(
     place: PlaceId,
 ) -> Option<&'input terminal_psi::StructuralParameterDeclaration> {
     let signature = source.structural.as_ref()?;
+    if let Some((places_unique, parameters_unique)) =
+        crate::instruction_selection::selection::place_declaration::active_place_uniqueness(source)
+        && places_unique
+        && parameters_unique
+    {
+        let declaration = signature.structural_place(place)?;
+        let semantic_vocabulary::StructuralPlaceKind::BlockParameter { block, position } =
+            declaration.kind
+        else {
+            return None;
+        };
+        if block == source.entry_block {
+            return None;
+        }
+        let parameter = source
+            .block(block)?
+            .structural_parameters
+            .get(position as usize)?;
+        return (parameter.place == place && parameter.position == position).then_some(parameter);
+    }
     let mut matching = arrivals(source, place);
     let (block, parameter) = matching.next()?;
     (matching.next().is_none()
