@@ -1185,21 +1185,22 @@ machine store_dependency(
     };
     transition {
         !|dep_graph|::is_snake_case(alias) -> PLAN_ERR_CLOSURE_INVALID,
-        index >= plan.resolved_dependencies.length || plan.normalized_pool_len > plan.normalized_pool.length -> PLAN_ERR_CAPACITY_EXCEEDED,
+        index >= plan.resolved_dependencies.length || start > plan.services.length || plan.normalized_pool_len > plan.normalized_pool.length ->
+            PLAN_ERR_CAPACITY_EXCEEDED,
         buckets.occupied[bucket] && duplicate_alias(@plan.resolved_dependencies[..], @plan.normalized_pool[..plan.normalized_pool_len], index, row.purpose, alias, 0) ->
             PLAN_ERR_DUPLICATE_DEPENDENCY,
         _ -> {
             buckets.occupied[bucket] = true;
             let source: TextAppendResult = append_plan_text(plan, locator);
             let name: TextAppendResult = append_plan_text(plan, alias);
-            mutable checked: |reach|::DependencyReachTable;
-            let result: u8 = |reach|::dependency_reach_from_checked(pool, services, @mutable checked);
+            mutable checked_count: u64 = 0u64;
+            let result: u8 = |reach|::dependency_reach_from_checked_into(pool, services, @mutable plan.services[start..], @mutable checked_count);
             transition {
-                !source.ok || !name.ok || result == |reach|::REACH_ERR_CAPACITY_EXCEEDED || checked.entry_count > checked.entries.length ->
+                !source.ok || !name.ok || result == |reach|::REACH_ERR_CAPACITY_EXCEEDED || checked_count > plan.services.length - start ->
                     PLAN_ERR_CAPACITY_EXCEEDED,
                 result != |reach|::REACH_OK -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
                 _ -> {
-                    let status: u8 = copy_services(plan, pool, @checked.entries[..checked.entry_count], 0);
+                    let status: u8 = copy_services_in_place(plan, pool, start, checked_count, 0);
                     transition {
                         status != PLAN_OK -> status,
                         plan.path_dependency_count >= MAX_MANIFEST_DEPS || plan.bundled_dependency_count >= MAX_MANIFEST_DEPS -> PLAN_ERR_CAPACITY_EXCEEDED,
@@ -1211,7 +1212,7 @@ machine store_dependency(
                                 alias: name.span,
                                 package_digest: |dep_graph|::PackageKeyDigest { .. },
                                 service_start: start,
-                                service_count: checked.entry_count
+                                service_count: checked_count
                             };
                             plan.dependency_count = index + 1;
                             match row.source_kind == DEP_SOURCE_PATH {
@@ -1231,30 +1232,45 @@ machine store_dependency(
     }
 }
 
-machine copy_services(
+machine copy_services_in_place(
     plan: @mutable ValidatedBuildPlan,
     pool: @[u8],
-    services: @[|reach|::ServiceByteSpan],
+    start: u64,
+    count: u64,
     index: u64
 ) -> u8
-    requires index <= services.length
-    terminates by services.length - index {
-    let slot: u64 = plan.service_count;
-    transition {
-        index == services.length -> PLAN_OK,
-        slot >= plan.services.length -> PLAN_ERR_CAPACITY_EXCEEDED,
-        _ -> {
-            let service: |reach|::ServiceByteSpan = services[index];
-            transition {
-                service.length == 0 || service.offset > pool.length || service.length > pool.length - service.offset -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
-                _ -> {
-                    let stored: TextAppendResult = append_plan_text(plan, @pool[service.offset..service.offset + service.length]);
-                    transition stored.ok {
-                        false -> PLAN_ERR_CAPACITY_EXCEEDED,
-                        true -> {
-                            plan.services[slot] = |reach|::ServiceByteSpan { offset: stored.span.offset, length: stored.span.length };
-                            plan.service_count = slot + 1;
-                            copy_services(plan, pool, services, index + 1)
+    requires start <= plan.services.length
+    requires count <= plan.services.length - start
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
+        true -> PLAN_OK,
+        false -> {
+            let slot: u64 = start + index;
+            transition slot >= plan.services.length {
+                true -> PLAN_ERR_CAPACITY_EXCEEDED,
+                false -> {
+                    let service: |reach|::ServiceByteSpan = plan.services[slot];
+                    let offset: u64 = service.offset;
+                    let length: u64 = service.length;
+                    transition length == 0u64 || offset > pool.length {
+                        true -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
+                        false -> {
+                            transition length > pool.length - offset {
+                                true -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
+                                false -> {
+                                    let end: u64 = offset + length;
+                                    let stored: TextAppendResult = append_plan_text(plan, @pool[offset..end]);
+                                    transition stored.ok {
+                                        false -> PLAN_ERR_CAPACITY_EXCEEDED,
+                                        true -> {
+                                            plan.services[slot] = |reach|::ServiceByteSpan { offset: stored.span.offset, length: stored.span.length };
+                                            plan.service_count = slot + 1;
+                                            copy_services_in_place(plan, pool, start, count, index + 1)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

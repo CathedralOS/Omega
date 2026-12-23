@@ -27,7 +27,6 @@ public const FM_OP_FORMAT: u8 = 0u8;
 public const FM_OP_MEANING: u8 = 1u8;
 public const FM_OP_INTEGER: u8 = 2u8;
 
-public const FM_MAX_VALUES: u64 = 16u64;
 public const FM_MAX_OPERANDS: u64 = 4u64;
 
 public data FloatMeaningOperand [copy] {
@@ -43,20 +42,6 @@ public data FloatMeaningValue [copy] {
     format: u8;
     has_format_param: bool8;
     operand_count: u8;
-}
-
-public data FloatMeaningClause [copy] {
-    values: [FloatMeaningValue; 16];
-    len: u64;
-    left: u32;
-    right: u32;
-}
-
-public data FloatMeaningScratch [copy] {
-    reached: [bool8; 16];
-    pending: [u32; 32];
-    pending_len: u64;
-    slots: [u32; 16];
 }
 
 public data FloatMeaningInternResult [copy] {
@@ -446,18 +431,6 @@ public machine fm_validate_slice(
     }
 }
 
-public machine fm_validate(
-    clause: @FloatMeaningClause,
-    scratch: @mutable FloatMeaningScratch
-) -> u8
-    reaches none {
-    let n: u64 = clause.len;
-    transition n <= FM_MAX_VALUES {
-        true -> fm_validate_slice(@clause.values[0u64..n], clause.left, clause.right, @mutable scratch.reached[..], @mutable scratch.pending[..]),
-        _ -> FM_ERR_OVERFLOW
-    }
-}
-
 machine fm_remap_source(
     source_id: u32,
     remap_from: u32,
@@ -647,38 +620,6 @@ public machine fm_intern_substituted_slice(
                     }
                 }
             }
-        }
-    }
-}
-
-public machine fm_intern_substituted(
-    src: @FloatMeaningClause,
-    dst: @mutable FloatMeaningClause,
-    scratch: @mutable FloatMeaningScratch,
-    remap_from: u32,
-    remap_to: u32
-) -> u8
-    reaches none {
-    dst.len = 0u64;
-    let n: u64 = src.len;
-    transition n <= FM_MAX_VALUES {
-        false -> FM_ERR_OVERFLOW,
-        true -> {
-            let res: FloatMeaningInternResult = fm_intern_substituted_slice(
-                @src.values[0u64..n],
-                src.left,
-                src.right,
-                @mutable dst.values[..],
-                @mutable scratch.reached[..],
-                @mutable scratch.pending[..],
-                @mutable scratch.slots[..],
-                remap_from,
-                remap_to
-            );
-            dst.len = res.len;
-            dst.left = res.left;
-            dst.right = res.right;
-            res.status
         }
     }
 }

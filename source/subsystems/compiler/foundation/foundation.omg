@@ -241,14 +241,6 @@ public machine fe_full_prop_rank(
 }
 
 // 15. semantic-records/storage/authored_storage.omg
-public machine fe_validate_authored_bit_fragments(
-    fragments: @[|astor|::AuthoredBitFragment],
-    source_width: u64,
-    record_size: u64
-) -> bool8 {
-    |astor|::validate_authored_bit_fragments(fragments, source_width, record_size)
-}
-
 public machine fe_validate_authored_bit_fragments_with_scratch(
     fragments: @[|astor|::AuthoredBitFragment],
     source_width: u64,

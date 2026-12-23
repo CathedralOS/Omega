@@ -7,8 +7,6 @@ with O(log N) admission lookup, O(N + M) subset comparison, and fast-path
 deferred service resolution.
 */
 
-public const MAX_REACH_SERVICES: u64 = 32u64;
-
 public const REACH_OK: u8 = 0u8;
 public const REACH_ERR_CAPACITY_EXCEEDED: u8 = 1u8;
 public const REACH_ERR_UNRESOLVED_DEFERRED: u8 = 2u8;
@@ -36,11 +34,6 @@ public data DeferredServiceMapping [copy] {
     deferred_path: ServiceByteSpan;
     resolved_start: u64;
     resolved_count: u64;
-}
-
-public data DependencyReachTable [copy] {
-    entries: [ServiceByteSpan; 32];
-    entry_count: u64;
 }
 
 machine compare_bytes(
@@ -436,17 +429,6 @@ public machine dependency_reach_from_checked_into(
     }
 }
 
-/// 1:1 port of `DependencyReach::from_checked_services`: builds a strictly sorted,
-/// deduplicated `DependencyReachTable` over `pool`.
-public machine dependency_reach_from_checked(
-    pool: @[u8],
-    raw_spans: @[ServiceByteSpan],
-    output_table: @mutable DependencyReachTable
-) -> u8
-    reaches none {
-    dependency_reach_from_checked_into(pool, raw_spans, @mutable output_table.entries[..], @mutable output_table.entry_count)
-}
-
 /// Checks whether every span in `entries` lies within `pool`.
 machine all_spans_in_bounds_slice(
     entries: @[ServiceByteSpan],
@@ -526,20 +508,6 @@ public machine dependency_reach_admits_slice(
     }
 }
 
-/// 1:1 port of `DependencyReach::admits` using O(log N) binary search.
-/// Fails closed (`false`) if `table.entry_count` exceeds `MAX_REACH_SERVICES` or any span is out of bounds.
-public machine dependency_reach_admits(
-    table: @DependencyReachTable,
-    pool: @[u8],
-    service: @[u8]
-) -> bool8
-    reaches none {
-    match table.entry_count > MAX_REACH_SERVICES {
-        true -> false,
-        false -> dependency_reach_admits_slice(@table.entries[0u64..table.entry_count], pool, service)
-    }
-}
-
 /// 1:1 port of `DependencyReach::is_subset_of` over caller-owned sorted slices using an O(N + M) merge scan.
 /// Fails closed (`false`) if any span is out of bounds.
 public machine dependency_reach_is_subset_of_slice(
@@ -611,27 +579,6 @@ public machine dependency_reach_is_subset_of_slice(
     }
 }
 
-/// 1:1 port of `DependencyReach::is_subset_of` using an O(N + M) sorted two-pointer merge scan.
-/// Fails closed (`false`) if either table's `entry_count` exceeds `MAX_REACH_SERVICES` or any span is out of bounds.
-public machine dependency_reach_is_subset_of(
-    candidate: @DependencyReachTable,
-    candidate_pool: @[u8],
-    limit: @DependencyReachTable,
-    limit_pool: @[u8]
-) -> bool8
-    reaches none {
-    transition candidate.entry_count > MAX_REACH_SERVICES || limit.entry_count > MAX_REACH_SERVICES {
-        true -> false,
-        false ->
-            dependency_reach_is_subset_of_slice(
-                @candidate.entries[0u64..candidate.entry_count],
-                candidate_pool,
-                @limit.entries[0u64..limit.entry_count],
-                limit_pool
-            )
-    }
-}
-
 /// Fast-path scan checking whether any entry in `entries` is a deferred product service.
 /// Fails closed (`true`, disabling fast-path bypass) on out-of-bounds spans.
 public machine dependency_reach_has_deferred_slice(
@@ -668,19 +615,6 @@ public machine dependency_reach_has_deferred_slice(
             },
             _ -> false
         }
-    }
-}
-
-/// Fast-path scan checking whether any entry in `table` is a deferred product service.
-/// Fails closed (`true`, disabling fast-path bypass) on oversized `entry_count` or out-of-bounds spans.
-public machine dependency_reach_has_deferred(
-    table: @DependencyReachTable,
-    pool: @[u8]
-) -> bool8
-    reaches none {
-    transition table.entry_count > MAX_REACH_SERVICES {
-        true -> true,
-        false -> dependency_reach_has_deferred_slice(@table.entries[0u64..table.entry_count], pool)
     }
 }
 
@@ -964,31 +898,5 @@ public machine dependency_reach_resolve_deferred_into(
             },
             _ -> REACH_OK
         }
-    }
-}
-
-/// 1:1 port of `DependencyReach::resolve_deferred`:
-/// fast-paths when no deferred entries exist, otherwise replaces every deferred entry
-/// with its mapped resolved spans into `output_table` (failing closed on oversized counts,
-/// invalid spans, or unmapped deferred paths).
-public machine dependency_reach_resolve_deferred(
-    input_table: @DependencyReachTable,
-    pool: @[u8],
-    mappings: @[DeferredServiceMapping],
-    resolved_spans: @[ServiceByteSpan],
-    output_table: @mutable DependencyReachTable
-) -> u8
-    reaches none {
-    transition input_table.entry_count > MAX_REACH_SERVICES {
-        true -> REACH_ERR_CAPACITY_EXCEEDED,
-        false ->
-            dependency_reach_resolve_deferred_into(
-                @input_table.entries[0u64..input_table.entry_count],
-                pool,
-                mappings,
-                resolved_spans,
-                @mutable output_table.entries[..],
-                @mutable output_table.entry_count
-            )
     }
 }

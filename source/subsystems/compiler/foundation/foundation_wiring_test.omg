@@ -246,7 +246,9 @@ public machine test_wired_all_foundation_entrypoints()
 
     // 15. semantic-records/storage/authored_storage.omg
     let empty_frags: [|astor|::AuthoredBitFragment; 0] = [];
-    require_true(!|fe|::fe_validate_authored_bit_fragments(@empty_frags[..], 8u64, 1u64));
+    mutable frag_starts: [u64; 1] = [0u64];
+    mutable frag_ends: [u64; 1] = [0u64];
+    require_true(!|fe|::fe_validate_authored_bit_fragments_with_scratch(@empty_frags[..], 8u64, 1u64, @mutable frag_starts[..], @mutable frag_ends[..]));
 
     // 16. semantic-records/storage/storage_records.omg
     let ac_bool: |srec|::AtomicCellType = |fe|::fe_atomic_cell_boolean();
