@@ -549,7 +549,7 @@ impl DescriptorMachine {
         self.native_address_actual_with(types, parameter, sources, exact, parameters, opaque)
     }
 
-    pub(crate) fn native_address_borrow_indexed<'a>(
+    pub fn native_address_borrow_indexed<'a>(
         &mut self,
         types: &StructuralTypeIndex<'_>,
         position: DescriptorPosition,
@@ -566,7 +566,7 @@ impl DescriptorMachine {
         )
     }
 
-    pub(crate) fn mutability_upgrade_indexed(
+    pub fn mutability_upgrade_indexed(
         &mut self,
         types: &StructuralTypeIndex<'_>,
         position: DescriptorPosition,

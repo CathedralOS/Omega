@@ -34,7 +34,7 @@ use terminal_psi::{
 use terminal_semantics::borrowed_storage::Projection;
 use terminal_semantics::descriptor_lifetimes::{
     DescriptorFlowBinding, DescriptorFlowEdge, DescriptorFlowSource, DescriptorFlowStep,
-    DescriptorLocation, StructuralTypeIndex, descriptor_location,
+    DescriptorLocation, StructuralTypeIndex,
 };
 use terminal_semantics::descriptor_results::{
     self as kernel, DescriptorDefinition, DescriptorInvocationOwner, DescriptorMachine,
@@ -54,10 +54,11 @@ pub fn release_reference_graph(graph: Vec<DescriptorMachine>) {
 pub mod access_results;
 mod calls;
 mod control_and_cleanup;
+mod indexed_queries;
 mod operations;
 pub(crate) mod scalar_expressions;
 
-pub(crate) use calls::{element_coordinates_preserved, scalar_call_guarantees};
+pub(crate) use calls::scalar_call_guarantees;
 
 pub fn abstract_reference_catalog_graph<'function, 'boundary>(
     functions: impl IntoIterator<Item = &'function AbstractFunction>,

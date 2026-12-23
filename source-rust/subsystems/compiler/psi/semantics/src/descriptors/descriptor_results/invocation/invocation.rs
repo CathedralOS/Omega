@@ -332,7 +332,7 @@ impl DescriptorMachine {
         )
     }
 
-    fn bind_native_address_arguments_indexed<S: std::borrow::Borrow<StructuralArgument>>(
+    pub fn bind_native_address_arguments_indexed<S: std::borrow::Borrow<StructuralArgument>>(
         &self,
         call: &mut DescriptorInvocation,
         types: &StructuralTypeIndex<'_>,

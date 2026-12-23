@@ -130,6 +130,7 @@ fn declared_result_leaves(
     Ok(pool)
 }
 
+#[cfg(test)]
 pub(crate) fn provider_lifetime_debts(
     types: &[StructuralTypeDeclaration],
     parameters: &[StructuralParameterDeclaration],
@@ -186,7 +187,7 @@ fn slice_lifetime_origin(
     })
 }
 
-fn provider_lifetime_debts_indexed(
+pub(crate) fn provider_lifetime_debts_indexed(
     type_index: &StructuralTypeIndex<'_>,
     parameters: &[StructuralParameterDeclaration],
     dependencies: &[BoundaryLifetimeDependency],

@@ -104,7 +104,10 @@ pub use scalar_captures::{
     CapturedScalarOperand, ResidentValueCapture, ResidentValueCaptures, ResidentValueTransfer,
     TerminalScalarCaptures, terminal_resident_value_transfers,
 };
-pub use scalar_contracts::{case_payload_scalar_types, instantiate_payload_scalar_guarantees};
+pub use scalar_contracts::{
+    case_payload_scalar_types, case_payload_scalar_types_indexed,
+    instantiate_payload_scalar_guarantees,
+};
 pub use transfer_sources::validate_transfer_source_memberships;
 pub(crate) mod owned_shape;
 pub(crate) use owned_shape::{
@@ -117,7 +120,10 @@ mod private_parameters;
 pub use private_parameters::PrivateStorage;
 #[path = "invocation/provider.rs"]
 pub(crate) mod provider_invocation;
-pub use provider_invocation::{owned_activation_prepare_invocation, provider_invocation};
+pub use provider_invocation::{
+    owned_activation_prepare_invocation, owned_activation_prepare_invocation_indexed,
+    provider_invocation, provider_invocation_indexed,
+};
 pub(crate) use provider_invocation::{
     provider_invocation_with_write_effect_indexed, provider_outputs_cover_writable_slots,
     provider_outputs_cover_writable_slots_indexed,
@@ -191,6 +197,32 @@ pub fn native_code_layout_regions(
     let StructuralTypeShape::ElementView { access, .. } =
         terminal_psi::find_structural_type(types, view)?.shape
     else {
+        return None;
+    };
+    if access.is_some_and(|access| access != StructuralAccess::SharedBorrow) {
+        return None;
+    }
+    Some(DescriptorLocation {
+        root: result.place,
+        path: vec![DescriptorPathSegment::Field(fields[1].id)],
+    })
+}
+
+pub fn native_code_layout_regions_indexed(
+    types: &descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+    result: &terminal_psi::StructuralOperationResult,
+) -> Option<DescriptorLocation> {
+    let StructuralTypeShape::Record { fields, .. } = &types.find(result.structural_type)?.shape
+    else {
+        return None;
+    };
+    if fields.len() != 2 {
+        return None;
+    }
+    let terminal_psi::StructuralFieldType::Structural(view) = fields[1].field_type else {
+        return None;
+    };
+    let StructuralTypeShape::ElementView { access, .. } = types.find(view)?.shape else {
         return None;
     };
     if access.is_some_and(|access| access != StructuralAccess::SharedBorrow) {

@@ -17,6 +17,13 @@ pub(crate) fn retained_input_debts_indexed(
     retained_debts(types.types(), Some(types), parameters.iter().enumerate())
 }
 
+pub(crate) fn retained_parameter_debts_indexed<'a>(
+    types: &StructuralTypeIndex<'_>,
+    parameters: impl IntoIterator<Item = (usize, &'a StructuralParameterDeclaration)>,
+) -> Option<Vec<DescriptorLifetimeDebt<DescriptorStoredOrigin>>> {
+    retained_debts(types.types(), Some(types), parameters)
+}
+
 pub(crate) fn retained_parameter_debts<'a>(
     types: &[StructuralTypeDeclaration],
     parameters: impl IntoIterator<Item = (usize, &'a StructuralParameterDeclaration)>,

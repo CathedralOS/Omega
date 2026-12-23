@@ -247,8 +247,8 @@ where
                                 .then_some(payload.field)
                         })
                         .collect::<Option<Vec<_>>>()?;
-                    let captured = kernel::case_payload_scalar_types(
-                        self.types,
+                    let captured = kernel::case_payload_scalar_types_indexed(
+                        self.type_index,
                         *self.graph.place_types.get(source)?,
                         path,
                         case.case,

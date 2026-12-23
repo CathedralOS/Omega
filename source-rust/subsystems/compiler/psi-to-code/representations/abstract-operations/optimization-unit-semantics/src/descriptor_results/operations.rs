@@ -87,7 +87,8 @@ where
                 ));
             }
             O::EstablishNativeCodeLayout { result, .. } if self.slot_kind.tracks_views() => {
-                let destination = kernel::native_code_layout_regions(self.types, result)?;
+                let destination =
+                    kernel::native_code_layout_regions_indexed(self.type_index, result)?;
                 step.definitions.push(destination.clone());
                 self.graph.originations.entry_or_default(position).push((
                     destination,
@@ -146,8 +147,8 @@ where
                 if origin.expired {
                     return None;
                 }
-                self.graph.native_address_borrow(
-                    self.types,
+                self.graph.native_address_borrow_indexed(
+                    self.type_index,
                     position,
                     &mut step,
                     *psi_operation,
@@ -164,8 +165,13 @@ where
                         .slot_kind
                         .is_slot_indexed(self.type_index, result.structural_type) =>
             {
-                self.graph
-                    .mutability_upgrade(self.types, position, &mut step, source, result)?;
+                self.graph.mutability_upgrade_indexed(
+                    self.type_index,
+                    position,
+                    &mut step,
+                    source,
+                    result,
+                )?;
             }
             O::EstablishElementView { result, source, .. }
             | O::EstablishReference { result, source, .. } => {
@@ -316,8 +322,9 @@ where
                 result, elements, ..
             } => {
                 for (ordinal, value) in elements.iter().enumerate() {
-                    let path = terminal_semantics::scalar_array_leaf_path(
-                        self.types.iter(),
+                    let path = terminal_semantics::scalar_array_leaf_path_with(
+                        self.type_index,
+                        self.types.len(),
                         result.structural_type,
                         u64::try_from(ordinal).ok()?,
                     )?;
@@ -1122,9 +1129,9 @@ where
         if let O::EstablishElementView {
             element, region, ..
         } = operation
-            && !element_coordinates_preserved(
+            && !calls::element_coordinates_preserved_indexed(
                 self.function,
-                self.types.iter(),
+                self.type_index,
                 source,
                 *element,
                 *region,
@@ -1134,13 +1141,12 @@ where
                 .get_or_insert_with(|| Projection::new(&[]))
                 .forget_address();
         }
-        let alternatives =
-            terminal_semantics::descriptor_lifetimes::fixed_runtime_index_alternatives(
-                self.types,
-                source.place,
-                *self.graph.place_types.get(&source.place)?,
-                path,
-            );
+        let alternatives = indexed_queries::fixed_runtime_index_alternatives_indexed(
+            self.type_index,
+            source.place,
+            *self.graph.place_types.get(&source.place)?,
+            path,
+        );
         if let Some(alternatives) = alternatives {
             for alternative in alternatives {
                 step.derivations.push((alternative, destination.clone()));
@@ -1152,13 +1158,13 @@ where
                 O::EstablishReference { .. } => true,
                 O::EstablishElementView { element, .. } => {
                     terminal_semantics::runtime_structural_path_tip(
-                        self.types.iter(),
+                        self.type_index,
                         *self.graph.place_types.get(&source.place)?,
                         path,
                     )
                     .and_then(|collection| {
                         terminal_semantics::collection_backing(
-                            self.types.iter(),
+                            self.type_index,
                             collection.id,
                             *element,
                         )
@@ -1466,13 +1472,17 @@ where
                 None,
                 selector,
             );
-            step.record_selected_copy(
-                self.types,
+            let contents_queries = &mut self.graph.contents_queries;
+            indexed_queries::record_selected_copy_indexed(
+                step,
+                self.type_index,
                 self.slot_kind,
                 position,
-                &mut self.graph.contents_queries,
                 (query, *self.graph.place_types.get(source)?),
                 (result.place, result.structural_type),
+                |at, from, slot, recorded| {
+                    contents_queries.insert((at, from, slot), recorded);
+                },
             );
         } else {
             step.may_escape = true;
@@ -1557,14 +1567,16 @@ where
                 ));
             }
         } else {
-            step.definitions.extend(self.slot_kind.overwritten_slots(
-                self.types,
-                destination,
-                *self.graph.place_types.get(&destination)?,
-                path,
-                field,
-                self.graph.contents_transfers.get(&position)?,
-            )?);
+            step.definitions
+                .extend(indexed_queries::overwritten_slots_indexed(
+                    self.slot_kind,
+                    self.type_index,
+                    destination,
+                    *self.graph.place_types.get(&destination)?,
+                    path,
+                    field,
+                    self.graph.contents_transfers.get(&position)?,
+                )?);
             step.may_escape = true;
         }
         Some(())
@@ -1592,11 +1604,7 @@ where
             ));
         }
         if let O::EstablishCase { result_case, .. } = operation {
-            let shape = &self
-                .types
-                .iter()
-                .find(|row| row.id == result.structural_type)?
-                .shape;
+            let shape = &self.type_index.find(result.structural_type)?.shape;
             let cases = shape.sum_cases()?;
             if !cases.iter().any(|case| case.id == *result_case) {
                 return None;

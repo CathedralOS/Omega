@@ -128,6 +128,27 @@ pub fn provider_invocation(
     )
 }
 
+pub fn provider_invocation_indexed(
+    operation: semantic_vocabulary::OperationId,
+    types: &StructuralTypeIndex<'_>,
+    slot_kind: DescriptorSlotKind,
+    declaration: &terminal_psi::BoundaryMachineDeclaration,
+    actuals: &[StructuralArgument],
+    result: Option<&terminal_psi::StructuralOperationResult>,
+    place_types: &FlatIdMap<PlaceId, StructuralTypeId>,
+) -> Option<DescriptorInvocation> {
+    provider_invocation_with_write_effect_indexed(
+        operation,
+        types,
+        slot_kind,
+        declaration,
+        actuals,
+        result,
+        |place| place_types.get(&place).copied(),
+        ProviderWriteEffect::Opaque,
+    )
+}
+
 fn provider_shape_matches(
     slot_kind: DescriptorSlotKind,
     declaration: &terminal_psi::BoundaryMachineDeclaration,
@@ -208,12 +229,13 @@ pub(crate) fn provider_invocation_with_write_effect_indexed(
         if !slot_kind.contains_owned_slot_indexed(types, formal.structural_type, &location.path)? {
             continue;
         }
-        let lifetime_dependencies = crate::references::provider_lifetime_debts(
-            types.types(),
-            &declaration.structural_parameters,
-            &output.dependencies,
-        )
-        .ok()?;
+        let lifetime_dependencies =
+            crate::references::boundary_results::provider_lifetime_debts_indexed(
+                types,
+                &declaration.structural_parameters,
+                &output.dependencies,
+            )
+            .ok()?;
         let origins = vec![DescriptorStoredOrigin::Provider(DescriptorProviderOrigin {
             boundary: declaration.id,
             output: DescriptorProviderOutput::Stored(u32::try_from(output_index).ok()?),
@@ -235,7 +257,13 @@ pub(crate) fn provider_invocation_with_write_effect_indexed(
     let results = if !declaration.result_reference_regions.is_empty() {
         super::public_result_slots_indexed(types, slot_kind, declaration, result?.place)?
     } else if let Some(result) = result {
-        crate::boundary_result_slots(types.types(), declaration, slot_kind, result).ok()?
+        crate::references::boundary_results::boundary_result_slots_indexed(
+            types,
+            declaration,
+            slot_kind,
+            result,
+        )
+        .ok()?
     } else {
         Vec::new()
     };
@@ -274,6 +302,29 @@ pub fn owned_activation_prepare_invocation(
     result: Option<&terminal_psi::StructuralOperationResult>,
     place_type: impl Fn(PlaceId) -> Option<StructuralTypeId>,
 ) -> Option<DescriptorInvocation> {
+    let type_index = StructuralTypeIndex::new(types);
+    owned_activation_prepare_invocation_indexed(
+        machine,
+        operation,
+        &type_index,
+        slot_kind,
+        declaration,
+        actuals,
+        result,
+        place_type,
+    )
+}
+
+pub fn owned_activation_prepare_invocation_indexed(
+    machine: MachineId,
+    operation: semantic_vocabulary::OperationId,
+    type_index: &StructuralTypeIndex<'_>,
+    slot_kind: DescriptorSlotKind,
+    declaration: &terminal_psi::BoundaryMachineDeclaration,
+    actuals: &[StructuralArgument],
+    result: Option<&terminal_psi::StructuralOperationResult>,
+    place_type: impl Fn(PlaceId) -> Option<StructuralTypeId>,
+) -> Option<DescriptorInvocation> {
     if !matches!(
         declaration.declaration.as_ref().map(|head| head.execution),
         Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(
@@ -305,7 +356,6 @@ pub fn owned_activation_prepare_invocation(
     if structural_positions.clone().count() != declaration.structural_parameters.len() {
         return None;
     }
-    let type_index = StructuralTypeIndex::new(types);
     let result_decl = type_index.find(out.structural_type)?;
     let terminal_psi::StructuralTypeShape::Sum { cases } = &result_decl.shape else {
         return None;
@@ -385,7 +435,7 @@ pub fn owned_activation_prepare_invocation(
             return None;
         }
         let root = place_type(actual.place)?;
-        let tip = crate::runtime_structural_path_tip(&type_index, root, &actual.path)?;
+        let tip = crate::runtime_structural_path_tip(type_index, root, &actual.path)?;
         if formal.structural_type != tip.id {
             return None;
         }
@@ -396,7 +446,7 @@ pub fn owned_activation_prepare_invocation(
             None,
         )?));
         argument_contents.push(Some(super::contents::descriptor_contents_query_indexed(
-            &type_index,
+            type_index,
             actual.place,
             root,
             &actual.path,
@@ -426,7 +476,7 @@ pub fn owned_activation_prepare_invocation(
             }
         };
         let inputs =
-            slot_kind.owned_inventory_indexed(&type_index, formal.place, formal.structural_type)?;
+            slot_kind.owned_inventory_indexed(type_index, formal.place, formal.structural_type)?;
         results.extend(inputs.slots.into_iter().map(|slot| forward(slot.path)));
         contents.extend(
             inputs
@@ -458,8 +508,8 @@ pub fn owned_activation_prepare_invocation(
         path: hidden.clone(),
         structural_type: owner_type,
         activation_backing,
-        lifetime_dependencies: dataflow::retained_parameter_debts(
-            types,
+        lifetime_dependencies: dataflow::retained_parameter_debts_indexed(
+            type_index,
             formals.iter().enumerate(),
         )?,
     };
