@@ -76,7 +76,7 @@ machine operand_pair_aliases(
                 true ->
                     match (unit_masks[left_view] & unit_masks[right_view]) != 0u64 {
                         true -> 1u8,
-                        _ -> 0u8
+                        false -> 0u8
                     }
             }
         }
@@ -102,7 +102,7 @@ machine operand_aliases_view(
                 true ->
                     match (unit_masks[op_view] & unit_masks[tv]) != 0u64 {
                         true -> 1u8,
-                        _ -> 0u8
+                        false -> 0u8
                     }
             }
         }
@@ -118,55 +118,55 @@ machine eval_alternative_applicability(
 ) -> u8 {
     match spec.applicability == APP_ALWAYS {
         true -> 1u8,
-        _ ->
+        false ->
             match spec.applicability == APP_OPTIMIZATION_SELECTED {
                 true -> 0u8,
-                _ ->
+                false ->
                     match spec.applicability == APP_RESULT_ALIASES_OPERAND {
                         true -> operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand0),
-                        _ ->
+                        false ->
                             match spec.applicability == APP_RESULT_ALIASES_OPERAND_AND_DISTINCT {
                                 true -> {
                                     let a0: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand0);
                                     let a1: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand1);
                                     match a0 == 2u8 || a1 == 2u8 {
                                         true -> 2u8,
-                                        _ ->
+                                        false ->
                                             match a0 == 1u8 && a1 == 0u8 {
                                                 true -> 1u8,
-                                                _ -> 0u8
+                                                false -> 0u8
                                             }
                                     }
                                 },
-                                _ ->
+                                false ->
                                     match spec.applicability == APP_RESULT_ALIASES_OPERANDS {
                                         true -> {
                                             let a0: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand0);
                                             let a1: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand1);
                                             match a0 == 2u8 || a1 == 2u8 {
                                                 true -> 2u8,
-                                                _ ->
+                                                false ->
                                                     match a0 == 1u8 && a1 == 1u8 {
                                                         true -> 1u8,
-                                                        _ -> 0u8
+                                                        false -> 0u8
                                                     }
                                             }
                                         },
-                                        _ ->
+                                        false ->
                                             match spec.applicability == APP_RESULT_DISTINCT_FROM_OPERANDS {
                                                 true -> {
                                                     let a0: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand0);
                                                     let a1: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand1);
                                                     match a0 == 2u8 || a1 == 2u8 {
                                                         true -> 2u8,
-                                                        _ ->
+                                                        false ->
                                                             match a0 == 0u8 && a1 == 0u8 {
                                                                 true -> 1u8,
-                                                                _ -> 0u8
+                                                                false -> 0u8
                                                             }
                                                     }
                                                 },
-                                                _ ->
+                                                false ->
                                                     match spec.applicability == APP_AT_LEAST_ONE_OPERAND_NOT_ALIAS_VIEW {
                                                         true -> {
                                                             let a0: u8 = operand_aliases_view(
@@ -185,14 +185,14 @@ machine eval_alternative_applicability(
                                                             );
                                                             match a0 == 2u8 || a1 == 2u8 {
                                                                 true -> 2u8,
-                                                                _ ->
+                                                                false ->
                                                                     match a0 == 0u8 || a1 == 0u8 {
                                                                         true -> 1u8,
-                                                                        _ -> 0u8
+                                                                        false -> 0u8
                                                                     }
                                                             }
                                                         },
-                                                        _ -> 2u8
+                                                        false -> 2u8
                                                     }
                                             }
                                     }
@@ -223,18 +223,19 @@ machine resolve_baseline_key_loop(
             let eval_res: u8 = eval_alternative_applicability(alt, view_count, unit_masks, operand_views);
             match eval_res == 2u8 {
                 true -> none_res,
-                _ ->
+                false ->
                     match eval_res == 1u8 {
                         true ->
                             match has_chosen {
                                 true -> none_res,
-                                _ -> resolve_baseline_key_loop(alternatives, view_count, unit_masks, operand_views, alternative_index + 1u64, true, alt.key)
+                                false -> resolve_baseline_key_loop(alternatives, view_count, unit_masks, operand_views, alternative_index + 1u64, true, alt.key)
                             },
-                        _ -> resolve_baseline_key_loop(alternatives, view_count, unit_masks, operand_views, alternative_index + 1u64, has_chosen, chosen_key)
+                        false ->
+                            resolve_baseline_key_loop(alternatives, view_count, unit_masks, operand_views, alternative_index + 1u64, has_chosen, chosen_key)
                     }
             }
         },
-        _ -> BaselineKeyResult { found: has_chosen, key: chosen_key }
+        false -> BaselineKeyResult { found: has_chosen, key: chosen_key }
     }
 }
 
@@ -262,10 +263,10 @@ machine check_inputs_loop(
             let inp: OperandBindingSpec = operands[input_index];
             match inp.is_def || inp.virtual_register == result_vreg {
                 true -> false,
-                _ -> check_inputs_loop(operands, result_vreg, input_count, input_index + 1u64)
+                false -> check_inputs_loop(operands, result_vreg, input_count, input_index + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -282,9 +283,9 @@ machine find_earlier_vreg_slot_loop(
         true ->
             match operands[earlier_index].virtual_register == target_vreg {
                 true -> earlier_index,
-                _ -> find_earlier_vreg_slot_loop(operands, limit, target_vreg, earlier_index + 1u64)
+                false -> find_earlier_vreg_slot_loop(operands, limit, target_vreg, earlier_index + 1u64)
             },
-        _ -> limit
+        false -> limit
     }
 }
 
@@ -303,18 +304,18 @@ machine bind_operands_loop(
             let op: OperandBindingSpec = operands[operand_index];
             match (op.operand_position as u64) != operand_index || op.has_fixed_view || op.has_tied_to {
                 true -> false,
-                _ -> {
+                false -> {
                     let slot: u64 = find_earlier_vreg_slot_loop(operands, operand_index, op.virtual_register, 0u64);
                     let picked: u16 = match op.is_vector_class {
                         true -> vector_views[slot],
-                        _ -> scalar_views[slot]
+                        false -> scalar_views[slot]
                     };
                     out_views[operand_index] = picked;
                     bind_operands_loop(operands, scalar_views, vector_views, out_views, operand_index + 1u64)
                 }
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -333,12 +334,12 @@ public machine bind_baseline_operand_views(
     let arch_ok: bool8 = arch == BYTE_COST_ARCH_X86_64 || arch == BYTE_COST_ARCH_AARCH64;
     match !arch_ok || operands.length == 0u64 || operands.length > 4u64 || scalar_views.length < 4u64 || vector_views.length < 4u64 {
         true -> invalid,
-        _ -> {
+        false -> {
             let input_count: u64 = operands.length - 1u64;
             let result_op: OperandBindingSpec = operands[input_count];
             match !result_op.is_def || !check_inputs_loop(operands, result_op.virtual_register, input_count, 0u64) {
                 true -> invalid,
-                _ -> {
+                false -> {
                     mutable bound: [u16; 4] = [0u16, 0u16, 0u16, 0u16];
                     match bind_operands_loop(operands, scalar_views, vector_views, @mutable bound[..], 0u64) {
                         false -> invalid,
@@ -359,15 +360,15 @@ public machine x86_mov_imm64_bytes(
     let low: u64 = bits & 4294967295u64;
     match low == bits {
         true -> 5u32,
-        _ -> {
+        false -> {
             let sign_bit: u64 = low & 2147483648u64;
             let extended: u64 = match sign_bit == 0u64 {
                 true -> low,
-                _ -> low | 18446744069414584320u64
+                false -> low | 18446744069414584320u64
             };
             match extended == bits {
                 true -> 7u32,
-                _ -> 10u32
+                false -> 10u32
             }
         }
     }
@@ -379,19 +380,19 @@ machine arm64_nonzero_chunks(
     ensures result <= 4u32 {
     let c0: u32 = match (bits & 65535u64) != 0u64 {
         true -> 1u32,
-        _ -> 0u32
+        false -> 0u32
     };
     let c1: u32 = match ((bits >> 16u64) & 65535u64) != 0u64 {
         true -> 1u32,
-        _ -> 0u32
+        false -> 0u32
     };
     let c2: u32 = match ((bits >> 32u64) & 65535u64) != 0u64 {
         true -> 1u32,
-        _ -> 0u32
+        false -> 0u32
     };
     let c3: u32 = match ((bits >> 48u64) & 65535u64) != 0u64 {
         true -> 1u32,
-        _ -> 0u32
+        false -> 0u32
     };
     c0 + c1 + c2 + c3
 }
@@ -404,11 +405,11 @@ public machine arm64_mov_imm64_bytes(
     let inv_chunks: u32 = arm64_nonzero_chunks(bits ^ 18446744073709551615u64);
     let best: u32 = match pos_chunks <= inv_chunks {
         true -> pos_chunks,
-        _ -> inv_chunks
+        false -> inv_chunks
     };
     let words: u32 = match best == 0u32 {
         true -> 1u32,
-        _ -> best
+        false -> best
     };
     words * 4u32
 }
@@ -425,21 +426,21 @@ machine sum_sequence_bytes_loop(
         true ->
             match !row_valid[row_index] {
                 true -> SequenceBytesResult { valid: false, total_bytes: 0u64 },
-                _ -> {
+                false -> {
                     let add: u64 = row_bytes[row_index] as u64;
                     match acc <= 18446744069414584320u64 {
                         true -> sum_sequence_bytes_loop(row_bytes, row_valid, row_index + 1u64, acc + add),
-                        _ -> {
+                        false -> {
                             let rem: u64 = 18446744073709551615u64 - acc;
                             match add <= rem {
                                 true -> sum_sequence_bytes_loop(row_bytes, row_valid, row_index + 1u64, 18446744073709551615u64 - (rem - add)),
-                                _ -> SequenceBytesResult { valid: false, total_bytes: 0u64 }
+                                false -> SequenceBytesResult { valid: false, total_bytes: 0u64 }
                             }
                         }
                     }
                 }
             },
-        _ -> SequenceBytesResult { valid: true, total_bytes: acc }
+        false -> SequenceBytesResult { valid: true, total_bytes: acc }
     }
 }
 
@@ -450,6 +451,6 @@ public machine sum_sequence_bytes(
 ) -> SequenceBytesResult {
     match row_bytes.length != row_valid.length {
         true -> SequenceBytesResult { valid: false, total_bytes: 0u64 },
-        _ -> sum_sequence_bytes_loop(row_bytes, row_valid, 0u64, 0u64)
+        false -> sum_sequence_bytes_loop(row_bytes, row_valid, 0u64, 0u64)
     }
 }
