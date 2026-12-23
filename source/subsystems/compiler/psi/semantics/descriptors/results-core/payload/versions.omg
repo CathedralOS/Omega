@@ -1,0 +1,342 @@
+// A payload survives at a position only if every included incoming path
+// carries that version. Step writes happen before successor parameters bind.
+
+use descriptor_results_core.omg as graph;
+
+public data VersionStart [copy] {
+    case Entry;
+    case Before(position: u64);
+    case Completed(position: u64);
+}
+
+public data Observation [copy] {
+    case Scalars;
+    case Storage(root: u64);
+}
+
+public data Destination [copy] {
+    case Scalar(value: u64);
+    case Storage(root: u64, path_start: u64, path_count: u64);
+    case UnresolvedStorage;
+}
+
+// A step definition or an incoming edge parameter. Storage paths are
+// canonical projection segments in the same order as the observed path.
+public data Write [copy] {
+    arrival: bool8;
+    index: u64;
+    destination: Destination;
+}
+
+public data VersionNode [copy] {
+    state: u8;
+    pending: u64;
+    queued: bool8;
+    modified: bool8;
+}
+
+public const INVALID_FLOW: u8 = 0u8;
+public const CHANGED: u8 = 1u8;
+public const PRESERVED: u8 = 2u8;
+
+const UNSEEN: u8 = 0u8;
+
+machine contains_value(
+    values: @[u64],
+    value: u64,
+    index: u64
+) -> bool8
+    reaches none
+    requires index <= values.length
+    terminates by values.length - index {
+    transition index < values.length {
+        false -> false,
+        true ->
+            match values[index] == value {
+                true -> true,
+                false -> contains_value(values, value, index + 1u64)
+            }
+    }
+}
+
+machine paths_overlap(
+    written: @[u64],
+    observed: @[u64],
+    index: u64
+) -> bool8
+    reaches none
+    requires index <= written.length && index <= observed.length
+    terminates by written.length - index {
+    transition index < written.length && index < observed.length {
+        false -> true,
+        true ->
+            match written[index] == observed[index] {
+                false -> false,
+                true -> paths_overlap(written, observed, index + 1u64)
+            }
+    }
+}
+
+machine effect(
+    destination: Destination,
+    paths: @[u64],
+    observation: Observation,
+    selected: @[u64]
+) -> u8
+    reaches none {
+    transition destination {
+        Destination::Scalar { value } ->
+            match observation {
+                Observation::Scalars ->
+                    match contains_value(selected, value, 0u64) {
+                        true -> CHANGED,
+                        false -> PRESERVED
+                    },
+                Observation::Storage { root } -> PRESERVED
+            },
+        Destination::UnresolvedStorage ->
+            match observation {
+                Observation::Scalars -> PRESERVED,
+                Observation::Storage { root } -> CHANGED
+            },
+        Destination::Storage { root, path_start, path_count } ->
+            match path_start <= paths.length && path_count <= paths.length - path_start {
+                false -> INVALID_FLOW,
+                true ->
+                    match observation {
+                        Observation::Scalars -> PRESERVED,
+                        Observation::Storage { root as observed_root } ->
+                            match root == observed_root && paths_overlap(@paths[path_start..path_start + path_count], selected, 0u64) {
+                                true -> CHANGED,
+                                false -> PRESERVED
+                            }
+                    }
+            }
+    }
+}
+
+machine clear_nodes(
+    nodes: @mutable [VersionNode],
+    index: u64
+)
+    reaches none
+    requires index <= nodes.length
+    terminates by nodes.length - index {
+    transition index < nodes.length {
+        false -> {},
+        true -> {
+            nodes[index] = VersionNode { state: UNSEEN, pending: 0u64, queued: false, modified: false };
+            clear_nodes(nodes, index + 1u64)
+        }
+    }
+}
+
+machine clear_arrivals(
+    replaced: @mutable [bool8],
+    index: u64
+)
+    reaches none
+    requires index <= replaced.length
+    terminates by replaced.length - index {
+    transition index < replaced.length {
+        false -> {},
+        true -> {
+            replaced[index] = false;
+            clear_arrivals(replaced, index + 1u64)
+        }
+    }
+}
+
+machine index_writes(
+    writes: @[Write],
+    paths: @[u64],
+    observation: Observation,
+    selected: @[u64],
+    nodes: @mutable [VersionNode],
+    replaced: @mutable [bool8],
+    index: u64
+) -> bool8
+    reaches none
+    requires index <= writes.length
+    terminates by writes.length - index {
+    transition index < writes.length {
+        false -> true,
+        true -> {
+            let write: Write = writes[index];
+            let change: u8 = effect(write.destination, paths, observation, selected);
+            let valid: bool8 = match {
+                change == INVALID_FLOW -> false,
+                write.arrival && write.index < replaced.length -> {
+                    replaced[write.index] = replaced[write.index] || change == CHANGED;
+                    true
+                },
+                !write.arrival && write.index < nodes.length -> {
+                    nodes[write.index].modified = nodes[write.index].modified || change == CHANGED;
+                    true
+                },
+                _ -> false
+            };
+            transition valid {
+                false -> false,
+                true -> index_writes(writes, paths, observation, selected, nodes, replaced, index + 1u64)
+            }
+        }
+    }
+}
+
+machine after_step(
+    start: VersionStart,
+    current: u64,
+    before: bool8,
+    modified: bool8
+) -> bool8
+    reaches none {
+    transition start {
+        VersionStart::Entry -> before && !modified,
+        VersionStart::Completed { position } -> position == current || (before && !modified),
+        VersionStart::Before { position } -> (position == current || before) && !modified
+    }
+}
+
+machine propagate(
+    targets: @[u64],
+    mask: @[u64],
+    replaced: @[bool8],
+    index: u64,
+    end: u64,
+    after: bool8,
+    nodes: @mutable [VersionNode],
+    pending: u64
+) -> u64
+    reaches none
+    requires index <= end && end <= targets.length && end <= replaced.length
+    requires pending <= nodes.length
+    ensures result <= nodes.length
+    terminates by end - index {
+    transition index < end {
+        false -> pending,
+        true -> {
+            let target: u64 = targets[index];
+            let count: u64 = match target < nodes.length && |graph|::bitset_contains(mask, index) {
+                false -> pending,
+                true -> {
+                    let prior: u8 = nodes[target].state;
+                    let joined: u8 = match after && !replaced[index] && prior != CHANGED {
+                        true -> PRESERVED,
+                        false -> CHANGED
+                    };
+                    match prior != joined {
+                        false -> pending,
+                        true -> {
+                            nodes[target].state = joined;
+                            // Each node has at most one pending visit.
+                            match !nodes[target].queued && pending < nodes.length {
+                                false -> pending,
+                                true -> {
+                                    nodes[target].queued = true;
+                                    nodes[pending].pending = target;
+                                    pending + 1u64
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            propagate(targets, mask, replaced, index + 1u64, end, after, nodes, count)
+        }
+    }
+}
+
+machine solve(
+    offsets: @[u64],
+    targets: @[u64],
+    mask: @[u64],
+    replaced: @[bool8],
+    start: VersionStart,
+    nodes: @mutable [VersionNode],
+    pending: u64,
+    remaining: u64
+) -> bool8
+    reaches none
+    requires pending <= nodes.length && nodes.length < offsets.length
+    terminates by remaining {
+    transition {
+        pending == 0u64 -> true,
+        remaining == 0u64 -> false,
+        _ -> {
+            let current: u64 = nodes[pending - 1u64].pending;
+            transition current < nodes.length {
+                false -> false,
+                true -> {
+                    nodes[current].queued = false;
+                    let first: u64 = offsets[current];
+                    let end: u64 = offsets[current + 1u64];
+                    let after: bool8 = after_step(start, current, nodes[current].state == PRESERVED, nodes[current].modified);
+                    transition first <= end && end <= targets.length && end <= replaced.length {
+                        false -> false,
+                        true -> {
+                            let next: u64 = propagate(targets, mask, replaced, first, end, after, nodes, pending - 1u64);
+                            solve(offsets, targets, mask, replaced, start, nodes, next, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The selection is a set of scalar IDs or one path under the observed root.
+// One scratch slot per position and one replacement bit per edge suffice.
+public machine version_flow(
+    offsets: @[u64],
+    targets: @[u64],
+    mask: @[u64],
+    writes: @[Write],
+    paths: @[u64],
+    entry: u64,
+    start: VersionStart,
+    use_position: u64,
+    observation: Observation,
+    selected: @[u64],
+    nodes: @mutable [VersionNode],
+    replaced: @mutable [bool8]
+) -> u8
+    reaches none {
+    transition offsets.length > 1u64 {
+        false -> INVALID_FLOW,
+        true -> {
+            let count: u64 = offsets.length - 1u64;
+            let edges: u64 = offsets[count];
+            let valid_start: bool8 = match start {
+                VersionStart::Entry -> true,
+                VersionStart::Before { position } -> position < count,
+                VersionStart::Completed { position } -> position < count && position != use_position
+            };
+            transition {
+                !valid_start || count > 9223372036854775807u64 || entry >= count || use_position >= count -> INVALID_FLOW,
+                count > nodes.length || edges > replaced.length || edges != targets.length -> INVALID_FLOW,
+                edges > 0u64 && (edges - 1u64) / 64u64 >= mask.length -> INVALID_FLOW,
+                !|graph|::forward_csr_is_valid(count, offsets, targets) -> INVALID_FLOW,
+                _ -> {
+                    clear_nodes(@mutable nodes[..count], 0u64);
+                    clear_arrivals(@mutable replaced[..edges], 0u64);
+                    nodes[entry].state = match start {
+                        VersionStart::Entry -> PRESERVED,
+                        VersionStart::Before { position } -> CHANGED,
+                        VersionStart::Completed { position } -> CHANGED
+                    };
+                    nodes[entry].queued = true;
+                    nodes[0u64].pending = entry;
+                    // Each position can change only from unseen to a first
+                    // arrival and once more from preserved to changed.
+                    transition {
+                        !index_writes(writes, paths, observation, selected, @mutable nodes[..count], @mutable replaced[..edges], 0u64) -> INVALID_FLOW,
+                        !solve(offsets, targets, mask, @replaced[..edges], start, @mutable nodes[..count], 1u64, count * 2u64) -> INVALID_FLOW,
+                        nodes[use_position].state == PRESERVED -> PRESERVED,
+                        _ -> CHANGED
+                    }
+                }
+            }
+        }
+    }
+}
