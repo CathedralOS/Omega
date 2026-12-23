@@ -161,8 +161,26 @@ public machine test_unanimous_disjunction_and_bound_merge()
     let children: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64];
     mutable stack: [u64; 16];
     mutable cands: [u64; 8];
+    mutable cand_lower: [bool8; 8];
+    mutable cand_upper: [bool8; 8];
+    mutable arm_lower: [bool8; 8];
+    mutable arm_upper: [bool8; 8];
+    mutable visited: [bool8; 8];
     mutable out: [u64; 8];
-    let n: u64 = |ft|::unanimous_disjunction_bound_values(@nodes[..], @children[..], 4u64, 6u64, @mutable stack[..], @mutable cands[..], @mutable out[..]);
+    let n: u64 = |ft|::unanimous_disjunction_bound_values_with_scratch(
+        @nodes[..],
+        @children[..],
+        4u64,
+        6u64,
+        @mutable stack[..],
+        @mutable cands[..],
+        @mutable cand_lower[..],
+        @mutable cand_upper[..],
+        @mutable arm_lower[..],
+        @mutable arm_upper[..],
+        @mutable visited[..],
+        @mutable out[..]
+    );
     assert_true(n == 1u64);
     assert_true(out[0u64] == 1u64);
 
@@ -226,7 +244,7 @@ public machine test_search_activity_budgets()
     assert_true(indep.exhausted_steps == 0u64);
 }
 
-// 4. reach::beyond_rules: exact ops, XOR/wrapping, landed literals, low-bit mask, and unconstrained remainder.
+// 4. reach::beyond_rules_with_scratch: exact ops, XOR/wrapping, landed literals, low-bit mask, and unconstrained remainder.
 public machine test_reach_beyond_rules()
     satisfies SearchTests::run
     crashes? Trap {
@@ -417,11 +435,12 @@ public machine test_reach_beyond_rules()
     mutable within_ok: [bool8; 7];
     mutable seen: [bool8; 6];
     mutable tstack: [u64; 16];
+    mutable term_visited: [bool8; 7];
     mutable pending: [u64; 16];
 
     // v1 = x & 63 with unconstrained x -> within rules (NOT beyond).
     let g1: [u64; 1] = [1u64];
-    assert_true(!|rch|::beyond_rules(
+    assert_true(!|rch|::beyond_rules_with_scratch(
         @g1[..],
         1u64,
         @defs[..],
@@ -434,12 +453,13 @@ public machine test_reach_beyond_rules()
         @mutable within_ok[..],
         @mutable seen[..],
         @mutable tstack[..],
+        @mutable term_visited[..],
         @mutable pending[..]
     ));
 
     // v2 = x ^ 63 -> beyond rules!
     let g2: [u64; 1] = [2u64];
-    assert_true(|rch|::beyond_rules(
+    assert_true(|rch|::beyond_rules_with_scratch(
         @g2[..],
         1u64,
         @defs[..],
@@ -452,12 +472,13 @@ public machine test_reach_beyond_rules()
         @mutable within_ok[..],
         @mutable seen[..],
         @mutable tstack[..],
+        @mutable term_visited[..],
         @mutable pending[..]
     ));
 
     // v3 = x ^ 63 but landed literal -> NOT beyond rules!
     let g3: [u64; 1] = [3u64];
-    assert_true(!|rch|::beyond_rules(
+    assert_true(!|rch|::beyond_rules_with_scratch(
         @g3[..],
         1u64,
         @defs[..],
@@ -470,12 +491,13 @@ public machine test_reach_beyond_rules()
         @mutable within_ok[..],
         @mutable seen[..],
         @mutable tstack[..],
+        @mutable term_visited[..],
         @mutable pending[..]
     ));
 
     // v4 = x +% 63 with wrapping_within_carrier = true -> NOT beyond rules!
     let g4: [u64; 1] = [4u64];
-    assert_true(!|rch|::beyond_rules(
+    assert_true(!|rch|::beyond_rules_with_scratch(
         @g4[..],
         1u64,
         @defs[..],
@@ -488,12 +510,13 @@ public machine test_reach_beyond_rules()
         @mutable within_ok[..],
         @mutable seen[..],
         @mutable tstack[..],
+        @mutable term_visited[..],
         @mutable pending[..]
     ));
 
     // v5 = x % 8 with unconstrained nonnegative x -> NOT beyond rules!
     let g5: [u64; 1] = [5u64];
-    assert_true(!|rch|::beyond_rules(
+    assert_true(!|rch|::beyond_rules_with_scratch(
         @g5[..],
         1u64,
         @defs[..],
@@ -506,6 +529,7 @@ public machine test_reach_beyond_rules()
         @mutable within_ok[..],
         @mutable seen[..],
         @mutable tstack[..],
+        @mutable term_visited[..],
         @mutable pending[..]
     ));
 }
@@ -667,14 +691,24 @@ public machine test_collect_all_disjunction_facts_and_multi_candidate_bounds()
     let children: [u64; 8] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64];
     mutable stack: [u64; 16];
     mutable cands: [u64; 8];
+    mutable cand_lower: [bool8; 8];
+    mutable cand_upper: [bool8; 8];
+    mutable arm_lower: [bool8; 8];
+    mutable arm_upper: [bool8; 8];
+    mutable visited: [bool8; 16];
     mutable out: [u64; 8];
-    let unanimous_count: u64 = |ft|::unanimous_disjunction_bound_values(
+    let unanimous_count: u64 = |ft|::unanimous_disjunction_bound_values_with_scratch(
         @nodes[..],
         @children[..],
         6u64,
         8u64,
         @mutable stack[..],
         @mutable cands[..],
+        @mutable cand_lower[..],
+        @mutable cand_upper[..],
+        @mutable arm_lower[..],
+        @mutable arm_upper[..],
+        @mutable visited[..],
         @mutable out[..]
     );
     assert_true(unanimous_count == 2u64);
@@ -764,11 +798,12 @@ public machine test_reach_beyond_rules_fails_closed_on_overflow_and_oob()
     mutable within_ok: [bool8; 3];
     mutable seen: [bool8; 3];
     mutable tstack_ok: [u64; 8];
+    mutable term_visited: [bool8; 3];
     mutable pending_ok: [u64; 8];
 
     // 1. Out-of-bounds goal value ID must fail closed (true).
     let oob_goal: [u64; 1] = [99u64];
-    assert_true(|rch|::beyond_rules(
+    assert_true(|rch|::beyond_rules_with_scratch(
         @oob_goal[..],
         1u64,
         @defs[..],
@@ -781,13 +816,14 @@ public machine test_reach_beyond_rules_fails_closed_on_overflow_and_oob()
         @mutable within_ok[..],
         @mutable seen[..],
         @mutable tstack_ok[..],
+        @mutable term_visited[..],
         @mutable pending_ok[..]
     ));
 
     // 2. Out-of-bounds definition rhs_term (>= term_count) must fail closed (true).
     let oob_defs: [|rch|::ValueDefinition; 1] = [|rch|::ValueDefinition { subject_value: 2u64, rhs_term: 2u64, from_axiom: false }];
     let goal_v2: [u64; 1] = [2u64];
-    assert_true(|rch|::beyond_rules(
+    assert_true(|rch|::beyond_rules_with_scratch(
         @goal_v2[..],
         1u64,
         @oob_defs[..],
@@ -800,12 +836,13 @@ public machine test_reach_beyond_rules_fails_closed_on_overflow_and_oob()
         @mutable within_ok[..],
         @mutable seen[..],
         @mutable tstack_ok[..],
+        @mutable term_visited[..],
         @mutable pending_ok[..]
     ));
 
     // 3. Truncated tstack (capacity 1) cannot push both operands of ExactAdd -> must fail closed (true).
     mutable tiny_tstack: [u64; 1];
-    assert_true(|rch|::beyond_rules(
+    assert_true(|rch|::beyond_rules_with_scratch(
         @goal_v2[..],
         1u64,
         @defs[..],
@@ -818,12 +855,13 @@ public machine test_reach_beyond_rules_fails_closed_on_overflow_and_oob()
         @mutable within_ok[..],
         @mutable seen[..],
         @mutable tiny_tstack[..],
+        @mutable term_visited[..],
         @mutable pending_ok[..]
     ));
 
     // 4. Truncated pending buffer (capacity 1) cannot push both OP_VALUE leaves -> must fail closed (true).
     mutable tiny_pending: [u64; 1];
-    assert_true(|rch|::beyond_rules(
+    assert_true(|rch|::beyond_rules_with_scratch(
         @goal_v2[..],
         1u64,
         @defs[..],
@@ -836,6 +874,7 @@ public machine test_reach_beyond_rules_fails_closed_on_overflow_and_oob()
         @mutable within_ok[..],
         @mutable seen[..],
         @mutable tstack_ok[..],
+        @mutable term_visited[..],
         @mutable tiny_pending[..]
     ));
 
@@ -868,7 +907,7 @@ public machine test_reach_beyond_rules_fails_closed_on_overflow_and_oob()
         }
     ];
     let unknown_defs: [|rch|::ValueDefinition; 1] = [|rch|::ValueDefinition { subject_value: 2u64, rhs_term: 1u64, from_axiom: false }];
-    assert_true(|rch|::beyond_rules(
+    assert_true(|rch|::beyond_rules_with_scratch(
         @goal_v2[..],
         1u64,
         @unknown_defs[..],
@@ -881,6 +920,7 @@ public machine test_reach_beyond_rules_fails_closed_on_overflow_and_oob()
         @mutable within_ok[..],
         @mutable seen[..],
         @mutable tstack_ok[..],
+        @mutable term_visited[..],
         @mutable pending_ok[..]
     ));
 }

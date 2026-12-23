@@ -77,21 +77,6 @@ public machine ordering_lower_endpoint_spfa_csr(
     |ce|::lower_endpoint_spfa_csr(edges, edge_count, carriers, node_count, target_node, in_offsets, in_edge_indices, path_lengths, in_queue, worklist, lower)
 }
 
-public machine ordering_build_overflow_dir_edges_csr(
-    rows: @mutable [|po|::OverflowDirEdgeRow],
-    row_count: u64,
-    overflow_keys: @mutable [u64],
-    overflow_offsets: @mutable [u64],
-    overflow_edges: @mutable [|po|::DirEdge]
-) -> |po|::OverflowDirEdgeSummary
-    requires row_count <= rows.length
-    requires overflow_offsets.length > 0u64
-    ensures result.key_count <= overflow_keys.length
-    ensures result.key_count < overflow_offsets.length
-    ensures result.edge_count <= overflow_edges.length {
-    |po|::build_overflow_dir_edges_csr(rows, row_count, overflow_keys, overflow_offsets, overflow_edges)
-}
-
 public machine ordering_build_overflow_dir_edges_csr_with_scratch(
     rows: @mutable [|po|::OverflowDirEdgeRow],
     row_count: u64,

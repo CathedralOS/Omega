@@ -856,18 +856,6 @@ public machine arm_direct_bound_directions_with_scratch(
     }
 }
 
-public machine arm_direct_bound_directions(
-    nodes: @[PropNode],
-    children: @[u64],
-    arm_id: u64,
-    target: u64,
-    stack: @mutable [u64]
-) -> DirectBound
-    requires stack.length >= 1u64 {
-    mutable visited: [bool8; 128];
-    arm_direct_bound_directions_with_scratch(nodes, children, arm_id, target, stack, @mutable visited[..])
-}
-
 machine find_candidate_slot_u64(
     buf: @[u64],
     pos: u64,
@@ -1249,42 +1237,6 @@ public machine unanimous_disjunction_bound_values_with_scratch(
             written
         }
     }
-}
-
-// Find all values that have a unanimous lower or upper direct scalar bound across
-// every arm of disjunction `children[arm_start..arm_end]`, walking each arm at most once.
-public machine unanimous_disjunction_bound_values(
-    nodes: @[PropNode],
-    children: @[u64],
-    arm_start: u64,
-    arm_end: u64,
-    stack: @mutable [u64],
-    cands: @mutable [u64],
-    out: @mutable [u64]
-) -> u64
-    requires arm_end <= children.length
-    requires arm_start <= arm_end
-    requires stack.length >= 1u64
-    ensures result <= out.length {
-    mutable cand_lower: [bool8; 64];
-    mutable cand_upper: [bool8; 64];
-    mutable arm_lower: [bool8; 64];
-    mutable arm_upper: [bool8; 64];
-    mutable visited: [bool8; 128];
-    unanimous_disjunction_bound_values_with_scratch(
-        nodes,
-        children,
-        arm_start,
-        arm_end,
-        stack,
-        cands,
-        @mutable cand_lower[..],
-        @mutable cand_upper[..],
-        @mutable arm_lower[..],
-        @mutable arm_upper[..],
-        @mutable visited[..],
-        out
-    )
 }
 
 machine collect_all_disjunction_facts_loop(

@@ -1,24 +1,9 @@
 use clause_applications.omg as clauses;
 use content_projections.omg as proj;
 
-public machine formation_empty_checkpoint(
-) -> |clauses|::CheckpointRow {
-    |clauses|::empty_checkpoint()
-}
-
 public machine formation_empty_checkpoint_header(
 ) -> |clauses|::ClauseCheckpointHeader {
     |clauses|::empty_checkpoint_header()
-}
-
-public machine formation_check_clause_applications(
-    calls: @[|clauses|::ClauseCallRow],
-    call_count: u64,
-    pool: @[u64],
-    checkpoints: @mutable [|clauses|::CheckpointRow]
-) -> |clauses|::ClauseCheckOut
-    requires call_count <= calls.length {
-    |clauses|::check_clause_applications(calls, call_count, pool, checkpoints)
 }
 
 public machine formation_check_clause_applications_slices(

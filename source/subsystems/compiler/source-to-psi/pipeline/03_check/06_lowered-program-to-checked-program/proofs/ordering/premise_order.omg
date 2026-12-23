@@ -3730,51 +3730,6 @@ public data SliceRangeU64 [copy] {
     end: u64;
 }
 
-machine insert_overflow_dir_edge_stable(
-    rows: @mutable [OverflowDirEdgeRow],
-    row: OverflowDirEdgeRow,
-    cursor: u64
-)
-    requires cursor < rows.length
-    terminates by cursor {
-    match cursor == 0u64 {
-        true -> {
-            rows[0u64] = row;
-        },
-        false -> {
-            let prev: OverflowDirEdgeRow = rows[cursor - 1u64];
-            // Strict `>` preserves authored insertion order among equal value_ids.
-            match prev.value_id > row.value_id {
-                false -> {
-                    rows[cursor] = row;
-                },
-                true -> {
-                    rows[cursor] = prev;
-                    insert_overflow_dir_edge_stable(rows, row, cursor - 1u64)
-                }
-            }
-        }
-    }
-}
-
-machine sort_overflow_dir_edges_loop(
-    rows: @mutable [OverflowDirEdgeRow],
-    row_count: u64,
-    next_index: u64
-)
-    requires row_count <= rows.length
-    requires next_index <= row_count
-    terminates by row_count - next_index {
-    match next_index < row_count {
-        false -> {},
-        true -> {
-            let current: OverflowDirEdgeRow = rows[next_index];
-            insert_overflow_dir_edge_stable(rows, current, next_index);
-            sort_overflow_dir_edges_loop(rows, row_count, next_index + 1u64)
-        }
-    }
-}
-
 machine pack_overflow_dir_edges_loop(
     rows: @[OverflowDirEdgeRow],
     row_count: u64,
@@ -3871,35 +3826,6 @@ machine overflow_dir_edges_sorted_loop(
                         false -> overflow_dir_edges_sorted_loop(rows, row_count, pos + 1u64)
                     }
             }
-    }
-}
-
-public machine build_overflow_dir_edges_csr(
-    rows: @mutable [OverflowDirEdgeRow],
-    row_count: u64,
-    overflow_keys: @mutable [u64],
-    overflow_offsets: @mutable [u64],
-    overflow_edges: @mutable [DirEdge]
-) -> OverflowDirEdgeSummary
-    requires row_count <= rows.length
-    requires overflow_offsets.length > 0u64
-    ensures result.key_count <= overflow_keys.length
-    ensures result.key_count < overflow_offsets.length
-    ensures result.edge_count <= overflow_edges.length {
-    match row_count == 0u64 {
-        true -> {
-            overflow_offsets[0u64] = 0u64;
-            OverflowDirEdgeSummary { key_count: 0u64, edge_count: 0u64 }
-        },
-        false -> {
-            match row_count > 1u64 && !overflow_dir_edges_sorted_loop(@rows[..], row_count, 1u64) {
-                true -> {
-                    sort_overflow_dir_edges_loop(rows, row_count, 1u64);
-                },
-                false -> {}
-            };
-            pack_overflow_dir_edges_loop(rows, row_count, 0u64, overflow_keys, overflow_offsets, overflow_edges, 0u64, 0u64)
-        }
     }
 }
 
