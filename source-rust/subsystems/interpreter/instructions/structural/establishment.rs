@@ -497,10 +497,6 @@ impl TerminalExecution<'_> {
             !(field.relevance.is_erased()
                 && matches!(field.field_type, StructuralFieldType::Erased { .. }))
         });
-        let roster_len = common_active.clone().count() + payload_active.clone().count();
-        if roster_len != fields.len() {
-            return Err(malformed());
-        }
         let roster = common_active
             .map(|declaration| (declaration, StructuralFieldNamespace::Member))
             .chain(
@@ -519,7 +515,9 @@ impl TerminalExecution<'_> {
         let mut consumed = Vec::new();
         let mut frontier = None;
         let mut claim_operands = Vec::new();
-        for ((declaration, namespace), binding) in roster.zip(fields) {
+        let mut field_iter = fields.iter();
+        for (declaration, namespace) in roster {
+            let binding = field_iter.next().ok_or(malformed())?;
             if binding.field != declaration.id || declaration.relevance.is_erased() {
                 return Err(malformed());
             }
@@ -611,6 +609,9 @@ impl TerminalExecution<'_> {
                     claim_operands.push((argument, member.path));
                 }
             }
+        }
+        if field_iter.next().is_some() {
+            return Err(malformed());
         }
         storage.stage_case(member_root, result.structural_type, result_case)?;
         if value.projected_qualifications.len() > 1 {
