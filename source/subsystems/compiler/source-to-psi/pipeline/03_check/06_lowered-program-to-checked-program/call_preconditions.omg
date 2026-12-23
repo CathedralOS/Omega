@@ -1143,6 +1143,14 @@ machine comparison_holds_direct(
         false -> right_local
     };
     let inh_right_length: bool8 = eff_right_length || right_measured_local != |lpir|::LOCAL_NONE;
+    let left_len_target: u32 = match eff_left_length {
+        true -> eff_left,
+        false -> left_measured_col
+    };
+    let right_len_target: u32 = match eff_right_length {
+        true -> eff_right,
+        false -> right_measured_col
+    };
     let same_measured_eq: bool8 = (!eff_left_length && eff_right_length && a_init > 0 && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_COLLECTION_LENGTH
         && |index_bounds|::same_collection_source(program, facts, workspace, program.insts[a_init - 1].arg_a, eff_right)) || (eff_left_length
         && !eff_right_length && b_init > 0 && b_init <= program.insts.length && program.insts[b_init - 1].op == |lpir|::OP_COLLECTION_LENGTH && |index_bounds|::same_collection_source(
@@ -1158,6 +1166,22 @@ machine comparison_holds_direct(
         workspace,
         program.insts[a_init - 1].arg_a,
         program.insts[b_init - 1].arg_a
+    )) || (carrier == |lowered_types|::TYPE_U64 && left_len_target == 0u32 && right_len_target != 0u32 && matches_window_length(
+        program,
+        facts,
+        workspace,
+        verdict,
+        eff_left,
+        a_init,
+        right_len_target
+    )) || (carrier == |lowered_types|::TYPE_U64 && left_len_target != 0u32 && right_len_target == 0u32 && matches_window_length(
+        program,
+        facts,
+        workspace,
+        verdict,
+        eff_right,
+        b_init,
+        left_len_target
     ));
     let sum_le_right: bool8 = match (relation in |lpir|::ParameterRelation::LessOrEqual || relation in |lpir|::ParameterRelation::Less) && !eff_left_length
             && block < workspace.dominators.length && a_init > 0 && a_init <= program.insts.length && (a_init - 1) < verdict.exact_arithmetic_proved.length
@@ -1803,6 +1827,64 @@ machine prove_param_byte_predicates(
                 false -> {
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, actual);
                     verdict.refusal.evidence = |cverdict|::RefusalEvidence::Requires { callee: callee, range_parameter: 0 };
+                }
+            }
+        }
+    }
+}
+
+machine same_window_bound(
+    program: @|lpir|::LoweredProgram,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    left: u32,
+    right: u32
+) -> bool8 {
+    let left_init: u32 = |branch_bounds|::unique_immutable_init(program, left);
+    let right_init: u32 = |branch_bounds|::unique_immutable_init(program, right);
+    let left_local: u32 = |branch_bounds|::stable_local(program, left);
+    let right_local: u32 = |branch_bounds|::stable_local(program, right);
+    let left_slot: u64 = left as u64;
+    let right_slot: u64 = right as u64;
+    let same_const: bool8 = left_slot > 0u64 && right_slot > 0u64 && left_slot <= verdict.ranges.length && right_slot <= verdict.ranges.length
+        && verdict.ranges[left_slot - 1u64].known && verdict.ranges[right_slot - 1u64].known && verdict.ranges[left_slot - 1u64].minimum == verdict.ranges[left_slot - 1u64].maximum
+        && verdict.ranges[right_slot - 1u64].minimum == verdict.ranges[right_slot - 1u64].maximum && verdict.ranges[left_slot - 1u64].minimum == verdict.ranges[right_slot - 1u64].minimum;
+    left != 0u32 && right != 0u32 && (left == right || (left_init != 0u32 && left_init == right_init) || (left_local != |lpir|::LOCAL_NONE && left_local == right_local)
+        || same_const)
+}
+
+machine matches_window_length(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    scalar_val: u32,
+    scalar_init: u64,
+    window_val: u32
+) -> bool8 {
+    let win_init: u64 = |branch_bounds|::unique_immutable_init(program, window_val) as u64;
+    transition win_init == 0u64 || win_init > program.insts.length || program.insts[win_init - 1u64].op != |lpir|::OP_COLLECTION_WINDOW {
+        true -> false,
+        false -> {
+            let win: |lpir|::LoweredInst = program.insts[win_init - 1u64];
+            let has_start: bool8 = win.arg_b != 0u32;
+            let has_end: bool8 = win.imm_u64 > 0u64 && win.imm_u64 <= program.insts.length;
+            transition {
+                !has_start && has_end -> same_window_bound(program, verdict, scalar_val, win.imm_u64 as u32),
+                !has_start -> false,
+                scalar_init == 0u64 || scalar_init > program.insts.length || (scalar_init - 1u64) >= verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[scalar_init - 1u64] ->
+                    false,
+                _ -> {
+                    let sub: |lpir|::LoweredInst = program.insts[scalar_init - 1u64];
+                    let is_exact_sub: bool8 = sub.op == |lpir|::OP_SUB && (sub.imm_u64 == 0u64 || sub.imm_u64 == 3u64) && sub.type_id == |lowered_types|::TYPE_U64;
+                    let start_matches: bool8 = is_exact_sub && same_window_bound(program, verdict, sub.arg_b, win.arg_b);
+                    match has_end {
+                        true -> start_matches && same_window_bound(program, verdict, sub.arg_a, win.imm_u64 as u32),
+                        false -> {
+                            let lhs_init: u64 = |branch_bounds|::unique_immutable_init(program, sub.arg_a) as u64;
+                            start_matches && lhs_init > 0u64 && lhs_init <= program.insts.length && program.insts[lhs_init - 1u64].op == |lpir|::OP_COLLECTION_LENGTH
+                                && |index_bounds|::same_collection_source(program, facts, workspace, program.insts[lhs_init - 1u64].arg_a, win.arg_a)
+                        }
+                    }
                 }
             }
         }
