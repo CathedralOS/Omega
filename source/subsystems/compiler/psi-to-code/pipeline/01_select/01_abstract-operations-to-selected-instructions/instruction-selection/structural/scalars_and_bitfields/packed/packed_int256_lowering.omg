@@ -1118,6 +1118,47 @@ machine resolve_int256_inputs(
 // AVX2 register selection
 // ============================================================================
 
+machine emit_256_ternary_dot_inst(
+    st: @mutable |pf8|::PackedEmitState,
+    vregs: @mutable [|pf8|::PackedVreg],
+    insts: @mutable [|fsl|::EmittedInst],
+    use_avx_vnni: bool8,
+    kind: u8,
+    key: u32,
+    enc_imm: u8,
+    left_vreg: u32,
+    right_vreg: u32,
+    acc_vreg: u32
+) -> Chunk256Result {
+    let dst: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 3u16, 256u16);
+    transition dst.status != |pf8|::PF_OK {
+        true -> Chunk256Result { status: dst.status, early_done: false, vout: 0u32 },
+        false ->
+            match use_avx_vnni {
+                true -> {
+                    let s_op: u8 = push_inst4(st, insts, kind, key, enc_imm, left_vreg, right_vreg, acc_vreg, dst.vreg);
+                    Chunk256Result { status: s_op, early_done: false, vout: dst.vreg }
+                },
+                false -> {
+                    let s1: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 4u16, 256u16);
+                    transition s1.status != |pf8|::PF_OK {
+                        true -> Chunk256Result { status: s1.status, early_done: false, vout: 0u32 },
+                        false -> {
+                            let s2: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 5u16, 256u16);
+                            transition s2.status != |pf8|::PF_OK {
+                                true -> Chunk256Result { status: s2.status, early_done: false, vout: 0u32 },
+                                false -> {
+                                    let s_op: u8 = push_inst6(st, insts, kind, key, enc_imm, left_vreg, right_vreg, acc_vreg, dst.vreg, s1.vreg, s2.vreg);
+                                    Chunk256Result { status: s_op, early_done: false, vout: dst.vreg }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
 machine emit_256_ternary_dot(
     st: @mutable |pf8|::PackedEmitState,
     vregs: @mutable [|pf8|::PackedVreg],
@@ -1171,45 +1212,52 @@ machine emit_256_ternary_dot(
                             let acc: |pf8|::PackedVregResult = emit_load256_at(st, vregs, insts, fps, input_ptrs[2u64], byte_offset, load256);
                             transition acc.status != |pf8|::PF_OK {
                                 true -> Chunk256Result { status: acc.status, early_done: false, vout: 0u32 },
+                                false -> emit_256_ternary_dot_inst(st, vregs, insts, use_avx_vnni, kind, key, enc_imm, left.vreg, right.vreg, acc.vreg)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_256_convert_f32x8_to_f16x8(
+    st: @mutable |pf8|::PackedEmitState,
+    vregs: @mutable [|pf8|::PackedVreg],
+    insts: @mutable [|fsl|::EmittedInst],
+    fps: @mutable [|fsl|::EmittedFootprint],
+    ptrs: @mutable [|fsl|::EmittedPointer],
+    sem_keys: @[u32],
+    result_place: u64,
+    inp0: |pf8|::ResolvedInputPtr,
+    destination: u32,
+    load256: u32,
+    byte_offset: u32
+) -> Chunk256Result {
+    let store128: u32 = lookup_sem_key(sem_keys, SEM_PACKED_STORE_128);
+    let key: u32 = lookup_sem_key(sem_keys, SEM_PACKED_CONVERT_F32X8_TO_F16X8_REG);
+    transition store128 == 0u32 || key == 0u32 {
+        true -> Chunk256Result { status: |pf8|::PF_ERR_INVALID, early_done: false, vout: 0u32 },
+        false -> {
+            let inp: |pf8|::PackedVregResult = emit_load256_at(st, vregs, insts, fps, inp0, byte_offset, load256);
+            transition inp.status != |pf8|::PF_OK {
+                true -> Chunk256Result { status: inp.status, early_done: false, vout: 0u32 },
+                false -> {
+                    let out: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 1u16, 128u16);
+                    transition out.status != |pf8|::PF_OK {
+                        true -> Chunk256Result { status: out.status, early_done: false, vout: 0u32 },
+                        false -> {
+                            let s_op: u8 = push_inst2(st, insts, I256_IK_CONVERT_F32X8_TO_F16X8_REG, key, 0u32, 0u8, inp.vreg, out.vreg);
+                            transition s_op != |pf8|::PF_OK {
+                                true -> Chunk256Result { status: s_op, early_done: false, vout: 0u32 },
                                 false -> {
-                                    let dst: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 3u16, 256u16);
-                                    transition dst.status != |pf8|::PF_OK {
-                                        true -> Chunk256Result { status: dst.status, early_done: false, vout: 0u32 },
+                                    let s_st: u8 = |pf8|::store_half(st, insts, fps, result_place, destination, out.vreg, 0u32, store128);
+                                    transition s_st != |pf8|::PF_OK {
+                                        true -> Chunk256Result { status: s_st, early_done: false, vout: 0u32 },
                                         false -> {
-                                            transition use_avx_vnni {
-                                                true -> {
-                                                    let s_op: u8 = push_inst4(st, insts, kind, key, enc_imm, left.vreg, right.vreg, acc.vreg, dst.vreg);
-                                                    Chunk256Result { status: s_op, early_done: false, vout: dst.vreg }
-                                                },
-                                                false -> {
-                                                    let s1: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 4u16, 256u16);
-                                                    transition s1.status != |pf8|::PF_OK {
-                                                        true -> Chunk256Result { status: s1.status, early_done: false, vout: 0u32 },
-                                                        false -> {
-                                                            let s2: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 5u16, 256u16);
-                                                            transition s2.status != |pf8|::PF_OK {
-                                                                true -> Chunk256Result { status: s2.status, early_done: false, vout: 0u32 },
-                                                                false -> {
-                                                                    let s_op: u8 = push_inst6(
-                                                                        st,
-                                                                        insts,
-                                                                        kind,
-                                                                        key,
-                                                                        enc_imm,
-                                                                        left.vreg,
-                                                                        right.vreg,
-                                                                        acc.vreg,
-                                                                        dst.vreg,
-                                                                        s1.vreg,
-                                                                        s2.vreg
-                                                                    );
-                                                                    Chunk256Result { status: s_op, early_done: false, vout: dst.vreg }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                            let s_pt: u8 = push_pointer(st, ptrs, result_place, destination);
+                                            Chunk256Result { status: s_pt, early_done: true, vout: 0u32 }
                                         }
                                     }
                                 }
@@ -1260,41 +1308,8 @@ machine emit_256_float_unary(
                 }
             }
         },
-        Int256FloatUnOp::ConvertF32x8ToF16x8 -> {
-            let store128: u32 = lookup_sem_key(sem_keys, SEM_PACKED_STORE_128);
-            let key: u32 = lookup_sem_key(sem_keys, SEM_PACKED_CONVERT_F32X8_TO_F16X8_REG);
-            transition store128 == 0u32 || key == 0u32 {
-                true -> Chunk256Result { status: |pf8|::PF_ERR_INVALID, early_done: false, vout: 0u32 },
-                false -> {
-                    let inp: |pf8|::PackedVregResult = emit_load256_at(st, vregs, insts, fps, inp0, byte_offset, load256);
-                    transition inp.status != |pf8|::PF_OK {
-                        true -> Chunk256Result { status: inp.status, early_done: false, vout: 0u32 },
-                        false -> {
-                            let out: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 1u16, 128u16);
-                            transition out.status != |pf8|::PF_OK {
-                                true -> Chunk256Result { status: out.status, early_done: false, vout: 0u32 },
-                                false -> {
-                                    let s_op: u8 = push_inst2(st, insts, I256_IK_CONVERT_F32X8_TO_F16X8_REG, key, 0u32, 0u8, inp.vreg, out.vreg);
-                                    transition s_op != |pf8|::PF_OK {
-                                        true -> Chunk256Result { status: s_op, early_done: false, vout: 0u32 },
-                                        false -> {
-                                            let s_st: u8 = |pf8|::store_half(st, insts, fps, result_place, destination, out.vreg, 0u32, store128);
-                                            transition s_st != |pf8|::PF_OK {
-                                                true -> Chunk256Result { status: s_st, early_done: false, vout: 0u32 },
-                                                false -> {
-                                                    let s_pt: u8 = push_pointer(st, ptrs, result_place, destination);
-                                                    Chunk256Result { status: s_pt, early_done: true, vout: 0u32 }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
+        Int256FloatUnOp::ConvertF32x8ToF16x8 ->
+            emit_256_convert_f32x8_to_f16x8(st, vregs, insts, fps, ptrs, sem_keys, result_place, inp0, destination, load256, byte_offset),
         Int256FloatUnOp::OtherFloat -> Chunk256Result { status: |pf8|::PF_ERR_INVALID, early_done: false, vout: 0u32 }
     }
 }
@@ -1604,6 +1619,23 @@ machine emit_256_unary(
     }
 }
 
+machine emit_store256_chunk(
+    st: @mutable |pf8|::PackedEmitState,
+    insts: @mutable [|fsl|::EmittedInst],
+    fps: @mutable [|fsl|::EmittedFootprint],
+    result_place: u64,
+    destination: u32,
+    store256: u32,
+    byte_offset: u32,
+    vout: u32
+) -> u8 {
+    let s_fp: u8 = push_footprint(st, fps, |fsl|::FP_WRITE_PLACE_STRUCTURAL, result_place, byte_offset, 32u32);
+    transition s_fp != |pf8|::PF_OK {
+        true -> s_fp,
+        false -> push_inst2(st, insts, |pf8|::PIK_PACKED_STORE_256, store256, byte_offset, 0u8, destination, vout)
+    }
+}
+
 machine emit_int256_chunks_256_loop(
     st: @mutable |pf8|::PackedEmitState,
     vregs: @mutable [|pf8|::PackedVreg],
@@ -1664,45 +1696,31 @@ machine emit_int256_chunks_256_loop(
                     ),
                 Int256Family::Other -> Chunk256Result { status: |pf8|::PF_ERR_INVALID, early_done: false, vout: 0u32 }
             };
-            transition res.status != |pf8|::PF_OK {
-                true -> res.status,
-                false -> {
-                    transition res.early_done {
-                        true -> |pf8|::PF_OK,
-                        false -> {
-                            let s_fp: u8 = push_footprint(st, fps, |fsl|::FP_WRITE_PLACE_STRUCTURAL, row.result_place, byte_offset, 32u32);
-                            transition s_fp != |pf8|::PF_OK {
-                                true -> s_fp,
-                                false -> {
-                                    let s_st: u8 = push_inst2(st, insts, |pf8|::PIK_PACKED_STORE_256, store256, byte_offset, 0u8, destination, res.vout);
-                                    transition s_st != |pf8|::PF_OK {
-                                        true -> s_st,
-                                        false -> {
-                                            transition vector_bytes - byte_offset < 32u32 {
-                                                true -> push_pointer(st, ptrs, row.result_place, destination),
-                                                false ->
-                                                    emit_int256_chunks_256_loop(
-                                                        st,
-                                                        vregs,
-                                                        insts,
-                                                        fps,
-                                                        ptrs,
-                                                        sem_keys,
-                                                        caps,
-                                                        row,
-                                                        input_ptrs,
-                                                        destination,
-                                                        load256,
-                                                        store256,
-                                                        byte_offset + 32u32,
-                                                        vector_bytes
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+            match 0u8 {
+                _ if res.status != |pf8|::PF_OK -> res.status,
+                _ if res.early_done -> |pf8|::PF_OK,
+                _ -> {
+                    let s_st: u8 = emit_store256_chunk(st, insts, fps, row.result_place, destination, store256, byte_offset, res.vout);
+                    match 0u8 {
+                        _ if s_st != |pf8|::PF_OK -> s_st,
+                        _ if vector_bytes - byte_offset < 32u32 -> push_pointer(st, ptrs, row.result_place, destination),
+                        _ ->
+                            emit_int256_chunks_256_loop(
+                                st,
+                                vregs,
+                                insts,
+                                fps,
+                                ptrs,
+                                sem_keys,
+                                caps,
+                                row,
+                                input_ptrs,
+                                destination,
+                                load256,
+                                store256,
+                                byte_offset + 32u32,
+                                vector_bytes
+                            )
                     }
                 }
             }
@@ -1713,6 +1731,52 @@ machine emit_int256_chunks_256_loop(
 // ============================================================================
 // 128-bit and scalar fallback (emit_integer_chunks_128)
 // ============================================================================
+
+machine emit_128_dot_chunk(
+    st: @mutable |pf8|::PackedEmitState,
+    vregs: @mutable [|pf8|::PackedVreg],
+    insts: @mutable [|fsl|::EmittedInst],
+    fps: @mutable [|fsl|::EmittedFootprint],
+    result_place: u64,
+    input_ptrs: @[|pf8|::ResolvedInputPtr],
+    destination: u32,
+    load128: u32,
+    store128: u32,
+    kind: u8,
+    key: u32,
+    off: u32
+) -> u8
+    requires input_ptrs.length >= 3u64 {
+    let a: |pf8|::PackedVregResult = emit_load128_at(st, vregs, insts, fps, input_ptrs[0u64], off, 16u32, load128);
+    transition a.status != |pf8|::PF_OK {
+        true -> a.status,
+        false -> {
+            let b: |pf8|::PackedVregResult = emit_load128_at(st, vregs, insts, fps, input_ptrs[1u64], off, 16u32, load128);
+            transition b.status != |pf8|::PF_OK {
+                true -> b.status,
+                false -> {
+                    let acc: |pf8|::PackedVregResult = emit_load128_at(st, vregs, insts, fps, input_ptrs[2u64], off, 16u32, load128);
+                    transition acc.status != |pf8|::PF_OK {
+                        true -> acc.status,
+                        false -> {
+                            let out: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 3u16, 128u16);
+                            transition out.status != |pf8|::PF_OK {
+                                true -> out.status,
+                                false -> {
+                                    let s_op: u8 = push_inst4(st, insts, kind, key, 0u8, a.vreg, b.vreg, acc.vreg, out.vreg);
+                                    transition s_op != |pf8|::PF_OK {
+                                        true -> s_op,
+                                        false -> |pf8|::store_half(st, insts, fps, result_place, destination, out.vreg, off, store128)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 machine emit_128_dot_loop(
     st: @mutable |pf8|::PackedEmitState,
@@ -1736,60 +1800,11 @@ machine emit_128_dot_loop(
     transition off == vector_bytes {
         true -> |pf8|::PF_OK,
         false -> {
-            let a: |pf8|::PackedVregResult = emit_load128_at(st, vregs, insts, fps, input_ptrs[0u64], off, 16u32, load128);
-            transition a.status != |pf8|::PF_OK {
-                true -> a.status,
-                false -> {
-                    let b: |pf8|::PackedVregResult = emit_load128_at(st, vregs, insts, fps, input_ptrs[1u64], off, 16u32, load128);
-                    transition b.status != |pf8|::PF_OK {
-                        true -> b.status,
-                        false -> {
-                            let acc: |pf8|::PackedVregResult = emit_load128_at(st, vregs, insts, fps, input_ptrs[2u64], off, 16u32, load128);
-                            transition acc.status != |pf8|::PF_OK {
-                                true -> acc.status,
-                                false -> {
-                                    let out: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 3u16, 128u16);
-                                    transition out.status != |pf8|::PF_OK {
-                                        true -> out.status,
-                                        false -> {
-                                            let s_op: u8 = push_inst4(st, insts, kind, key, 0u8, a.vreg, b.vreg, acc.vreg, out.vreg);
-                                            transition s_op != |pf8|::PF_OK {
-                                                true -> s_op,
-                                                false -> {
-                                                    let s_st: u8 = |pf8|::store_half(st, insts, fps, result_place, destination, out.vreg, off, store128);
-                                                    transition s_st != |pf8|::PF_OK {
-                                                        true -> s_st,
-                                                        false -> {
-                                                            transition vector_bytes - off < 16u32 {
-                                                                true -> |pf8|::PF_OK,
-                                                                false ->
-                                                                    emit_128_dot_loop(
-                                                                        st,
-                                                                        vregs,
-                                                                        insts,
-                                                                        fps,
-                                                                        result_place,
-                                                                        input_ptrs,
-                                                                        destination,
-                                                                        load128,
-                                                                        store128,
-                                                                        kind,
-                                                                        key,
-                                                                        off + 16u32,
-                                                                        vector_bytes
-                                                                    )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let s_ch: u8 = emit_128_dot_chunk(st, vregs, insts, fps, result_place, input_ptrs, destination, load128, store128, kind, key, off);
+            match 0u8 {
+                _ if s_ch != |pf8|::PF_OK -> s_ch,
+                _ if vector_bytes - off < 16u32 -> |pf8|::PF_OK,
+                _ -> emit_128_dot_loop(st, vregs, insts, fps, result_place, input_ptrs, destination, load128, store128, kind, key, off + 16u32, vector_bytes)
             }
         }
     }
@@ -1896,6 +1911,47 @@ machine emit_store64_at_checked(
     }
 }
 
+machine emit_128_binary_lanewise_half(
+    st: @mutable |pf8|::PackedEmitState,
+    vregs: @mutable [|pf8|::PackedVreg],
+    insts: @mutable [|fsl|::EmittedInst],
+    fps: @mutable [|fsl|::EmittedFootprint],
+    result_place: u64,
+    inp0: |pf8|::ResolvedInputPtr,
+    inp1: |pf8|::ResolvedInputPtr,
+    destination: u32,
+    load128: u32,
+    store128: u32,
+    kind: u8,
+    key: u32,
+    imm_u8: u8,
+    half: u32
+) -> u8 {
+    let vl: |pf8|::PackedVregResult = emit_load128_at(st, vregs, insts, fps, inp0, half, 16u32, load128);
+    transition vl.status != |pf8|::PF_OK {
+        true -> vl.status,
+        false -> {
+            let vr: |pf8|::PackedVregResult = emit_load128_at(st, vregs, insts, fps, inp1, half, 16u32, load128);
+            transition vr.status != |pf8|::PF_OK {
+                true -> vr.status,
+                false -> {
+                    let vout: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 2u16, 128u16);
+                    transition vout.status != |pf8|::PF_OK {
+                        true -> vout.status,
+                        false -> {
+                            let s_op: u8 = push_inst3(st, insts, kind, key, imm_u8, vl.vreg, vr.vreg, vout.vreg);
+                            transition s_op != |pf8|::PF_OK {
+                                true -> s_op,
+                                false -> |pf8|::store_half(st, insts, fps, result_place, destination, vout.vreg, half, store128)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine emit_128_binary_lanewise_loop(
     st: @mutable |pf8|::PackedEmitState,
     vregs: @mutable [|pf8|::PackedVreg],
@@ -1917,51 +1973,41 @@ machine emit_128_binary_lanewise_loop(
     transition half_idx == 2u32 {
         true -> |pf8|::PF_OK,
         false -> {
-            let half: u32 = half_idx * 16u32;
-            let vl: |pf8|::PackedVregResult = emit_load128_at(st, vregs, insts, fps, inp0, half, 16u32, load128);
-            transition vl.status != |pf8|::PF_OK {
-                true -> vl.status,
-                false -> {
-                    let vr: |pf8|::PackedVregResult = emit_load128_at(st, vregs, insts, fps, inp1, half, 16u32, load128);
-                    transition vr.status != |pf8|::PF_OK {
-                        true -> vr.status,
-                        false -> {
-                            let vout: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 2u16, 128u16);
-                            transition vout.status != |pf8|::PF_OK {
-                                true -> vout.status,
-                                false -> {
-                                    let s_op: u8 = push_inst3(st, insts, kind, key, imm_u8, vl.vreg, vr.vreg, vout.vreg);
-                                    transition s_op != |pf8|::PF_OK {
-                                        true -> s_op,
-                                        false -> {
-                                            let s_st: u8 = |pf8|::store_half(st, insts, fps, result_place, destination, vout.vreg, half, store128);
-                                            transition s_st != |pf8|::PF_OK {
-                                                true -> s_st,
-                                                false ->
-                                                    emit_128_binary_lanewise_loop(
-                                                        st,
-                                                        vregs,
-                                                        insts,
-                                                        fps,
-                                                        result_place,
-                                                        inp0,
-                                                        inp1,
-                                                        destination,
-                                                        load128,
-                                                        store128,
-                                                        kind,
-                                                        key,
-                                                        imm_u8,
-                                                        half_idx + 1u32
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let s_h: u8 = emit_128_binary_lanewise_half(
+                st,
+                vregs,
+                insts,
+                fps,
+                result_place,
+                inp0,
+                inp1,
+                destination,
+                load128,
+                store128,
+                kind,
+                key,
+                imm_u8,
+                half_idx * 16u32
+            );
+            transition s_h != |pf8|::PF_OK {
+                true -> s_h,
+                false ->
+                    emit_128_binary_lanewise_loop(
+                        st,
+                        vregs,
+                        insts,
+                        fps,
+                        result_place,
+                        inp0,
+                        inp1,
+                        destination,
+                        load128,
+                        store128,
+                        kind,
+                        key,
+                        imm_u8,
+                        half_idx + 1u32
+                    )
             }
         }
     }
@@ -1999,6 +2045,50 @@ machine emit_128_broadcast_pair_half(
     }
 }
 
+machine emit_128_ensure_zero_vreg(
+    st: @mutable |pf8|::PackedEmitState,
+    vregs: @mutable [|pf8|::PackedVreg],
+    insts: @mutable [|fsl|::EmittedInst],
+    fps: @mutable [|fsl|::EmittedFootprint],
+    sem_keys: @[u32],
+    zstate: @mutable ZeroVregState,
+    inp0: |pf8|::ResolvedInputPtr,
+    load128: u32
+) -> u8 {
+    transition zstate.has_zero {
+        true -> |pf8|::PF_OK,
+        false -> {
+            let xor_key: u32 = lookup_sem_key(sem_keys, SEM_PACKED_BIT_XOR_U64X2_REG);
+            transition xor_key == 0u32 {
+                true -> |pf8|::PF_ERR_INVALID,
+                false -> {
+                    let src: |pf8|::PackedVregResult = emit_load128_at(st, vregs, insts, fps, inp0, 0u32, 16u32, load128);
+                    transition src.status != |pf8|::PF_OK {
+                        true -> src.status,
+                        false -> {
+                            let z: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 2u16, 128u16);
+                            transition z.status != |pf8|::PF_OK {
+                                true -> z.status,
+                                false -> {
+                                    let s_xr: u8 = push_inst3(st, insts, I256_IK_BIT_XOR_U64X2_REG, xor_key, 0u8, src.vreg, src.vreg, z.vreg);
+                                    transition s_xr != |pf8|::PF_OK {
+                                        true -> s_xr,
+                                        false -> {
+                                            zstate.has_zero = true;
+                                            zstate.zero_vreg = z.vreg;
+                                            |pf8|::PF_OK
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine emit_128_permute2x128_half(
     st: @mutable |pf8|::PackedEmitState,
     vregs: @mutable [|pf8|::PackedVreg],
@@ -2017,37 +2107,10 @@ machine emit_128_permute2x128_half(
 ) -> u8 {
     transition (sel & 8u8) != 0u8 {
         true -> {
-            transition zstate.has_zero {
-                true -> |pf8|::store_half(st, insts, fps, result_place, destination, zstate.zero_vreg, dst_off, store128),
-                false -> {
-                    let xor_key: u32 = lookup_sem_key(sem_keys, SEM_PACKED_BIT_XOR_U64X2_REG);
-                    transition xor_key == 0u32 {
-                        true -> |pf8|::PF_ERR_INVALID,
-                        false -> {
-                            let src: |pf8|::PackedVregResult = emit_load128_at(st, vregs, insts, fps, inp0, 0u32, 16u32, load128);
-                            transition src.status != |pf8|::PF_OK {
-                                true -> src.status,
-                                false -> {
-                                    let z: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 2u16, 128u16);
-                                    transition z.status != |pf8|::PF_OK {
-                                        true -> z.status,
-                                        false -> {
-                                            let s_xr: u8 = push_inst3(st, insts, I256_IK_BIT_XOR_U64X2_REG, xor_key, 0u8, src.vreg, src.vreg, z.vreg);
-                                            transition s_xr != |pf8|::PF_OK {
-                                                true -> s_xr,
-                                                false -> {
-                                                    zstate.has_zero = true;
-                                                    zstate.zero_vreg = z.vreg;
-                                                    |pf8|::store_half(st, insts, fps, result_place, destination, z.vreg, dst_off, store128)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let z_s: u8 = emit_128_ensure_zero_vreg(st, vregs, insts, fps, sem_keys, zstate, inp0, load128);
+            transition z_s != |pf8|::PF_OK {
+                true -> z_s,
+                false -> |pf8|::store_half(st, insts, fps, result_place, destination, zstate.zero_vreg, dst_off, store128)
             }
         },
         false -> {
@@ -2063,6 +2126,161 @@ machine emit_128_permute2x128_half(
             transition v.status != |pf8|::PF_OK {
                 true -> v.status,
                 false -> |pf8|::store_half(st, insts, fps, result_place, destination, v.vreg, dst_off, store128)
+            }
+        }
+    }
+}
+
+machine emit_128_permute_var_i32x8_load_idx(
+    st: @mutable |pf8|::PackedEmitState,
+    vregs: @mutable [|pf8|::PackedVreg],
+    insts: @mutable [|fsl|::EmittedInst],
+    fps: @mutable [|fsl|::EmittedFootprint],
+    idx_inp: |pf8|::ResolvedInputPtr,
+    off: u32,
+    load32: u32
+) -> |pf8|::PackedVregResult {
+    transition idx_inp.base_offset > 4294967295u32 - off {
+        true -> |pf8|::PackedVregResult { status: |pf8|::PF_ERR_INVALID, vreg: 0u32 },
+        false -> {
+            let idx: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 1u16, 64u16);
+            transition idx.status != |pf8|::PF_OK {
+                true -> idx,
+                false -> {
+                    let s_f0: u8 = push_footprint(st, fps, |fsl|::FP_READ_PLACE, idx_inp.place, idx_inp.base_offset + off, 4u32);
+                    transition s_f0 != |pf8|::PF_OK {
+                        true -> |pf8|::PackedVregResult { status: s_f0, vreg: 0u32 },
+                        false -> {
+                            let s_l0: u8 = push_inst2(st, insts, |pf8|::PIK_LOAD32, load32, off, 0u8, idx_inp.ptr_vreg, idx.vreg);
+                            |pf8|::PackedVregResult { status: s_l0, vreg: idx.vreg }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_128_permute_var_i32x8_masked_off(
+    st: @mutable |pf8|::PackedEmitState,
+    vregs: @mutable [|pf8|::PackedVreg],
+    insts: @mutable [|fsl|::EmittedInst],
+    fps: @mutable [|fsl|::EmittedFootprint],
+    idx_inp: |pf8|::ResolvedInputPtr,
+    off: u32,
+    load32: u32,
+    and_imm: u32,
+    shl_imm: u32
+) -> |pf8|::PackedVregResult {
+    let idx: |pf8|::PackedVregResult = emit_128_permute_var_i32x8_load_idx(st, vregs, insts, fps, idx_inp, off, load32);
+    transition idx.status != |pf8|::PF_OK {
+        true -> idx,
+        false -> {
+            let masked: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 1u16, 64u16);
+            transition masked.status != |pf8|::PF_OK {
+                true -> masked,
+                false -> {
+                    let s_and: u8 = push_inst2(st, insts, I256_IK_BITWISE_AND_I64_IMM, and_imm, 7u32, 7u8, idx.vreg, masked.vreg);
+                    transition s_and != |pf8|::PF_OK {
+                        true -> |pf8|::PackedVregResult { status: s_and, vreg: 0u32 },
+                        false -> {
+                            let byte_off: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 1u16, 64u16);
+                            transition byte_off.status != |pf8|::PF_OK {
+                                true -> byte_off,
+                                false -> {
+                                    let s_shl: u8 = push_inst2(st, insts, I256_IK_SHIFT_LEFT_I64_IMM, shl_imm, 2u32, 2u8, masked.vreg, byte_off.vreg);
+                                    |pf8|::PackedVregResult { status: s_shl, vreg: byte_off.vreg }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_128_permute_var_i32x8_copy_elem(
+    st: @mutable |pf8|::PackedEmitState,
+    vregs: @mutable [|pf8|::PackedVreg],
+    insts: @mutable [|fsl|::EmittedInst],
+    fps: @mutable [|fsl|::EmittedFootprint],
+    result_place: u64,
+    val_inp: |pf8|::ResolvedInputPtr,
+    elem_ptr: u32,
+    destination: u32,
+    load32: u32,
+    store_key: u32,
+    off: u32
+) -> u8 {
+    let val: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 1u16, 64u16);
+    transition val.status != |pf8|::PF_OK {
+        true -> val.status,
+        false -> {
+            let s_f1: u8 = push_footprint(st, fps, |fsl|::FP_READ_PLACE, val_inp.place, val_inp.base_offset, 32u32);
+            transition s_f1 != |pf8|::PF_OK {
+                true -> s_f1,
+                false -> {
+                    let s_l1: u8 = push_inst2(st, insts, |pf8|::PIK_LOAD32, load32, 0u32, 0u8, elem_ptr, val.vreg);
+                    transition s_l1 != |pf8|::PF_OK {
+                        true -> s_l1,
+                        false -> {
+                            let s_f2: u8 = push_footprint(st, fps, |fsl|::FP_WRITE_PLACE_STRUCTURAL, result_place, off, 4u32);
+                            transition s_f2 != |pf8|::PF_OK {
+                                true -> s_f2,
+                                false -> push_inst2(st, insts, |pf8|::PIK_STORE, store_key, off, 4u8, destination, val.vreg)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_128_permute_var_i32x8_lane(
+    st: @mutable |pf8|::PackedEmitState,
+    vregs: @mutable [|pf8|::PackedVreg],
+    insts: @mutable [|fsl|::EmittedInst],
+    fps: @mutable [|fsl|::EmittedFootprint],
+    result_place: u64,
+    val_inp: |pf8|::ResolvedInputPtr,
+    idx_inp: |pf8|::ResolvedInputPtr,
+    destination: u32,
+    load32: u32,
+    store_key: u32,
+    and_imm: u32,
+    shl_imm: u32,
+    add_key: u32,
+    off: u32
+) -> u8 {
+    let byte_off: |pf8|::PackedVregResult = emit_128_permute_var_i32x8_masked_off(st, vregs, insts, fps, idx_inp, off, load32, and_imm, shl_imm);
+    transition byte_off.status != |pf8|::PF_OK {
+        true -> byte_off.status,
+        false -> {
+            let elem_ptr: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 2u16, 64u16);
+            transition elem_ptr.status != |pf8|::PF_OK {
+                true -> elem_ptr.status,
+                false -> {
+                    let s_add: u8 = push_inst3(st, insts, I256_IK_WRAPPING_ADD_I64, add_key, 0u8, val_inp.ptr_vreg, byte_off.vreg, elem_ptr.vreg);
+                    transition s_add != |pf8|::PF_OK {
+                        true -> s_add,
+                        false ->
+                            emit_128_permute_var_i32x8_copy_elem(
+                                st,
+                                vregs,
+                                insts,
+                                fps,
+                                result_place,
+                                val_inp,
+                                elem_ptr.vreg,
+                                destination,
+                                load32,
+                                store_key,
+                                off
+                            )
+                    }
+                }
             }
         }
     }
@@ -2089,179 +2307,41 @@ machine emit_128_permute_var_i32x8_loop(
     transition lane == 8u32 {
         true -> |pf8|::PF_OK,
         false -> {
-            let off: u32 = lane * 4u32;
-            transition idx_inp.base_offset > 4294967295u32 - off {
-                true -> |pf8|::PF_ERR_INVALID,
-                false -> {
-                    let idx: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 1u16, 64u16);
-                    transition idx.status != |pf8|::PF_OK {
-                        true -> idx.status,
-                        false -> {
-                            let s_f0: u8 = push_footprint(st, fps, |fsl|::FP_READ_PLACE, idx_inp.place, idx_inp.base_offset + off, 4u32);
-                            transition s_f0 != |pf8|::PF_OK {
-                                true -> s_f0,
-                                false -> {
-                                    let s_l0: u8 = push_inst2(st, insts, |pf8|::PIK_LOAD32, load32, off, 0u8, idx_inp.ptr_vreg, idx.vreg);
-                                    transition s_l0 != |pf8|::PF_OK {
-                                        true -> s_l0,
-                                        false -> {
-                                            let masked: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 1u16, 64u16);
-                                            transition masked.status != |pf8|::PF_OK {
-                                                true -> masked.status,
-                                                false -> {
-                                                    let s_and: u8 = push_inst2(
-                                                        st,
-                                                        insts,
-                                                        I256_IK_BITWISE_AND_I64_IMM,
-                                                        and_imm,
-                                                        7u32,
-                                                        7u8,
-                                                        idx.vreg,
-                                                        masked.vreg
-                                                    );
-                                                    transition s_and != |pf8|::PF_OK {
-                                                        true -> s_and,
-                                                        false -> {
-                                                            let byte_off: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 1u16, 64u16);
-                                                            transition byte_off.status != |pf8|::PF_OK {
-                                                                true -> byte_off.status,
-                                                                false -> {
-                                                                    let s_shl: u8 = push_inst2(
-                                                                        st,
-                                                                        insts,
-                                                                        I256_IK_SHIFT_LEFT_I64_IMM,
-                                                                        shl_imm,
-                                                                        2u32,
-                                                                        2u8,
-                                                                        masked.vreg,
-                                                                        byte_off.vreg
-                                                                    );
-                                                                    transition s_shl != |pf8|::PF_OK {
-                                                                        true -> s_shl,
-                                                                        false -> {
-                                                                            let elem_ptr: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(
-                                                                                st,
-                                                                                vregs,
-                                                                                2u16,
-                                                                                64u16
-                                                                            );
-                                                                            transition elem_ptr.status != |pf8|::PF_OK {
-                                                                                true -> elem_ptr.status,
-                                                                                false -> {
-                                                                                    let s_add: u8 = push_inst3(
-                                                                                        st,
-                                                                                        insts,
-                                                                                        I256_IK_WRAPPING_ADD_I64,
-                                                                                        add_key,
-                                                                                        0u8,
-                                                                                        val_inp.ptr_vreg,
-                                                                                        byte_off.vreg,
-                                                                                        elem_ptr.vreg
-                                                                                    );
-                                                                                    transition s_add != |pf8|::PF_OK {
-                                                                                        true -> s_add,
-                                                                                        false -> {
-                                                                                            let val: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(
-                                                                                                st,
-                                                                                                vregs,
-                                                                                                1u16,
-                                                                                                64u16
-                                                                                            );
-                                                                                            transition val.status != |pf8|::PF_OK {
-                                                                                                true -> val.status,
-                                                                                                false -> {
-                                                                                                    let s_f1: u8 = push_footprint(
-                                                                                                        st,
-                                                                                                        fps,
-                                                                                                        |fsl|::FP_READ_PLACE,
-                                                                                                        val_inp.place,
-                                                                                                        val_inp.base_offset,
-                                                                                                        32u32
-                                                                                                    );
-                                                                                                    transition s_f1 != |pf8|::PF_OK {
-                                                                                                        true -> s_f1,
-                                                                                                        false -> {
-                                                                                                            let s_l1: u8 = push_inst2(
-                                                                                                                st,
-                                                                                                                insts,
-                                                                                                                |pf8|::PIK_LOAD32,
-                                                                                                                load32,
-                                                                                                                0u32,
-                                                                                                                0u8,
-                                                                                                                elem_ptr.vreg,
-                                                                                                                val.vreg
-                                                                                                            );
-                                                                                                            transition s_l1 != |pf8|::PF_OK {
-                                                                                                                true -> s_l1,
-                                                                                                                false -> {
-                                                                                                                    let s_f2: u8 = push_footprint(
-                                                                                                                        st,
-                                                                                                                        fps,
-                                                                                                                        |fsl|::FP_WRITE_PLACE_STRUCTURAL,
-                                                                                                                        result_place,
-                                                                                                                        off,
-                                                                                                                        4u32
-                                                                                                                    );
-                                                                                                                    transition s_f2 != |pf8|::PF_OK {
-                                                                                                                        true -> s_f2,
-                                                                                                                        false -> {
-                                                                                                                            let s_st: u8 = push_inst2(
-                                                                                                                                st,
-                                                                                                                                insts,
-                                                                                                                                |pf8|::PIK_STORE,
-                                                                                                                                store_key,
-                                                                                                                                off,
-                                                                                                                                4u8,
-                                                                                                                                destination,
-                                                                                                                                val.vreg
-                                                                                                                            );
-                                                                                                                            transition s_st != |pf8|::PF_OK {
-                                                                                                                                true -> s_st,
-                                                                                                                                false ->
-                                                                                                                                    emit_128_permute_var_i32x8_loop(
-                                                                                                                                        st,
-                                                                                                                                        vregs,
-                                                                                                                                        insts,
-                                                                                                                                        fps,
-                                                                                                                                        result_place,
-                                                                                                                                        val_inp,
-                                                                                                                                        idx_inp,
-                                                                                                                                        destination,
-                                                                                                                                        load32,
-                                                                                                                                        store_key,
-                                                                                                                                        and_imm,
-                                                                                                                                        shl_imm,
-                                                                                                                                        add_key,
-                                                                                                                                        lane + 1u32
-                                                                                                                                    )
-                                                                                                                            }
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let s_lane: u8 = emit_128_permute_var_i32x8_lane(
+                st,
+                vregs,
+                insts,
+                fps,
+                result_place,
+                val_inp,
+                idx_inp,
+                destination,
+                load32,
+                store_key,
+                and_imm,
+                shl_imm,
+                add_key,
+                lane * 4u32
+            );
+            transition s_lane != |pf8|::PF_OK {
+                true -> s_lane,
+                false ->
+                    emit_128_permute_var_i32x8_loop(
+                        st,
+                        vregs,
+                        insts,
+                        fps,
+                        result_place,
+                        val_inp,
+                        idx_inp,
+                        destination,
+                        load32,
+                        store_key,
+                        and_imm,
+                        shl_imm,
+                        add_key,
+                        lane + 1u32
+                    )
             }
         }
     }
@@ -3057,6 +3137,93 @@ machine emit_movemask_u8x32_store(
     }
 }
 
+machine emit_movemask_u8x32_combine_halves(
+    st: @mutable |pf8|::PackedEmitState,
+    vregs: @mutable [|pf8|::PackedVreg],
+    insts: @mutable [|fsl|::EmittedInst],
+    fps: @mutable [|fsl|::EmittedFootprint],
+    ptrs: @mutable [|fsl|::EmittedPointer],
+    result_place: u64,
+    destination: u32,
+    lo_vreg: u32,
+    hi_vreg: u32,
+    shl_key: u32,
+    or_key: u32,
+    store_key: u32
+) -> u8 {
+    let hi_shl: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 0u16, 64u16);
+    transition hi_shl.status != |pf8|::PF_OK {
+        true -> hi_shl.status,
+        false -> {
+            let s_shl: u8 = push_inst2(st, insts, I256_IK_SHIFT_LEFT_I64_IMM, shl_key, 0u32, 16u8, hi_vreg, hi_shl.vreg);
+            transition s_shl != |pf8|::PF_OK {
+                true -> s_shl,
+                false -> {
+                    let combined: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 0u16, 64u16);
+                    transition combined.status != |pf8|::PF_OK {
+                        true -> combined.status,
+                        false -> {
+                            let s_or: u8 = push_inst3(st, insts, I256_IK_BITWISE_OR_I64, or_key, 0u8, lo_vreg, hi_shl.vreg, combined.vreg);
+                            transition s_or != |pf8|::PF_OK {
+                                true -> s_or,
+                                false -> emit_movemask_u8x32_store(st, insts, fps, ptrs, result_place, destination, combined.vreg, store_key)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_movemask_u8x32_128_fallback(
+    st: @mutable |pf8|::PackedEmitState,
+    vregs: @mutable [|pf8|::PackedVreg],
+    insts: @mutable [|fsl|::EmittedInst],
+    fps: @mutable [|fsl|::EmittedFootprint],
+    ptrs: @mutable [|fsl|::EmittedPointer],
+    sem_keys: @[u32],
+    result_place: u64,
+    inp0: |pf8|::ResolvedInputPtr,
+    destination: u32,
+    store_key: u32
+) -> u8 {
+    let load128: u32 = lookup_sem_key(sem_keys, SEM_PACKED_LOAD_128);
+    let mm128: u32 = lookup_sem_key(sem_keys, SEM_PACKED_MOVEMASK_U8X16_REG);
+    let shl_key: u32 = lookup_sem_key(sem_keys, SEM_SHIFT_LEFT_I64_IMM);
+    let or_key: u32 = lookup_sem_key(sem_keys, SEM_BITWISE_OR_I64);
+    transition load128 == 0u32 || mm128 == 0u32 || shl_key == 0u32 || or_key == 0u32 {
+        true -> |pf8|::PF_ERR_INVALID,
+        false -> {
+            let lo: |pf8|::PackedVregResult = emit_movemask_u8x32_half(st, vregs, insts, fps, inp0, 0u32, load128, mm128);
+            transition lo.status != |pf8|::PF_OK {
+                true -> lo.status,
+                false -> {
+                    let hi: |pf8|::PackedVregResult = emit_movemask_u8x32_half(st, vregs, insts, fps, inp0, 16u32, load128, mm128);
+                    transition hi.status != |pf8|::PF_OK {
+                        true -> hi.status,
+                        false ->
+                            emit_movemask_u8x32_combine_halves(
+                                st,
+                                vregs,
+                                insts,
+                                fps,
+                                ptrs,
+                                result_place,
+                                destination,
+                                lo.vreg,
+                                hi.vreg,
+                                shl_key,
+                                or_key,
+                                store_key
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine emit_movemask_u8x32(
     st: @mutable |pf8|::PackedEmitState,
     vregs: @mutable [|pf8|::PackedVreg],
@@ -3075,6 +3242,7 @@ machine emit_movemask_u8x32(
             let load256: u32 = lookup_sem_key(sem_keys, SEM_PACKED_LOAD_256);
             let mm256: u32 = lookup_sem_key(sem_keys, SEM_PACKED_MOVEMASK_U8X32_REG);
             transition load256 != 0u32 && mm256 != 0u32 {
+                false -> emit_movemask_u8x32_128_fallback(st, vregs, insts, fps, ptrs, sem_keys, result_place, inp0, destination, store_key),
                 true -> {
                     let vsrc: |pf8|::PackedVregResult = emit_load256_at(st, vregs, insts, fps, inp0, 0u32, load256);
                     transition vsrc.status != |pf8|::PF_OK {
@@ -3093,71 +3261,6 @@ machine emit_movemask_u8x32(
                             }
                         }
                     }
-                },
-                false -> {
-                    let load128: u32 = lookup_sem_key(sem_keys, SEM_PACKED_LOAD_128);
-                    let mm128: u32 = lookup_sem_key(sem_keys, SEM_PACKED_MOVEMASK_U8X16_REG);
-                    let shl_key: u32 = lookup_sem_key(sem_keys, SEM_SHIFT_LEFT_I64_IMM);
-                    let or_key: u32 = lookup_sem_key(sem_keys, SEM_BITWISE_OR_I64);
-                    transition load128 == 0u32 || mm128 == 0u32 || shl_key == 0u32 || or_key == 0u32 {
-                        true -> |pf8|::PF_ERR_INVALID,
-                        false -> {
-                            let lo: |pf8|::PackedVregResult = emit_movemask_u8x32_half(st, vregs, insts, fps, inp0, 0u32, load128, mm128);
-                            transition lo.status != |pf8|::PF_OK {
-                                true -> lo.status,
-                                false -> {
-                                    let hi: |pf8|::PackedVregResult = emit_movemask_u8x32_half(st, vregs, insts, fps, inp0, 16u32, load128, mm128);
-                                    transition hi.status != |pf8|::PF_OK {
-                                        true -> hi.status,
-                                        false -> {
-                                            let hi_shl: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 0u16, 64u16);
-                                            transition hi_shl.status != |pf8|::PF_OK {
-                                                true -> hi_shl.status,
-                                                false -> {
-                                                    let s_shl: u8 = push_inst2(st, insts, I256_IK_SHIFT_LEFT_I64_IMM, shl_key, 0u32, 16u8, hi.vreg, hi_shl.vreg);
-                                                    transition s_shl != |pf8|::PF_OK {
-                                                        true -> s_shl,
-                                                        false -> {
-                                                            let combined: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 0u16, 64u16);
-                                                            transition combined.status != |pf8|::PF_OK {
-                                                                true -> combined.status,
-                                                                false -> {
-                                                                    let s_or: u8 = push_inst3(
-                                                                        st,
-                                                                        insts,
-                                                                        I256_IK_BITWISE_OR_I64,
-                                                                        or_key,
-                                                                        0u8,
-                                                                        lo.vreg,
-                                                                        hi_shl.vreg,
-                                                                        combined.vreg
-                                                                    );
-                                                                    transition s_or != |pf8|::PF_OK {
-                                                                        true -> s_or,
-                                                                        false ->
-                                                                            emit_movemask_u8x32_store(
-                                                                                st,
-                                                                                insts,
-                                                                                fps,
-                                                                                ptrs,
-                                                                                result_place,
-                                                                                destination,
-                                                                                combined.vreg,
-                                                                                store_key
-                                                                            )
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -3167,6 +3270,73 @@ machine emit_movemask_u8x32(
 // ============================================================================
 // Entry point for one legalized packed operation
 // ============================================================================
+
+machine emit_int256_dispatch(
+    st: @mutable |pf8|::PackedEmitState,
+    vregs: @mutable [|pf8|::PackedVreg],
+    insts: @mutable [|fsl|::EmittedInst],
+    fps: @mutable [|fsl|::EmittedFootprint],
+    ptrs: @mutable [|fsl|::EmittedPointer],
+    sem_keys: @[u32],
+    caps: Int256TargetCaps,
+    row: Int256RowSpec,
+    input_ptrs: @[|pf8|::ResolvedInputPtr],
+    input_count: u64,
+    destination: u32,
+    wide: bool8,
+    is_movemask_u8x32: bool8,
+    vector_bytes: u32
+) -> u8
+    requires input_ptrs.length >= 3u64
+    requires input_count <= input_ptrs.length
+    requires vector_bytes == 32u32 || vector_bytes == 64u32 {
+    match 0u8 {
+        _ if is_movemask_u8x32 -> emit_movemask_u8x32(st, vregs, insts, fps, ptrs, sem_keys, row.result_place, input_ptrs[0u64], destination),
+        _ if wide && caps.has_avx512_vnni -> {
+            let zmm_key: u32 = lookup_sem_key(sem_keys, SEM_PACKED_USDOT_ADD_U8I8X64_TO_I32X16);
+            transition zmm_key == 0u32 {
+                true -> |pf8|::PF_ERR_INVALID,
+                false ->
+                    |pf8|::emit_zmm_operation(
+                        st,
+                        vregs,
+                        insts,
+                        fps,
+                        ptrs,
+                        input_ptrs[0u64..input_count],
+                        row.result_place,
+                        destination,
+                        I256_IK_USDOT_ADD_U8I8X64_TO_I32X16,
+                        zmm_key
+                    )
+            }
+        },
+        _ -> {
+            let load256: u32 = lookup_sem_key(sem_keys, SEM_PACKED_LOAD_256);
+            let store256: u32 = lookup_sem_key(sem_keys, SEM_PACKED_STORE_256);
+            transition load256 == 0u32 || store256 == 0u32 {
+                true -> emit_integer_chunks_128(st, vregs, insts, fps, ptrs, sem_keys, row, input_ptrs, destination, vector_bytes),
+                false ->
+                    emit_int256_chunks_256_loop(
+                        st,
+                        vregs,
+                        insts,
+                        fps,
+                        ptrs,
+                        sem_keys,
+                        caps,
+                        row,
+                        input_ptrs,
+                        destination,
+                        load256,
+                        store256,
+                        0u32,
+                        vector_bytes
+                    )
+            }
+        }
+    }
+}
 
 public machine emit_int256(
     st: @mutable |pf8|::PackedEmitState,
@@ -3179,154 +3349,92 @@ public machine emit_int256(
     caps: Int256TargetCaps,
     row: Int256RowSpec
 ) -> u8 {
-    transition !is_int256_op(row.family, row.bin_op, row.un_op, row.tern_op, row.float_un_op) || !row.result_type_ok {
-        true -> |pf8|::PF_ERR_INVALID,
-        false -> {
-            let wide: bool8 = is_int256_wide_op(row);
-            let vector_bytes: u32 = match wide {
-                true -> 64u32,
-                false -> 32u32
+    let wide: bool8 = is_int256_wide_op(row);
+    let vector_bytes: u32 = match wide {
+        true -> 64u32,
+        false -> 32u32
+    };
+    let is_movemask_u8x32: bool8 = match row.family {
+        Int256Family::IntUnary -> row.un_op in Int256UnOp::MovemaskU8x32,
+        _ -> false
+    };
+    let expected_res_bytes: u32 = match is_movemask_u8x32 {
+        true -> 4u32,
+        false ->
+            match is_int256_half_result(row) {
+                true -> 16u32,
+                false -> vector_bytes
+            }
+    };
+    match 0u8 {
+        _ if !is_int256_op(row.family, row.bin_op, row.un_op, row.tern_op, row.float_un_op) || !row.result_type_ok -> |pf8|::PF_ERR_INVALID,
+        _ if row.result_byte_size != expected_res_bytes -> |pf8|::PF_ERR_INVALID,
+        _ -> {
+            let input_count: u64 = match row.family {
+                Int256Family::IntBinary -> 2u64,
+                Int256Family::IntTernary -> 3u64,
+                _ -> 1u64
             };
-            let is_movemask_u8x32: bool8 = match row.family {
-                Int256Family::IntUnary -> row.un_op in Int256UnOp::MovemaskU8x32,
-                _ -> false
+            let in_bytes: u32 = expected_input_bytes(row, vector_bytes);
+            mutable input_ptrs: [|pf8|::ResolvedInputPtr; 3];
+            input_ptrs[0u64] = |pf8|::ResolvedInputPtr {
+                ptr_vreg: 0u32,
+                place: row.result_place,
+                base_offset: 0u32,
+                byte_count: 0u32
             };
-            let expected_res_bytes: u32 = match is_movemask_u8x32 {
-                true -> 4u32,
-                false ->
-                    match is_int256_half_result(row) {
-                        true -> 16u32,
-                        false -> vector_bytes
-                    }
+            input_ptrs[1u64] = |pf8|::ResolvedInputPtr {
+                ptr_vreg: 0u32,
+                place: row.result_place,
+                base_offset: 0u32,
+                byte_count: 0u32
             };
-            transition row.result_byte_size != expected_res_bytes {
-                true -> |pf8|::PF_ERR_INVALID,
+            input_ptrs[2u64] = |pf8|::ResolvedInputPtr {
+                ptr_vreg: 0u32,
+                place: row.result_place,
+                base_offset: 0u32,
+                byte_count: 0u32
+            };
+            let r_status: u8 = resolve_int256_inputs(st, vregs, insts, row, in_bytes, input_count, @mutable input_ptrs[..]);
+            transition r_status != |pf8|::PF_OK {
+                true -> r_status,
                 false -> {
-                    let input_count: u64 = match row.family {
-                        Int256Family::IntBinary -> 2u64,
-                        Int256Family::IntTernary -> 3u64,
-                        _ -> 1u64
-                    };
-                    let in_bytes: u32 = expected_input_bytes(row, vector_bytes);
-                    mutable input_ptrs: [|pf8|::ResolvedInputPtr; 3];
-                    input_ptrs[0u64] = |pf8|::ResolvedInputPtr {
-                        ptr_vreg: 0u32,
-                        place: row.result_place,
-                        base_offset: 0u32,
-                        byte_count: 0u32
-                    };
-                    input_ptrs[1u64] = |pf8|::ResolvedInputPtr {
-                        ptr_vreg: 0u32,
-                        place: row.result_place,
-                        base_offset: 0u32,
-                        byte_count: 0u32
-                    };
-                    input_ptrs[2u64] = |pf8|::ResolvedInputPtr {
-                        ptr_vreg: 0u32,
-                        place: row.result_place,
-                        base_offset: 0u32,
-                        byte_count: 0u32
-                    };
-                    let r_status: u8 = resolve_int256_inputs(st, vregs, insts, row, in_bytes, input_count, @mutable input_ptrs[..]);
-                    transition r_status != |pf8|::PF_OK {
-                        true -> r_status,
+                    let slot_res: |pf8|::PackedVregResult = push_local_slot(
+                        st,
+                        slots,
+                        row.operation,
+                        row.result_place,
+                        row.result_byte_size,
+                        row.result_alignment
+                    );
+                    transition slot_res.status != |pf8|::PF_OK {
+                        true -> slot_res.status,
                         false -> {
-                            let slot_res: |pf8|::PackedVregResult = push_local_slot(
-                                st,
-                                slots,
-                                row.operation,
-                                row.result_place,
-                                row.result_byte_size,
-                                row.result_alignment
-                            );
-                            transition slot_res.status != |pf8|::PF_OK {
-                                true -> slot_res.status,
+                            let dest_res: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 0u16, 64u16);
+                            transition dest_res.status != |pf8|::PF_OK {
+                                true -> dest_res.status,
                                 false -> {
-                                    let dest_res: |pf8|::PackedVregResult = |pf8|::push_typed_scratch(st, vregs, 0u16, 64u16);
-                                    transition dest_res.status != |pf8|::PF_OK {
-                                        true -> dest_res.status,
-                                        false -> {
-                                            let fa_key: u32 = st.keys.frame_address;
-                                            let s_fa: u8 = push_inst2(st, insts, |pf8|::PIK_FRAME_ADDRESS, fa_key, slot_res.vreg, 0u8, dest_res.vreg, 0u32);
-                                            transition s_fa != |pf8|::PF_OK {
-                                                true -> s_fa,
-                                                false -> {
-                                                    transition is_movemask_u8x32 {
-                                                        true ->
-                                                            emit_movemask_u8x32(
-                                                                st,
-                                                                vregs,
-                                                                insts,
-                                                                fps,
-                                                                ptrs,
-                                                                sem_keys,
-                                                                row.result_place,
-                                                                input_ptrs[0u64],
-                                                                dest_res.vreg
-                                                            ),
-                                                        false -> {
-                                                            transition wide && caps.has_avx512_vnni {
-                                                                true -> {
-                                                                    let zmm_key: u32 = lookup_sem_key(sem_keys, SEM_PACKED_USDOT_ADD_U8I8X64_TO_I32X16);
-                                                                    transition zmm_key == 0u32 {
-                                                                        true -> |pf8|::PF_ERR_INVALID,
-                                                                        false ->
-                                                                            |pf8|::emit_zmm_operation(
-                                                                                st,
-                                                                                vregs,
-                                                                                insts,
-                                                                                fps,
-                                                                                ptrs,
-                                                                                @input_ptrs[0u64..input_count],
-                                                                                row.result_place,
-                                                                                dest_res.vreg,
-                                                                                I256_IK_USDOT_ADD_U8I8X64_TO_I32X16,
-                                                                                zmm_key
-                                                                            )
-                                                                    }
-                                                                },
-                                                                false -> {
-                                                                    let load256: u32 = lookup_sem_key(sem_keys, SEM_PACKED_LOAD_256);
-                                                                    let store256: u32 = lookup_sem_key(sem_keys, SEM_PACKED_STORE_256);
-                                                                    transition load256 == 0u32 || store256 == 0u32 {
-                                                                        true ->
-                                                                            emit_integer_chunks_128(
-                                                                                st,
-                                                                                vregs,
-                                                                                insts,
-                                                                                fps,
-                                                                                ptrs,
-                                                                                sem_keys,
-                                                                                row,
-                                                                                @input_ptrs[..],
-                                                                                dest_res.vreg,
-                                                                                vector_bytes
-                                                                            ),
-                                                                        false ->
-                                                                            emit_int256_chunks_256_loop(
-                                                                                st,
-                                                                                vregs,
-                                                                                insts,
-                                                                                fps,
-                                                                                ptrs,
-                                                                                sem_keys,
-                                                                                caps,
-                                                                                row,
-                                                                                @input_ptrs[..],
-                                                                                dest_res.vreg,
-                                                                                load256,
-                                                                                store256,
-                                                                                0u32,
-                                                                                vector_bytes
-                                                                            )
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+                                    let fa_key: u32 = st.keys.frame_address;
+                                    let s_fa: u8 = push_inst2(st, insts, |pf8|::PIK_FRAME_ADDRESS, fa_key, slot_res.vreg, 0u8, dest_res.vreg, 0u32);
+                                    transition s_fa != |pf8|::PF_OK {
+                                        true -> s_fa,
+                                        false ->
+                                            emit_int256_dispatch(
+                                                st,
+                                                vregs,
+                                                insts,
+                                                fps,
+                                                ptrs,
+                                                sem_keys,
+                                                caps,
+                                                row,
+                                                @input_ptrs[..],
+                                                input_count,
+                                                dest_res.vreg,
+                                                wide,
+                                                is_movemask_u8x32,
+                                                vector_bytes
+                                            )
                                     }
                                 }
                             }
