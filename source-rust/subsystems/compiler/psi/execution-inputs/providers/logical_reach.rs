@@ -426,7 +426,7 @@ pub fn close_providers_with_analyses(
         );
     }
     let roots = entry.as_slice();
-    close_roots_with_analyses(
+    let (closed, _) = close_roots_with_analyses(
         module,
         identity,
         Ok(analyses),
@@ -434,7 +434,8 @@ pub fn close_providers_with_analyses(
         roots,
         selected_requirements,
         None,
-    )
+    )?;
+    Ok(closed)
 }
 
 impl ProviderReach<'_> {
@@ -469,6 +470,26 @@ impl ProviderReach<'_> {
         selected_requirements: &[BoundaryMachineId],
         numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
     ) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
+        let (closed, _) = self.close_roots_with_numeric_support_and_coverage(
+            target,
+            entry_roots,
+            selected_requirements,
+            numeric_support,
+        )?;
+        Ok(closed)
+    }
+
+    /// Close reached logical providers and also report whether every member of
+    /// `selected_requirements` was already reached from `entry_roots` alone on
+    /// every fixpoint iteration. When `true`, closing `entry_roots` with an empty
+    /// `selected_requirements` slice yields the exact same closure.
+    pub fn close_roots_with_numeric_support_and_coverage(
+        &self,
+        target: &str,
+        entry_roots: &[MachineId],
+        selected_requirements: &[BoundaryMachineId],
+        numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
+    ) -> Result<(ClosedLogicalProviderReach, bool), Vec<Diagnostic>> {
         let module = self.module;
         let program = match self.identity {
             Some(identity) => identity,
@@ -503,7 +524,7 @@ fn close_roots_with_analyses(
     entry_roots: &[MachineId],
     selected_requirements: &[BoundaryMachineId],
     numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
-) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
+) -> Result<(ClosedLogicalProviderReach, bool), Vec<Diagnostic>> {
     let sorted_selected_requirements = normalize_sorted_boundaries(selected_requirements);
     let mut bindings = Vec::new();
     let mut reached = Vec::new();
@@ -526,6 +547,7 @@ fn close_roots_with_analyses(
     let mut extra_scalar_roots: Vec<MachineId> = Vec::new();
     let mut extra_scalar_boundaries: Vec<BoundaryMachineId> = Vec::new();
     let mut walked_roots: Vec<MachineId> = Vec::new();
+    let mut needed_selected = false;
     loop {
         let reach = analyses
             .map(|analyses| {
@@ -588,6 +610,7 @@ fn close_roots_with_analyses(
             }
             for (_, binding) in selected_bindings {
                 if !invoked_machines.contains(binding.machine) {
+                    needed_selected = true;
                     walked_roots.push(binding.machine);
                     let sub = reach_calls(binding.machine)?;
                     reached.extend(sub.boundaries);
@@ -608,6 +631,17 @@ fn close_roots_with_analyses(
             }
         }
         reached.extend(extra_scalar_boundaries.iter().copied());
+        if !needed_selected && !sorted_selected_requirements.is_empty() {
+            if reached.len() > 1 && !reached.is_sorted() {
+                reached.sort_unstable();
+            }
+            if !sorted_selected_requirements
+                .iter()
+                .all(|boundary| sorted_contains_boundary(&reached, *boundary))
+            {
+                needed_selected = true;
+            }
+        }
         reached.extend(selected_requirements.iter().copied());
         if reached.len() > 1 {
             if !reached.is_sorted() {
@@ -757,12 +791,15 @@ fn close_roots_with_analyses(
                     continue;
                 }
             }
-            return Ok(ClosedLogicalProviderReach {
-                entry: entry_roots.first().copied(),
-                selected_requirements: selected_requirements.to_vec(),
-                selection: selected,
-                bindings,
-            });
+            return Ok((
+                ClosedLogicalProviderReach {
+                    entry: entry_roots.first().copied(),
+                    selected_requirements: selected_requirements.to_vec(),
+                    selection: selected,
+                    bindings,
+                },
+                !needed_selected,
+            ));
         }
         if !sorted_subset_of(&bindings, &next) {
             return Err(vec![

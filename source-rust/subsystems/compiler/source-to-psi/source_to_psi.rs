@@ -279,7 +279,8 @@ impl StageSource<'_> {
                 ..self.product
             },
         };
-        let compiled = compile_product::compile_product_via_side_tables(&source, usage, timings)?;
+        let mut compiled =
+            compile_product::compile_product_via_side_tables(&source, usage, timings)?;
         // Compilation settles demanded layouts in each target scope. A default
         // on another row need not participate in this row's constant evaluation.
         let admissions = targets
@@ -289,7 +290,7 @@ impl StageSource<'_> {
             .chain(targets.calling.iter().map(|&name| {
                 (
                     name.to_owned(),
-                    compiled.admit_dependency_uses(&source, &[name]),
+                    compiled.admit_and_settle_dependency_uses(&source, name),
                 )
             }))
             .collect();

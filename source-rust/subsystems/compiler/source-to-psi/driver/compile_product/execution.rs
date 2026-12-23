@@ -2343,6 +2343,7 @@ pub(super) fn compile_product_for_extent_target(
     );
     let Ok(unsafe_services) = unsafe_services;
     let started_admission = Instant::now();
+    let mut settled_reaches: Vec<super::SettledTargetReach> = Vec::new();
     let settled_admissions: Vec<(String, Result<(), Vec<Diagnostic>>)> = match &unsafe_services {
         Ok(unsafe_services) => {
             let inputs = DependencyAdmissionInputs {
@@ -2356,7 +2357,13 @@ pub(super) fn compile_product_for_extent_target(
             };
             admitted_targets
                 .iter()
-                .map(|&target| (target.to_owned(), inputs.admit(&[target])))
+                .map(|&target| match inputs.admit_with_reaches(&[target]) {
+                    Ok(reaches) => {
+                        settled_reaches.extend(reaches);
+                        (target.to_owned(), Ok(()))
+                    }
+                    Err(diagnostics) => (target.to_owned(), Err(diagnostics)),
+                })
                 .collect()
         }
         // The unsafe-service refusal below ends this compilation.
@@ -2401,6 +2408,7 @@ pub(super) fn compile_product_for_extent_target(
         advisories,
         stats,
         settled_admissions,
+        settled_reaches,
     })
 }
 

@@ -22,9 +22,17 @@ impl DependencyAdmissionInputs<'_> {
     /// Validates dependency reach ceilings across `targets` (or the portable entry
     /// when `targets` is empty) against the source policy.
     pub(super) fn admit(&self, targets: &[&str]) -> Result<(), Vec<Diagnostic>> {
+        let _ = self.admit_with_reaches(targets)?;
+        Ok(())
+    }
+
+    pub(super) fn admit_with_reaches(
+        &self,
+        targets: &[&str],
+    ) -> Result<Vec<super::SettledTargetReach>, Vec<Diagnostic>> {
         let has_unsafe_services = self.unsafe_services.iter().any(|(_, atom)| atom.is_some());
         if self.reach_policy.edges.is_empty() && !has_unsafe_services {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let module = self.summary.module();
         let identity = self
@@ -60,15 +68,16 @@ impl DependencyAdmissionInputs<'_> {
                     psi_provider_selections::dependency_reach::Findings::Admission,
                 )?;
             }
-            return Ok(());
+            return Ok(Vec::new());
         }
         let numeric_supports: Vec<language_core::float_operations::NumericTargetCapabilities> =
             self.targets
                 .iter()
                 .map(|target| target.numeric_support.clone())
                 .collect();
+        let mut reaches = Vec::with_capacity(targets.len());
         for &target in targets {
-            let _ = close_and_check_target_dependency_reach(
+            let outcome = close_and_check_target_dependency_reach(
                 module,
                 identity,
                 target,
@@ -81,8 +90,18 @@ impl DependencyAdmissionInputs<'_> {
                 self.summary,
                 false,
             )?;
+            reaches.push(super::SettledTargetReach {
+                identity,
+                target: target.to_owned(),
+                demand_roots: outcome.demand_roots,
+                selected_requirements: outcome.selected_requirements,
+                selected_covered_by_entries: outcome.selected_covered_by_entries,
+                numeric_support: outcome.numeric_support,
+                closed: outcome.closed,
+                analyses: std::sync::Mutex::new(outcome.analyses),
+            });
         }
-        Ok(())
+        Ok(reaches)
     }
 }
 
@@ -113,6 +132,51 @@ impl SideTableCompiledProduct {
             targets: source.product.targets,
         }
         .admit(targets)
+    }
+
+    /// Validates dependency reach for `target` and retains the verified closure
+    /// for linear handoff into `Native 00 demand` before `self` is wrapped in `Arc`.
+    pub fn admit_and_settle_dependency_uses(
+        &mut self,
+        source: &crate::StageSource<'_>,
+        target: &str,
+    ) -> Result<(), Vec<Diagnostic>> {
+        if let Some((_, verdict)) = self
+            .settled_admissions
+            .iter()
+            .find(|(settled, _)| settled == target)
+        {
+            return verdict.clone();
+        }
+        let result = DependencyAdmissionInputs {
+            summary: &self.summary,
+            exports: &self.exports,
+            providers: &self.prepared.providers,
+            lowered_requirements: &self.lowered_requirements,
+            reach_policy: &self.reach_policy,
+            unsafe_services: &self.unsafe_services,
+            targets: source.product.targets,
+        }
+        .admit_with_reaches(&[target]);
+        match result {
+            Ok(reaches) => {
+                self.settled_reaches.extend(reaches);
+                self.settled_admissions.push((target.to_owned(), Ok(())));
+                Ok(())
+            }
+            Err(diagnostics) => {
+                self.settled_admissions
+                    .push((target.to_owned(), Err(diagnostics.clone())));
+                Err(diagnostics)
+            }
+        }
+    }
+
+    /// Retrieve the settled provider reach closure recorded for `target`, if any.
+    pub fn settled_target_reach(&self, target: &str) -> Option<&super::SettledTargetReach> {
+        self.settled_reaches
+            .iter()
+            .find(|reach| reach.target == target)
     }
 
     /// Returns `true` when any lowered machine in `self.psi` contains an
@@ -410,7 +474,11 @@ impl CompletedProductSource {
             ]);
         }
         let audit = self.review_package && !self.summary.is_invocation();
-        let (closed, admitted_paths) = close_and_check_target_dependency_reach(
+        let super::dependency_reach::TargetDependencyReachOutcome {
+            closed,
+            admitted_paths,
+            ..
+        } = close_and_check_target_dependency_reach(
             module,
             identity,
             target,

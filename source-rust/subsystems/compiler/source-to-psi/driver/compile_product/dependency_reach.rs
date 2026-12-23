@@ -36,6 +36,16 @@ pub(super) fn ceiling_applications(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub(super) struct TargetDependencyReachOutcome {
+    pub closed: psi_provider_selections::logical_reach::ClosedLogicalProviderReach,
+    pub admitted_paths: Vec<psi_provider_selections::dependency_reach::AdmittedUnsafeCall>,
+    pub demand_roots: Vec<semantic_vocabulary::MachineId>,
+    pub selected_requirements: Vec<semantic_vocabulary::BoundaryMachineId>,
+    pub selected_covered_by_entries: bool,
+    pub numeric_support: Option<language_core::float_operations::NumericTargetCapabilities>,
+    pub analyses: Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>,
+}
+
 pub(super) fn close_and_check_target_dependency_reach(
     module: &terminal_psi::TerminalModule,
     identity: terminal_psi::TerminalPsiIdentity,
@@ -48,13 +58,7 @@ pub(super) fn close_and_check_target_dependency_reach(
     unsafe_services: &semantic_vocabulary::dependency_reach::UnsafeServices,
     summary: &checked_program_to_psi::AcceptedTerminalSummary,
     audit: bool,
-) -> Result<
-    (
-        psi_provider_selections::logical_reach::ClosedLogicalProviderReach,
-        Vec<psi_provider_selections::dependency_reach::AdmittedUnsafeCall>,
-    ),
-    Vec<Diagnostic>,
-> {
+) -> Result<TargetDependencyReachOutcome, Vec<Diagnostic>> {
     let provider_reach =
         psi_provider_selections::logical_reach::ProviderReach::with_identity(module, identity);
     let entry = if !module.interfaces.program_entry_contracts.is_empty() {
@@ -126,12 +130,20 @@ pub(super) fn close_and_check_target_dependency_reach(
     let numeric_support = numeric_supports
         .iter()
         .find(|support| support.target == target);
-    let closed = provider_reach.close_roots_with_numeric_support(
-        target,
-        &demand_roots,
-        &selected,
-        numeric_support,
-    )?;
+    let mut normalized_demand_roots = demand_roots.clone();
+    if normalized_demand_roots.len() > 1 {
+        if !normalized_demand_roots.is_sorted() {
+            normalized_demand_roots.sort_unstable();
+        }
+        normalized_demand_roots.dedup();
+    }
+    let (closed, selected_covered_by_entries) = provider_reach
+        .close_roots_with_numeric_support_and_coverage(
+            target,
+            &demand_roots,
+            &selected,
+            numeric_support,
+        )?;
     let mut roots = demand_roots;
     if !selected.is_empty() {
         roots.extend(
@@ -158,24 +170,32 @@ pub(super) fn close_and_check_target_dependency_reach(
         unsafe_services,
         imported_calls: &imported_calls,
     };
-    let mut admitted_paths = Vec::new();
-    for root in roots {
-        admitted_paths.extend(
-            psi_provider_selections::dependency_reach::check_provider_reach(
-                &provider_reach,
-                semantic_vocabulary::TargetMachineCallable::Machine(root),
-                closed.bindings(),
-                Some(target),
-                source_reach,
-                if audit {
-                    psi_provider_selections::dependency_reach::Findings::PackageAudit
-                } else {
-                    psi_provider_selections::dependency_reach::Findings::Admission
-                },
-            )?,
-        );
-    }
-    Ok((closed, admitted_paths))
+    let entry_callables: Vec<semantic_vocabulary::TargetMachineCallable> = roots
+        .into_iter()
+        .map(semantic_vocabulary::TargetMachineCallable::Machine)
+        .collect();
+    let admitted_paths = psi_provider_selections::dependency_reach::check_provider_reach_roots(
+        &provider_reach,
+        &entry_callables,
+        closed.bindings(),
+        Some(target),
+        source_reach,
+        if audit {
+            psi_provider_selections::dependency_reach::Findings::PackageAudit
+        } else {
+            psi_provider_selections::dependency_reach::Findings::Admission
+        },
+    )?;
+    let analyses = provider_reach.into_reusable_analyses();
+    Ok(TargetDependencyReachOutcome {
+        closed,
+        admitted_paths,
+        demand_roots: normalized_demand_roots,
+        selected_requirements: selected,
+        selected_covered_by_entries,
+        numeric_support: numeric_support.cloned(),
+        analyses,
+    })
 }
 
 /// Resolve each ceiling against the declarations made by that edge's requester.
