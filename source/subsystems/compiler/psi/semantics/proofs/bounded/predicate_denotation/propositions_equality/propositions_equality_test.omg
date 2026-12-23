@@ -18,35 +18,129 @@ machine require_true(
     }
 }
 
+data TestEqArena {
+    h: |pe|::EqArenaHeader;
+    terms: [|pe|::EqTerm; 128];
+}
+
+machine test_identity_chain(
+    a: @mutable TestEqArena,
+    goal: u32,
+    types: @[u32],
+    evs: @[u32]
+) -> u32 {
+    mutable verts: [|pe|::IdVertSlot; 32];
+    mutable term_to_vert: [u32; 128];
+    mutable edges: [|pe|::IdEdgeSlot; 64];
+    mutable queue: [u32; 32];
+    mutable path: [|pe|::Equation; 32];
+    |pe|::identity_chain_evidence_slice(
+        @mutable a.h,
+        @mutable a.terms[..],
+        goal,
+        types,
+        evs,
+        @mutable verts[..],
+        @mutable term_to_vert[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        @mutable path[..]
+    )
+}
+
+machine test_closed_inhabitant(
+    a: @mutable TestEqArena,
+    goal: u32
+) -> u32 {
+    mutable inh_stack: [|pe|::InhFrame; 32];
+    mutable term_state: [u8; 128];
+    mutable term_val: [u32; 128];
+    |pe|::closed_inhabitant_slice(@mutable a.h, @mutable a.terms[..], goal, @mutable inh_stack[..], @mutable term_state[..], @mutable term_val[..])
+}
+
+machine test_closed_relation_refutation(
+    a: @mutable TestEqArena,
+    prem: u32,
+    ev: u32,
+    goal: u32
+) -> u32 {
+    mutable inh_stack: [|pe|::InhFrame; 32];
+    mutable term_state: [u8; 128];
+    mutable term_val: [u32; 128];
+    |pe|::closed_relation_refutation_slice(
+        @mutable a.h,
+        @mutable a.terms[..],
+        prem,
+        ev,
+        goal,
+        @mutable inh_stack[..],
+        @mutable term_state[..],
+        @mutable term_val[..]
+    )
+}
+
+machine test_oriented_coercion(
+    a: @mutable TestEqArena,
+    prem: u32,
+    goal: u32,
+    ev: u32,
+    budget: u32
+) -> |pe|::CoercionResult {
+    mutable frames: [|pe|::CoerceFrame; 64];
+    mutable memo: [u64; 64];
+    mutable inh_stack: [|pe|::InhFrame; 32];
+    mutable term_state: [u8; 128];
+    mutable term_val: [u32; 128];
+    mutable ref_p_stack: [u32; 64];
+    mutable ref_e_stack: [u32; 64];
+    mutable ref_visited: [bool8; 128];
+    |pe|::oriented_coercion_slice(
+        @mutable a.h,
+        @mutable a.terms[..],
+        prem,
+        goal,
+        ev,
+        budget,
+        @mutable frames[..],
+        @mutable memo[..],
+        @mutable inh_stack[..],
+        @mutable term_state[..],
+        @mutable term_val[..],
+        @mutable ref_p_stack[..],
+        @mutable ref_e_stack[..],
+        @mutable ref_visited[..]
+    )
+}
+
 public machine test_identity_graph_and_balanced_chain()
     satisfies PropositionsEqualityTests::run
     crashes? Trap {
-    mutable a: |pe|::EqArena;
-    |pe|::eq_arena_init(@mutable a);
+    mutable a: TestEqArena;
+    require_true(|pe|::eq_arena_header_init(@mutable a.h, @mutable a.terms[..]));
 
-    let int_ty: u32 = a.int_ty;
-    let x0: u32 = |pe|::mk_atom(@mutable a, 0u32);
-    let x1: u32 = |pe|::mk_atom(@mutable a, 1u32);
-    let x2: u32 = |pe|::mk_atom(@mutable a, 2u32);
-    let x3: u32 = |pe|::mk_atom(@mutable a, 3u32);
-    let x4: u32 = |pe|::mk_atom(@mutable a, 4u32);
+    let int_ty: u32 = a.h.int_ty;
+    let x0: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 0u32);
+    let x1: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 1u32);
+    let x2: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 2u32);
+    let x3: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 3u32);
+    let x4: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 4u32);
 
     // Mixed orientation chain: x1=x0, x1=x2, x3=x2, x3=x4, plus shortcut x0=x4? No, full 4-hop chain!
-    let eq01: u32 = |pe|::mk_id(@mutable a, int_ty, x1, x0);
-    let eq12: u32 = |pe|::mk_id(@mutable a, int_ty, x1, x2);
-    let eq23: u32 = |pe|::mk_id(@mutable a, int_ty, x3, x2);
-    let eq34: u32 = |pe|::mk_id(@mutable a, int_ty, x3, x4);
+    let eq01: u32 = |pe|::mk_id_slice(@mutable a.h, @mutable a.terms[..], int_ty, x1, x0);
+    let eq12: u32 = |pe|::mk_id_slice(@mutable a.h, @mutable a.terms[..], int_ty, x1, x2);
+    let eq23: u32 = |pe|::mk_id_slice(@mutable a.h, @mutable a.terms[..], int_ty, x3, x2);
+    let eq34: u32 = |pe|::mk_id_slice(@mutable a.h, @mutable a.terms[..], int_ty, x3, x4);
 
-    let ev01: u32 = |pe|::mk_atom(@mutable a, 100u32);
-    let ev12: u32 = |pe|::mk_atom(@mutable a, 101u32);
-    let ev23: u32 = |pe|::mk_atom(@mutable a, 102u32);
-    let ev34: u32 = |pe|::mk_atom(@mutable a, 103u32);
+    let ev01: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 100u32);
+    let ev12: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 101u32);
+    let ev23: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 102u32);
+    let ev34: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 103u32);
 
-    let goal04: u32 = |pe|::mk_id(@mutable a, int_ty, x0, x4);
-    let goal00: u32 = |pe|::mk_id(@mutable a, int_ty, x0, x0);
-    let goal_sym: u32 = |pe|::mk_id(@mutable a, int_ty, x0, x1);
+    let goal04: u32 = |pe|::mk_id_slice(@mutable a.h, @mutable a.terms[..], int_ty, x0, x4);
+    let goal00: u32 = |pe|::mk_id_slice(@mutable a.h, @mutable a.terms[..], int_ty, x0, x0);
+    let goal_sym: u32 = |pe|::mk_id_slice(@mutable a.h, @mutable a.terms[..], int_ty, x0, x1);
 
-    let sym_res: u32 = |pe|::symmetry_evidence(@mutable a, eq01, goal_sym, ev01);
+    let sym_res: u32 = |pe|::symmetry_evidence_slice(@mutable a.h, @mutable a.terms[..], eq01, goal_sym, ev01);
     require_true(sym_res != |pe|::INVALID_U32);
     match sym_res < 128u32 {
         true -> {
@@ -57,8 +151,8 @@ public machine test_identity_graph_and_balanced_chain()
         }
     };
 
-    let goal02: u32 = |pe|::mk_id(@mutable a, int_ty, x0, x2);
-    let tr_res: u32 = |pe|::transitivity_evidence(@mutable a, eq01, ev01, eq12, ev12, goal02);
+    let goal02: u32 = |pe|::mk_id_slice(@mutable a.h, @mutable a.terms[..], int_ty, x0, x2);
+    let tr_res: u32 = |pe|::transitivity_evidence_slice(@mutable a.h, @mutable a.terms[..], eq01, ev01, eq12, ev12, goal02);
     require_true(tr_res != |pe|::INVALID_U32);
     match tr_res < 128u32 {
         true -> {
@@ -80,7 +174,7 @@ public machine test_identity_graph_and_balanced_chain()
     evs[2u64] = ev23;
     evs[3u64] = ev34;
 
-    let refl_chain: u32 = |pe|::identity_chain_evidence(@mutable a, goal00, @types[..], @evs[..]);
+    let refl_chain: u32 = test_identity_chain(@mutable a, goal00, @types[..], @evs[..]);
     require_true(refl_chain != |pe|::INVALID_U32);
     match refl_chain < 128u32 {
         true -> {
@@ -92,9 +186,9 @@ public machine test_identity_graph_and_balanced_chain()
     };
 
     // Direct 1-edge fast path (forward hit returns ev12 directly; reversed hit returns TK_SYM).
-    let direct_fwd: u32 = |pe|::identity_chain_evidence(@mutable a, eq12, @types[..], @evs[..]);
+    let direct_fwd: u32 = test_identity_chain(@mutable a, eq12, @types[..], @evs[..]);
     require_true(direct_fwd == ev12);
-    let direct_rev: u32 = |pe|::identity_chain_evidence(@mutable a, goal_sym, @types[..], @evs[..]);
+    let direct_rev: u32 = test_identity_chain(@mutable a, goal_sym, @types[..], @evs[..]);
     require_true(direct_rev != |pe|::INVALID_U32);
     match direct_rev < 128u32 {
         true -> {
@@ -104,11 +198,11 @@ public machine test_identity_graph_and_balanced_chain()
             crash Trap;
         }
     };
-    let x_unlinked: u32 = |pe|::mk_atom(@mutable a, 99u32);
-    let goal_missing: u32 = |pe|::mk_id(@mutable a, int_ty, x0, x_unlinked);
-    require_true(|pe|::identity_chain_evidence(@mutable a, goal_missing, @types[..], @evs[..]) == |pe|::INVALID_U32);
+    let x_unlinked: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 99u32);
+    let goal_missing: u32 = |pe|::mk_id_slice(@mutable a.h, @mutable a.terms[..], int_ty, x0, x_unlinked);
+    require_true(test_identity_chain(@mutable a, goal_missing, @types[..], @evs[..]) == |pe|::INVALID_U32);
 
-    let chain_res: u32 = |pe|::identity_chain_evidence(@mutable a, goal04, @types[..], @evs[..]);
+    let chain_res: u32 = test_identity_chain(@mutable a, goal04, @types[..], @evs[..]);
     require_true(chain_res != |pe|::INVALID_U32);
     // Balanced 4-edge join: top node is TRANS(TRANS(sym(ev01), ev12), TRANS(sym(ev23), ev34)) -> mid is x2!
     match chain_res < 128u32 {
@@ -126,46 +220,46 @@ public machine test_identity_graph_and_balanced_chain()
 public machine test_order_rules_and_closed_inhabitants()
     satisfies PropositionsEqualityTests::run
     crashes? Trap {
-    mutable a: |pe|::EqArena;
-    |pe|::eq_arena_init(@mutable a);
+    mutable a: TestEqArena;
+    require_true(|pe|::eq_arena_header_init(@mutable a.h, @mutable a.terms[..]));
 
-    let int_ty: u32 = a.int_ty;
-    let x: u32 = |pe|::mk_atom(@mutable a, 10u32);
-    let y: u32 = |pe|::mk_atom(@mutable a, 11u32);
-    let z: u32 = |pe|::mk_atom(@mutable a, 12u32);
-    let n3: u32 = |pe|::mk_int_lit(@mutable a, 3i64);
-    let n7: u32 = |pe|::mk_int_lit(@mutable a, 7i64);
+    let int_ty: u32 = a.h.int_ty;
+    let x: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 10u32);
+    let y: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 11u32);
+    let z: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 12u32);
+    let n3: u32 = |pe|::mk_int_lit_slice(@mutable a.h, @mutable a.terms[..], 3i64);
+    let n7: u32 = |pe|::mk_int_lit_slice(@mutable a.h, @mutable a.terms[..], 7i64);
 
-    let lt_xy: u32 = |pe|::mk_lt(@mutable a, x, y);
-    let le_xy: u32 = |pe|::mk_le(@mutable a, x, y);
-    let le_yz: u32 = |pe|::mk_le(@mutable a, y, z);
-    let lt_xz: u32 = |pe|::mk_lt(@mutable a, x, z);
-    let eq_yx: u32 = |pe|::mk_id(@mutable a, int_ty, y, x);
-    let ev1: u32 = |pe|::mk_atom(@mutable a, 200u32);
-    let ev2: u32 = |pe|::mk_atom(@mutable a, 201u32);
+    let lt_xy: u32 = |pe|::mk_lt_slice(@mutable a.h, @mutable a.terms[..], x, y);
+    let le_xy: u32 = |pe|::mk_le_slice(@mutable a.h, @mutable a.terms[..], x, y);
+    let le_yz: u32 = |pe|::mk_le_slice(@mutable a.h, @mutable a.terms[..], y, z);
+    let lt_xz: u32 = |pe|::mk_lt_slice(@mutable a.h, @mutable a.terms[..], x, z);
+    let eq_yx: u32 = |pe|::mk_id_slice(@mutable a.h, @mutable a.terms[..], int_ty, y, x);
+    let ev1: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 200u32);
+    let ev2: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 201u32);
 
     // Weakening from < and from reversed =
-    let w1: u32 = |pe|::weakening_evidence(@mutable a, lt_xy, ev1, le_xy);
+    let w1: u32 = |pe|::weakening_evidence_slice(@mutable a.h, @mutable a.terms[..], lt_xy, ev1, le_xy);
     require_true(w1 != |pe|::INVALID_U32);
-    let w2: u32 = |pe|::weakening_evidence(@mutable a, eq_yx, ev1, le_xy);
+    let w2: u32 = |pe|::weakening_evidence_slice(@mutable a.h, @mutable a.terms[..], eq_yx, ev1, le_xy);
     require_true(w2 != |pe|::INVALID_U32);
 
     // Order transitivity: (x < y) + (y <= z) -> (x < z)
-    let ot: u32 = |pe|::order_transitivity_evidence(@mutable a, lt_xy, ev1, le_yz, ev2, lt_xz);
+    let ot: u32 = |pe|::order_transitivity_evidence_slice(@mutable a.h, @mutable a.terms[..], lt_xy, ev1, le_yz, ev2, lt_xz);
     require_true(ot != |pe|::INVALID_U32);
 
     // Order substitution on right endpoint using reversed equality z = y
-    let eq_zy: u32 = |pe|::mk_id(@mutable a, int_ty, z, y);
-    let os: u32 = |pe|::order_substitution_evidence(@mutable a, lt_xy, ev1, eq_zy, ev2, 1u8, lt_xz);
+    let eq_zy: u32 = |pe|::mk_id_slice(@mutable a.h, @mutable a.terms[..], int_ty, z, y);
+    let os: u32 = |pe|::order_substitution_evidence_slice(@mutable a.h, @mutable a.terms[..], lt_xy, ev1, eq_zy, ev2, 1u8, lt_xz);
     require_true(os != |pe|::INVALID_U32);
 
     // Closed inhabitant of (3 < 7) /\ ((7 < 3) \/ (3 <= 3))
-    let lt_37: u32 = |pe|::mk_lt(@mutable a, n3, n7);
-    let lt_73: u32 = |pe|::mk_lt(@mutable a, n7, n3);
-    let le_33: u32 = |pe|::mk_le(@mutable a, n3, n3);
-    let sum_rhs: u32 = |pe|::mk_tagged_sum(@mutable a, lt_73, le_33);
-    let conj: u32 = |pe|::mk_sigma(@mutable a, lt_37, sum_rhs);
-    let inh: u32 = |pe|::closed_inhabitant(@mutable a, conj);
+    let lt_37: u32 = |pe|::mk_lt_slice(@mutable a.h, @mutable a.terms[..], n3, n7);
+    let lt_73: u32 = |pe|::mk_lt_slice(@mutable a.h, @mutable a.terms[..], n7, n3);
+    let le_33: u32 = |pe|::mk_le_slice(@mutable a.h, @mutable a.terms[..], n3, n3);
+    let sum_rhs: u32 = |pe|::mk_tagged_sum_slice(@mutable a.h, @mutable a.terms[..], lt_73, le_33);
+    let conj: u32 = |pe|::mk_sigma_slice(@mutable a.h, @mutable a.terms[..], lt_37, sum_rhs);
+    let inh: u32 = test_closed_inhabitant(@mutable a, conj);
     require_true(inh != |pe|::INVALID_U32);
     match inh < 128u32 {
         true -> {
@@ -177,67 +271,67 @@ public machine test_order_rules_and_closed_inhabitants()
     };
 
     // Closed inhabitant of Pi((7 <= 3), Empty) via closed_relation_refutation_core
-    let le_73: u32 = |pe|::mk_le(@mutable a, n7, n3);
-    let empty_t: u32 = a.empty_ty;
-    let not_le_73: u32 = |pe|::mk_pi(@mutable a, le_73, empty_t);
-    let inh_not: u32 = |pe|::closed_inhabitant(@mutable a, not_le_73);
+    let le_73: u32 = |pe|::mk_le_slice(@mutable a.h, @mutable a.terms[..], n7, n3);
+    let empty_t: u32 = a.h.empty_ty;
+    let not_le_73: u32 = |pe|::mk_pi_slice(@mutable a.h, @mutable a.terms[..], le_73, empty_t);
+    let inh_not: u32 = test_closed_inhabitant(@mutable a, not_le_73);
     require_true(inh_not != |pe|::INVALID_U32);
 
     // Closed relation refutation of Pi((3 < 7), Empty) -> any goal
-    let not_lt_37: u32 = |pe|::mk_pi(@mutable a, lt_37, empty_t);
-    let refut_pi: u32 = |pe|::closed_relation_refutation(@mutable a, not_lt_37, ev1, lt_xz);
+    let not_lt_37: u32 = |pe|::mk_pi_slice(@mutable a.h, @mutable a.terms[..], lt_37, empty_t);
+    let refut_pi: u32 = test_closed_relation_refutation(@mutable a, not_lt_37, ev1, lt_xz);
     require_true(refut_pi != |pe|::INVALID_U32);
 }
 
 public machine test_oriented_coercion_and_memo()
     satisfies PropositionsEqualityTests::run
     crashes? Trap {
-    mutable a: |pe|::EqArena;
-    |pe|::eq_arena_init(@mutable a);
+    mutable a: TestEqArena;
+    require_true(|pe|::eq_arena_header_init(@mutable a.h, @mutable a.terms[..]));
 
-    let int_ty: u32 = a.int_ty;
-    let two_ty: u32 = a.two;
-    let t0: u32 = a.two_zero;
-    let t1: u32 = a.two_one;
-    let x: u32 = |pe|::mk_atom(@mutable a, 20u32);
-    let y: u32 = |pe|::mk_atom(@mutable a, 21u32);
-    let z: u32 = |pe|::mk_atom(@mutable a, 22u32);
-    let ev: u32 = |pe|::mk_atom(@mutable a, 300u32);
+    let int_ty: u32 = a.h.int_ty;
+    let two_ty: u32 = a.h.two;
+    let t0: u32 = a.h.two_zero;
+    let t1: u32 = a.h.two_one;
+    let x: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 20u32);
+    let y: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 21u32);
+    let z: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 22u32);
+    let ev: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 300u32);
 
     // Commute conjunction + flip equality: (x = y /\ y = z) -> (y = z /\ y = x)
-    let eq_xy: u32 = |pe|::mk_id(@mutable a, int_ty, x, y);
-    let eq_yx: u32 = |pe|::mk_id(@mutable a, int_ty, y, x);
-    let eq_yz: u32 = |pe|::mk_id(@mutable a, int_ty, y, z);
-    let prem: u32 = |pe|::mk_sigma(@mutable a, eq_xy, eq_yz);
-    let goal: u32 = |pe|::mk_sigma(@mutable a, eq_yz, eq_yx);
+    let eq_xy: u32 = |pe|::mk_id_slice(@mutable a.h, @mutable a.terms[..], int_ty, x, y);
+    let eq_yx: u32 = |pe|::mk_id_slice(@mutable a.h, @mutable a.terms[..], int_ty, y, x);
+    let eq_yz: u32 = |pe|::mk_id_slice(@mutable a.h, @mutable a.terms[..], int_ty, y, z);
+    let prem: u32 = |pe|::mk_sigma_slice(@mutable a.h, @mutable a.terms[..], eq_xy, eq_yz);
+    let goal: u32 = |pe|::mk_sigma_slice(@mutable a.h, @mutable a.terms[..], eq_yz, eq_yx);
 
-    let r1: |pe|::CoercionResult = |pe|::oriented_coercion(@mutable a, prem, goal, ev, 64u32);
+    let r1: |pe|::CoercionResult = test_oriented_coercion(@mutable a, prem, goal, ev, 64u32);
     require_true(r1.term_id != |pe|::INVALID_U32);
     require_true(r1.remaining_budget < 64u32);
 
     // Refutation inside conjunction: (Id(Two, 1, 0) /\ x = y) -> (y = z)
-    let bad_two: u32 = |pe|::mk_id(@mutable a, two_ty, t1, t0);
-    let prem_bad: u32 = |pe|::mk_sigma(@mutable a, bad_two, eq_xy);
-    let r2: |pe|::CoercionResult = |pe|::oriented_coercion(@mutable a, prem_bad, eq_yz, ev, 32u32);
+    let bad_two: u32 = |pe|::mk_id_slice(@mutable a.h, @mutable a.terms[..], two_ty, t1, t0);
+    let prem_bad: u32 = |pe|::mk_sigma_slice(@mutable a.h, @mutable a.terms[..], bad_two, eq_xy);
+    let r2: |pe|::CoercionResult = test_oriented_coercion(@mutable a, prem_bad, eq_yz, ev, 32u32);
     require_true(r2.term_id != |pe|::INVALID_U32);
 
     // Unprovable pair memoizes failure cleanly
-    let r3: |pe|::CoercionResult = |pe|::oriented_coercion(@mutable a, eq_xy, eq_yz, ev, 32u32);
+    let r3: |pe|::CoercionResult = test_oriented_coercion(@mutable a, eq_xy, eq_yz, ev, 32u32);
     require_true(r3.term_id == |pe|::INVALID_U32);
     require_true(r3.memo_fails >= 1u32);
 }
 
 machine fill_arena_to_limit(
-    a: @mutable |pe|::EqArena,
+    a: @mutable TestEqArena,
     limit: u32,
     atom_tag: u32,
     rem: u32
 )
     terminates by rem {
-    match rem == 0u32 || a.count >= limit {
+    match rem == 0u32 || a.h.count >= limit {
         true -> {},
         false -> {
-            let _id: u32 = |pe|::mk_atom(a, atom_tag);
+            let _id: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], atom_tag);
             fill_arena_to_limit(a, limit, atom_tag +% 1u32, rem - 1u32)
         }
     }
@@ -246,40 +340,40 @@ machine fill_arena_to_limit(
 public machine test_arena_exhaustion_fails_closed_without_invalid_children()
     satisfies PropositionsEqualityTests::run
     crashes? Trap {
-    mutable a: |pe|::EqArena;
-    |pe|::eq_arena_init(@mutable a);
+    mutable a: TestEqArena;
+    require_true(|pe|::eq_arena_header_init(@mutable a.h, @mutable a.terms[..]));
 
-    let int_ty: u32 = a.int_ty;
-    let x0: u32 = |pe|::mk_atom(@mutable a, 0u32);
-    let x1: u32 = |pe|::mk_atom(@mutable a, 1u32);
-    let x2: u32 = |pe|::mk_atom(@mutable a, 2u32);
-    let x3: u32 = |pe|::mk_atom(@mutable a, 3u32);
-    let eq01: u32 = |pe|::mk_id(@mutable a, int_ty, x0, x1);
-    let eq12: u32 = |pe|::mk_id(@mutable a, int_ty, x1, x2);
-    let eq23: u32 = |pe|::mk_id(@mutable a, int_ty, x2, x3);
-    let ev01: u32 = |pe|::mk_atom(@mutable a, 100u32);
-    let ev12: u32 = |pe|::mk_atom(@mutable a, 101u32);
-    let ev23: u32 = |pe|::mk_atom(@mutable a, 102u32);
-    let goal03: u32 = |pe|::mk_id(@mutable a, int_ty, x0, x3);
-    let le10: u32 = |pe|::mk_le(@mutable a, x1, x0);
+    let int_ty: u32 = a.h.int_ty;
+    let x0: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 0u32);
+    let x1: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 1u32);
+    let x2: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 2u32);
+    let x3: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 3u32);
+    let eq01: u32 = |pe|::mk_id_slice(@mutable a.h, @mutable a.terms[..], int_ty, x0, x1);
+    let eq12: u32 = |pe|::mk_id_slice(@mutable a.h, @mutable a.terms[..], int_ty, x1, x2);
+    let eq23: u32 = |pe|::mk_id_slice(@mutable a.h, @mutable a.terms[..], int_ty, x2, x3);
+    let ev01: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 100u32);
+    let ev12: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 101u32);
+    let ev23: u32 = |pe|::mk_atom_slice(@mutable a.h, @mutable a.terms[..], 102u32);
+    let goal03: u32 = |pe|::mk_id_slice(@mutable a.h, @mutable a.terms[..], int_ty, x0, x3);
+    let le10: u32 = |pe|::mk_le_slice(@mutable a.h, @mutable a.terms[..], x1, x0);
 
     // Fill arena to 127 slots: only 1 slot left, not enough for a 2-step balanced transitivity join or sym+weakening.
     fill_arena_to_limit(@mutable a, 127u32, 1000u32, 128u32);
-    require_true(a.count == 127u32);
+    require_true(a.h.count == 127u32);
 
     // Balanced join needs 2 TK_TRANS allocations; second fails -> must return INVALID_U32, never partial/corrupted evidence.
     let types: [u32; 3] = [eq01, eq12, eq23];
     let evs: [u32; 3] = [ev01, ev12, ev23];
-    let chain_res: u32 = |pe|::identity_chain_evidence(@mutable a, goal03, @types[..], @evs[..]);
+    let chain_res: u32 = test_identity_chain(@mutable a, goal03, @types[..], @evs[..]);
     require_true(chain_res == |pe|::INVALID_U32);
 
     // Now arena is at 128/128 (full): weakening from reversed equality (x0 = x1 -> x1 <= x0) must return INVALID_U32.
-    require_true(a.count == 128u32);
-    let weak_res: u32 = |pe|::weakening_evidence(@mutable a, eq01, ev01, le10);
+    require_true(a.h.count == 128u32);
+    let weak_res: u32 = |pe|::weakening_evidence_slice(@mutable a.h, @mutable a.terms[..], eq01, ev01, le10);
     require_true(weak_res == |pe|::INVALID_U32);
 
     // Interning a term with an INVALID_U32 child directly must also fail closed.
-    require_true(|pe|::mk_id(@mutable a, int_ty, x0, |pe|::INVALID_U32) == |pe|::INVALID_U32);
+    require_true(|pe|::mk_id_slice(@mutable a.h, @mutable a.terms[..], int_ty, x0, |pe|::INVALID_U32) == |pe|::INVALID_U32);
 }
 
 machine build_identity_chain_loop(
