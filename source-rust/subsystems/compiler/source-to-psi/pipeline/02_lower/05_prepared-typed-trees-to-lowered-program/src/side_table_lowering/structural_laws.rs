@@ -6842,7 +6842,8 @@ fn find_natural_order<'syntax>(
             continue;
         }
         if m.name.as_str(syntax) == "saturating_sub" {
-            candidates.insert(0, (sym.raw(), m));
+            candidates.push((sym.raw(), m));
+            candidates.rotate_right(1);
         } else {
             candidates.push((sym.raw(), m));
         }
