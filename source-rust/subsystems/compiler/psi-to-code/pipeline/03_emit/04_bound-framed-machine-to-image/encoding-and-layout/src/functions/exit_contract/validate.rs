@@ -396,6 +396,7 @@ pub(super) fn check_ordinary_exit_roster(
                 if !exact_control_privileged_exit {
                     validate_preservation_writes(
                         actual,
+                        &inputs.exits.unit_pool,
                         encoding_row,
                         &callee_saved,
                         &context.link_units,
@@ -437,11 +438,11 @@ pub(super) fn check_ordinary_exit_roster(
                         )?;
                     }
                 } else if let Control::HostedExitProcess { completion_edge } = control {
-                    if actual
-                        .unit_defs
-                        .as_slice()
+                    if inputs
+                        .exits
+                        .units(actual.unit_defs)
                         .iter()
-                        .chain(actual.unit_clobbers.as_slice())
+                        .chain(inputs.exits.units(actual.unit_clobbers))
                         .any(|unit| context.stack_units.contains(unit))
                         || transformed_implicit_writes_any(
                             encoding_row,
@@ -525,11 +526,11 @@ pub(super) fn check_ordinary_exit_roster(
                     let is_privileged_stop = actual.alternative.encoded.control
                         == MachineEncodedControlEffect::PrivilegedStopV1;
                     if !is_privileged_stop
-                        && (actual
-                            .unit_defs
-                            .as_slice()
+                        && (inputs
+                            .exits
+                            .units(actual.unit_defs)
                             .iter()
-                            .chain(actual.unit_clobbers.as_slice())
+                            .chain(inputs.exits.units(actual.unit_clobbers))
                             .any(|unit| context.stack_units.contains(unit))
                             || transformed_implicit_writes_any(
                                 encoding_row,

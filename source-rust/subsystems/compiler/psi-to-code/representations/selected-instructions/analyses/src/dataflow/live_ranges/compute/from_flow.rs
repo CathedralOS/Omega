@@ -27,11 +27,13 @@ pub struct FromFlowScratch {
     fixed_tail: Vec<u32>,
     fixed_nodes: Vec<(VirtualFixedConstraint, u32)>,
     scratch_live: Vec<VirtualRegisterId>,
+    edge_parameters: Vec<(selected_instructions::SelectedBlockId, usize)>,
     frag_open_end: Vec<u32>,
     frag_events: Vec<(u32, LiveRangeFragment)>,
     edge_events: Vec<(u32, LiveRangeEdgeConnector)>,
     frag_exit: Vec<u64>,
     frag_param: Vec<u64>,
+    arch_fast_unit_indices: Vec<u32>,
     arch_open_unit_end: Vec<u32>,
     arch_effect_indices: Vec<usize>,
     arch_high_unit_indices: Vec<u32>,
@@ -137,9 +139,13 @@ pub(crate) fn compute_function_from_flow_with_scratch(
 
     let (tied_pairs, early_clobbers) =
         derive_constraints_from_selected(function_index, selected, block_first_pos)?;
-    let edge_transfers = derive_edge_transfers_from_flow(function_index, selected, flow)?;
+    let edge_transfers = derive_edge_transfers_from_flow(
+        function_index,
+        selected,
+        flow,
+        &mut scratch.edge_parameters,
+    )?;
     let copy_affinities = super::copy_affinities::derive(function_index, selected)?;
-    let consecutive_tuples = super::copy_affinities::derive_consecutive_tuples(selected);
 
     scratch.observed_values.clear();
     let observed_values = &mut scratch.observed_values;
@@ -218,10 +224,15 @@ pub(crate) fn compute_function_from_flow_with_scratch(
     scratch.operand_counts.clear();
     scratch.operand_counts.resize(register_count, 0u32);
     let operand_counts = &mut scratch.operand_counts;
+    let mut consecutive_tuples = Vec::new();
     let mut total_occurrences = 0usize;
     if regs_identity {
         for block in &selected.blocks {
-            for instruction in block_instructions(block) {
+            for instruction in &block.instructions {
+                super::copy_affinities::push_consecutive_tuple(
+                    instruction,
+                    &mut consecutive_tuples,
+                );
                 for operand in &instruction.operands {
                     let idx = operand.virtual_register.0 as usize;
                     if idx < register_count {
@@ -230,10 +241,21 @@ pub(crate) fn compute_function_from_flow_with_scratch(
                     }
                 }
             }
+            for operand in &terminator_instruction(&block.terminator).operands {
+                let idx = operand.virtual_register.0 as usize;
+                if idx < register_count {
+                    operand_counts[idx] += 1;
+                    total_occurrences += 1;
+                }
+            }
         }
     } else {
         for block in &selected.blocks {
-            for instruction in block_instructions(block) {
+            for instruction in &block.instructions {
+                super::copy_affinities::push_consecutive_tuple(
+                    instruction,
+                    &mut consecutive_tuples,
+                );
                 for operand in &instruction.operands {
                     if let Some(idx) = lookup_reg(operand.virtual_register) {
                         operand_counts[idx] += 1;
@@ -241,8 +263,15 @@ pub(crate) fn compute_function_from_flow_with_scratch(
                     }
                 }
             }
+            for operand in &terminator_instruction(&block.terminator).operands {
+                if let Some(idx) = lookup_reg(operand.virtual_register) {
+                    operand_counts[idx] += 1;
+                    total_occurrences += 1;
+                }
+            }
         }
     }
+    super::copy_affinities::finalize_consecutive_tuples(&mut consecutive_tuples);
 
     let mut virtual_rows = Vec::with_capacity(register_count);
     scratch.csr_cursors.clear();
@@ -620,6 +649,7 @@ pub(crate) fn compute_function_from_flow_with_scratch(
             flow,
             block_first_pos,
             &block_domains,
+            &mut scratch.arch_fast_unit_indices,
             &mut scratch.arch_open_unit_end,
             &mut scratch.arch_effect_indices,
             &mut scratch.arch_high_unit_indices,
@@ -885,6 +915,7 @@ fn derive_edge_transfers_from_flow(
     function_index: usize,
     selected: &SelectedFunction,
     flow: &FunctionFlow,
+    parameters_buf: &mut Vec<(selected_instructions::SelectedBlockId, usize)>,
 ) -> Result<Vec<EdgeRegisterTransfer>, LiveRangeError> {
     let any_edge_values = selected.blocks.iter().any(|block| {
         terminator_successors(&block.terminator)
@@ -895,7 +926,7 @@ fn derive_edge_transfers_from_flow(
         return Ok(Vec::new());
     }
     let mut rows = Vec::new();
-    let index = crate::liveness::edge_values::FunctionIndex::new(selected);
+    let index = crate::liveness::edge_values::FunctionIndex::new_reusing(selected, parameters_buf);
     for block in &selected.blocks {
         for edge in terminator_successors(&block.terminator) {
             let target_idx =
@@ -928,6 +959,7 @@ fn derive_edge_transfers_from_flow(
             }
         }
     }
+    *parameters_buf = index.into_parameters_buf();
     rows.sort();
     Ok(rows)
 }
@@ -991,13 +1023,15 @@ fn register_fragments_from_flow(
                     continue;
                 }
                 let register = op.virtual_register;
-                if ops[..op_idx].iter().any(|prev| {
-                    prev.virtual_register == register
-                        && matches!(
-                            prev.access,
-                            RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                        )
-                }) {
+                if op_idx > 0
+                    && ops[..op_idx].iter().any(|prev| {
+                        prev.virtual_register == register
+                            && matches!(
+                                prev.access,
+                                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                            )
+                    })
+                {
                     continue;
                 }
                 if let Some(idx) = lookup_reg(register) {
@@ -1005,13 +1039,14 @@ fn register_fragments_from_flow(
                         open_end[idx] = after_end;
                     }
                     let also_used = op.access == RegisterOperandAccess::UseDef
-                        || ops.iter().any(|other| {
-                            other.virtual_register == register
-                                && matches!(
-                                    other.access,
-                                    RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-                                )
-                        });
+                        || (ops.len() > 1
+                            && ops.iter().any(|other| {
+                                other.virtual_register == register
+                                    && matches!(
+                                        other.access,
+                                        RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                                    )
+                            }));
                     if !also_used {
                         frag_events.push((
                             idx as u32,
@@ -1068,6 +1103,7 @@ fn architectural_units_from_flow(
     flow: &FunctionFlow,
     block_first_pos: &[u32],
     block_domains: &[BlockPointDomain],
+    fast_unit_indices: &mut Vec<u32>,
     open_unit_end: &mut Vec<u32>,
     unit_effect_indices: &mut Vec<usize>,
     high_unit_indices: &mut Vec<u32>,
@@ -1087,7 +1123,9 @@ fn architectural_units_from_flow(
     ),
     LiveRangeError,
 > {
-    let mut fast_unit_indices = [u32::MAX; RegisterMask::CAPACITY];
+    if fast_unit_indices.len() < RegisterMask::CAPACITY {
+        fast_unit_indices.resize(RegisterMask::CAPACITY, u32::MAX);
+    }
     high_unit_indices.clear();
     let mut rows = Vec::<ArchitecturalUnitLiveRange>::new();
     open_unit_end.clear();
@@ -1101,7 +1139,7 @@ fn architectural_units_from_flow(
     #[inline]
     fn ensure_row(
         unit: RegisterUnitId,
-        fast_unit_indices: &mut [u32; RegisterMask::CAPACITY],
+        fast_unit_indices: &mut [u32],
         high_unit_indices: &mut Vec<u32>,
         rows: &mut Vec<ArchitecturalUnitLiveRange>,
         open_unit_end: &mut Vec<u32>,
@@ -1154,7 +1192,7 @@ fn architectural_units_from_flow(
                 for unit_index in state.unit_entry_mask.iter_ones() {
                     ensure_row(
                         RegisterUnitId(unit_index),
-                        &mut fast_unit_indices,
+                        fast_unit_indices,
                         high_unit_indices,
                         &mut rows,
                         open_unit_end,
@@ -1166,7 +1204,7 @@ fn architectural_units_from_flow(
                     let index = usize::from(unit_index);
                     let slot = ensure_row(
                         RegisterUnitId(unit_index),
-                        &mut fast_unit_indices,
+                        fast_unit_indices,
                         high_unit_indices,
                         &mut rows,
                         open_unit_end,
@@ -1179,7 +1217,7 @@ fn architectural_units_from_flow(
             for &unit in &state.unit_entry {
                 ensure_row(
                     unit,
-                    &mut fast_unit_indices,
+                    fast_unit_indices,
                     high_unit_indices,
                     &mut rows,
                     open_unit_end,
@@ -1188,7 +1226,7 @@ fn architectural_units_from_flow(
             for &unit in &state.unit_exit {
                 let slot = ensure_row(
                     unit,
-                    &mut fast_unit_indices,
+                    fast_unit_indices,
                     high_unit_indices,
                     &mut rows,
                     open_unit_end,
@@ -1259,7 +1297,7 @@ fn architectural_units_from_flow(
                     {
                         let slot = ensure_row(
                             killed,
-                            &mut fast_unit_indices,
+                            fast_unit_indices,
                             high_unit_indices,
                             &mut rows,
                             open_unit_end,
@@ -1288,7 +1326,7 @@ fn architectural_units_from_flow(
                         live_low_words[word] |= bit;
                         let slot = ensure_row(
                             used,
-                            &mut fast_unit_indices,
+                            fast_unit_indices,
                             high_unit_indices,
                             &mut rows,
                             open_unit_end,
@@ -1298,7 +1336,7 @@ fn architectural_units_from_flow(
                 } else {
                     let slot = ensure_row(
                         used,
-                        &mut fast_unit_indices,
+                        fast_unit_indices,
                         high_unit_indices,
                         &mut rows,
                         open_unit_end,
@@ -1359,7 +1397,7 @@ fn architectural_units_from_flow(
                 } else {
                     let slot = ensure_row(
                         unit,
-                        &mut fast_unit_indices,
+                        fast_unit_indices,
                         high_unit_indices,
                         &mut rows,
                         open_unit_end,
@@ -1421,7 +1459,7 @@ fn architectural_units_from_flow(
                         seen_low_words[word] |= bit;
                         ensure_row(
                             unit,
-                            &mut fast_unit_indices,
+                            fast_unit_indices,
                             high_unit_indices,
                             &mut rows,
                             open_unit_end,
@@ -1432,7 +1470,7 @@ fn architectural_units_from_flow(
                         }
                         ensure_row(
                             unit,
-                            &mut fast_unit_indices,
+                            fast_unit_indices,
                             high_unit_indices,
                             &mut rows,
                             open_unit_end,
@@ -1468,7 +1506,7 @@ fn architectural_units_from_flow(
                 for unit_index in entry_mask.iter_ones() {
                     let slot = ensure_row(
                         RegisterUnitId(unit_index),
-                        &mut fast_unit_indices,
+                        fast_unit_indices,
                         high_unit_indices,
                         &mut rows,
                         open_unit_end,
@@ -1490,7 +1528,7 @@ fn architectural_units_from_flow(
                 for &unit in unit_live {
                     let slot = ensure_row(
                         unit,
-                        &mut fast_unit_indices,
+                        fast_unit_indices,
                         high_unit_indices,
                         &mut rows,
                         open_unit_end,
@@ -1501,6 +1539,12 @@ fn architectural_units_from_flow(
         }
     }
     let unit_count = rows.len();
+    for row in &rows {
+        let index = usize::from(row.unit.0);
+        if index < RegisterMask::CAPACITY {
+            fast_unit_indices[index] = u32::MAX;
+        }
+    }
     if unit_count == 0 {
         return Ok((rows, Box::new([]), Box::new([]), Box::new([])));
     }

@@ -12,47 +12,55 @@ pub(super) fn derive_consecutive_tuples(
     let mut tuples = Vec::new();
     for block in &selected.blocks {
         for instruction in &block.instructions {
-            // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for lane-group ops.
-            #[allow(clippy::wildcard_enum_match_arm)]
-            let (start_operand, count, expected_len) = match instruction.kind {
-                SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs
-                | SelectedInstructionKind::PackedInterleave3U8x16RegsToMem => {
-                    (1usize, 3usize, 4usize)
-                }
-                SelectedInstructionKind::PackedDeinterleave4U8x16MemToRegs
-                | SelectedInstructionKind::PackedInterleave4U8x16RegsToMem
-                | SelectedInstructionKind::PackedInterleave4U8x8RegsToMem => {
-                    (1usize, 4usize, 5usize)
-                }
-                SelectedInstructionKind::PackedTableLookup2U8x16Reg => (0usize, 2usize, 4usize),
-                _ => continue,
-            };
-            if instruction.operands.len() != expected_len {
-                continue;
-            }
-            let mut regs = [VirtualRegisterId(0); 4];
-            let mut distinct = true;
-            for i in 0..count {
-                let r = instruction.operands[start_operand + i].virtual_register;
-                if regs[..i].contains(&r) {
-                    distinct = false;
-                    break;
-                }
-                regs[i] = r;
-            }
-            if distinct {
-                tuples.push(ConsecutiveRegisterTuple {
-                    count: count as u8,
-                    registers: regs,
-                });
-            }
+            push_consecutive_tuple(instruction, &mut tuples);
         }
     }
+    finalize_consecutive_tuples(&mut tuples);
+    tuples
+}
+
+#[inline]
+pub(super) fn push_consecutive_tuple(
+    instruction: &selected_instructions::SelectedInstruction,
+    tuples: &mut Vec<ConsecutiveRegisterTuple>,
+) {
+    // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for lane-group ops.
+    #[allow(clippy::wildcard_enum_match_arm)]
+    let (start_operand, count, expected_len) = match instruction.kind {
+        SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs
+        | SelectedInstructionKind::PackedInterleave3U8x16RegsToMem => (1usize, 3usize, 4usize),
+        SelectedInstructionKind::PackedDeinterleave4U8x16MemToRegs
+        | SelectedInstructionKind::PackedInterleave4U8x16RegsToMem
+        | SelectedInstructionKind::PackedInterleave4U8x8RegsToMem => (1usize, 4usize, 5usize),
+        SelectedInstructionKind::PackedTableLookup2U8x16Reg => (0usize, 2usize, 4usize),
+        _ => return,
+    };
+    if instruction.operands.len() != expected_len {
+        return;
+    }
+    let mut regs = [VirtualRegisterId(0); 4];
+    let mut distinct = true;
+    for i in 0..count {
+        let r = instruction.operands[start_operand + i].virtual_register;
+        if regs[..i].contains(&r) {
+            distinct = false;
+            break;
+        }
+        regs[i] = r;
+    }
+    if distinct {
+        tuples.push(ConsecutiveRegisterTuple {
+            count: count as u8,
+            registers: regs,
+        });
+    }
+}
+
+pub(super) fn finalize_consecutive_tuples(tuples: &mut Vec<ConsecutiveRegisterTuple>) {
     if tuples.len() > 1 {
         tuples.sort_unstable();
         tuples.dedup();
     }
-    tuples
 }
 
 pub(super) fn derive(

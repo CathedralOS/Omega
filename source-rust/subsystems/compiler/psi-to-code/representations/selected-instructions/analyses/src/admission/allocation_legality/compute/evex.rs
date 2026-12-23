@@ -59,9 +59,15 @@ impl<'a> EvexVl<'a> {
         self.entry.get(index).copied()
     }
 
-    pub(crate) fn eligible(&self, index: usize) -> Vec<bool> {
+    pub(crate) fn eligible_into(
+        &self,
+        index: usize,
+        out: &mut Vec<bool>,
+        scratch: &mut Vec<Option<bool>>,
+    ) {
+        out.clear();
         let Some(entry) = self.entry_features(index) else {
-            return Vec::new();
+            return;
         };
         let function = &self.plan.functions[index];
         let features = entry.with_implied();
@@ -82,19 +88,31 @@ impl<'a> EvexVl<'a> {
                 &[],
             );
             let Ok(Some(policies)) = policies else {
-                return Vec::new();
+                return;
             };
             Some(analyze_feature_availability(function, policies))
         } else if features.contains(Avx512vl) {
             None
         } else {
-            return Vec::new();
+            return;
         };
-        eligible_registers(function, |block| {
-            facts
-                .as_ref()
-                .map_or(features, |facts| facts.x86_features_at_block(block))
-        })
+        eligible_registers_into(
+            function,
+            |block| {
+                facts
+                    .as_ref()
+                    .map_or(features, |facts| facts.x86_features_at_block(block))
+            },
+            out,
+            scratch,
+        );
+    }
+
+    pub(crate) fn eligible(&self, index: usize) -> Vec<bool> {
+        let mut out = Vec::new();
+        let mut scratch = Vec::new();
+        self.eligible_into(index, &mut out, &mut scratch);
+        out
     }
 }
 
@@ -104,13 +122,27 @@ pub fn eligible_registers(
     function: &selected_instructions::SelectedFunction,
     features_at: impl Fn(selected_instructions::SelectedBlockId) -> X86FeatureSet,
 ) -> Vec<bool> {
+    let mut out = Vec::new();
+    let mut scratch = Vec::new();
+    eligible_registers_into(function, features_at, &mut out, &mut scratch);
+    out
+}
+
+fn eligible_registers_into(
+    function: &selected_instructions::SelectedFunction,
+    features_at: impl Fn(selected_instructions::SelectedBlockId) -> X86FeatureSet,
+    out: &mut Vec<bool>,
+    scratch: &mut Vec<Option<bool>>,
+) {
+    out.clear();
     let length = function
         .virtual_registers
         .iter()
         .map(|register| register.id.0 as usize + 1)
         .max()
         .unwrap_or(0);
-    let mut eligible = vec![None; length];
+    scratch.clear();
+    scratch.resize(length, None);
     for block in &function.blocks {
         let features = features_at(block.id);
         for instruction in block.instructions.iter().chain(std::iter::once(
@@ -118,18 +150,16 @@ pub fn eligible_registers(
         )) {
             let allowed = supports(features, instruction.kind);
             for operand in &instruction.operands {
-                let Some(slot) = eligible.get_mut(operand.virtual_register.0 as usize) else {
-                    return Vec::new();
+                let Some(slot) = scratch.get_mut(operand.virtual_register.0 as usize) else {
+                    return;
                 };
                 let admitted = allowed && operand.fixed_view.is_none();
                 *slot = Some(admitted && *slot != Some(false));
             }
         }
     }
-    eligible
-        .into_iter()
-        .map(|value| value == Some(true))
-        .collect()
+    out.reserve(length);
+    out.extend(scratch.iter().map(|&value| value == Some(true)));
 }
 
 pub(crate) fn supports(features: X86FeatureSet, kind: Kind) -> bool {

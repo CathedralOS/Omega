@@ -76,6 +76,24 @@ impl DeclaredFormRules {
         if self.executors.is_empty() {
             return Ok((Vec::new(), usage));
         }
+        let any_candidate = effects.blocks.iter().any(|block| {
+            block
+                .instructions
+                .iter()
+                .any(|inst| self.executors.iter().any(|rule| (rule.admits)(inst.kind)))
+        });
+        if !any_candidate {
+            let executions = self
+                .executors
+                .iter()
+                .map(|rule| PostAllocationMachineRuleExecution {
+                    optimization: rule.optimization,
+                    candidates: 0,
+                    actions: Vec::new(),
+                })
+                .collect();
+            return Ok((executions, usage));
+        }
         let successors = function_successors(function_index, selected)?;
         let executions = self
             .executors

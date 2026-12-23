@@ -40,11 +40,17 @@ pub(crate) struct FunctionIndex<'function> {
 
 impl<'function> FunctionIndex<'function> {
     pub fn new(function: &'function SelectedFunction) -> Self {
-        let mut parameters = function
-            .virtual_registers
-            .iter()
-            .enumerate()
-            .filter_map(|(position, register)| match register.origin {
+        let mut parameters = Vec::new();
+        Self::new_reusing(function, &mut parameters)
+    }
+
+    pub fn new_reusing(
+        function: &'function SelectedFunction,
+        parameters_buf: &mut Vec<(SelectedBlockId, usize)>,
+    ) -> Self {
+        parameters_buf.clear();
+        parameters_buf.extend(function.virtual_registers.iter().enumerate().filter_map(
+            |(position, register)| match register.origin {
                 VirtualRegisterOrigin::BlockParameter { block, .. } => Some((block, position)),
                 VirtualRegisterOrigin::ActivationOwner
                 | VirtualRegisterOrigin::InstructionScratch { .. }
@@ -55,17 +61,21 @@ impl<'function> FunctionIndex<'function> {
                 | VirtualRegisterOrigin::AbiTransport { .. }
                 | VirtualRegisterOrigin::EntryParameter { .. }
                 | VirtualRegisterOrigin::InstructionResult { .. } => None,
-            })
-            .collect::<Vec<_>>();
-        if parameters.len() > 1 {
-            parameters.sort_unstable();
+            },
+        ));
+        if parameters_buf.len() > 1 {
+            parameters_buf.sort_unstable();
         }
         Self {
             function,
             ids_are_positions: function.ids_are_positions(),
-            parameters,
+            parameters: std::mem::take(parameters_buf),
             instructions: std::sync::OnceLock::new(),
         }
+    }
+
+    pub fn into_parameters_buf(self) -> Vec<(SelectedBlockId, usize)> {
+        self.parameters
     }
 
     fn unique_instruction(

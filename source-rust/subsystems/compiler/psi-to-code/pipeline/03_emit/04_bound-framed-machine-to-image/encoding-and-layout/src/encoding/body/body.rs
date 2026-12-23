@@ -105,7 +105,12 @@ fn encode_program(
     input: machine_code::FramedMachineProgram,
     audit: bool,
 ) -> Result<machine_code::EncodedMachineProgram, OptimizedSelectedFormEncodingError> {
-    let artifact = compute(&input.instructions, &input.frame)?;
+    let artifact = compute(
+        &input.instructions,
+        &input.frame,
+        &input.frame_demands,
+        audit,
+    )?;
     let program = Arc::new(artifact);
     if audit {
         validate_current_selected_form_encoding(&input.instructions, &input.frame, &program)?;
@@ -154,11 +159,17 @@ fn parallel_drop_post_allocation_program(
 fn compute(
     input: &post_allocation_machine::PostAllocationMachineProgram,
     shared_frame: &Arc<TargetFrameLayoutPlan>,
+    demands: &Arc<machine_code::frame_demands::MachineFrameDemands>,
+    audit: bool,
 ) -> Result<SelectedFormEncoding, OptimizedSelectedFormEncodingError> {
     let frame = Some(&**shared_frame);
     let machine = &input.machine;
     let physical = input.physical();
-    frame_address::validate_frame_root(machine, frame)?;
+    frame_address::validate_frame_root_with_demands(
+        machine,
+        frame,
+        (!audit).then_some(demands.as_ref()),
+    )?;
     if machine.physical_register_model != physical.identity() {
         return Err(OptimizedSelectedFormEncodingError::PhysicalModelMismatch);
     }
@@ -194,6 +205,7 @@ fn encode_functions(
             {
                 return Err(OptimizedSelectedFormEncodingError::FunctionRosterMismatch);
             }
+            let slot_order = frame_address::FunctionSlotOrder::of(machine_function, geometry);
             for (block, machine_block) in function.blocks.iter().zip(&machine_function.blocks) {
                 if block.id != machine_block.block
                     || block.instructions.len() + 1 != machine_block.instructions.len()
@@ -209,10 +221,11 @@ fn encode_functions(
                     if operation.id != machine_instruction.instruction {
                         return Err(OptimizedSelectedFormEncodingError::InstructionRosterMismatch);
                     }
-                    let address = frame_address::resolve_and_validate_with_geometry(
+                    let address = frame_address::resolve_and_validate_with_geometry_ordered(
                         machine_function,
                         geometry,
                         machine_instruction,
+                        Some(slot_order),
                     )?;
                     local_rows.push(row_encoding::encode_row_with_control_forms(
                         target,

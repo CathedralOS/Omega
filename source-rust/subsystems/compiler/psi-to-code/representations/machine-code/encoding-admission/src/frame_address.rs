@@ -66,6 +66,20 @@ pub fn validate_frame_root(
     machine: &std::sync::Arc<PostAllocationMachinePlan>,
     frame: Option<&TargetFrameLayoutPlan>,
 ) -> Result<(), Error> {
+    validate_frame_root_with_demands(machine, frame, None)
+}
+
+/// Validates the frame root against `machine` and `frame`. When `demands` is
+/// supplied by the producer (non-audit builds), reuses its already-computed
+/// `local_overlays` after checking root and roster identity instead of
+/// recomputing CFG local-lifetime liveness a second time. When `demands` is
+/// `None` (audit / independent replay), recomputes overlays from scratch with
+/// one hoisted scratch workspace.
+pub fn validate_frame_root_with_demands(
+    machine: &std::sync::Arc<PostAllocationMachinePlan>,
+    frame: Option<&TargetFrameLayoutPlan>,
+    demands: Option<&machine_code::frame_demands::MachineFrameDemands>,
+) -> Result<(), Error> {
     let Some(frame) = frame else {
         return if machine.functions.iter().all(|function| {
             function.outgoing_arguments.is_empty() && function.local_storage_slots.is_empty()
@@ -83,6 +97,15 @@ pub fn validate_frame_root(
     {
         return Err(Error::ArtifactMismatch);
     }
+    if let Some(demands) = demands
+        && (!demands.plan.names(machine)
+            || demands.target != frame.target
+            || demands.register_environment != frame.register_environment
+            || demands.physical_register_model != frame.physical_register_model
+            || demands.functions.len() != frame.functions.len())
+    {
+        return Err(Error::ArtifactMismatch);
+    }
     // Windows ARM64 keeps preserved registers and the saved link register
     // between the outgoing area and the locals; elsewhere they sit above.
     let low_preservation = frame_admission::frame_layout::frame_unwind_policy(frame.target)
@@ -90,8 +113,26 @@ pub fn validate_frame_root(
             policy.preservation
                 == frame_admission::frame_layout::FramePreservationPlacement::BelowLocals
         });
-    for (row, source) in frame.functions.iter().zip(&machine.functions) {
-        validate_function_frame_root(row, source, machine, low_preservation)?;
+    let mut overlay_scratch = frame_admission::frame_layout::LocalOverlayScratch::default();
+    for (index, (row, source)) in frame.functions.iter().zip(&machine.functions).enumerate() {
+        let reused_overlays = match demands {
+            Some(demands) => {
+                let demand = &demands.functions[index];
+                if demand.machine != source.machine {
+                    return Err(Error::ArtifactMismatch);
+                }
+                Some(demand.local_overlays.as_slice())
+            }
+            None => None,
+        };
+        validate_function_frame_root(
+            row,
+            source,
+            machine,
+            low_preservation,
+            reused_overlays,
+            &mut overlay_scratch,
+        )?;
     }
     Ok(())
 }
@@ -101,6 +142,8 @@ fn validate_function_frame_root(
     source: &PostAllocationMachineFunction,
     machine: &PostAllocationMachinePlan,
     low_preservation: bool,
+    reused_overlays: Option<&[u32]>,
+    overlay_scratch: &mut frame_admission::frame_layout::LocalOverlayScratch,
 ) -> Result<(), Error> {
     if row.machine != source.machine
         || row.abi_stack_alignment_bytes == 0
@@ -138,10 +181,19 @@ fn validate_function_frame_root(
             return Err(Error::ArtifactMismatch);
         }
     } else {
-        let overlays = frame_admission::frame_layout::local_storage_overlays(
-            source,
-            machine.selected.function(source.machine),
-        );
+        let computed_overlays;
+        let overlays: &[u32] = match reused_overlays {
+            Some(overlays) => overlays,
+            None => {
+                computed_overlays =
+                    frame_admission::frame_layout::local_storage_overlays_with_scratch(
+                        source,
+                        machine.selected.function(source.machine),
+                        overlay_scratch,
+                    );
+                &computed_overlays
+            }
+        };
         let mut strictly_increasing = true;
         let mut gap = 0..0;
         for (index, (placed, local)) in row
@@ -278,13 +330,47 @@ fn unique<T>(entries: &[T], admits: impl Fn(&T) -> bool) -> Result<&T, Error> {
     Ok(only)
 }
 
+/// Precomputed monotonicity flags for one function's outgoing/local slot tables,
+/// letting `slot_region_ordered` binary-search directly without rescanning
+/// `is_sorted_by_key` on every frame instruction.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FunctionSlotOrder {
+    pub outgoing_sorted: bool,
+    pub local_sorted: bool,
+    pub frame_local_sorted: bool,
+}
+
+impl FunctionSlotOrder {
+    pub fn of(
+        function: &PostAllocationMachineFunction,
+        geometry: Option<&FunctionTargetFrameLayout>,
+    ) -> Self {
+        Self {
+            outgoing_sorted: function
+                .outgoing_arguments
+                .is_sorted_by_key(|entry| entry.id),
+            local_sorted: function
+                .local_storage_slots
+                .is_sorted_by_key(|entry| entry.id),
+            frame_local_sorted: geometry
+                .is_some_and(|row| row.local_storage_slots.is_sorted_by_key(|entry| entry.id)),
+        }
+    }
+}
+
 #[inline]
 fn unique_by_id<T, K: Ord + Copy>(
     rows: &[T],
     key: K,
+    known_sorted: Option<bool>,
     get_key: impl Fn(&T) -> K,
 ) -> Result<&T, Error> {
-    if rows.len() > 4 && rows.is_sorted_by_key(&get_key) {
+    let is_sorted = rows.len() > 4
+        && match known_sorted {
+            Some(sorted) => sorted,
+            None => rows.is_sorted_by_key(&get_key),
+        };
+    if is_sorted {
         let index = rows
             .binary_search_by_key(&key, &get_key)
             .map_err(|_| Error::ArtifactMismatch)?;
@@ -303,12 +389,26 @@ fn slot_region(
     geometry: &FunctionTargetFrameLayout,
     slot: FrameStorageSlotId,
 ) -> Result<(u64, u32, u64, bool), Error> {
+    slot_region_ordered(function, geometry, slot, None)
+}
+
+fn slot_region_ordered(
+    function: &PostAllocationMachineFunction,
+    geometry: &FunctionTargetFrameLayout,
+    slot: FrameStorageSlotId,
+    order: Option<FunctionSlotOrder>,
+) -> Result<(u64, u32, u64, bool), Error> {
     match slot {
         FrameStorageSlotId::ActivationBase | FrameStorageSlotId::Incoming { .. } => {
             Err(Error::ArtifactMismatch)
         }
         FrameStorageSlotId::Outgoing(id) => {
-            let entry = unique_by_id(&function.outgoing_arguments, id, |entry| entry.id)?;
+            let entry = unique_by_id(
+                &function.outgoing_arguments,
+                id,
+                order.map(|item| item.outgoing_sorted),
+                |entry| entry.id,
+            )?;
             Ok((
                 u64::from(entry.abi_stack_byte_offset),
                 entry.byte_size,
@@ -317,8 +417,18 @@ fn slot_region(
             ))
         }
         FrameStorageSlotId::Local(id) => {
-            let entry = unique_by_id(&function.local_storage_slots, id, |entry| entry.id)?;
-            let position = unique_by_id(&geometry.local_storage_slots, id, |entry| entry.id)?;
+            let entry = unique_by_id(
+                &function.local_storage_slots,
+                id,
+                order.map(|item| item.local_sorted),
+                |entry| entry.id,
+            )?;
+            let position = unique_by_id(
+                &geometry.local_storage_slots,
+                id,
+                order.map(|item| item.frame_local_sorted),
+                |entry| entry.id,
+            )?;
             if entry.byte_size != position.size_bytes
                 || entry.alignment != position.alignment_bytes
                 || position.frame_offset_bytes < geometry.outgoing_abi_area.byte_size
@@ -525,6 +635,15 @@ pub fn resolve_with_geometry(
     geometry: Option<&FunctionTargetFrameLayout>,
     instruction: &PostAllocationMachineInstruction,
 ) -> Result<Option<ResolvedPhysicalAddress>, Error> {
+    resolve_with_geometry_ordered(function, geometry, instruction, None)
+}
+
+fn resolve_with_geometry_ordered(
+    function: &PostAllocationMachineFunction,
+    geometry: Option<&FunctionTargetFrameLayout>,
+    instruction: &PostAllocationMachineInstruction,
+    order: Option<FunctionSlotOrder>,
+) -> Result<Option<ResolvedPhysicalAddress>, Error> {
     let Some(symbolic) = instruction.address() else {
         return Ok(None);
     };
@@ -615,7 +734,7 @@ pub fn resolve_with_geometry(
             if let (FrameSlotAccessKind::Address, FrameStorageSlotId::Local(id)) = (access, slot) {
                 check_address_loan(geometry, id)?;
             }
-            let (start, size, limit, local) = slot_region(function, geometry, slot)?;
+            let (start, size, limit, local) = slot_region_ordered(function, geometry, slot, order)?;
             let width = u32::from(access.direct_byte_width().unwrap_or(0));
             if (!local && byte_offset >= size)
                 || byte_offset.checked_add(width).is_none_or(|end| end > size)
@@ -657,10 +776,19 @@ pub fn resolve_and_validate_with_geometry(
     geometry: Option<&FunctionTargetFrameLayout>,
     instruction: &PostAllocationMachineInstruction,
 ) -> Result<Option<ResolvedPhysicalAddress>, Error> {
+    resolve_and_validate_with_geometry_ordered(function, geometry, instruction, None)
+}
+
+pub fn resolve_and_validate_with_geometry_ordered(
+    function: &PostAllocationMachineFunction,
+    geometry: Option<&FunctionTargetFrameLayout>,
+    instruction: &PostAllocationMachineInstruction,
+    order: Option<FunctionSlotOrder>,
+) -> Result<Option<ResolvedPhysicalAddress>, Error> {
     let Some(symbolic) = instruction.address() else {
         return Ok(None);
     };
-    let candidate = resolve_with_geometry(function, geometry, instruction)?;
+    let candidate = resolve_with_geometry_ordered(function, geometry, instruction, order)?;
     let Some(resolved) = candidate else {
         return Err(Error::ArtifactMismatch);
     };

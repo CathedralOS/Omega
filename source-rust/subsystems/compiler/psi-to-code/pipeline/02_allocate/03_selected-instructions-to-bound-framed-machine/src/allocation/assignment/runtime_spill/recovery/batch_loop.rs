@@ -452,23 +452,21 @@ fn recover_over_unsealed(
             .into_iter()
             .map(build_job)
             .map(|(func_idx, prog, facts, err, pending)| {
-                (
-                    func_idx,
-                    single_function::recover_with_callees(
-                        single_function::SingleFunctionRecoveryInput {
-                            function_index: func_idx,
-                            initial_program: prog,
-                            initial_facts: facts,
-                            initial_failure: err,
-                            pending_pressure: pending,
-                            environment,
-                            availability,
-                            budget,
-                        },
-                        callees,
-                        search,
-                    ),
-                )
+                let res = single_function::recover_with_callees(
+                    single_function::SingleFunctionRecoveryInput {
+                        function_index: func_idx,
+                        initial_program: prog,
+                        initial_facts: facts,
+                        initial_failure: err,
+                        pending_pressure: pending,
+                        environment,
+                        availability,
+                        budget,
+                    },
+                    callees,
+                    search,
+                );
+                (func_idx, res)
             })
             .collect();
         recovered.sort_unstable_by_key(|(func_idx, _)| *func_idx);

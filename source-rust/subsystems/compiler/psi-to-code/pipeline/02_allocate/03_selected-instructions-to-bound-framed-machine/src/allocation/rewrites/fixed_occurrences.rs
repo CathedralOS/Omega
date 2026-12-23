@@ -106,136 +106,140 @@ pub fn materialize_selected_fixed_occurrences(
     };
     let base_plan = source.selected_plan();
     let function_count = base_plan.functions.len();
-    let process_function =
-        |function_index: usize| -> Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError> {
-            let function = &base_plan.functions[function_index];
-            let mut operand_count = 0usize;
-            let mut transport_count = 0usize;
-            let mut scan_count = 0usize;
-            let mut constrained_operand_bound = 0usize;
-            let mut tie_steps = 0usize;
-            let mut any_tied = false;
-            for block in &function.blocks {
-                scan_count = scan_count
-                    .checked_add(block.instructions.len())
-                    .and_then(|total| total.checked_add(1))
+    let mut scratch = FixedOccurrenceScratch::default();
+    let process_function = |function_index: usize,
+                            scratch: &mut FixedOccurrenceScratch|
+     -> Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError> {
+        let function = &base_plan.functions[function_index];
+        let mut operand_count = 0usize;
+        let mut transport_count = 0usize;
+        let mut scan_count = 0usize;
+        let mut constrained_operand_bound = 0usize;
+        let mut tie_steps = 0usize;
+        let mut any_tied = false;
+        for block in &function.blocks {
+            scan_count = scan_count
+                .checked_add(block.instructions.len())
+                .and_then(|total| total.checked_add(1))
+                .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+            for successor in selected_instructions::terminator_successors(&block.terminator) {
+                transport_count = transport_count
+                    .checked_add(successor.bindings.len())
                     .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-                for successor in selected_instructions::terminator_successors(&block.terminator) {
+                if let Some(case) = &successor.structural_case {
                     transport_count = transport_count
-                        .checked_add(successor.bindings.len())
-                        .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-                    if let Some(case) = &successor.structural_case {
-                        transport_count = transport_count
-                            .checked_add(case.payloads.len())
-                            .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-                    }
-                }
-                let term = selected_instructions::terminator_instruction(&block.terminator);
-                for instruction in block.instructions.iter().chain(std::iter::once(term)) {
-                    let arity = instruction.operands.len();
-                    operand_count = operand_count
-                        .checked_add(arity)
-                        .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-                    let mut has_fixed = false;
-                    let mut ties = 0usize;
-                    for operand in &instruction.operands {
-                        has_fixed |= operand.fixed_view.is_some();
-                        if operand.tied_to.is_some() {
-                            ties += 1;
-                        }
-                    }
-                    if has_fixed {
-                        constrained_operand_bound = constrained_operand_bound
-                            .checked_add(arity)
-                            .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-                    }
-                    if ties > 0 {
-                        any_tied = true;
-                    }
-                    let step = arity
-                        .checked_mul(2)
-                        .and_then(|base| {
-                            if ties == 0 {
-                                Some(base)
-                            } else {
-                                base.checked_add(
-                                    ties.checked_mul(arity)?
-                                        .checked_mul(arity.checked_add(1)?)?
-                                        .checked_mul(2)?,
-                                )
-                            }
-                        })
-                        .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-                    tie_steps = tie_steps
-                        .checked_add(step)
+                        .checked_add(case.payloads.len())
                         .ok_or(FixedOccurrencesError::IdentityOverflow)?;
                 }
             }
-            let register_depth =
-                usize::BITS as usize - constrained_operand_bound.max(1).leading_zeros() as usize;
-            let settlement_steps = function
-                .blocks
-                .len()
-                .checked_mul(function.boundary_settlements.len())
-                .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-            let steps = scan_count
-                .checked_mul(10)
-                .and_then(|steps| {
-                    steps.checked_add(operand_count.checked_mul(register_depth.checked_add(16)?)?)
-                })
-                .and_then(|steps| {
-                    steps.checked_add(
-                        transport_count
-                            .checked_mul(register_depth.checked_mul(2)?.checked_add(4)?)?,
-                    )
-                })
-                .and_then(|steps| {
-                    steps.checked_add(
-                        function
-                            .virtual_registers
-                            .len()
-                            .checked_mul(register_depth.checked_add(4)?)?,
-                    )
-                })
-                .and_then(|steps| {
-                    steps.checked_add(
-                        constrained_operand_bound
-                            .checked_mul(register_depth.checked_mul(4)?.checked_add(12)?)?,
-                    )
-                })
-                .and_then(|steps| steps.checked_add(tie_steps))
-                .and_then(|steps| steps.checked_add(settlement_steps))
-                .and_then(|steps| steps.checked_add(function_count))
-                .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-            let required_budget = super::required_rewrite_budget(base_plan, function, budget)
-                .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-            let registers_len = function.virtual_registers.len();
-            super::charge_steps(
-                steps,
-                required_budget,
-                || FixedOccurrencesError::IdentityOverflow,
-                || FixedOccurrencesError::WorkBudgetExceeded {
-                    function: function_index,
-                    required: steps,
-                    limit: required_budget.validation_steps(),
-                    registers: registers_len,
-                    operands: operand_count,
-                    transports: transport_count,
-                    tie_steps,
-                    settlement_steps,
-                },
-            )?;
-            rewrite_function_with_counts(
-                function,
-                copy_rows,
-                constrained_operand_bound,
-                any_tied,
-                scan_count,
-                operand_count,
-            )
-        };
-    let updates: Vec<Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError>> =
-        (0..function_count).map(process_function).collect();
+            let term = selected_instructions::terminator_instruction(&block.terminator);
+            for instruction in block.instructions.iter().chain(std::iter::once(term)) {
+                let arity = instruction.operands.len();
+                operand_count = operand_count
+                    .checked_add(arity)
+                    .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+                let mut has_fixed = false;
+                let mut ties = 0usize;
+                for operand in &instruction.operands {
+                    has_fixed |= operand.fixed_view.is_some();
+                    if operand.tied_to.is_some() {
+                        ties += 1;
+                    }
+                }
+                if has_fixed {
+                    constrained_operand_bound = constrained_operand_bound
+                        .checked_add(arity)
+                        .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+                }
+                if ties > 0 {
+                    any_tied = true;
+                }
+                let step = arity
+                    .checked_mul(2)
+                    .and_then(|base| {
+                        if ties == 0 {
+                            Some(base)
+                        } else {
+                            base.checked_add(
+                                ties.checked_mul(arity)?
+                                    .checked_mul(arity.checked_add(1)?)?
+                                    .checked_mul(2)?,
+                            )
+                        }
+                    })
+                    .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+                tie_steps = tie_steps
+                    .checked_add(step)
+                    .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+            }
+        }
+        let register_depth =
+            usize::BITS as usize - constrained_operand_bound.max(1).leading_zeros() as usize;
+        let settlement_steps = function
+            .blocks
+            .len()
+            .checked_mul(function.boundary_settlements.len())
+            .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+        let steps = scan_count
+            .checked_mul(10)
+            .and_then(|steps| {
+                steps.checked_add(operand_count.checked_mul(register_depth.checked_add(16)?)?)
+            })
+            .and_then(|steps| {
+                steps.checked_add(
+                    transport_count.checked_mul(register_depth.checked_mul(2)?.checked_add(4)?)?,
+                )
+            })
+            .and_then(|steps| {
+                steps.checked_add(
+                    function
+                        .virtual_registers
+                        .len()
+                        .checked_mul(register_depth.checked_add(4)?)?,
+                )
+            })
+            .and_then(|steps| {
+                steps.checked_add(
+                    constrained_operand_bound
+                        .checked_mul(register_depth.checked_mul(4)?.checked_add(12)?)?,
+                )
+            })
+            .and_then(|steps| steps.checked_add(tie_steps))
+            .and_then(|steps| steps.checked_add(settlement_steps))
+            .and_then(|steps| steps.checked_add(function_count))
+            .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+        let required_budget = super::required_rewrite_budget(base_plan, function, budget)
+            .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+        let registers_len = function.virtual_registers.len();
+        super::charge_steps(
+            steps,
+            required_budget,
+            || FixedOccurrencesError::IdentityOverflow,
+            || FixedOccurrencesError::WorkBudgetExceeded {
+                function: function_index,
+                required: steps,
+                limit: required_budget.validation_steps(),
+                registers: registers_len,
+                operands: operand_count,
+                transports: transport_count,
+                tie_steps,
+                settlement_steps,
+            },
+        )?;
+        rewrite_function_with_counts(
+            function,
+            copy_rows,
+            constrained_operand_bound,
+            any_tied,
+            scan_count,
+            operand_count,
+            scratch,
+        )
+    };
+    let updates: Vec<Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError>> = (0
+        ..function_count)
+        .map(|function_index| process_function(function_index, &mut scratch))
+        .collect();
     let mut transformed = base_plan.clone();
     for (function_index, update) in updates.into_iter().enumerate() {
         if let Some(updated) = update? {
@@ -354,6 +358,7 @@ fn rewrite_function(
         .map(|block| block.instructions.len() + 1)
         .sum();
     let total_operands = function.blocks.total_operand_count().unwrap_or(0);
+    let mut scratch = FixedOccurrenceScratch::default();
     rewrite_function_with_counts(
         function,
         copy_rows,
@@ -361,6 +366,7 @@ fn rewrite_function(
         any_tied,
         total_instructions,
         total_operands,
+        &mut scratch,
     )
 }
 
@@ -371,6 +377,7 @@ fn rewrite_function_with_counts(
     any_tied: bool,
     total_instructions: usize,
     total_operands: usize,
+    scratch: &mut FixedOccurrenceScratch,
 ) -> Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError> {
     if constrained_operand_bound == 0 {
         if any_tied {
@@ -386,7 +393,8 @@ fn rewrite_function_with_counts(
         bounded_settlements(function)?;
         return Ok(None);
     }
-    let occurrences = local_occurrence_registers(function, total_instructions, total_operands)?;
+    let occurrences =
+        local_occurrence_registers(function, total_instructions, total_operands, scratch)?;
     if occurrences
         .registers
         .iter()
@@ -468,14 +476,41 @@ fn rewrite_function_with_counts(
                 new_instructions.len(),
             )
             .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+            let prepared = prepared_instructions
+                .next()
+                .ok_or(FixedOccurrencesError::SourceMismatch)?;
+            let inst_has_non_local =
+                occurrences
+                    .instruction_operands(prepared)
+                    .iter()
+                    .any(|&slot| {
+                        slot != NO_ROSTER_INDEX
+                            && occurrences
+                                .registers
+                                .get(slot as usize)
+                                .is_none_or(|occ| !occ.instruction_local)
+                    });
+            if !inst_has_non_local {
+                if original_inst.id != prepared.id
+                    || original_inst.operands.len() != prepared.operand_len as usize
+                {
+                    return Err(FixedOccurrencesError::SourceMismatch);
+                }
+                super::settlement_gaps::push_position(
+                    &mut positions,
+                    carries_settlements,
+                    new_instructions.len(),
+                )
+                .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+                new_instructions.push(original_inst.clone());
+                continue;
+            }
             let mut instruction = original_inst.clone();
             let (before, after) = materialize(
                 &mut instruction,
                 regs,
                 &occurrences,
-                prepared_instructions
-                    .next()
-                    .ok_or(FixedOccurrencesError::SourceMismatch)?,
+                prepared,
                 copy_rows,
                 &mut copies,
             )?;
@@ -918,13 +953,24 @@ fn take_identity(next: &mut u32) -> Result<u32, FixedOccurrencesError> {
 
 const NO_ROSTER_INDEX: u32 = u32::MAX;
 
-struct OccurrencePlan {
-    registers: Vec<PreparedOccurrenceRegister>, // Sorted by `VirtualRegisterId`, indexed by roster slot.
-    instructions: Vec<PreparedInstruction>, // One entry per body instruction + block terminator in CFG order.
-    prepared_operands: Vec<u32>, // Flat operand-to-roster-slot table (`NO_ROSTER_INDEX` when unconstrained).
+#[derive(Default)]
+struct FixedOccurrenceScratch {
+    selected_registers: Vec<VirtualRegisterId>,
+    operand_selected: Vec<bool>,
+    instruction_spans: Vec<(SelectedInstructionId, usize, usize)>,
+    dense_roster: Vec<u32>,
+    registers: Vec<PreparedOccurrenceRegister>,
+    instructions: Vec<PreparedInstruction>,
+    prepared_operands: Vec<u32>,
 }
 
-impl OccurrencePlan {
+struct OccurrencePlan<'a> {
+    registers: &'a [PreparedOccurrenceRegister], // Sorted by `VirtualRegisterId`, indexed by roster slot.
+    instructions: &'a [PreparedInstruction], // One entry per body instruction + block terminator in CFG order.
+    prepared_operands: &'a [u32], // Flat operand-to-roster-slot table (`NO_ROSTER_INDEX` when unconstrained).
+}
+
+impl OccurrencePlan<'_> {
     fn instruction_operands(&self, instruction: &PreparedInstruction) -> &[u32] {
         let start = instruction.operand_start as usize;
         &self.prepared_operands[start..start + instruction.operand_len as usize]
@@ -1024,43 +1070,53 @@ fn lookup_roster(
     }
 }
 
-fn local_occurrence_registers(
+fn local_occurrence_registers<'a>(
     function: &SelectedFunction,
     total_instructions: usize,
     total_operands: usize,
-) -> Result<OccurrencePlan, FixedOccurrencesError> {
-    let mut selected_registers = Vec::new();
-    let mut operand_selected = Vec::with_capacity(total_operands);
-    let mut instruction_spans = Vec::with_capacity(total_instructions);
+    scratch: &'a mut FixedOccurrenceScratch,
+) -> Result<OccurrencePlan<'a>, FixedOccurrencesError> {
+    scratch.selected_registers.clear();
+    scratch.operand_selected.clear();
+    scratch.operand_selected.reserve(total_operands);
+    scratch.instruction_spans.clear();
+    scratch.instruction_spans.reserve(total_instructions);
+    scratch.registers.clear();
+    scratch.instructions.clear();
+    scratch.prepared_operands.clear();
     for instruction in function.blocks.iter().flat_map(|block| {
         block.instructions.iter().chain(std::iter::once(
             selected_instructions::terminator_instruction(&block.terminator),
         ))
     }) {
-        let start = append_fixed_component(instruction, &mut operand_selected)?;
-        let components = &operand_selected[start..];
-        selected_registers.extend(
+        let start = append_fixed_component(instruction, &mut scratch.operand_selected)?;
+        let components = &scratch.operand_selected[start..];
+        scratch.selected_registers.extend(
             instruction
                 .operands
                 .iter()
                 .zip(components)
                 .filter_map(|(operand, &selected)| selected.then_some(operand.virtual_register)),
         );
-        instruction_spans.push((instruction.id, start, instruction.operands.len()));
+        scratch
+            .instruction_spans
+            .push((instruction.id, start, instruction.operands.len()));
     }
-    if selected_registers.is_empty() {
+    if scratch.selected_registers.is_empty() {
         return Ok(OccurrencePlan {
-            registers: Vec::new(),
-            instructions: Vec::new(),
-            prepared_operands: Vec::new(),
+            registers: &scratch.registers,
+            instructions: &scratch.instructions,
+            prepared_operands: &scratch.prepared_operands,
         });
     }
-    if selected_registers.len() > 1 {
-        selected_registers.sort_unstable();
-        selected_registers.dedup();
+    if scratch.selected_registers.len() > 1 {
+        scratch.selected_registers.sort_unstable();
+        scratch.selected_registers.dedup();
     }
-    let mut roster: Vec<_> = selected_registers
-        .into_iter()
+    let mut roster: Vec<_> = scratch
+        .selected_registers
+        .iter()
+        .copied()
         .map(|identity| (identity, false, OccurrenceReferences::new(), None))
         .collect();
     let dense_limit = function
@@ -1068,32 +1124,35 @@ fn local_occurrence_registers(
         .len()
         .saturating_mul(4)
         .saturating_add(256);
-    let dense_roster = roster
+    let dense_roster = if let Some(&max_id) = roster
         .last()
-        .map(|entry| entry.0.0 as usize)
-        .filter(|&max_id| max_id <= dense_limit && roster.len() < u32::MAX as usize)
-        .map(|max_id| {
-            let mut table = vec![u32::MAX; max_id + 1];
-            for (index, entry) in roster.iter().enumerate() {
-                table[entry.0.0 as usize] = index as u32;
-            }
-            table
-        });
+        .map(|entry| &entry.0.0)
+        .filter(|&&max_id| (max_id as usize) <= dense_limit && roster.len() < u32::MAX as usize)
+    {
+        scratch.dense_roster.clear();
+        scratch.dense_roster.resize(max_id as usize + 1, u32::MAX);
+        for (index, entry) in roster.iter().enumerate() {
+            scratch.dense_roster[entry.0.0 as usize] = index as u32;
+        }
+        Some(scratch.dense_roster.as_slice())
+    } else {
+        None
+    };
     for (source_index, register) in function.virtual_registers.iter().enumerate() {
-        if let Some(position) = lookup_roster(&roster, dense_roster.as_deref(), register.id) {
+        if let Some(position) = lookup_roster(&roster, dense_roster, register.id) {
             if roster[position].3.replace(source_index).is_some() {
                 return Err(FixedOccurrencesError::SourceMismatch);
             }
             roster[position].1 = register.entry_fixed_view.is_some();
         }
     }
-    let mut instruction_spans = instruction_spans.into_iter();
-    let mut instructions = Vec::with_capacity(total_instructions);
-    let mut prepared_operands = Vec::with_capacity(total_operands);
+    let mut instruction_spans = scratch.instruction_spans.iter().copied();
+    scratch.instructions.reserve(total_instructions);
+    scratch.prepared_operands.reserve(total_operands);
     for (block_index, block) in function.blocks.iter().enumerate() {
         for successor in selected_instructions::terminator_successors(&block.terminator) {
             let mut escape = |register| {
-                if let Some(index) = lookup_roster(&roster, dense_roster.as_deref(), register) {
+                if let Some(index) = lookup_roster(&roster, dense_roster, register) {
                     roster[index].1 = true;
                 }
             };
@@ -1127,16 +1186,15 @@ fn local_occurrence_registers(
             if identity != instruction.id || comp_len != instruction.operands.len() {
                 return Err(FixedOccurrencesError::SourceMismatch);
             }
-            let components = &operand_selected[comp_start..comp_start + comp_len];
-            let operand_start = u32::try_from(prepared_operands.len())
+            let components = &scratch.operand_selected[comp_start..comp_start + comp_len];
+            let operand_start = u32::try_from(scratch.prepared_operands.len())
                 .map_err(|_| FixedOccurrencesError::IdentityOverflow)?;
             let operand_len =
                 u32::try_from(comp_len).map_err(|_| FixedOccurrencesError::IdentityOverflow)?;
             for (operand_index, operand) in instruction.operands.iter().enumerate() {
-                let Some(index) =
-                    lookup_roster(&roster, dense_roster.as_deref(), operand.virtual_register)
+                let Some(index) = lookup_roster(&roster, dense_roster, operand.virtual_register)
                 else {
-                    prepared_operands.push(NO_ROSTER_INDEX);
+                    scratch.prepared_operands.push(NO_ROSTER_INDEX);
                     continue;
                 };
                 let encoded = if components[operand_index] {
@@ -1147,7 +1205,7 @@ fn local_occurrence_registers(
                 } else {
                     NO_ROSTER_INDEX
                 };
-                prepared_operands.push(encoded);
+                scratch.prepared_operands.push(encoded);
                 roster[index].2.push((
                     block_index,
                     position,
@@ -1157,7 +1215,7 @@ fn local_occurrence_registers(
                     destructive_prefix,
                 ));
             }
-            instructions.push(PreparedInstruction {
+            scratch.instructions.push(PreparedInstruction {
                 id: instruction.id,
                 operand_start,
                 operand_len,
@@ -1168,9 +1226,9 @@ fn local_occurrence_registers(
     if instruction_spans.next().is_some() {
         return Err(FixedOccurrencesError::SourceMismatch);
     }
-    let mut registers = Vec::with_capacity(roster.len());
+    scratch.registers.reserve(roster.len());
     for (register, escapes, references, index) in roster {
-        registers.push(PreparedOccurrenceRegister {
+        scratch.registers.push(PreparedOccurrenceRegister {
             id: register,
             source_index: index.ok_or(FixedOccurrencesError::SourceMismatch)?,
             instruction_local: false,
@@ -1218,16 +1276,17 @@ fn local_occurrence_registers(
         });
         if compatible && (references.len() > 1 || occurrence.3.access == RegisterOperandAccess::Def)
         {
-            registers
+            scratch
+                .registers
                 .last_mut()
                 .ok_or(FixedOccurrencesError::SourceMismatch)?
                 .instruction_local = true;
         }
     }
     Ok(OccurrencePlan {
-        registers,
-        instructions,
-        prepared_operands,
+        registers: &scratch.registers,
+        instructions: &scratch.instructions,
+        prepared_operands: &scratch.prepared_operands,
     })
 }
 

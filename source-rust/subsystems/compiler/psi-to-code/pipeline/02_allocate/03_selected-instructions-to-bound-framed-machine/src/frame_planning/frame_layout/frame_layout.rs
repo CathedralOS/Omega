@@ -231,6 +231,7 @@ fn function_layout(
     let contains_call = call_shadow_bytes.is_some();
     let shadow_bytes = call_shadow_bytes.unwrap_or(0);
     let mut outgoing_extent = u64::from(shadow_bytes);
+    let check_outgoing_pairwise = outgoing_arguments.len() <= 8;
     for (index, slot) in outgoing_arguments.iter().enumerate() {
         // Each call's own calling policy validates its stack offsets against its
         // own `shadow_bytes`; an authored policy on Windows x86-64 may use
@@ -254,24 +255,52 @@ fn function_layout(
                     .ok_or(TargetFrameLayoutError::GeometryOverflow)?,
             )
             .ok_or(TargetFrameLayoutError::GeometryOverflow)?;
-        // A slot id names one argument, and the arguments of one call must not
-        // share stack bytes.
-        let overlaps_earlier = outgoing_arguments[..index].iter().any(|earlier| {
-            earlier.id == slot.id
-                || (earlier.id.invocation_site == slot.id.invocation_site
-                    && earlier.abi_stack_byte_offset < end
-                    && u64::from(slot.abi_stack_byte_offset)
-                        < u64::from(earlier.abi_stack_byte_offset)
-                            + u64::from(
-                                earlier
-                                    .reserved_byte_size(call_site.stack_alignment_bytes)
-                                    .unwrap_or(u32::MAX),
-                            ))
-        });
-        if overlaps_earlier {
-            return Err(TargetFrameLayoutError::NonCanonicalLayout);
+        if check_outgoing_pairwise {
+            // A slot id names one argument, and the arguments of one call must not
+            // share stack bytes.
+            let overlaps_earlier = outgoing_arguments[..index].iter().any(|earlier| {
+                earlier.id == slot.id
+                    || (earlier.id.invocation_site == slot.id.invocation_site
+                        && earlier.abi_stack_byte_offset < end
+                        && u64::from(slot.abi_stack_byte_offset)
+                            < u64::from(earlier.abi_stack_byte_offset)
+                                + u64::from(
+                                    earlier
+                                        .reserved_byte_size(call_site.stack_alignment_bytes)
+                                        .unwrap_or(u32::MAX),
+                                ))
+            });
+            if overlaps_earlier {
+                return Err(TargetFrameLayoutError::NonCanonicalLayout);
+            }
         }
         outgoing_extent = outgoing_extent.max(u64::from(end));
+    }
+    if !check_outgoing_pairwise {
+        let mut by_id: Vec<_> = outgoing_arguments.iter().map(|slot| slot.id).collect();
+        by_id.sort_unstable();
+        if by_id.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(TargetFrameLayoutError::NonCanonicalLayout);
+        }
+        let mut spans: Vec<_> = outgoing_arguments
+            .iter()
+            .map(|slot| {
+                let start = u64::from(slot.abi_stack_byte_offset);
+                let end = start
+                    + u64::from(
+                        slot.reserved_byte_size(call_site.stack_alignment_bytes)
+                            .unwrap_or(u32::MAX),
+                    );
+                (slot.id.invocation_site, start, end)
+            })
+            .collect();
+        spans.sort_unstable();
+        if spans
+            .windows(2)
+            .any(|pair| pair[0].0 == pair[1].0 && pair[1].1 < pair[0].2)
+        {
+            return Err(TargetFrameLayoutError::NonCanonicalLayout);
+        }
     }
     let outgoing_abi_area = machine_code::OutgoingAbiFrameArea {
         byte_size: outgoing_extent,

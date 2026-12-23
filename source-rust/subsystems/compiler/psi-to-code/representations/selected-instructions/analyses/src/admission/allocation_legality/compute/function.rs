@@ -142,6 +142,13 @@ fn unchanged_point_limit(
     limit
 }
 
+/// Caller-owned reusable workspace for `compute_reusing_with_scratch`.
+#[derive(Default)]
+pub struct LegalityScratch {
+    write_points: Vec<LiveRangePoint>,
+    boundaries: Vec<LiveRangePoint>,
+}
+
 pub(crate) fn compute_reusing(
     function_index: usize,
     function: &FunctionLiveRanges,
@@ -151,6 +158,32 @@ pub(crate) fn compute_reusing(
     physical: &ValidatedPhysicalRegisterModel,
     reservations: &ValidatedRegisterReservationProfile,
     previous: Option<(&FunctionLiveRanges, &FunctionAllocationLegality)>,
+) -> Result<FunctionAllocationLegality, AllocationLegalityError> {
+    let mut scratch = LegalityScratch::default();
+    compute_reusing_with_scratch(
+        function_index,
+        function,
+        blocks,
+        evex_eligible,
+        availability,
+        physical,
+        reservations,
+        previous,
+        &mut scratch,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compute_reusing_with_scratch(
+    function_index: usize,
+    function: &FunctionLiveRanges,
+    blocks: &selected_instructions::SelectedBlocks,
+    evex_eligible: &[bool],
+    availability: &ValidatedAllocatorAvailability,
+    physical: &ValidatedPhysicalRegisterModel,
+    reservations: &ValidatedRegisterReservationProfile,
+    previous: Option<(&FunctionLiveRanges, &FunctionAllocationLegality)>,
+    scratch: &mut LegalityScratch,
 ) -> Result<FunctionAllocationLegality, AllocationLegalityError> {
     // Reuse is only sound when neither snapshot has early-clobber constraints
     // and the machine/register-count shape matches; otherwise fall back to a
@@ -230,8 +263,10 @@ pub(crate) fn compute_reusing(
                 .get((offset / 2) as usize)
                 .is_some_and(|instruction| instruction.kind.machine_callee().is_some())
     };
-    let mut write_points: Vec<LiveRangePoint> = Vec::new();
-    let mut boundaries: Vec<LiveRangePoint> = Vec::new();
+    let write_points = &mut scratch.write_points;
+    let boundaries = &mut scratch.boundaries;
+    write_points.clear();
+    boundaries.clear();
     let mut register_legality =
         |reg_index: usize,
          register: &selected_instructions::VirtualLiveRange|
@@ -303,8 +338,8 @@ pub(crate) fn compute_reusing(
                 entry_point,
                 candidates,
                 &after_direct_call,
-                &mut write_points,
-                &mut boundaries,
+                write_points,
+                boundaries,
             )?;
             let early_reg_slot = register.virtual_register.0 as usize;
             let early_slice = if early_reg_slot + 1 < early_offsets.len() {

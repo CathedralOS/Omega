@@ -18,6 +18,9 @@ use crate::{
 pub struct ReanalysisScratch {
     flow: liveness::compute::FlowScratch,
     from_flow: live_ranges::compute::FromFlowScratch,
+    legality: allocation_legality::compute::LegalityScratch,
+    evex_eligible: Vec<bool>,
+    evex_scratch: Vec<Option<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,16 +161,19 @@ impl PartialLegalityRecoveryFacts {
                     .map_err(RecoveryReanalysisError::Legality)?;
                 (Some(Arc::clone(cached)), None)
             } else {
-                match allocation_legality::compute::compute_function_reusing(
+                evex.eligible_into(index, &mut scratch.evex_eligible, &mut scratch.evex_scratch);
+                let res = allocation_legality::compute::compute_function_reusing_with_scratch(
                     index,
                     &ranges,
                     &function.blocks,
-                    &evex.eligible(index),
+                    &scratch.evex_eligible,
                     availability,
                     physical,
                     reservations,
                     None,
-                ) {
+                    &mut scratch.legality,
+                );
+                match res {
                     Ok(legality) => {
                         allocation_legality::validate::count_function(&legality, index)
                             .map_err(RecoveryReanalysisError::Legality)?;
@@ -549,15 +555,17 @@ impl UnsealedRecoveryFacts {
                     .zip(self.legality_functions.get(index))
                     .filter(|_| availability_unchanged)
                     .map(|(ranges, legality)| (ranges.as_ref(), legality.as_ref()));
-                let legality = allocation_legality::compute::compute_function_reusing(
+                evex.eligible_into(index, &mut scratch.evex_eligible, &mut scratch.evex_scratch);
+                let legality = allocation_legality::compute::compute_function_reusing_with_scratch(
                     index,
                     &ranges,
                     &function.blocks,
-                    &evex.eligible(index),
+                    &scratch.evex_eligible,
                     availability,
                     physical,
                     reservations,
                     prior,
+                    &mut scratch.legality,
                 )
                 .map_err(RecoveryReanalysisError::Legality)?;
                 allocation_legality::validate::count_function(&legality, index)
