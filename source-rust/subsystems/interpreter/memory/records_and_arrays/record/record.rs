@@ -83,7 +83,7 @@ impl TerminalExecution<'_> {
 
         let mut consumed = Vec::new();
         let mut claim_operands = Vec::new();
-        let mut frontier = self.live_affine_frontier.clone();
+        let mut frontier = None;
         let checked = self.program.package_sites()?;
         for (binding, declaration) in fields.iter().zip(declarations) {
             if binding.field != declaration.id || declaration.relevance.is_erased() {
@@ -180,11 +180,13 @@ impl TerminalExecution<'_> {
                         child
                             .append_memberships(&field_prefix, &mut value.projected_qualifications);
                     }
+                    let frontier_mut =
+                        frontier.get_or_insert_with(|| self.live_affine_frontier.clone());
                     if let Some(bytes) = self.prepare_constructor_byte_field(
                         declaration,
                         argument,
                         &child,
-                        &mut frontier,
+                        frontier_mut,
                         &mut consumed,
                     )? {
                         storage.stage_byte_field(
@@ -202,7 +204,7 @@ impl TerminalExecution<'_> {
                         && *field_type == declaration.field_type
                     {
                         let transfers_custody =
-                            self.stage_constructor_operand(argument, &mut frontier, &mut consumed)?;
+                            self.stage_constructor_operand(argument, frontier_mut, &mut consumed)?;
                         storage.stage_atomic_field(
                             self,
                             declaration,
@@ -224,7 +226,7 @@ impl TerminalExecution<'_> {
                         return Err(malformed());
                     }
                     let transfers_custody =
-                        self.stage_constructor_operand(argument, &mut frontier, &mut consumed)?;
+                        self.stage_constructor_operand(argument, frontier_mut, &mut consumed)?;
                     let home = StructuralRuntimePlace {
                         opaque_identity: value.opaque_identity,
                         path: vec![StructuralPathSegment::Field(declaration.identity)],
@@ -259,7 +261,15 @@ impl TerminalExecution<'_> {
                 )
             }),
         )?;
-        storage.publish_construction(self, result, value, &claim_operands, frontier, &consumed)?;
+        storage.publish_construction(
+            self,
+            result,
+            value,
+            &claim_operands,
+            frontier,
+            &consumed,
+            Some((None, fields)),
+        )?;
         self.local_structural_identities.commit_cursor(cursor);
         Ok(())
     }

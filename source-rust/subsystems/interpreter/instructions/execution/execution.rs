@@ -719,12 +719,14 @@ impl<'artifact> TerminalExecution<'artifact> {
                     crate::instructions::vm::CompiledTerminator::FastReturnStructural {
                         source,
                         expected_type,
+                        expected_qualifications,
                         multiplicity,
                         has_primitive_locals,
                         cleanup_actions,
                     } => self.try_execute_fast_return_structural(
                         *source,
                         *expected_type,
+                        expected_qualifications,
                         *multiplicity,
                         *has_primitive_locals,
                         cleanup_actions,
