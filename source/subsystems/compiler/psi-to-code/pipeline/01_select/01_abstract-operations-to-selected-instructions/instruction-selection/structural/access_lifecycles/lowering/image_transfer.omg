@@ -1,10 +1,4 @@
-// 1:1 port of Rust Stage 01 `instruction-selection/src/instruction_selection/selection/
-// structural/access_lifecycles/{access_lifecycles.rs, initialization.rs, relocation.rs, view.rs}`.
-//
-// Provides scalar image codec placement validation, aggregate & fixed-array image
-// chunk planning (including strided element padding), runtime index partitioning,
-// MoveOut/Initialize/View/Relocate contract decisions, and relocation disjointness.
-
+// Scalar image codec placement and aggregate image chunks.
 use model/lifecycle_model.omg as al;
 use model/resource_profile.omg as rp;
 
@@ -43,28 +37,6 @@ public data ImageChunk [copy] {
 public data AggregateChunksResult [copy] {
     ok: bool8;
     count: u64;
-}
-
-public data MoveOutResultSpec [copy] {
-    case_count: u64;
-    moved_field_count: u64;
-    owner_field_type: u64;
-    value_field_type: u64;
-    plan_storage_carrier: u64;
-    plan_schema: u64;
-}
-
-public data OperandPartitionResult [copy] {
-    ok: bool8;
-    consumed: u64;
-    remaining: u64;
-}
-
-public data InitScratchPlan [copy] {
-    ok: bool8;
-    scratch_bytes: u32;
-    staged_offset: u32;
-    decision: |al|::PlacementDecision;
 }
 
 public machine checked_align_up_u32(
@@ -432,36 +404,4 @@ public machine plan_aggregate_chunks(
                     }
             }
     }
-}
-
-// Mirrors `access_lifecycles.rs::operand_indices` (lines 258-273).
-public machine partition_operand_indices(
-    runtime_selector_count: u64,
-    remaining_indices: u64
-) -> OperandPartitionResult
-    reaches none {
-    match runtime_selector_count <= remaining_indices {
-        false -> OperandPartitionResult { ok: false, consumed: 0u64, remaining: remaining_indices },
-        true -> OperandPartitionResult {
-                ok: true,
-                consumed: runtime_selector_count,
-                remaining: remaining_indices - runtime_selector_count
-            }
-    }
-}
-
-// Mirrors `access_lifecycles.rs` MoveOut result validation (lines 108-137).
-public machine validate_move_out_result(
-    spec: MoveOutResultSpec
-) -> bool8
-    reaches none {
-    spec.case_count == 1u64 && spec.moved_field_count == 2u64 && spec.owner_field_type == spec.plan_storage_carrier && spec.value_field_type == spec.plan_schema
-}
-
-// Mirrors `view.rs` borrowed placement result check (lines 43-49).
-public machine validate_view_result_layout(
-    layout: |al|::ResultLayoutResult
-) -> bool8
-    reaches none {
-    layout.ok && layout.returned_kind == |al|::RETURNED_BORROWED && layout.ready_owner.byte_size == 8u32
 }
