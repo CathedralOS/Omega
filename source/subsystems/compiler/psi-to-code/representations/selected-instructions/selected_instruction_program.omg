@@ -137,8 +137,8 @@ public const MAX_SELECTED_BLOCKS: u64 = 2048u64;
 public const MAX_SCALAR_PARAMETERS: u64 = 64;
 
 public data CallArgumentSpan [copy] {
-    start: u64;
-    count: u64;
+    start: u16;
+    count: u16;
 }
 
 public data CallArguments {
@@ -153,11 +153,13 @@ public machine contains_arguments(
     table: @CallArguments,
     span: CallArgumentSpan
 ) -> bool8
-    ensures !result || (span.start <= table.vregs.length && span.count <= table.vregs.length - span.start) {
+    ensures !result || ((span.start as u64) <= table.vregs.length && (span.count as u64) <= table.vregs.length - (span.start as u64)) {
+    let start: u64 = span.start as u64;
+    let count: u64 = span.count as u64;
     transition {
-        span.start > table.vregs.length || span.count > table.vregs.length - span.start -> false,
-        table.count > table.vregs.length || span.start > table.count || span.count > table.count - span.start -> false,
-        _ -> span.count <= MAX_SCALAR_PARAMETERS
+        start > table.vregs.length || count > table.vregs.length - start -> false,
+        table.count > table.vregs.length || start > table.count || count > table.count - start -> false,
+        _ -> count <= MAX_SCALAR_PARAMETERS
     }
 }
 
@@ -189,16 +191,7 @@ public data TrappingInteger [copy] {
 }
 
 public data SelectedInstructionEntry [copy] {
-    literal: |literals|::Span;
-    // A nonzero extent requests a caller-owned, frame-local result slot.
-    result_storage_bytes: u16;
-    // Unlike the transient result area, each local gets its own slot.
-    local_storage_bytes: u16;
-    opcode: u8;
     trapping: TrappingInteger;
-    saturating: |arithmetic|::SaturatingForm;
-    word_extension: |arithmetic|::IntegerWordExtension;
-    register_class: u8;
     destination_vreg: u64;
     // A direct integer aggregate may occupy both ABI result registers.
     // Zero denotes an absent upper word, as with the scalar operand IDs.
@@ -206,16 +199,25 @@ public data SelectedInstructionEntry [copy] {
     source_left_vreg: u64;
     source_right_vreg: u64;
     immediate_value: u64;
+    call_target_id: u64;
+    memory_offset: u32;
+    logical_imm_bits: u32;
+    literal: |literals|::Span;
+    arguments: CallArgumentSpan;
+    // A nonzero extent requests a caller-owned, frame-local result slot.
+    result_storage_bytes: u16;
+    // Unlike the transient result area, each local gets its own slot.
+    local_storage_bytes: u16;
+    saturating: |arithmetic|::SaturatingForm;
+    word_extension: |arithmetic|::IntegerWordExtension;
+    opcode: u8;
+    register_class: u8;
     auxiliary_kind: u8;
     shift_amount: u8;
-    memory_offset: u32;
     memory_width_bytes: u8;
     memory_direct_offset_required: bool8;
     memory_offset_folded: bool8;
     logical_imm_encoded: bool8;
-    logical_imm_bits: u32;
-    call_target_id: u64;
-    arguments: CallArgumentSpan;
     reads_flags: bool8;
     writes_flags: bool8;
 }

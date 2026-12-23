@@ -99,7 +99,7 @@ public machine for_function(
                     span.count == 0 -> scan_insts(prog, cursor + 1, limit, next_acc),
                     !|selected_ir|::contains_arguments(@prog.arguments, span) -> LIMIT,
                     _ -> {
-                        let high: u64 = arguments(@prog.arguments.vregs[span.start..span.start + span.count], 0, next_acc);
+                        let high: u64 = arguments(@prog.arguments.vregs[(span.start as u64)..(span.start as u64) + (span.count as u64)], 0, next_acc);
                         scan_insts(prog, cursor + 1, limit, high)
                     }
                 }
