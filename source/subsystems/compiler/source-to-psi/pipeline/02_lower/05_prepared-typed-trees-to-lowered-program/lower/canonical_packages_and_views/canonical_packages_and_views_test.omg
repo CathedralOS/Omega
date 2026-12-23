@@ -50,50 +50,22 @@ public machine test_canonical_index_literals_and_associated_clauses()
     });
     assert_true(bad_lit.kind == 0u64);
 
-    let blank: |can|::AssociatedClause = |can|::empty_clause();
-    let empty_arr: [|can|::AssociatedClause; 8] = [blank, blank, blank, blank, blank, blank, blank, blank];
-    let r_empty: |can|::ClausesResult = |can|::associated_clauses(empty_arr, 0u64, 0u64);
+    mutable out_items: [|can|::AssociatedClause; 8];
+    mutable scratch_items: [|can|::AssociatedClause; 8];
+    let single_ok: [|can|::AssociatedClause; 1] = [|can|::AssociatedClause { order_key: 9u64, prop_id: 1u64, associated: 100u64, encodable: true }];
+    let r_empty: |can|::ClausesSliceResult = |can|::associated_clauses_into(@single_ok[0u64..0u64], @mutable out_items[..], @mutable scratch_items[..], 0u64);
     assert_true((r_empty.status == 0u64) && (r_empty.len == 0u64) && !r_empty.did_sort);
 
     // Single-element fast path validates encodable without sorting.
-    let single_ok: [|can|::AssociatedClause; 8] = [
-        |can|::AssociatedClause {
-            order_key: 9u64,
-            prop_id: 1u64,
-            associated: 100u64,
-            encodable: true
-        },
-        blank,
-        blank,
-        blank,
-        blank,
-        blank,
-        blank,
-        blank
-    ];
-    let r_single: |can|::ClausesResult = |can|::associated_clauses(single_ok, 1u64, 1u64);
+    let r_single: |can|::ClausesSliceResult = |can|::associated_clauses_into(@single_ok[..], @mutable out_items[..], @mutable scratch_items[..], 1u64);
     assert_true((r_single.status == 0u64) && (r_single.len == 1u64) && !r_single.did_sort);
 
-    let single_bad: [|can|::AssociatedClause; 8] = [
-        |can|::AssociatedClause {
-            order_key: 9u64,
-            prop_id: 1u64,
-            associated: 100u64,
-            encodable: false
-        },
-        blank,
-        blank,
-        blank,
-        blank,
-        blank,
-        blank,
-        blank
-    ];
-    let r_single_bad: |can|::ClausesResult = |can|::associated_clauses(single_bad, 1u64, 0u64);
+    let single_bad: [|can|::AssociatedClause; 1] = [|can|::AssociatedClause { order_key: 9u64, prop_id: 1u64, associated: 100u64, encodable: false }];
+    let r_single_bad: |can|::ClausesSliceResult = |can|::associated_clauses_into(@single_bad[..], @mutable out_items[..], @mutable scratch_items[..], 0u64);
     assert_true(r_single_bad.status == 1u64);
 
     // Multi-element with duplicate keys: Deduplicate keeps first-seen associated payload stably.
-    let multi: [|can|::AssociatedClause; 8] = [
+    let multi: [|can|::AssociatedClause; 4] = [
         |can|::AssociatedClause {
             order_key: 30u64,
             prop_id: 1u64,
@@ -117,20 +89,16 @@ public machine test_canonical_index_literals_and_associated_clauses()
             prop_id: 4u64,
             associated: 301u64,
             encodable: true
-        },
-        blank,
-        blank,
-        blank,
-        blank
+        }
     ];
-    let r_dedup: |can|::ClausesResult = |can|::associated_clauses(multi, 4u64, 0u64);
+    let r_dedup: |can|::ClausesSliceResult = |can|::associated_clauses_into(@multi[..], @mutable out_items[..], @mutable scratch_items[..], 0u64);
     assert_true((r_dedup.status == 0u64) && (r_dedup.len == 3u64) && r_dedup.did_sort);
-    assert_true((r_dedup.items[0u64].order_key == 10u64) && (r_dedup.items[0u64].associated == 201u64));
-    assert_true((r_dedup.items[1u64].order_key == 20u64) && (r_dedup.items[1u64].associated == 301u64));
-    assert_true((r_dedup.items[2u64].order_key == 30u64) && (r_dedup.items[2u64].associated == 101u64));
+    assert_true((out_items[0u64].order_key == 10u64) && (out_items[0u64].associated == 201u64));
+    assert_true((out_items[1u64].order_key == 20u64) && (out_items[1u64].associated == 301u64));
+    assert_true((out_items[2u64].order_key == 30u64) && (out_items[2u64].associated == 101u64));
 
     // Repeated::Refuse rejects duplicate keys with status 2.
-    let r_refuse: |can|::ClausesResult = |can|::associated_clauses(multi, 4u64, 1u64);
+    let r_refuse: |can|::ClausesSliceResult = |can|::associated_clauses_into(@multi[..], @mutable out_items[..], @mutable scratch_items[..], 1u64);
     assert_true(r_refuse.status == 2u64);
 }
 

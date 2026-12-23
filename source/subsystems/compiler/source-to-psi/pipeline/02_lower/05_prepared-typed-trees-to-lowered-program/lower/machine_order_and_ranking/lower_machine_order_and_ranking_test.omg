@@ -54,7 +54,24 @@ public machine test_wave_scheduler_and_outcomes()
         apply_outcome: |order|::outcome_local_only()
     };
 
-    let sum_a: |order|::ScheduleSummary = |order|::plan_then_apply_from_advance_outcomes(@specs[..], @deps[..], 3u64, 4u64);
+    mutable remaining_scratch: [u64; 16];
+    mutable wave_scratch: [u64; 16];
+    mutable next_scratch: [u64; 16];
+    mutable unapplied_scratch: [bool8; 16];
+    mutable mutated_scratch: [bool8; 16];
+    let res_a: |order|::PlanApplyIntoResult = |order|::plan_then_apply_from_advance_outcomes_into(
+        @specs[..],
+        @deps[..],
+        3u64,
+        4u64,
+        @mutable remaining_scratch[..],
+        @mutable wave_scratch[..],
+        @mutable next_scratch[..],
+        @mutable unapplied_scratch[..],
+        @mutable mutated_scratch[..]
+    );
+    assert_true(res_a.ok);
+    let sum_a: |order|::ScheduleSummary = res_a.summary;
     assert_true(sum_a.used_wave_mode);
     assert_true(sum_a.wave_count == 3u64);
     assert_true(sum_a.replan_count == 0u64);
@@ -81,7 +98,19 @@ public machine test_wave_scheduler_and_outcomes()
         read_len: 1u64,
         apply_outcome: |order|::outcome_affects_callers()
     };
-    let sum_b: |order|::ScheduleSummary = |order|::plan_then_apply_from_advance_outcomes(@specs[..], @deps[..], 3u64, 4u64);
+    let res_b: |order|::PlanApplyIntoResult = |order|::plan_then_apply_from_advance_outcomes_into(
+        @specs[..],
+        @deps[..],
+        3u64,
+        4u64,
+        @mutable remaining_scratch[..],
+        @mutable wave_scratch[..],
+        @mutable next_scratch[..],
+        @mutable unapplied_scratch[..],
+        @mutable mutated_scratch[..]
+    );
+    assert_true(res_b.ok);
+    let sum_b: |order|::ScheduleSummary = res_b.summary;
     assert_true(sum_b.used_wave_mode);
     assert_true(sum_b.wave_count == 3u64);
     assert_true(sum_b.replan_count == 1u64);
@@ -108,7 +137,19 @@ public machine test_wave_scheduler_and_outcomes()
         read_len: 1u64,
         apply_outcome: |order|::outcome_unchanged()
     };
-    let sum_c: |order|::ScheduleSummary = |order|::plan_then_apply_from_advance_outcomes(@cyc_specs[..], @cyc_deps[..], 2u64, 4u64);
+    let res_c: |order|::PlanApplyIntoResult = |order|::plan_then_apply_from_advance_outcomes_into(
+        @cyc_specs[..],
+        @cyc_deps[..],
+        2u64,
+        4u64,
+        @mutable remaining_scratch[..],
+        @mutable wave_scratch[..],
+        @mutable next_scratch[..],
+        @mutable unapplied_scratch[..],
+        @mutable mutated_scratch[..]
+    );
+    assert_true(res_c.ok);
+    let sum_c: |order|::ScheduleSummary = res_c.summary;
     assert_true(sum_c.used_wave_mode);
     assert_true(sum_c.wave_count == 2u64);
     assert_true(sum_c.applied_count == 2u64);
@@ -145,7 +186,24 @@ public machine test_sequential_fallback_and_walk_refusal()
         apply_outcome: |order|::outcome_analysis_invariant()
     };
 
-    let sum: |order|::ScheduleSummary = |order|::plan_then_apply_from_advance_outcomes(@specs[..], @deps[..], 3u64, 1u64);
+    mutable remaining_scratch: [u64; 16];
+    mutable wave_scratch: [u64; 16];
+    mutable next_scratch: [u64; 16];
+    mutable unapplied_scratch: [bool8; 16];
+    mutable mutated_scratch: [bool8; 16];
+    let res_seq: |order|::PlanApplyIntoResult = |order|::plan_then_apply_from_advance_outcomes_into(
+        @specs[..],
+        @deps[..],
+        3u64,
+        1u64,
+        @mutable remaining_scratch[..],
+        @mutable wave_scratch[..],
+        @mutable next_scratch[..],
+        @mutable unapplied_scratch[..],
+        @mutable mutated_scratch[..]
+    );
+    assert_true(res_seq.ok);
+    let sum: |order|::ScheduleSummary = res_seq.summary;
     assert_true(!sum.used_wave_mode);
     assert_true(sum.applied_count == 3u64);
     assert_true(sum.committed_edits == 3u64);
@@ -241,9 +299,11 @@ public machine test_same_rank_computation_and_purity()
         right_val: 0u64
     };
 
-    assert_true(|rank|::same_rank_computation(@nodes[..], 3u64, 4u64, 8u64).equal);
-    assert_true(!|rank|::same_rank_computation(@nodes[..], 3u64, 5u64, 8u64).equal);
-    assert_true(!|rank|::same_rank_computation(@nodes[..], 3u64, 4u64, 1u64).equal);
+    mutable stack_left: [u64; 16];
+    mutable stack_right: [u64; 16];
+    assert_true(|rank|::same_rank_computation_into(@nodes[..], 3u64, 4u64, 8u64, @mutable stack_left[..], @mutable stack_right[..]).equal);
+    assert_true(!|rank|::same_rank_computation_into(@nodes[..], 3u64, 5u64, 8u64, @mutable stack_left[..], @mutable stack_right[..]).equal);
+    assert_true(!|rank|::same_rank_computation_into(@nodes[..], 3u64, 4u64, 1u64, @mutable stack_left[..], @mutable stack_right[..]).equal);
 
     // Fixed bound checks.
     let rv_a: |rank|::RankValue = |rank|::RankValue { integer_type: 1u64, value_id: 3u64 };
@@ -381,9 +441,11 @@ public machine test_publish_rankings_fast_paths_and_comparisons()
     mutable succ_xfers: [|rank|::TransferRank; 16];
     mutable asm_xfers: [|rank|::TransferRank; 16];
     mutable edges: [|rank|::CycleEdge; 16];
+    mutable stack_left: [u64; 16];
+    mutable stack_right: [u64; 16];
 
     // 1. No block ranks -> early exit without building tables.
-    let s0: |rank|::PublishRankingSummary = |rank|::publish_rankings(
+    let s0: |rank|::PublishRankingSummary = |rank|::publish_rankings_into(
         @nodes[..],
         8u64,
         @block_ranks[..],
@@ -396,7 +458,9 @@ public machine test_publish_rankings_fast_paths_and_comparisons()
         @asm_xfers[..],
         0u64,
         @edges[..],
-        0u64
+        0u64,
+        @mutable stack_left[..],
+        @mutable stack_right[..]
     );
     assert_true(s0.ok && s0.early_exit_no_ranks && !s0.prepared_tables);
 
@@ -413,7 +477,7 @@ public machine test_publish_rankings_fast_paths_and_comparisons()
         has_rank: true,
         rank: |rank|::RankValue { integer_type: 1u64, value_id: 3u64 }
     };
-    let s1: |rank|::PublishRankingSummary = |rank|::publish_rankings(
+    let s1: |rank|::PublishRankingSummary = |rank|::publish_rankings_into(
         @nodes[..],
         8u64,
         @block_ranks[..],
@@ -426,7 +490,9 @@ public machine test_publish_rankings_fast_paths_and_comparisons()
         @asm_xfers[..],
         0u64,
         @edges[..],
-        0u64
+        0u64,
+        @mutable stack_left[..],
+        @mutable stack_right[..]
     );
     assert_true(s1.ok && s1.early_exit_no_cycles && !s1.prepared_tables);
 
@@ -449,7 +515,7 @@ public machine test_publish_rankings_fast_paths_and_comparisons()
     edges[1u64] = |rank|::CycleEdge { edge_id: 101u64, source_block: 1u64, target_block: 0u64 };
     edges[2u64] = |rank|::CycleEdge { edge_id: 102u64, source_block: 2u64, target_block: 0u64 };
 
-    let s2: |rank|::PublishRankingSummary = |rank|::publish_rankings(
+    let s2: |rank|::PublishRankingSummary = |rank|::publish_rankings_into(
         @nodes[..],
         8u64,
         @block_ranks[..],
@@ -462,7 +528,9 @@ public machine test_publish_rankings_fast_paths_and_comparisons()
         @asm_xfers[..],
         0u64,
         @edges[..],
-        3u64
+        3u64,
+        @mutable stack_left[..],
+        @mutable stack_right[..]
     );
     assert_true(s2.ok && s2.prepared_tables);
     assert_true(s2.strict_edges == 1u64);
@@ -477,7 +545,7 @@ public machine test_publish_rankings_fast_paths_and_comparisons()
         target_key: 1u64,
         rank: |rank|::RankValue { integer_type: 1u64, value_id: 5u64 }
     };
-    let s3: |rank|::PublishRankingSummary = |rank|::publish_rankings(
+    let s3: |rank|::PublishRankingSummary = |rank|::publish_rankings_into(
         @nodes[..],
         8u64,
         @block_ranks[..],
@@ -490,7 +558,9 @@ public machine test_publish_rankings_fast_paths_and_comparisons()
         @asm_xfers[..],
         1u64,
         @edges[..],
-        3u64
+        3u64,
+        @mutable stack_left[..],
+        @mutable stack_right[..]
     );
     assert_true(s3.ok);
     assert_true(s3.strict_edges == 2u64);
@@ -734,12 +804,10 @@ public machine test_same_rank_and_publish_rankings_into_unbounded()
     fill_rank_tree_30(@mutable nodes[..], 0u64, 0u64, 30u64, 7u64);
     fill_rank_tree_30(@mutable nodes[..], 31u64, 0u64, 61u64, 7u64);
 
-    // Legacy 16-slot `same_rank_computation` fails to match depth-30 expressions.
-    assert_true(!|rank|::same_rank_computation(@nodes[..], 0u64, 31u64, 256u64).equal);
-
-    // Caller-owned 64-slot stacks match cleanly.
+    // Caller-owned 64-slot stacks match cleanly; undersized 16-slot stacks fail closed on depth-30 expressions.
     mutable stack_l: [u64; 64];
     mutable stack_r: [u64; 64];
+    assert_true(!|entry|::same_rank_computation_into(@nodes[..], 0u64, 31u64, 256u64, @mutable stack_l[0u64..16u64], @mutable stack_r[0u64..16u64]).equal);
     assert_true(|entry|::same_rank_computation_into(@nodes[..], 0u64, 31u64, 256u64, @mutable stack_l[..], @mutable stack_r[..]).equal);
 
     // `publish_rankings_into` recognizes the equal transfer rank and marks the edge preserving.

@@ -1050,39 +1050,6 @@ public machine plan_then_apply_from_advance_outcomes_into(
     }
 }
 
-public machine plan_then_apply_from_advance_outcomes(
-    specs: @[MachineSpec],
-    deps: @[u64],
-    count: u64,
-    workers: u64
-) -> ScheduleSummary {
-    let available: u64 = match specs.length <= 16u64 {
-        true -> specs.length,
-        false -> 16u64
-    };
-    let clamped_count: u64 = match count <= available {
-        true -> count,
-        false -> available
-    };
-    mutable remaining: [u64; 16];
-    mutable wave: [u64; 16];
-    mutable next: [u64; 16];
-    mutable unapplied: [bool8; 16];
-    mutable mutated: [bool8; 16];
-    let res: PlanApplyIntoResult = plan_then_apply_from_advance_outcomes_into(
-        specs,
-        deps,
-        clamped_count,
-        workers,
-        @mutable remaining[..],
-        @mutable wave[..],
-        @mutable next[..],
-        @mutable unapplied[..],
-        @mutable mutated[..]
-    );
-    res.summary
-}
-
 // 1:1 mirror of Stage 05 `lower/machine_order.rs` dense `arena::IdSet<MachineId>`
 // tracking changed machines in O(1) without O(N^2) sorted-vector shifts.
 

@@ -46,13 +46,22 @@ public machine test_const_scope_preparation_and_duplicate_rejection()
     ];
     let empty_out: |cs|::ConstBindingOut = |cs|::ConstBindingOut { symbol: 0u64, value_id: 0u64, scalar_tag: 0u64 };
     mutable out: [|cs|::ConstBindingOut; 4] = [empty_out, empty_out, empty_out, empty_out];
+    mutable scratch_syms: [u64; 4];
 
     // Empty binders + 0 record binders -> needs_source_scope_clone == false!
-    let r_empty: |cs|::ConstPrepareResult = |cs|::prepare_const_scope(@formals[..], @binders[0u64..0u64], 0u64, 0u64, true, @mutable out[..]);
+    let r_empty: |cs|::ConstPrepareResult = |cs|::prepare_const_scope(
+        @formals[..],
+        @binders[0u64..0u64],
+        0u64,
+        0u64,
+        true,
+        @mutable out[..],
+        @mutable scratch_syms[..]
+    );
     assert_true(r_empty.status == |cs|::CS_OK && r_empty.binding_count == 0u64 && !r_empty.needs_source_scope_clone && r_empty.total_value_ids == 2u64);
 
     // Populated binders allocate 1 scalar binding + 1 non-scalar value ID.
-    let r_ok: |cs|::ConstPrepareResult = |cs|::prepare_const_scope(@formals[..], @binders[..], 0u64, 1u64, true, @mutable out[..]);
+    let r_ok: |cs|::ConstPrepareResult = |cs|::prepare_const_scope(@formals[..], @binders[..], 0u64, 1u64, true, @mutable out[..], @mutable scratch_syms[..]);
     assert_true(r_ok.status == |cs|::CS_OK && r_ok.binding_count == 1u64 && r_ok.needs_source_scope_clone);
     assert_true(out[0u64].symbol == 10u64 && out[0u64].value_id == 2u64 && out[0u64].scalar_tag == 64u64);
 
@@ -73,12 +82,16 @@ public machine test_const_scope_preparation_and_duplicate_rejection()
             scalar_tag: 64u64
         }
     ];
-    assert_true(|cs|::validate_const_binders(@dup_binders[..]) == |cs|::CS_FOREIGN);
+    assert_true(|cs|::validate_const_binders_with_scratch(@dup_binders[..], @mutable scratch_syms[..]) == |cs|::CS_FOREIGN);
 }
 
 public machine test_type_equations_topological_order_and_cycles()
     satisfies Stage05MachineConformersTests::run
     crashes? Trap {
+    mutable rigid_indices: [u64; 4];
+    mutable states: [u64; 4];
+    mutable stack_node: [u64; 8];
+    mutable stack_fin: [bool8; 8];
     mutable order: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     // Equation 0 (sym 100) depends on sym 200; Equation 1 (sym 200) has no deps -> order must be [1, 0].
     let eqs_dag: [|cs|::TypeEquationRow; 2] = [
@@ -102,7 +115,15 @@ public machine test_type_equations_topological_order_and_cycles()
         }
     ];
     let deps_dag: [u64; 1] = [200u64];
-    let t_dag: |cs|::TopoResult = |cs|::assume_type_equations(@eqs_dag[..], @deps_dag[..], @mutable order[..]);
+    let t_dag: |cs|::TopoResult = |cs|::assume_type_equations_with_scratch(
+        @eqs_dag[..],
+        @deps_dag[..],
+        @mutable rigid_indices[..],
+        @mutable states[..],
+        @mutable stack_node[..],
+        @mutable stack_fin[..],
+        @mutable order[..]
+    );
     assert_true(t_dag.status == |cs|::CS_OK && t_dag.order_count == 2u64 && order[0u64] == 1u64 && order[1u64] == 0u64);
 
     // Cycle: 100 -> 200 -> 100 -> CS_REJECTED.
@@ -127,12 +148,28 @@ public machine test_type_equations_topological_order_and_cycles()
         }
     ];
     let deps_cyc: [u64; 2] = [200u64, 100u64];
-    let t_cyc: |cs|::TopoResult = |cs|::assume_type_equations(@eqs_cyc[..], @deps_cyc[..], @mutable order[..]);
+    let t_cyc: |cs|::TopoResult = |cs|::assume_type_equations_with_scratch(
+        @eqs_cyc[..],
+        @deps_cyc[..],
+        @mutable rigid_indices[..],
+        @mutable states[..],
+        @mutable stack_node[..],
+        @mutable stack_fin[..],
+        @mutable order[..]
+    );
     assert_true(t_cyc.status == |cs|::CS_REJECTED);
 
     // Missing scope binder -> CS_FOREIGN; duplicate binder -> CS_REJECTED.
     let eqs_missing: [|cs|::TypeEquationRow; 1] = [|cs|::TypeEquationRow { param_valid: true, param_symbol: 100u64, param_in_scope: false, param_is_rigid: true, def_valid: true, dep_start: 0u64, dep_len: 0u64 }];
-    let t_miss: |cs|::TopoResult = |cs|::assume_type_equations(@eqs_missing[..], @deps_dag[0u64..0u64], @mutable order[..]);
+    let t_miss: |cs|::TopoResult = |cs|::assume_type_equations_with_scratch(
+        @eqs_missing[..],
+        @deps_dag[0u64..0u64],
+        @mutable rigid_indices[..],
+        @mutable states[..],
+        @mutable stack_node[..],
+        @mutable stack_fin[..],
+        @mutable order[..]
+    );
     assert_true(t_miss.status == |cs|::CS_FOREIGN);
 }
 
@@ -271,7 +308,8 @@ public machine test_machine_conformers_entrypoints_wiring()
     assert_true(!flags.inherit_requires && flags.inherit_ensures);
 
     let binders: [|cs|::ConstBinderRow; 1] = [|cs|::ConstBinderRow { symbol_valid: true, symbol: 10u64, is_named_scalar: true, is_declared: true, scalar_tag: 64u64 }];
-    assert_true(|entry|::validate_const_binders(@binders[..]) == |cs|::CS_OK);
+    mutable scratch_syms: [u64; 1];
+    assert_true(|entry|::validate_const_binders_with_scratch(@binders[..], @mutable scratch_syms[..]) == |cs|::CS_OK);
 }
 
 machine fill_const_binders_rev(
@@ -362,7 +400,15 @@ public machine test_unbounded_const_scope_and_type_equation_topo()
     // `prepare_const_scope` supports extra_scalar_binders beyond the legacy 100,000 cap.
     let formals: [|cs|::FormalShapeRow; 1] = [|cs|::FormalShapeRow { declared: true, erased: false, borrowed: false }];
     mutable out_binds: [|cs|::ConstBindingOut; 1];
-    let big_res: |cs|::ConstPrepareResult = |cs|::prepare_const_scope(@formals[..], @binders[0u64..0u64], 0u64, 500000u64, true, @mutable out_binds[..]);
+    let big_res: |cs|::ConstPrepareResult = |cs|::prepare_const_scope(
+        @formals[..],
+        @binders[0u64..0u64],
+        0u64,
+        500000u64,
+        true,
+        @mutable out_binds[..],
+        @mutable scratch_syms[..]
+    );
     assert_true(big_res.status == |cs|::CS_OK && big_res.total_value_ids == 500002u64);
 
     // 24-equation dependency chain 0 -> 1 -> ... -> 23 (> legacy 16-rigid cap).

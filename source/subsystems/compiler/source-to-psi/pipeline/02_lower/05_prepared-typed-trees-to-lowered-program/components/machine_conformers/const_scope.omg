@@ -107,30 +107,6 @@ public machine any_duplicate_pair_loop(
     }
 }
 
-// Fast-paths empty, single, and already-strictly-sorted binder rosters.
-public machine validate_const_binders(
-    binders: @[ConstBinderRow]
-) -> u64 {
-    match binders.length == 0u64 {
-        true -> CS_OK,
-        false -> {
-            let scan: u64 = has_invalid_or_dup_symbol_loop(binders, 0u64, 0u64, true);
-            match scan == 2u64 {
-                true -> CS_FOREIGN,
-                false ->
-                    match scan == 0u64 {
-                        true -> CS_OK,
-                        false ->
-                            match any_duplicate_pair_loop(binders, 0u64) {
-                                true -> CS_FOREIGN,
-                                false -> CS_OK
-                            }
-                    }
-            }
-        }
-    }
-}
-
 // O(N) fast-path + O(N log N) heapsort duplicate check using caller scratch.
 // Fails closed (`CS_FOREIGN`) if any binder symbol is invalid, duplicated, or
 // if `scratch_syms` is smaller than `binders`.
@@ -361,10 +337,11 @@ public machine prepare_const_scope(
     record_binder_count: u64,
     extra_scalar_binders: u64,
     has_declared_result: bool8,
-    out: @mutable [ConstBindingOut]
+    out: @mutable [ConstBindingOut],
+    scratch_syms: @mutable [u64]
 ) -> ConstPrepareResult
     ensures result.binding_count <= out.length {
-    match validate_const_binders(binders) != CS_OK {
+    match validate_const_binders_with_scratch(binders, scratch_syms) != CS_OK {
         true -> ConstPrepareResult {
                 status: CS_FOREIGN,
                 binding_count: 0u64,
@@ -772,33 +749,6 @@ public machine assume_type_equations_with_scratch(
                     }
                 }
             }
-        }
-    }
-}
-
-// O(1) empty fast path before collecting rigid type equations and topologically sorting them.
-public machine assume_type_equations(
-    eqs: @[TypeEquationRow],
-    dep_pool: @[u64],
-    order: @mutable [u64]
-) -> TopoResult
-    ensures result.order_count <= order.length {
-    match eqs.length == 0u64 {
-        true -> TopoResult { status: CS_OK, order_count: 0u64 },
-        false -> {
-            mutable rigid_indices: [u64; 16];
-            mutable states: [u64; 16];
-            mutable stack_node: [u64; 32];
-            mutable stack_fin: [bool8; 32];
-            assume_type_equations_with_scratch(
-                eqs,
-                dep_pool,
-                @mutable rigid_indices[..],
-                @mutable states[..],
-                @mutable stack_node[..],
-                @mutable stack_fin[..],
-                order
-            )
         }
     }
 }

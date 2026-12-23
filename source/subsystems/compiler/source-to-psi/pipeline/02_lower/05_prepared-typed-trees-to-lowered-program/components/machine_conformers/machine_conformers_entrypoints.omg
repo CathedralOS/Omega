@@ -13,31 +13,17 @@ public machine validate_declared_satisfies_edge(
     |cf|::validate_declared_satisfies_edge(spec)
 }
 
-public machine validate_const_binders(
-    binders: @[|cs|::ConstBinderRow]
-) -> u64 {
-    |cs|::validate_const_binders(binders)
-}
-
 public machine prepare_const_scope(
     formals: @[|cs|::FormalShapeRow],
     binders: @[|cs|::ConstBinderRow],
     record_binder_count: u64,
     extra_scalar_binders: u64,
     has_declared_result: bool8,
-    out: @mutable [|cs|::ConstBindingOut]
+    out: @mutable [|cs|::ConstBindingOut],
+    scratch_syms: @mutable [u64]
 ) -> |cs|::ConstPrepareResult
     ensures result.binding_count <= out.length {
-    |cs|::prepare_const_scope(formals, binders, record_binder_count, extra_scalar_binders, has_declared_result, out)
-}
-
-public machine assume_type_equations(
-    eqs: @[|cs|::TypeEquationRow],
-    dep_pool: @[u64],
-    order: @mutable [u64]
-) -> |cs|::TopoResult
-    ensures result.order_count <= order.length {
-    |cs|::assume_type_equations(eqs, dep_pool, order)
+    |cs|::prepare_const_scope(formals, binders, record_binder_count, extra_scalar_binders, has_declared_result, out, scratch_syms)
 }
 
 public machine validate_const_binders_with_scratch(
