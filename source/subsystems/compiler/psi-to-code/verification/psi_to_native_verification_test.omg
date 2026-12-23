@@ -27,7 +27,7 @@ use {installation_admission}/resources/ram.omg as inst_ram;
 use {installation_admission}/guards/arrival.omg as inst_arrival;
 use {installation_admission}/resources/cpu.omg as inst_cpu;
 use {native_provider_admission}/admission_and_handles.omg as prov_admission;
-use {native_provider_admission}/installation_and_bindings.omg as prov_install;
+use {provider_admission_source_evaluated_bindings}/source_evaluated_bindings.omg as seb;
 use {provider_admission_installation_and_bindings}/provider_installation_and_bindings.omg as catalog;
 use {provider_correspondence}/bodies.omg as prov_bodies;
 use {provider_correspondence}/boundary.omg as prov_boundary;
@@ -914,8 +914,30 @@ public machine test_installation_provider_and_binding_admission(
     mutable candidate_scratch: [|catalog|::CandidateRow; 0];
     mutable adapter_scratch: [|catalog|::SelectedAdapterRow; 0];
     mutable selected_providers: [|catalog|::CandidateRow; 1];
-    let exact_plans: [|prov_install|::ExactPlanRow; 1] = [|prov_install|::ExactPlanRow { req_id: 10u64, plan_fingerprint: 12345u64 }];
-    let supplied_imports: [|prov_install|::SuppliedImportRow; 1] = [|prov_install|::SuppliedImportRow { req_id: 10u64, plan_fingerprint: 12345u64 }];
+    let source_names: [|seb|::Name; 2] = [
+        |seb|::Name { start: 0, end: 0 },
+        |seb|::Name { start: 0, end: 7 }
+    ];
+    mutable source_digest: [u8; 32];
+    source_digest[0] = 31u8;
+    mutable source_locator: [u8; 32];
+    source_locator[0] = 20u8;
+    let source_plans: [|seb|::PlanRow; 1] = [|seb|::PlanRow { requirement: 1u32, commitment: source_digest, binding: |seb|::Binding::Import { locator_digest: source_locator, stack_bytes: 4096 } }];
+    let source_demands: [u32; 1] = [1u32];
+    mutable source_slots: [|seb|::Demand; 2];
+    mutable source_settlements: [|seb|::Settlement; 1];
+    mutable source_prepared: [|seb|::Settlement; 1];
+    match |seb|::prepare_source_evaluated_bindings(
+            "io::log",
+            @source_names[..],
+            @source_plans[..],
+            @source_demands[..],
+            @mutable source_slots[..],
+            @mutable source_settlements[..]
+        ) {
+        |seb|::Result::Prepared { count } -> require_true(count == 1),
+        _ -> require_true(false)
+    };
 
     let caller_id: u64 = 900u64;
     let body_id: |prov_callbacks|::CallbackBodyIdentity = |prov_callbacks|::CallbackBodyIdentity {
@@ -1136,8 +1158,13 @@ public machine test_installation_provider_and_binding_admission(
         @mutable candidate_scratch[..],
         @mutable adapter_scratch[..],
         @mutable selected_providers[..],
-        @exact_plans[..],
-        @supplied_imports[..],
+        "io::log",
+        @source_names[..],
+        @source_plans[..],
+        @source_demands[..],
+        @source_settlements[..],
+        @mutable source_slots[..],
+        @mutable source_prepared[..],
         corr_input,
         @corr_plans[..],
         @corr_prov[..],
@@ -1237,8 +1264,13 @@ public machine test_installation_provider_and_binding_admission(
         @mutable candidate_scratch[..],
         @mutable adapter_scratch[..],
         @mutable selected_providers[..],
-        @exact_plans[..],
-        @supplied_imports[..]
+        "io::log",
+        @source_names[..],
+        @source_plans[..],
+        @source_demands[..],
+        @source_settlements[..],
+        @mutable source_slots[..],
+        @mutable source_prepared[..]
     );
     require_true(!wrong_program.passed && wrong_program.status_code == |admission_verifier|::PROV_ADM_ERR_STATIC_INTERRUPTS && wrong_program.detail_code == |si|::SI_ERR_PROGRAM_MISMATCH);
 
@@ -1291,8 +1323,13 @@ public machine test_installation_provider_and_binding_admission(
         @mutable candidate_scratch[..],
         @mutable adapter_scratch[..],
         @mutable selected_providers[..],
-        @exact_plans[..],
-        @supplied_imports[..]
+        "io::log",
+        @source_names[..],
+        @source_plans[..],
+        @source_demands[..],
+        @source_settlements[..],
+        @mutable source_slots[..],
+        @mutable source_prepared[..]
     );
     require_true(!wrong_body.passed && wrong_body.status_code == |admission_verifier|::PROV_ADM_ERR_CALLBACK_ENTRY && wrong_body.detail_code == |ce|::STATUS_BODY_FORMALS_DRIFT as u32);
 

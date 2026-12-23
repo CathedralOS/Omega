@@ -438,7 +438,6 @@
 2 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/receipts/mechanisms.omg
 1 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/receipts/receipt.omg
 8 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/review_context/review_context.omg
-4 source/subsystems/compiler/psi-to-code/verification/provider-admission/bindings/source_evaluated_bindings/source_evaluated_bindings.omg
 9 source/subsystems/compiler/psi-to-code/verification/provider-admission/bindings/source_imports/source_imports.omg
 1 source/subsystems/compiler/psi-to-code/verification/provider-admission/cohorts/model/cohort_model.omg
 3 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/installed_interrupt_helpers/installed_interrupt_helpers.omg

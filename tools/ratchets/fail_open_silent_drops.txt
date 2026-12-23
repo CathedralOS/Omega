@@ -505,7 +505,6 @@
 5 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/receipts/receipt.omg
 12 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/review_context/review_context.omg
 15 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/terminal_authority_policy/terminal_authority_policy.omg
-11 source/subsystems/compiler/psi-to-code/verification/provider-admission/bindings/source_evaluated_bindings/source_evaluated_bindings.omg
 38 source/subsystems/compiler/psi-to-code/verification/provider-admission/bindings/source_imports/source_imports.omg
 19 source/subsystems/compiler/psi-to-code/verification/provider-admission/cohorts/checks/helpers.omg
 3 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/fixed_activations/fixed_activations.omg
@@ -514,7 +513,6 @@
 19 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/task_activations/task_activations.omg
 18 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/access_lifecycles/access_lifecycles.omg
 41 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/call_validation/call_validation.omg
-1 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation_and_bindings.omg
 4 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/callbacks/callback_roots.omg
 1 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/direct-boundaries/bindings.omg
 10 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/direct-boundaries/schemas.omg
