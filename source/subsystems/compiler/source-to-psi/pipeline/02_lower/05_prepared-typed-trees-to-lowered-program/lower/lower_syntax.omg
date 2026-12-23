@@ -16,6 +16,7 @@ use read/proofs/parameter_bounds.omg;
 use read/storage/record_storage.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
+use {compiler_foundation}/language-core/machine/cpu_features.omg;
 // Stage 05 translation cliff: lowers frozen `SyntaxTreeTables` + Stage 02/03/04
 // additive side-tables into flat SSA/CFG `LoweredProgram` IR.
 //
@@ -1760,6 +1761,110 @@ machine emit_byte_word(
     }
 }
 
+machine emit_cpu_supports(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    arguments: |rel|::PageHandleSpan,
+    val_map: @ExprValueMap,
+    program: @mutable |lpir|::LoweredProgram,
+    block: u32,
+    arch: u8,
+    result: u32,
+    start: u64,
+    end: u64
+) -> u32 {
+    let arg_handle: |rel|::PageHandle = argument_handle(tables, arguments, 0u32);
+    let arg_val: u32 = get_expr_val(val_map, arg_handle);
+    let variant_sym: u32 = match arg_val > 0u32 && (arg_val as u64) <= (program.inst_count as u64) && (arg_val as u64) <= program.insts.length {
+        true ->
+            match program.insts[(arg_val - 1u32) as u64].op == |lpir|::OP_CASE_INIT && program.insts[(arg_val - 1u32) as u64].imm_u64 <= 4294967295u64 {
+                true -> program.insts[(arg_val - 1u32) as u64].imm_u64 as u32,
+                false -> |rside|::SYMBOL_NONE
+            },
+        false -> |rside|::SYMBOL_NONE
+    };
+    let variant_slot: u64 = (variant_sym as u64) -| 1u64;
+    let name_id: u32 = match variant_sym > 0u32 && variant_slot < resolved.symbol_kind.length && variant_slot < resolved.symbol_name.length && resolved.symbol_kind[variant_slot] == |rside|::KIND_VARIANT {
+        true -> resolved.symbol_name[variant_slot],
+        false -> 0u32
+    };
+    let name_slot: u64 = (name_id as u64) -| 1u64;
+    transition {
+        arguments.count != 1u32 || result != |tside|::TYPE_BOOL || name_id == 0u32 || name_slot >= (resolved.names.count as u64) || name_slot >= |rside|::MAX_NAMES -> {
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, start, end, variant_sym);
+            |lpir|::VALUE_NONE
+        },
+        _ -> {
+            let name_start: u64 = resolved.names.starts[name_slot] as u64;
+            let name_len: u64 = resolved.names.lengths[name_slot] as u64;
+            let name_end: u64 = name_start +| name_len;
+            transition name_start <= name_end && name_end <= resolved.names.bytes.length {
+                false -> {
+                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, start, end, variant_sym);
+                    |lpir|::VALUE_NONE
+                },
+                true -> {
+                    let lookup: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_source_case(
+                        arch,
+                        @resolved.names.bytes[name_start..name_end]
+                    );
+                    transition lookup.found {
+                        false -> {
+                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, start, end, variant_sym);
+                            |lpir|::VALUE_NONE
+                        },
+                        true -> {
+                            let tags: |cpu_features|::CpuFeatureTags = |cpu_features|::cpu_feature_tags(lookup.value);
+                            |lpir|::append_inst(program, block, |lpir|::OP_CPU_SUPPORTS, result, tags.architecture_tag as u32, tags.feature_tag as u32, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_scalar_bit(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    arguments: |rel|::PageHandleSpan,
+    val_map: @ExprValueMap,
+    program: @mutable |lpir|::LoweredProgram,
+    block: u32,
+    aux: u8,
+    result: u32,
+    start: u64,
+    end: u64
+) -> u32 {
+    let word: u32 = match {
+        aux == |sealed|::SCALAR_BIT_TRAILING_ZEROS_U64 || aux == |sealed|::SCALAR_BIT_LEADING_ZEROS_U64 || aux == |sealed|::SCALAR_BIT_SWAP_BYTES_U64 ->
+            |tside|::TYPE_U64,
+        aux == |sealed|::SCALAR_BIT_TRAILING_ZEROS_U32 || aux == |sealed|::SCALAR_BIT_LEADING_ZEROS_U32 || aux == |sealed|::SCALAR_BIT_SWAP_BYTES_U32 ->
+            |tside|::TYPE_U32,
+        _ -> |tside|::TYPE_NONE
+    };
+    let bit_op: u32 = match {
+        aux == |sealed|::SCALAR_BIT_TRAILING_ZEROS_U64 || aux == |sealed|::SCALAR_BIT_TRAILING_ZEROS_U32 -> |lpir|::SCALAR_BIT_OP_TRAILING_ZEROS,
+        aux == |sealed|::SCALAR_BIT_LEADING_ZEROS_U64 || aux == |sealed|::SCALAR_BIT_LEADING_ZEROS_U32 -> |lpir|::SCALAR_BIT_OP_LEADING_ZEROS,
+        aux == |sealed|::SCALAR_BIT_SWAP_BYTES_U64 || aux == |sealed|::SCALAR_BIT_SWAP_BYTES_U32 -> |lpir|::SCALAR_BIT_OP_SWAP_BYTES,
+        _ -> 3u32
+    };
+    let arg_handle: |rel|::PageHandle = argument_handle(tables, arguments, 0u32);
+    let operand: u32 = get_expr_val(val_map, arg_handle);
+    transition {
+        word == |tside|::TYPE_NONE || bit_op > |lpir|::SCALAR_BIT_OP_SWAP_BYTES || arguments.count != 1u32 || result != word || operand == |lpir|::VALUE_NONE -> {
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, start, end, 0u32);
+            |lpir|::VALUE_NONE
+        },
+        land_integer_destination(tables, typed, prepared, arg_handle, operand, word, program) != word -> {
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, start, end, 0u32);
+            |lpir|::VALUE_NONE
+        },
+        _ -> |lpir|::append_inst(program, block, |lpir|::OP_SCALAR_BIT, result, bit_op, operand, 0u64)
+    }
+}
+
 machine emit_observation(
     tables: @|trees|::SyntaxTreeTables,
     arguments: |rel|::PageHandleSpan,
@@ -3183,6 +3288,33 @@ machine finish_lower_expr(
                                     match target {
                                         |pside|::CallTarget::Machine { .. } if installed.found && installed.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && installed.intrinsic.sub == |sealed|::CP_BYTE_WORD_ACCESS ->
                                             emit_byte_word(
+                                                tables,
+                                                typed,
+                                                prepared,
+                                                value.arguments,
+                                                val_map,
+                                                program,
+                                                block_id,
+                                                installed.intrinsic.aux,
+                                                expr_ty,
+                                                span_start,
+                                                span_end
+                                            ),
+                                        |pside|::CallTarget::Machine { .. } if installed.found && installed.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && installed.intrinsic.sub == |sealed|::CP_CPU_SUPPORTS ->
+                                            emit_cpu_supports(
+                                                tables,
+                                                resolved,
+                                                value.arguments,
+                                                val_map,
+                                                program,
+                                                block_id,
+                                                installed.intrinsic.aux,
+                                                expr_ty,
+                                                span_start,
+                                                span_end
+                                            ),
+                                        |pside|::CallTarget::Machine { .. } if installed.found && installed.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && installed.intrinsic.sub == |sealed|::CP_SCALAR_BIT ->
+                                            emit_scalar_bit(
                                                 tables,
                                                 typed,
                                                 prepared,
