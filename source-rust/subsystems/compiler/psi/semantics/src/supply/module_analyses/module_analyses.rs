@@ -1033,11 +1033,17 @@ impl<'m> ModuleAnalyses<'m> {
             && let Some(family) =
                 carried.rows[kind_index(DescriptorSlotKind::BorrowedStorage)].get()
         {
+            let machine_slots = &carried.machine_slots;
             let _ = descriptor_summaries.set(ModuleSummaries::from_reusable(
                 module,
                 family.identity,
                 reusable_summaries,
                 mutated_slots,
+                |id| {
+                    let slot = machine_slots.slot(id)?;
+                    let row = family.by_slot.get(slot)?.get()?.as_ref().ok()?;
+                    Some(row.callees.as_slice())
+                },
             ));
         }
         let roster = carried

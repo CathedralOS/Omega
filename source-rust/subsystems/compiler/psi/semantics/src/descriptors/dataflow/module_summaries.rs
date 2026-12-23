@@ -274,11 +274,12 @@ impl<'m> ModuleSummaries<'m> {
     /// Every mutated machine and any cached summary whose recorded callees
     /// transitively reach a mutated machine are cleared; unaffected summaries stay
     /// valid for the new row family.
-    pub(crate) fn from_reusable(
+    pub(crate) fn from_reusable<'r>(
         module: &'m TerminalModule,
         family: RowFamilyIdentity,
         mut carried: ReusableSummaries,
         mutated_slots: &[usize],
+        direct_callees: impl Fn(MachineId) -> Option<&'r [MachineId]>,
     ) -> Self {
         if !mutated_slots.is_empty() {
             for slot in &mut carried.tables.typed_storage_status {
@@ -356,13 +357,54 @@ impl<'m> ModuleSummaries<'m> {
                         }
                     }
                     // Precise write frames and prepared flows depend transitively on
-                    // direct callees, which may differ from dataflow callees, so
-                    // drop them on any module mutation.
-                    for slot in &mut carried.tables.precise_write_frames {
-                        *slot = OnceLock::new();
-                    }
-                    for slot in &mut carried.tables.prepared_flows {
-                        *slot = OnceLock::new();
+                    // direct callees (which may differ from dataflow callees). Build
+                    // the direct reverse-call closure from warm row callees and drop
+                    // only affected slots; fall back to clearing all slots whenever
+                    // dynamic calls are present or a row lacks callee metadata.
+                    if !carried.dynamic.is_empty() {
+                        for slot in &mut carried.tables.precise_write_frames {
+                            *slot = OnceLock::new();
+                        }
+                        for slot in &mut carried.tables.prepared_flows {
+                            *slot = OnceLock::new();
+                        }
+                    } else {
+                        let mut flow_invalidated = invalidated.clone();
+                        let mut flow_reverse_edges: Vec<(usize, usize)> = Vec::new();
+                        for (caller_rank, &caller_id) in carried.machines.iter().enumerate() {
+                            if flow_invalidated[caller_rank] {
+                                continue;
+                            }
+                            let Some(callees) = direct_callees(caller_id) else {
+                                flow_invalidated[caller_rank] = true;
+                                continue;
+                            };
+                            for &callee in callees {
+                                if let Some(callee_rank) = machine_rank(&carried.machines, callee) {
+                                    flow_reverse_edges.push((callee_rank, caller_rank));
+                                } else {
+                                    flow_invalidated[caller_rank] = true;
+                                    break;
+                                }
+                            }
+                        }
+                        propagate_invalidated_callers_bfs(
+                            carried.machines.len(),
+                            &flow_reverse_edges,
+                            &mut flow_invalidated,
+                        );
+                        for (rank, slot) in
+                            carried.tables.precise_write_frames.iter_mut().enumerate()
+                        {
+                            if flow_invalidated[rank] {
+                                *slot = OnceLock::new();
+                            }
+                        }
+                        for (rank, slot) in carried.tables.prepared_flows.iter_mut().enumerate() {
+                            if flow_invalidated[rank] {
+                                *slot = OnceLock::new();
+                            }
+                        }
                     }
                 }
             }

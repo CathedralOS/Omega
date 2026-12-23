@@ -523,6 +523,14 @@ impl<'a> DefaultRequirements<'a> {
         })
     }
 
+    /// Whether `root` has any declared whole or projected domain membership at any path.
+    #[inline]
+    pub fn root_has_declared_memberships(&self, root: PlaceId) -> bool {
+        self.declared
+            .row(root)
+            .is_some_and(|(_, _, memberships)| !memberships.is_empty())
+    }
+
     pub(super) fn projected_beneath(&self, root: PlaceId, path: &[StructuralPathSegment]) -> bool {
         self.declared.row(root).is_some_and(|row| {
             row.2.projected.iter().any(|qualified| {
