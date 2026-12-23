@@ -767,21 +767,6 @@ machine fill_rev_targets(
     }
 }
 
-machine fill_payload300(
-    dst: @mutable [u8],
-    idx: u64
-)
-    requires dst.length == 300u64 && idx <= 300u64
-    terminates by 300u64 - idx {
-    transition idx < 300u64 {
-        true -> {
-            dst[idx] = ((idx * 7u64 + 3u64) & 255u64) as u8;
-            fill_payload300(dst, idx + 1u64)
-        },
-        _ -> {}
-    }
-}
-
 machine insert_retained32(
     entries: @mutable [|bs|::RetainedEntry],
     cur_len: u64,
@@ -838,29 +823,7 @@ public machine test_unbounded_bundled_store_and_prep_slices(
     require_true(can_ok.ok && can_ok.len == 12 && canon12[0].offset == 1 && canon12[11].offset == 0);
     require_true(!|entry|::canonicalize_targets_into("zabcdefgihjy", @raw20[..], @mutable canon12[..11]).ok);
 
-    // 2. Envelope encoding into caller storage (300-byte payload -> 372-byte envelope).
-    bufs.key[0u64] = 9u8;
-    bufs.key[31u64] = 42u8;
-    mutable payload300: [u8; 300];
-    fill_payload300(@mutable payload300[..], 0u64);
-    mutable large_encoder: |dde|::DomainDigestEncoder;
-    mutable env384: [u8; 384];
-    let enc_ok: |entry|::EnvelopeEncodeResult = |entry|::encode_verified_envelope_into(@mutable large_encoder, @bufs.key, @payload300[..], @mutable env384[..]);
-    require_true(enc_ok.err == |bs|::STORE_OK && enc_ok.total_len == 372u64);
-    require_true(|entry|::verify_envelope(@mutable large_encoder, @bufs.key, @env384[..enc_ok.total_len]) == |bs|::STORE_OK);
-    // Negative twins: tampered tail byte and undersized output buffer fail closed.
-    env384[371u64] = env384[371u64] ^ 1u8;
-    require_true(|entry|::verify_envelope(@mutable large_encoder, @bufs.key, @env384[..enc_ok.total_len]) == |bs|::ERR_VERIFICATION_FAILED);
-    mutable small_env: [u8; 256];
-    let enc_over: |entry|::EnvelopeEncodeResult = |entry|::encode_verified_envelope_into(
-        @mutable large_encoder,
-        @bufs.key,
-        @payload300[..],
-        @mutable small_env[..]
-    );
-    require_true(enc_over.err == |bs|::ERR_CAPACITY);
-
-    // 3. Retained in-memory table past 16 slots: 32 sorted entries + upsert + overflow refusal.
+    // 2. Retained in-memory table past 16 slots: 32 sorted entries + upsert + overflow refusal.
     mutable ret32: [|bs|::RetainedEntry; 32];
     let ins_ok: |bs|::StoreCountResult = insert_retained32(@mutable ret32[..], 0u64, 0u64);
     require_true(ins_ok.ok && ins_ok.len == 32u64);
@@ -873,7 +836,7 @@ public machine test_unbounded_bundled_store_and_prep_slices(
     // Negative twin: inserting a 33rd distinct key into full 32-slot table fails closed.
     require_true(!|bs|::retain_in_memory(@mutable ret32[..], 32u64, store_key(5555u64), 1u64).ok);
 
-    // 4. Preparation target rows & policy target union past eight slots: 16 req + 16 lock (8 overlap) -> 24 policy targets.
+    // 3. Preparation target rows & policy target union past eight slots: 16 req + 16 lock (8 overlap) -> 24 policy targets.
     mutable req16: [u32; 16];
     mutable lock_t16: [u32; 16];
     mutable lock_c16: [u64; 16];
@@ -910,12 +873,12 @@ machine digests_equal_32(
     }
 }
 
-public machine test_capture_and_verified_envelope(
+public machine test_retention_key_commits_to_capture(
     bufs: @mutable StoreTestBufs
 )
     satisfies BundledBuildStoreTests::run
     crashes? Trap {
-    // 1. Captured source tree commitment (`hash_capture`):
+    // Captured source tree commitment (`hash_capture`):
     //    pool = "src" (0..3) | "src/a.omg" (3..12) | "hello" (12..17) | "src/empty" (17..26) | "src/link" (26..34) | "a.omg" (34..39)
     let pool: [u8; 39] = "srcsrc/a.omghellosrc/emptysrc/linka.omg";
     mutable entries: [|bs|::CapturedTreeEntry; 4] = [
@@ -1001,79 +964,6 @@ public machine test_capture_and_verified_envelope(
     entries[2].data_start = 38u64;
     entries[2].data_len = 5u64;
     require_true(!derive(@mutable enc, @context, @sorted[..], @mutable no_space[..], @entries[..], @pool[..]).ok);
-
-    // 2. OMGBUND5 key-bound BLAKE3 envelope round-trip + tamper refusals.
-    bufs.key[0u64] = 0x11u8;
-    bufs.key[31u64] = 0x22u8;
-    let payload: [u8; 16] = "bundled-v5-entry";
-    mutable env_buf: [u8; 128];
-    let enc_res: |entry|::EnvelopeEncodeResult = |entry|::encode_verified_envelope_into(@mutable enc, @bufs.key, @payload[..], @mutable env_buf[..]);
-    require_true(enc_res.err == |bs|::STORE_OK && enc_res.total_len == 88u64);
-    require_true(|entry|::verify_envelope(@mutable enc, @bufs.key, @env_buf[..88u64]) == |bs|::STORE_OK);
-
-    // Same key, payload and digest as the Rust store's OMGBUND5 vector.
-    let expected_digest: [u8; 32] = [
-        241,
-        133,
-        184,
-        9,
-        36,
-        226,
-        204,
-        148,
-        196,
-        159,
-        10,
-        106,
-        151,
-        54,
-        160,
-        14,
-        48,
-        69,
-        133,
-        108,
-        218,
-        56,
-        67,
-        112,
-        23,
-        18,
-        208,
-        220,
-        105,
-        105,
-        141,
-        3
-    ];
-    require_true(|views|::view_bytes_equal(@env_buf[..], |views|::FieldSpan { offset: 40, length: 32 }, @expected_digest[..]));
-
-    // Tampering payload, magic, or expected key fails closed with ERR_VERIFICATION_FAILED.
-    env_buf[87u64] = env_buf[87u64] ^ 1u8;
-    require_true(|entry|::verify_envelope(@mutable enc, @bufs.key, @env_buf[..88u64]) == |bs|::ERR_VERIFICATION_FAILED);
-    env_buf[87u64] = env_buf[87u64] ^ 1u8;
-
-    env_buf[7u64] = 52u8; // A different version invalidates the digest.
-    require_true(|entry|::verify_envelope(@mutable enc, @bufs.key, @env_buf[..88u64]) == |bs|::ERR_VERIFICATION_FAILED);
-    env_buf[7u64] = 53u8; // restore '5'
-
-    mutable other_key: [u8; 32] = bufs.key;
-    other_key[0u64] = 0x99u8;
-    require_true(|entry|::verify_envelope(@mutable enc, @other_key, @env_buf[..88u64]) == |bs|::ERR_VERIFICATION_FAILED);
-
-    // Truncated envelope fails closed with ERR_INVALID_LENGTH.
-    require_true(|entry|::verify_envelope(@mutable enc, @bufs.key, @env_buf[..71u64]) == |bs|::ERR_INVALID_LENGTH);
-
-    // 3. Bundled handoff identity validation (`BundledStoreRecord::read` parity).
-    let good_handoff: |bs|::BundledHandoffIdentity = |bs|::BundledHandoffIdentity {
-        package_id: 42u64,
-        purpose: |bs|::PURPOSE_PRODUCT,
-        target: 7u32
-    };
-    require_true(|bs|::validate_bundled_handoff_identity(42u64, |bs|::PURPOSE_PRODUCT, 7u32, good_handoff) == |bs|::STORE_OK);
-    require_true(|bs|::validate_bundled_handoff_identity(43u64, |bs|::PURPOSE_PRODUCT, 7u32, good_handoff) == |bs|::ERR_HANDOFF_MISMATCH);
-    require_true(|bs|::validate_bundled_handoff_identity(42u64, |bs|::PURPOSE_BUILD, 7u32, good_handoff) == |bs|::ERR_HANDOFF_MISMATCH);
-    require_true(|bs|::validate_bundled_handoff_identity(42u64, |bs|::PURPOSE_PRODUCT, 8u32, good_handoff) == |bs|::ERR_HANDOFF_MISMATCH);
 }
 
 machine derive(

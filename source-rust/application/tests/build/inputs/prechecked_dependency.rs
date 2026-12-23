@@ -75,16 +75,8 @@ impl SupplierInputs {
             && self.request == current.request
             && self.handoff == current.handoff
             && self.library == current.library
-            && self
-                .receiving_build
-                .config
-                .settings
-                .proof_index_expansion_terms
-                == current
-                    .receiving_build
-                    .config
-                    .settings
-                    .proof_index_expansion_terms
+            && self.receiving_build.settings.proof_index_expansion_terms
+                == current.receiving_build.settings.proof_index_expansion_terms
             && self.receiving_build.product_selection_requests
                 == current.receiving_build.product_selection_requests
             && self.receiving_build.declared_product_selections

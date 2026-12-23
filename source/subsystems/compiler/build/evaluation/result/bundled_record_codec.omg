@@ -1,20 +1,8 @@
-// Bounded `record_storage` wire tag codecs and direct-streaming map serialization
-// for bundled `EvaluatedBuild` records.
-// Mirrors `source-rust/subsystems/compiler/build/evaluation/result/bundled_record.rs` 1:1.
-
+// Build identity fields shared with evaluation/result/bundled_record.rs.
 use {omega_record_storage}/limits.omg as lim;
 use {omega_record_storage}/writer.omg as rw;
-use {omega_record_storage}/reader.omg as rr;
 use evaluation_config.omg as cfg;
 use {omega}/language/core/collections/byte_observation.omg as tag_bytes;
-
-public const PROVIDER_SUBJECT_TRAIT: u8 = 0u8;
-public const PROVIDER_SUBJECT_REQUIREMENT: u8 = 1u8;
-public const PROVIDER_SUBJECT_OPERATOR_FAMILY: u8 = 2u8;
-
-public const GRANT_SUBJECT_PROVIDER: u8 = 0u8;
-public const GRANT_SUBJECT_BOUNDARY_REQ: u8 = 1u8;
-public const GRANT_SUBJECT_ACCEPTED_MACHINE: u8 = 2u8;
 
 public const ENGINE_POLICY_IF_AVAILABLE: u8 = 0u8;
 public const ENGINE_POLICY_REQUIRED: u8 = 1u8;
@@ -23,13 +11,6 @@ public const ENGINE_POLICY_DISABLED: u8 = 2u8;
 public const FILE_EXPECT_OBSERVE: u8 = 0u8;
 public const FILE_EXPECT_MISSING: u8 = 1u8;
 public const FILE_EXPECT_BYTES: u8 = 2u8;
-
-public const ROOT_BINDING_AUTHORED_PATH: u8 = 0u8;
-public const ROOT_BINDING_DESCRIBED: u8 = 1u8;
-
-public const EXCLUSION_CRASH_CAUSE: u8 = 0u8;
-public const EXCLUSION_AUTHORITY_CLASS: u8 = 1u8;
-public const EXCLUSION_SERVICE: u8 = 2u8;
 
 public data ByteRange [copy] {
     offset: u64;
@@ -42,17 +23,7 @@ public data TestFileExpectationEntry [copy] {
     bytes: ByteRange;
 }
 
-public data ReadExpectationsResult [copy] {
-    status: |lim|::RecordStatus;
-    count: u64;
-}
-
-public data ReadTagResult [copy] {
-    status: |lim|::RecordStatus;
-    tag: u8;
-}
-
-public machine write_bounded_tag(
+machine write_bounded_tag(
     w: @mutable |rw|::RecordWriter,
     out: @mutable [u8],
     tag: u8,
@@ -64,29 +35,6 @@ public machine write_bounded_tag(
     }
 }
 
-public machine read_bounded_tag(
-    r: @mutable |rr|::RecordReader,
-    bytes: @[u8],
-    max_tag: u8
-) -> ReadTagResult {
-    let saved_pos: u64 = r.position;
-    let res: |rr|::ReadU8Res = |rr|::rr_read_u8(r, bytes);
-    match res.status.code == |lim|::REC_OK {
-        true ->
-            match res.value <= max_tag {
-                true -> ReadTagResult { status: res.status, tag: res.value },
-                false -> {
-                    r.position = saved_pos;
-                    ReadTagResult {
-                        status: |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, saved_pos),
-                        tag: 0u8
-                    }
-                }
-            },
-        false -> ReadTagResult { status: res.status, tag: 0u8 }
-    }
-}
-
 public machine write_test_engine_policy(
     w: @mutable |rw|::RecordWriter,
     out: @mutable [u8],
@@ -95,63 +43,12 @@ public machine write_test_engine_policy(
     write_bounded_tag(w, out, policy, ENGINE_POLICY_DISABLED)
 }
 
-public machine read_test_engine_policy(
-    r: @mutable |rr|::RecordReader,
-    bytes: @[u8]
-) -> ReadTagResult {
-    read_bounded_tag(r, bytes, ENGINE_POLICY_DISABLED)
-}
-
 public machine write_subject_validation(
     w: @mutable |rw|::RecordWriter,
     out: @mutable [u8],
     validation: u8
 ) -> |lim|::RecordStatus {
     write_bounded_tag(w, out, validation, |cfg|::SUBJECT_CHECKED)
-}
-
-public machine read_subject_validation(
-    r: @mutable |rr|::RecordReader,
-    bytes: @[u8]
-) -> ReadTagResult {
-    read_bounded_tag(r, bytes, |cfg|::SUBJECT_CHECKED)
-}
-
-machine byte_range_valid(
-    pool_len: u64,
-    range: ByteRange
-) -> bool8 {
-    range.offset <= pool_len && range.len <= pool_len - range.offset
-}
-
-machine validate_expectations_entries_loop(
-    pool_len: u64,
-    entries: @[TestFileExpectationEntry],
-    count: u64,
-    entry_index: u64,
-    err_pos: u64
-) -> |lim|::RecordStatus
-    requires count <= entries.length
-    requires entry_index <= count
-    terminates by count - entry_index {
-    match entry_index < count {
-        false -> |lim|::status_ok(err_pos),
-        true -> {
-            let entry: TestFileExpectationEntry = entries[entry_index];
-            match !byte_range_valid(pool_len, entry.path) {
-                true -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, err_pos),
-                false ->
-                    match entry.kind > FILE_EXPECT_BYTES {
-                        true -> |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, err_pos),
-                        false ->
-                            match entry.kind == FILE_EXPECT_BYTES && !byte_range_valid(pool_len, entry.bytes) {
-                                true -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, err_pos),
-                                false -> validate_expectations_entries_loop(pool_len, entries, count, entry_index + 1u64, err_pos)
-                            }
-                    }
-            }
-        }
-    }
 }
 
 machine write_byte_range(
@@ -214,17 +111,15 @@ machine write_expectations_loop(
     out: @mutable [u8],
     pool: @[u8],
     entries: @[TestFileExpectationEntry],
-    count: u64,
     entry_index: u64
 ) -> |lim|::RecordStatus
-    requires count <= entries.length
-    requires entry_index <= count
-    terminates by count - entry_index {
-    match entry_index < count {
+    requires entry_index <= entries.length
+    terminates by entries.length - entry_index {
+    match entry_index < entries.length {
         true -> {
             let st: |lim|::RecordStatus = write_one_file_expectation(w, out, pool, entries[entry_index]);
             match st.code == |lim|::REC_OK {
-                true -> write_expectations_loop(w, out, pool, entries, count, entry_index + 1u64),
+                true -> write_expectations_loop(w, out, pool, entries, entry_index + 1u64),
                 false -> st
             }
         },
@@ -232,243 +127,48 @@ machine write_expectations_loop(
     }
 }
 
-// Stream `TestExpectations::files` directly into the framed record sequence without
-// allocating an intermediate slice/vector of map references.
+// These fields append bytes and charge record depth and element budgets.
+// If a field fails, the preceding identity prefix remains the only output.
+machine finish_field(
+    w: @mutable |rw|::RecordWriter,
+    start: |rw|::RecordWriterHeader,
+    result: |lim|::RecordStatus
+) -> |lim|::RecordStatus {
+    transition result.code == |lim|::REC_OK {
+        true -> result,
+        false -> {
+            w.pos = start.pos;
+            w.remaining_elements = start.remaining_elements;
+            w.remaining_depth = start.remaining_depth;
+            result
+        }
+    }
+}
+
 public machine write_test_file_expectations(
     w: @mutable |rw|::RecordWriter,
     out: @mutable [u8],
     pool: @[u8],
-    entries: @[TestFileExpectationEntry],
-    count: u64
+    entries: @[TestFileExpectationEntry]
 ) -> |lim|::RecordStatus {
-    match count <= entries.length {
+    let start: |rw|::RecordWriterHeader = |rw|::rw_header_of(w);
+    let enter: |lim|::RecordStatus = |rw|::rw_enter_record(w);
+    transition enter.code == |lim|::REC_OK {
+        false -> enter,
         true -> {
-            let saved_pos: u64 = w.pos;
-            let saved_elements: u64 = w.remaining_elements;
-            let saved_depth: u64 = w.remaining_depth;
-            let pre: |lim|::RecordStatus = validate_expectations_entries_loop(pool.length, entries, count, 0u64, saved_pos);
-            match pre.code != |lim|::REC_OK {
-                true -> pre,
-                false -> {
-                    let enter: |lim|::RecordStatus = |rw|::rw_enter_record(w);
-                    match enter.code == |lim|::REC_OK {
-                        true -> {
-                            let st_len: |lim|::RecordStatus = |rw|::rw_sequence(w, out, count);
-                            let res: |lim|::RecordStatus = match st_len.code == |lim|::REC_OK {
-                                true -> write_expectations_loop(w, out, pool, entries, count, 0u64),
-                                false -> st_len
-                            };
-                            |rw|::rw_leave_record(w);
-                            match res.code == |lim|::REC_OK {
-                                true -> res,
-                                false -> {
-                                    w.pos = saved_pos;
-                                    w.remaining_elements = saved_elements;
-                                    w.remaining_depth = saved_depth;
-                                    res
-                                }
-                            }
-                        },
-                        false -> enter
-                    }
-                }
-            }
-        },
-        false -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, w.pos)
-    }
-}
-
-machine read_byte_range(
-    r: @mutable |rr|::RecordReader,
-    bytes: @[u8]
-) -> |rr|::TakeResult {
-    let lr: |rr|::ReadU64Res = |rr|::rr_sequence(r, bytes, 1u64);
-    match lr.status.code == |lim|::REC_OK {
-        true -> |rr|::rr_take(r, bytes, lr.value),
-        false -> |rr|::TakeResult { status: lr.status, start: 0u64, end: 0u64 }
-    }
-}
-
-machine read_one_file_expectation(
-    r: @mutable |rr|::RecordReader,
-    bytes: @[u8],
-    out_entry: @mutable TestFileExpectationEntry
-) -> |lim|::RecordStatus {
-    let enter: |lim|::RecordStatus = |rr|::rr_enter_record(r);
-    match enter.code == |lim|::REC_OK {
-        true -> {
-            let path_r: |rr|::TakeResult = read_byte_range(r, bytes);
-            let res: |lim|::RecordStatus = match path_r.status.code == |lim|::REC_OK {
-                true -> {
-                    let tag_r: ReadTagResult = read_bounded_tag(r, bytes, FILE_EXPECT_BYTES);
-                    match tag_r.status.code == |lim|::REC_OK {
-                        true ->
-                            match tag_r.tag == FILE_EXPECT_BYTES {
-                                true -> {
-                                    let payload_r: |rr|::TakeResult = read_byte_range(r, bytes);
-                                    match payload_r.status.code == |lim|::REC_OK {
-                                        true ->
-                                            match path_r.start <= path_r.end {
-                                                true ->
-                                                    match payload_r.start <= payload_r.end {
-                                                        true -> {
-                                                            $out_entry = TestFileExpectationEntry {
-                                                                path: ByteRange { offset: path_r.start, len: path_r.end - path_r.start },
-                                                                kind: FILE_EXPECT_BYTES,
-                                                                bytes: ByteRange {
-                                                                    offset: payload_r.start,
-                                                                    len: payload_r.end - payload_r.start
-                                                                }
-                                                            };
-                                                            payload_r.status
-                                                        },
-                                                        false -> |lim|::status_err(|lim|::REC_ERR_TRUNCATED, r.position)
-                                                    },
-                                                false -> |lim|::status_err(|lim|::REC_ERR_TRUNCATED, r.position)
-                                            },
-                                        false -> payload_r.status
-                                    }
-                                },
-                                false ->
-                                    match path_r.start <= path_r.end {
-                                        true -> {
-                                            $out_entry = TestFileExpectationEntry {
-                                                path: ByteRange { offset: path_r.start, len: path_r.end - path_r.start },
-                                                kind: tag_r.tag,
-                                                bytes: ByteRange { offset: 0u64, len: 0u64 }
-                                            };
-                                            tag_r.status
-                                        },
-                                        false -> |lim|::status_err(|lim|::REC_ERR_TRUNCATED, r.position)
-                                    }
-                            },
-                        false -> tag_r.status
-                    }
-                },
-                false -> path_r.status
+            let size: |lim|::RecordStatus = |rw|::rw_sequence(w, out, entries.length);
+            let result: |lim|::RecordStatus = match size.code == |lim|::REC_OK {
+                true -> write_expectations_loop(w, out, pool, entries, 0),
+                false -> size
             };
-            |rr|::rr_leave_record(r);
-            res
-        },
-        false -> enter
-    }
-}
-
-machine probe_expectations_loop(
-    r: @mutable |rr|::RecordReader,
-    bytes: @[u8],
-    count: u64,
-    entry_index: u64
-) -> |lim|::RecordStatus
-    requires entry_index <= count
-    terminates by count - entry_index {
-    match entry_index < count {
-        true -> {
-            mutable item: TestFileExpectationEntry;
-            let st: |lim|::RecordStatus = read_one_file_expectation(r, bytes, @mutable item);
-            match st.code == |lim|::REC_OK {
-                true -> probe_expectations_loop(r, bytes, count, entry_index + 1u64),
-                false -> st
-            }
-        },
-        false -> |lim|::status_ok(r.position)
-    }
-}
-
-machine read_expectations_loop(
-    r: @mutable |rr|::RecordReader,
-    bytes: @[u8],
-    out_entries: @mutable [TestFileExpectationEntry],
-    count: u64,
-    entry_index: u64
-) -> |lim|::RecordStatus
-    requires count <= out_entries.length
-    requires entry_index <= count
-    terminates by count - entry_index {
-    match entry_index < count {
-        true -> {
-            mutable item: TestFileExpectationEntry;
-            let st: |lim|::RecordStatus = read_one_file_expectation(r, bytes, @mutable item);
-            match st.code == |lim|::REC_OK {
-                true -> {
-                    out_entries[entry_index] = item;
-                    read_expectations_loop(r, bytes, out_entries, count, entry_index + 1u64)
-                },
-                false -> st
-            }
-        },
-        false -> |lim|::status_ok(r.position)
-    }
-}
-
-public machine read_test_file_expectations(
-    r: @mutable |rr|::RecordReader,
-    bytes: @[u8],
-    out_entries: @mutable [TestFileExpectationEntry]
-) -> ReadExpectationsResult {
-    let saved_pos: u64 = r.position;
-    let saved_alloc: u64 = r.remaining_allocation;
-    let saved_elements: u64 = r.remaining_elements;
-    let saved_depth: u64 = r.remaining_depth;
-    let enter: |lim|::RecordStatus = |rr|::rr_enter_record(r);
-    match enter.code == |lim|::REC_OK {
-        true -> {
-            let lr: |rr|::ReadU64Res = |rr|::rr_sequence(r, bytes, 1u64);
-            let res: ReadExpectationsResult = match lr.status.code == |lim|::REC_OK {
-                true ->
-                    match lr.value <= out_entries.length {
-                        true -> {
-                            let after_seq_pos: u64 = r.position;
-                            let after_seq_alloc: u64 = r.remaining_allocation;
-                            let after_seq_elements: u64 = r.remaining_elements;
-                            let after_seq_depth: u64 = r.remaining_depth;
-                            let probe: |lim|::RecordStatus = probe_expectations_loop(r, bytes, lr.value, 0u64);
-                            match probe.code != |lim|::REC_OK {
-                                true -> ReadExpectationsResult { status: probe, count: 0u64 },
-                                false -> {
-                                    r.position = after_seq_pos;
-                                    r.remaining_allocation = after_seq_alloc;
-                                    r.remaining_elements = after_seq_elements;
-                                    r.remaining_depth = after_seq_depth;
-                                    let st: |lim|::RecordStatus = read_expectations_loop(r, bytes, out_entries, lr.value, 0u64);
-                                    match st.code == |lim|::REC_OK {
-                                        true -> ReadExpectationsResult { status: st, count: lr.value },
-                                        false -> ReadExpectationsResult { status: st, count: 0u64 }
-                                    }
-                                }
-                            }
-                        },
-                        false -> ReadExpectationsResult {
-                                status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, r.position),
-                                count: 0u64
-                            }
-                    },
-                false -> ReadExpectationsResult { status: lr.status, count: 0u64 }
-            };
-            |rr|::rr_leave_record(r);
-            match res.status.code == |lim|::REC_OK {
-                true -> res,
-                false -> {
-                    r.position = saved_pos;
-                    r.remaining_allocation = saved_alloc;
-                    r.remaining_elements = saved_elements;
-                    r.remaining_depth = saved_depth;
-                    res
-                }
-            }
-        },
-        false -> ReadExpectationsResult { status: enter, count: 0u64 }
+            |rw|::rw_leave_record(w);
+            finish_field(w, start, result)
+        }
     }
 }
 
 // TestGroupConfiguration begins with a Boolean and a sequence of UTF-8
 // strings. Even a group with no tags writes its sequence length.
-public data ReadTestGroupHeader [copy] {
-    status: |lim|::RecordStatus;
-    disabled: bool8;
-    tag_count: u64;
-}
-
 public machine write_test_group_header(
     w: @mutable |rw|::RecordWriter,
     out: @mutable [u8],
@@ -476,12 +176,13 @@ public machine write_test_group_header(
     pool: @[u8],
     tags: @[ByteRange]
 ) -> |lim|::RecordStatus {
+    let start: |rw|::RecordWriterHeader = |rw|::rw_header_of(w);
     let flag: |lim|::RecordStatus = |rw|::rw_write_bool(w, out, disabled);
-    transition flag.code != |lim|::REC_OK {
+    let result: |lim|::RecordStatus = match flag.code != |lim|::REC_OK {
         true -> flag,
         false -> {
             let enter: |lim|::RecordStatus = |rw|::rw_enter_record(w);
-            transition enter.code != |lim|::REC_OK {
+            match enter.code != |lim|::REC_OK {
                 true -> enter,
                 false -> {
                     let size: |lim|::RecordStatus = |rw|::rw_sequence(w, out, tags.length);
@@ -494,7 +195,8 @@ public machine write_test_group_header(
                 }
             }
         }
-    }
+    };
+    finish_field(w, start, result)
 
     machine write_tags(
         w: @mutable |rw|::RecordWriter,
@@ -519,70 +221,6 @@ public machine write_test_group_header(
                             true -> write_tags(w, out, pool, tags, i + 1),
                             false -> status
                         }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine read_test_group_header(
-    r: @mutable |rr|::RecordReader,
-    bytes: @[u8],
-    tags: @mutable [ByteRange]
-) -> ReadTestGroupHeader {
-    let flag: |rr|::ReadBoolRes = |rr|::rr_read_bool(r, bytes);
-    transition flag.status.code != |lim|::REC_OK {
-        true -> ReadTestGroupHeader { status: flag.status, .. },
-        false -> {
-            let enter: |lim|::RecordStatus = |rr|::rr_enter_record(r);
-            transition enter.code != |lim|::REC_OK {
-                true -> ReadTestGroupHeader { status: enter, .. },
-                false -> {
-                    // Match the record reader's allocation charge for a Rust String.
-                    let count: |rr|::ReadU64Res = |rr|::rr_sequence(r, bytes, 24);
-                    let parsed: ReadTestGroupHeader = match {
-                        count.status.code != |lim|::REC_OK -> ReadTestGroupHeader { status: count.status, .. },
-                        count.value > tags.length ->
-                            ReadTestGroupHeader {
-                                status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, r.position),
-                                tag_count: count.value,
-                                ..
-                            },
-                        _ -> {
-                            let status: |lim|::RecordStatus = read_tags(r, bytes, @mutable tags[..count.value], 0);
-                            match status.code == |lim|::REC_OK {
-                                true -> ReadTestGroupHeader { status: status, disabled: flag.value, tag_count: count.value },
-                                false -> ReadTestGroupHeader { status: status, .. }
-                            }
-                        }
-                    };
-                    |rr|::rr_leave_record(r);
-                    parsed
-                }
-            }
-        }
-    }
-
-    machine read_tags(
-        r: @mutable |rr|::RecordReader,
-        bytes: @[u8],
-        tags: @mutable [ByteRange],
-        i: u64
-    ) -> |lim|::RecordStatus
-        requires i <= tags.length
-        terminates by tags.length - i {
-        transition i < tags.length {
-            false -> |lim|::status_ok(r.position),
-            true -> {
-                let text: |rr|::TakeResult = |rr|::rr_read_str(r, bytes);
-                transition {
-                    text.status.code != |lim|::REC_OK -> text.status,
-                    text.start > text.end || text.end > bytes.length -> |lim|::status_err(|lim|::REC_ERR_TRUNCATED, r.position),
-                    text.start == text.end || !|tag_bytes|::no_nul(@bytes[text.start..text.end]) -> |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, r.position),
-                    _ -> {
-                        tags[i] = ByteRange { offset: text.start, len: text.end - text.start };
-                        read_tags(r, bytes, tags, i + 1)
                     }
                 }
             }

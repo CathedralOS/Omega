@@ -1642,7 +1642,7 @@ mod bundled_review_tests {
 
         let mut altered = stored.evaluated;
         let config = Arc::make_mut(&mut altered.configuration);
-        let evaluation = Arc::make_mut(config.config.native_binding_evaluation.as_mut().unwrap());
+        let evaluation = Arc::make_mut(config.native_binding_evaluation.as_mut().unwrap());
         evaluation.terminal_code.program_fingerprint =
             terminal_psi::SemanticFingerprint::from_bytes([0; 32]);
         let tampered =

@@ -215,32 +215,8 @@ fn normalize_computed_config_for_digest(
     config: &mut project_build::build_evaluation_result::ComputedBuildConfig,
 ) {
     config.evaluation_usage = None;
-    if let Some(eval) = &mut config.config.native_binding_evaluation {
+    if let Some(eval) = &mut config.native_binding_evaluation {
         normalize_native_evaluation(eval);
-    }
-    for supply in &mut config.config.native_bindings {
-        supply.selection.source_span = zero_source_id(supply.selection.source_span);
-        normalize_native_evaluation(&mut supply.evaluation);
-    }
-    for grant in &mut config.config.grants {
-        grant.source_span = zero_source_id(grant.source_span);
-    }
-    for binding in &mut config.config.root_bindings {
-        if let Some(span) = &mut binding.source_span {
-            *span = zero_source_id(*span);
-        }
-    }
-    for exclusion in &mut config.config.behavior_exclusions {
-        exclusion.source_span = zero_source_id(exclusion.source_span);
-    }
-    for group in &mut config.config.test_groups {
-        group.source_span = zero_source_id(group.source_span);
-        for provider in &mut group.configuration.providers {
-            Arc::make_mut(&mut provider.request).remap_source_spans(zero_source_id);
-            if let Some(span) = &mut provider.selecting_machine {
-                *span = zero_source_id(*span);
-            }
-        }
     }
     for request in &mut config.root_binding_requests {
         request.source_span = zero_source_id(request.source_span);

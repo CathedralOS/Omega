@@ -1,16 +1,12 @@
 // Bundled child eligibility, capture identity, retention and project
-// preparation. bundled_build_store.omg owns the persisted envelope.
+// preparation.
 use {wire}/hashes/digest_encoder.omg as dde;
 
 public const PURPOSE_PRODUCT: u8 = 1;
 public const PURPOSE_BUILD: u8 = 2;
 
 public const STORE_OK: u8 = 0;
-public const ERR_INVALID_HEADER: u8 = 1;
 public const ERR_CAPACITY: u8 = 4;
-public const ERR_INVALID_LENGTH: u8 = 5;
-public const ERR_VERIFICATION_FAILED: u8 = 6;
-public const ERR_HANDOFF_MISMATCH: u8 = 7;
 public const ERR_INVALID_CAPTURE_NODE: u8 = 8;
 
 public const MAXIMUM_ENTRY_BYTES: u64 = 67108864u64;
@@ -151,7 +147,7 @@ public data RetainedLookup [copy] {
     revision: u64;
 }
 
-// Retained records are indexed by the same complete key as the envelope.
+// Retain the complete capture key for lookup within this invocation.
 // Compare in byte order, matching Rust's [u8; 32] ordering.
 machine compare_key(
     a: @[u8; 32],
@@ -679,12 +675,6 @@ public data CapturedTreeEntry [copy] {
     data_len: u64;
 }
 
-public data BundledHandoffIdentity [copy] {
-    package_id: u64;
-    purpose: u8;
-    target: u32;
-}
-
 /// `hash_capture`: commits a canonical `CapturedSourceTree`
 /// (directories, empty/non-empty files with executable flag, and symlinks) into
 /// a BLAKE3 `DomainDigestEncoder`. Fails closed on unknown node kinds or OOB spans.
@@ -767,21 +757,6 @@ public machine compilation_inputs_digest(
     |dde|::dde_byte(enc, 0u8);
     |dde|::dde_bytes(enc, serialized_inputs);
     |dde|::dde_finish(enc)
-}
-
-/// `BundledStoreRecord::read` handoff validation: rejects
-/// mismatched handoff owners, targets, or purposes.
-public machine validate_bundled_handoff_identity(
-    root_package_id: u64,
-    expected_purpose: u8,
-    expected_target: u32,
-    handoff: BundledHandoffIdentity
-) -> u8
-    reaches none {
-    match handoff.package_id == root_package_id && handoff.purpose == expected_purpose && handoff.target == expected_target {
-        true -> STORE_OK,
-        false -> ERR_HANDOFF_MISMATCH
-    }
 }
 
 machine bytes_match_at(
