@@ -106,15 +106,50 @@ machine find_template(
     i: u64
 ) -> u64
     requires i <= templates.length
-    ensures result <= templates.length
-    terminates by templates.length - i {
-    transition i < templates.length {
-        true ->
-            match templates[i].symbol == sym {
-                true -> i,
-                _ -> find_template(templates, sym, i + 1u64)
-            },
-        _ -> templates.length
+    ensures result <= templates.length {
+    match i == 0u64 && templates.length > 0u64 {
+        true -> {
+            let s64: u64 = sym as u64;
+            match s64 > 0u64 && s64 - 1u64 < templates.length && templates[s64 - 1u64].symbol == sym {
+                true -> s64 - 1u64,
+                false ->
+                    match s64 < templates.length && templates[s64].symbol == sym {
+                        true -> s64,
+                        false -> {
+                            let first_sym: u64 = templates[0u64].symbol as u64;
+                            match s64 >= first_sym {
+                                true -> {
+                                    let delta: u64 = s64 - first_sym;
+                                    match delta < templates.length && templates[delta].symbol == sym {
+                                        true -> delta,
+                                        false -> scan(templates, sym, 0u64)
+                                    }
+                                },
+                                false -> scan(templates, sym, 0u64)
+                            }
+                        }
+                    }
+            }
+        },
+        false -> scan(templates, sym, i)
+    }
+
+    machine scan(
+        rows: @[GenericTemplate],
+        wanted: u32,
+        pos: u64
+    ) -> u64
+        requires pos <= rows.length
+        ensures result <= rows.length
+        terminates by rows.length - pos {
+        transition pos < rows.length {
+            true ->
+                match rows[pos].symbol == wanted {
+                    true -> pos,
+                    false -> scan(rows, wanted, pos + 1u64)
+                },
+            false -> rows.length
+        }
     }
 }
 

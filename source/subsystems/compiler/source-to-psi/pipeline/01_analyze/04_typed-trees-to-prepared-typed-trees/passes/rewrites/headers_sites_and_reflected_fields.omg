@@ -888,7 +888,32 @@ public machine lookup_reflection_target(
     targets: @[ReflectionTargetEntry],
     symbol: u32
 ) -> u8 {
-    scan(targets, 0u64, symbol)
+    match targets.length == 0u64 {
+        true -> REFLECT_NONE,
+        false -> {
+            let s64: u64 = symbol as u64;
+            match s64 > 0u64 && s64 - 1u64 < targets.length && targets[s64 - 1u64].symbol == symbol {
+                true -> targets[s64 - 1u64].operation,
+                false ->
+                    match s64 < targets.length && targets[s64].symbol == symbol {
+                        true -> targets[s64].operation,
+                        false -> {
+                            let first_sym: u64 = targets[0u64].symbol as u64;
+                            match s64 >= first_sym {
+                                true -> {
+                                    let delta: u64 = s64 - first_sym;
+                                    match delta < targets.length && targets[delta].symbol == symbol {
+                                        true -> targets[delta].operation,
+                                        false -> scan(targets, 0u64, symbol)
+                                    }
+                                },
+                                false -> scan(targets, 0u64, symbol)
+                            }
+                        }
+                    }
+            }
+        }
+    }
 
     machine scan(
         targets: @[ReflectionTargetEntry],
@@ -901,9 +926,9 @@ public machine lookup_reflection_target(
             true ->
                 match targets[idx].symbol == symbol {
                     true -> targets[idx].operation,
-                    _ -> scan(targets, idx + 1u64, symbol)
+                    false -> scan(targets, idx + 1u64, symbol)
                 },
-            _ -> REFLECT_NONE
+            false -> REFLECT_NONE
         }
     }
 }
@@ -913,7 +938,10 @@ public machine find_reflection_site(
     stmts: @[StmtNodeRow],
     targets: @[ReflectionTargetEntry]
 ) -> ReflectionSiteMatch {
-    scan(stmts, targets, 0u64)
+    match targets.length == 0u64 {
+        true -> ReflectionSiteMatch { found: false, stmt_index: 0u64, operation: REFLECT_NONE },
+        false -> scan(stmts, targets, 0u64)
+    }
 
     machine scan(
         stmts: @[StmtNodeRow],

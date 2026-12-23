@@ -219,15 +219,50 @@ machine find_domain_decl(
     offset: u64
 ) -> u64
     requires offset <= declarations.length
-    ensures result <= declarations.length
-    terminates by declarations.length - offset {
-    transition offset < declarations.length {
-        true ->
-            match declarations[offset].symbol == symbol {
-                true -> offset,
-                _ -> find_domain_decl(declarations, symbol, offset + 1u64)
-            },
-        _ -> declarations.length
+    ensures result <= declarations.length {
+    match offset == 0u64 && declarations.length > 0u64 {
+        true -> {
+            let s64: u64 = symbol as u64;
+            match s64 > 0u64 && s64 - 1u64 < declarations.length && declarations[s64 - 1u64].symbol == symbol {
+                true -> s64 - 1u64,
+                false ->
+                    match s64 < declarations.length && declarations[s64].symbol == symbol {
+                        true -> s64,
+                        false -> {
+                            let first_sym: u64 = declarations[0u64].symbol as u64;
+                            match s64 >= first_sym {
+                                true -> {
+                                    let delta: u64 = s64 - first_sym;
+                                    match delta < declarations.length && declarations[delta].symbol == symbol {
+                                        true -> delta,
+                                        false -> scan(declarations, symbol, 0u64)
+                                    }
+                                },
+                                false -> scan(declarations, symbol, 0u64)
+                            }
+                        }
+                    }
+            }
+        },
+        false -> scan(declarations, symbol, offset)
+    }
+
+    machine scan(
+        rows: @[DomainDecl],
+        wanted: u32,
+        pos: u64
+    ) -> u64
+        requires pos <= rows.length
+        ensures result <= rows.length
+        terminates by rows.length - pos {
+        transition pos < rows.length {
+            true ->
+                match rows[pos].symbol == wanted {
+                    true -> pos,
+                    false -> scan(rows, wanted, pos + 1u64)
+                },
+            false -> rows.length
+        }
     }
 }
 
