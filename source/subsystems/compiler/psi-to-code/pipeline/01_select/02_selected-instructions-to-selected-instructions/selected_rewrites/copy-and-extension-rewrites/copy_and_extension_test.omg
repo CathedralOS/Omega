@@ -208,9 +208,11 @@ public machine test_copy_removal_admit_apply_and_rejections(
         borrowed_case_pointer_vreg: |cr|::NO_ID
     };
 
+    mutable in_home: [bool8; 4];
+
     // Intervening redefinition of input (v0) at pos=1 must reject
     bufs.operands[3u64].virtual_register = 0u32;
-    let rej_redef: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal(
+    let rej_redef: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal_into(
         @bufs.copy_insts[..],
         @bufs.operands[0u64..7u64],
         @bufs.vregs[..],
@@ -219,7 +221,8 @@ public machine test_copy_removal_admit_apply_and_rejections(
         10u32,
         10u64,
         100u64,
-        @mutable bufs.uses_out[..]
+        @mutable bufs.uses_out[..],
+        @mutable in_home[..]
     );
     require_true(rej_redef.status == |cr|::COPY_ERR_UNSUPPORTED_USE);
     bufs.operands[3u64].virtual_register = 3u32;
@@ -236,7 +239,7 @@ public machine test_copy_removal_admit_apply_and_rejections(
         has_borrowed_case_pointer: false,
         borrowed_case_pointer_vreg: |cr|::NO_ID
     };
-    let rej_same_home_binding: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal(
+    let rej_same_home_binding: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal_into(
         @bufs.copy_insts[..],
         @bufs.operands[0u64..7u64],
         @bufs.vregs[..],
@@ -245,7 +248,8 @@ public machine test_copy_removal_admit_apply_and_rejections(
         10u32,
         10u64,
         100u64,
-        @mutable bufs.uses_out[..]
+        @mutable bufs.uses_out[..],
+        @mutable in_home[..]
     );
     require_true(rej_same_home_binding.status == |cr|::COPY_ERR_UNSUPPORTED_USE);
     bufs.succ_bindings[0u64] = |cr|::SuccessorBinding {
@@ -264,7 +268,7 @@ public machine test_copy_removal_admit_apply_and_rejections(
     bufs.operands[2u64].virtual_register = 0u32;
     bufs.operands[3u64].has_tied_to = true;
     bufs.operands[3u64].tied_to = 0u16;
-    let rej_same_home_tied: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal(
+    let rej_same_home_tied: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal_into(
         @bufs.copy_insts[..],
         @bufs.operands[0u64..7u64],
         @bufs.vregs[..],
@@ -273,7 +277,8 @@ public machine test_copy_removal_admit_apply_and_rejections(
         10u32,
         10u64,
         100u64,
-        @mutable bufs.uses_out[..]
+        @mutable bufs.uses_out[..],
+        @mutable in_home[..]
     );
     require_true(rej_same_home_tied.status == |cr|::COPY_ERR_UNSUPPORTED_USE);
     bufs.operands[2u64].virtual_register = 3u32;
@@ -281,7 +286,7 @@ public machine test_copy_removal_admit_apply_and_rejections(
 
     // Cross-block use must reject
     bufs.copy_insts[2u64].block_index = 1u32;
-    let rej_cross: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal(
+    let rej_cross: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal_into(
         @bufs.copy_insts[..],
         @bufs.operands[0u64..7u64],
         @bufs.vregs[..],
@@ -290,13 +295,14 @@ public machine test_copy_removal_admit_apply_and_rejections(
         10u32,
         10u64,
         100u64,
-        @mutable bufs.uses_out[..]
+        @mutable bufs.uses_out[..],
+        @mutable in_home[..]
     );
     require_true(rej_cross.status == |cr|::COPY_ERR_UNSUPPORTED_USE);
     bufs.copy_insts[2u64].block_index = 0u32;
 
     // Budget exceeded must reject
-    let rej_budget: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal(
+    let rej_budget: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal_into(
         @bufs.copy_insts[..],
         @bufs.operands[0u64..7u64],
         @bufs.vregs[..],
@@ -305,7 +311,8 @@ public machine test_copy_removal_admit_apply_and_rejections(
         10u32,
         10u64,
         15u64,
-        @mutable bufs.uses_out[..]
+        @mutable bufs.uses_out[..],
+        @mutable in_home[..]
     );
     require_true(rej_budget.status == |cr|::COPY_ERR_WORK_BUDGET_EXCEEDED);
 
@@ -314,7 +321,7 @@ public machine test_copy_removal_admit_apply_and_rejections(
     bufs.copy_insts[3u64].id = 10u32;
     bufs.copy_insts[3u64].block_index = 1u32;
     bufs.operands[6u64].virtual_register = 1u32;
-    let rej_term_same_id: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal(
+    let rej_term_same_id: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal_into(
         @bufs.copy_insts[..],
         @bufs.operands[0u64..7u64],
         @bufs.vregs[..],
@@ -323,13 +330,14 @@ public machine test_copy_removal_admit_apply_and_rejections(
         10u32,
         10u64,
         100u64,
-        @mutable bufs.uses_out[..]
+        @mutable bufs.uses_out[..],
+        @mutable in_home[..]
     );
     require_true(rej_term_same_id.status == |cr|::COPY_ERR_UNSUPPORTED_USE);
 
     // Positive twin: same-block terminator sharing id=10 and using v1 is collected as a 2nd use.
     bufs.copy_insts[3u64].block_index = 0u32;
-    let ok_term_same_id: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal(
+    let ok_term_same_id: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal_into(
         @bufs.copy_insts[..],
         @bufs.operands[0u64..7u64],
         @bufs.vregs[..],
@@ -338,7 +346,8 @@ public machine test_copy_removal_admit_apply_and_rejections(
         10u32,
         10u64,
         100u64,
-        @mutable bufs.uses_out[..]
+        @mutable bufs.uses_out[..],
+        @mutable in_home[..]
     );
     require_true(ok_term_same_id.status == |cr|::COPY_OK && ok_term_same_id.uses_len == 2u64);
     bufs.copy_insts[3u64].id = 13u32;
@@ -347,7 +356,7 @@ public machine test_copy_removal_admit_apply_and_rejections(
     // Borrowed structural-case dispatch pointer mentioning output v1 must reject removal
     bufs.succ_bindings[0u64].has_borrowed_case_pointer = true;
     bufs.succ_bindings[0u64].borrowed_case_pointer_vreg = 1u32;
-    let rej_borrowed_case: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal(
+    let rej_borrowed_case: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal_into(
         @bufs.copy_insts[..],
         @bufs.operands[0u64..7u64],
         @bufs.vregs[..],
@@ -356,14 +365,15 @@ public machine test_copy_removal_admit_apply_and_rejections(
         10u32,
         10u64,
         100u64,
-        @mutable bufs.uses_out[..]
+        @mutable bufs.uses_out[..],
+        @mutable in_home[..]
     );
     require_true(rej_borrowed_case.status == |cr|::COPY_ERR_UNSUPPORTED_USE);
     // Point borrowed case pointer at v3 (higher than removed v1) so admission succeeds and redensification compacts v3 -> v2
     bufs.succ_bindings[0u64].borrowed_case_pointer_vreg = 3u32;
 
     // Valid admission + out-of-range copy operand skip must fail closed before apply succeeds
-    let ok_adm: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal(
+    let ok_adm: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal_into(
         @bufs.copy_insts[..],
         @bufs.operands[0u64..7u64],
         @bufs.vregs[..],
@@ -372,7 +382,8 @@ public machine test_copy_removal_admit_apply_and_rejections(
         10u32,
         10u64,
         100u64,
-        @mutable bufs.uses_out[..]
+        @mutable bufs.uses_out[..],
+        @mutable in_home[..]
     );
     require_true(ok_adm.status == |cr|::COPY_OK);
     require_true(ok_adm.uses_len == 1u64 && ok_adm.input_vreg == 0u32 && ok_adm.output_vreg == 1u32);
@@ -957,20 +968,6 @@ public machine test_copy_removal_into_exceeding_256_vregs(
         @mutable in_home280[0u64..256u64]
     );
     require_true(short_adm.status == |cr|::COPY_ERR_UNSUPPORTED_USE);
-
-    // Negative twin 2: legacy 256-vreg facade fails closed on 280 vregs.
-    let legacy_adm: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal(
-        @bufs.copy_insts[0u64..3u64],
-        @bufs.operands[0u64..6u64],
-        @vregs280[..],
-        @empty_spills[..],
-        @bufs.succ_bindings[..],
-        10u32,
-        0u64,
-        1000u64,
-        @mutable bufs.uses_out[..]
-    );
-    require_true(legacy_adm.status == |cr|::COPY_ERR_UNSUPPORTED_USE);
 
     // Soundness twin: intervening def of same-home peer v279 rejects copy removal.
     bufs.operands[3u64] = mk_op(1u16, 279u32, |cr|::ACCESS_DEF, 0u16, false, 0u16);
