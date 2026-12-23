@@ -1326,7 +1326,11 @@ machine record_projection(
         && |instruction_shapes|::reference_access(|lowered_types|::type_data_b(@facts.pool, receiver)) == |s6_loans|::REF_WRITE_ONLY);
     workspace.val_opaque_owner[slot] = match workspace.val_opaque_owner[parent] != 0 || inst.op != |lpir|::OP_FIELD_READ {
         true -> workspace.val_opaque_owner[parent],
-        false -> |field_restoration|::opaque_owner(program, @facts.pool, receiver)
+        false ->
+            match is_erased_record_field(program, facts, receiver, inst) {
+                true -> 0u32,
+                false -> |field_restoration|::opaque_owner(program, @facts.pool, receiver)
+            }
     };
     workspace.val_origin_local[slot] = workspace.val_origin_local[parent];
     workspace.val_projection_writable[slot] = workspace.val_projection_writable[parent] && writable;
@@ -1385,6 +1389,32 @@ machine check_projected_write(
                     };
                     check_write_against_active_loans(program, root, field || nested, offset, machine_index, block_index, instruction_id, workspace, verdict);
                 }
+            }
+        }
+    }
+}
+
+machine is_erased_record_field(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    receiver: u32,
+    inst: |lpir|::LoweredInst
+) -> bool8 {
+    let carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, receiver);
+    let kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier);
+    let eligible: bool8 = inst.imm_u64 == 0u64 && |lowered_types|::is_erased_data_type(facts, inst.type_id) && (kind == |lowered_types|::TY_KIND_DATA
+        || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE);
+    transition eligible {
+        false -> false,
+        true -> {
+            let owner: u32 = |lowered_types|::type_data_a(@facts.pool, carrier);
+            match |lpir|::record_for(program, owner) {
+                |lpir|::SourceRecord::Fields { first, count } -> {
+                    let position: u64 = inst.arg_b as u64;
+                    let field_slot: u64 = (first as u64) +| position;
+                    position < (count as u64) && field_slot < program.field_count && field_slot < program.fields.length && program.fields[field_slot].erased
+                },
+                _ -> false
             }
         }
     }

@@ -44,7 +44,7 @@ public machine complete_stored_fields(
         count > |rside|::MAX_SYMBOLS || limit > |tside|::MAX_TYPES -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
         _ -> {
             mutable closure: |tside|::StoredArgumentClosure;
-            apply(resolved, typed, @mutable closure, 0, limit)
+            apply(resolved, typed, @mutable closure, 0, limit, 0u64)
         }
     }
 
@@ -53,16 +53,27 @@ public machine complete_stored_fields(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         closure: @mutable |tside|::StoredArgumentClosure,
         slot: u64,
-        limit: u64
+        limit: u64,
+        wave: u64
     )
         requires slot <= |tside|::MAX_TYPES && limit <= |tside|::MAX_TYPES
         terminates by |tside|::MAX_TYPES - slot {
         transition slot < (typed.pool.count as u64) && slot < |tside|::MAX_TYPES && |tside|::is_ok(typed) {
             false -> {},
             true -> {
+                let current_count: u64 = typed.pool.count as u64;
+                let next_wave: bool8 = slot == limit && wave < 2u64 && current_count > limit && current_count <= |tside|::MAX_TYPES;
+                let active_limit: u64 = match next_wave {
+                    true -> current_count,
+                    false -> limit
+                };
+                let active_wave: u64 = match next_wave {
+                    true -> wave + 1u64,
+                    false -> wave
+                };
                 let receiver: u32 = (slot + 1) as u32;
                 let owner: u32 = typed.pool.data_a[slot];
-                let eligible: bool8 = slot < limit || (typed.pool.kind[slot] == |tside|::TY_KIND_GENERIC_INSTANCE && typed.pool.data_c[slot] > 0
+                let eligible: bool8 = slot < active_limit || (typed.pool.kind[slot] == |tside|::TY_KIND_GENERIC_INSTANCE && typed.pool.data_c[slot] > 0
                     && constant_arguments(@typed.pool, typed.pool.data_b[slot] as u64, typed.pool.data_c[slot] as u64));
                 match eligible && owner > 0 && owner <= resolved.symbol_count && (owner as u64) <= |tside|::MAX_TYPED_SYMBOLS && typed.data_parameters[(owner - 1) as u64].arguments > 0
                         && |tside|::valid_data_application(typed, receiver) && |tside|::closed_stored_application(resolved, @typed.pool, receiver, closure) {
@@ -77,7 +88,7 @@ public machine complete_stored_fields(
                         ),
                     false -> {}
                 };
-                apply(resolved, typed, closure, slot + 1, limit)
+                apply(resolved, typed, closure, slot + 1, active_limit, active_wave)
             }
         }
     }
@@ -117,7 +128,8 @@ public machine complete_stored_fields(
                 // Generic parameters and nested declarations store nothing here.
                 match resolved.symbol_kind[slot] == |rside|::KIND_FIELD {
                     true -> {
-                        _ = |records|::field_type(resolved, typed, receiver, member);
+                        let applied: u32 = |records|::field_type(resolved, typed, receiver, member);
+                        intern_erased_field_refs(typed, applied);
                     },
                     false -> {}
                 };
@@ -154,7 +166,8 @@ public machine complete_stored_fields(
             _ -> {
                 match resolved.symbol_kind[slot] == |rside|::KIND_FIELD {
                     true -> {
-                        _ = |records|::field_type(resolved, typed, receiver, member);
+                        let applied: u32 = |records|::field_type(resolved, typed, receiver, member);
+                        intern_erased_field_refs(typed, applied);
                     },
                     false -> {}
                 };
@@ -162,6 +175,23 @@ public machine complete_stored_fields(
             }
         }
     }
+}
+
+machine intern_erased_field_refs(
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    field_ty: u32
+) {
+    let needs_refs: bool8 = field_ty != |tside|::TYPE_NONE && |tside|::type_kind(@typed.pool, field_ty) == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::is_erased_data_type(
+        typed,
+        field_ty
+    );
+    match needs_refs {
+        true -> {
+            _ = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, field_ty, |tside|::REF_ACCESS_SHARED, 0u32);
+            _ = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, field_ty, |tside|::REF_ACCESS_MUTABLE, 0u32);
+        },
+        false -> {}
+    };
 }
 
 public machine type_domain_predicates(

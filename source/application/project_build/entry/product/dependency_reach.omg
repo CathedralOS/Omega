@@ -354,7 +354,8 @@ machine bindings(
                         let position: u64 = (member as u64) -| 1;
                         let service: u32 = |symbols|::owner(@resolved.primitives, member);
                         let stream: bool8 = member == resolved.primitives.read_byte.primitive || member == resolved.primitives.write_byte.primitive;
-                        let supplied: bool8 = |ir|::has_native_binding(program, member) || selected(program, member, 0);
+                        let sealed_core: bool8 = |symbols|::lookup_sealed_primitive(@resolved.primitives, member).found;
+                        let supplied: bool8 = |ir|::has_native_binding(program, member) || selected(program, member, 0) || sealed_core;
                         match {
                             member == 0 || member > resolved.symbol_count -> Result::Unresolved,
                             stream && (service == 0 || position >= typed.boundary_owner.length || typed.boundary_owner[position] != service) ->

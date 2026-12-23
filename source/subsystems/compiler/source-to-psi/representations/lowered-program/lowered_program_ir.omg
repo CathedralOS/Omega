@@ -253,6 +253,8 @@ public const EMBED_ATOM_ALIGN_OF: u8 = 5u8;
 public const EMBED_REL_EQ: u8 = 0u8;
 public const EMBED_REL_LE: u8 = 1u8;
 public const EMBED_REL_MOD_ZERO: u8 = 2u8;
+public const EMBED_REL_SPLIT_ADJ: u8 = 3u8;
+public const EMBED_REL_MERGE_ADJ: u8 = 4u8;
 
 public const EMBED_GUARD_NONE: u8 = 0u8;
 public const EMBED_GUARD_RESULT_BOOL_TRUE: u8 = 1u8;
@@ -663,6 +665,7 @@ public data ResultFieldIdentity [copy] {
     position: u32;
     source_has_field: bool8;
     source_position: u32;
+    result_is_length: bool8;
 }
 
 // Postcondition on the final value stored through a @mutable or @write
@@ -680,6 +683,7 @@ public data BoundaryResultRange [copy] {
     parameter: u32;
     member: u32;
     range: EntryRange;
+    result_is_length: bool8;
 }
 
 // Match the service set capacity of a canonical machine. Rows are
@@ -1837,7 +1841,8 @@ machine clear_result_field_identity_prefix(
                 parameter: 0u32,
                 position: 0u32,
                 source_has_field: false,
-                source_position: 0u32
+                source_position: 0u32,
+                result_is_length: false
             };
             clear_result_field_identity_prefix(program, row_index + 1u64, row_limit)
         }

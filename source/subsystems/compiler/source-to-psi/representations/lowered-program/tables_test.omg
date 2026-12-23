@@ -924,7 +924,8 @@ public machine test_lowered_program_prefix_reset_and_fail_closed_fallback(
         parameter: 2u32,
         position: 3u32,
         source_has_field: true,
-        source_position: 4u32
+        source_position: 4u32,
+        result_is_length: false
     };
     bufs.program.result_field_identity_count = 1u64;
     bufs.program.result_lower_bounds[0u64] = |lpir|::ResultLowerBound {

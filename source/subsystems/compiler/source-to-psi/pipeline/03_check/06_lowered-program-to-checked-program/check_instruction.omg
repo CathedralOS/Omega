@@ -1663,6 +1663,8 @@ machine check_instruction(
                     machine_idx,
                     program,
                     @facts.pool,
+                    workspace,
+                    block_local_slot,
                     inst,
                     inst_id,
                     @workspace.val_kb_mask[..],
@@ -1717,13 +1719,18 @@ machine check_instruction(
                                     ),
                                 false -> {}
                             };
+                            match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && app_slot < facts.boundary_applications.length {
+                                true -> propagate_boundary_result_length(program, facts, inst, inst_id, inst_slot, app_slot, workspace, verdict),
+                                false -> {}
+                            };
                             match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && app_slot < facts.boundary_applications.length && carrier.known {
                                 true -> {
                                     let member: u32 = facts.boundary_applications[app_slot].symbol;
                                     let promise: |lpir|::BoundaryResultRange = |lpir|::lookup_boundary_result_range(program, member);
                                     let position: u64 = promise.parameter as u64;
                                     let argument: u64 = (inst.arg_b as u64) + position -| 1;
-                                    match position > 0 && position <= inst.imm_u64 && argument < program.args.length && argument < program.arg_count {
+                                    match !promise.result_is_length && position > 0 && position <= inst.imm_u64 && argument < program.args.length
+                                            && argument < program.arg_count {
                                         true -> {
                                             let actual: u32 = program.args[argument];
                                             let source: u64 = (actual as u64) -| 1;
@@ -2027,6 +2034,10 @@ machine check_instruction(
                                     // These are conditional facts on normal continuation. The module
                                     // verdict also checks the selected callee, including recursive exits.
                                     let callee_slot: u64 = (callee_id - 1u32) as u64;
+                                    match |cverdict|::is_ok(verdict) && !program.residual_ensures[callee_slot] {
+                                        true -> |guards|::record_call_ensures_no_wrap(program, callee_id, inst, block_local_slot, workspace),
+                                        false -> {}
+                                    };
                                     match |cverdict|::is_ok(verdict) && !program.residual_ensures[callee_slot] && callee.return_type == inst.type_id {
                                         true -> {
                                             let declared_range: |cverdict|::Interval = match program.result_ranges[callee_slot] {
@@ -2106,7 +2117,6 @@ machine check_instruction(
                                                 false -> {}
                                             };
                                             |result_checks|::apply_call_deref_ensures(program, callee, callee_slot, inst.arg_b, states);
-                                            |guards|::record_call_ensures_no_wrap(program, callee_id, inst, block_local_slot, workspace);
                                             |embed_equations|::record_call_ensures(
                                                 program,
                                                 facts,
@@ -2255,6 +2265,37 @@ machine propagate_same_carrier_cast_metadata(
             workspace.val_origin_has_field[inst_slot] = workspace.val_origin_has_field[source_slot];
             workspace.val_origin_field_offset[inst_slot] = workspace.val_origin_field_offset[source_slot];
             workspace.val_projection_writable[inst_slot] = workspace.val_projection_writable[source_slot];
+        },
+        false -> {}
+    };
+}
+
+machine propagate_boundary_result_length(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    inst: |lpir|::LoweredInst,
+    inst_id: u32,
+    inst_slot: u64,
+    app_slot: u64,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict
+)
+    requires inst_slot < |lpir|::MAX_LOWERED_INSTS && app_slot < facts.boundary_applications.length {
+    let member: u32 = facts.boundary_applications[app_slot].symbol;
+    let promise: |lpir|::BoundaryResultRange = |lpir|::lookup_boundary_result_range(program, member);
+    let position: u64 = promise.parameter as u64;
+    let argument: u64 = (inst.arg_b as u64) +| (position -| 1u64);
+    let valid: bool8 = promise.result_is_length && position > 0u64 && position <= inst.imm_u64 && argument < program.args.length && argument < (program.arg_count as u64);
+    match valid {
+        true -> {
+            let actual: u32 = program.args[argument];
+            let source: u64 = (actual as u64) -| 1u64;
+            match actual != 0u32 && actual < inst_id && source < verdict.ranges.length && verdict.ranges[source].known {
+                true -> {
+                    workspace.collection_lengths[inst_slot] = verdict.ranges[source];
+                },
+                false -> {}
+            };
         },
         false -> {}
     };

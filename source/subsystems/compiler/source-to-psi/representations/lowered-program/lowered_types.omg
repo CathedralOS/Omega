@@ -648,6 +648,8 @@ public machine types_compatible(
                             true,
                         expected_kind == TY_KIND_GENERIC_INSTANCE && actual_kind == TY_KIND_GENERIC_INSTANCE ->
                             compatible_outer_instances(pool, expected, actual),
+                        expected_kind == TY_KIND_REFERENCE && actual_kind == TY_KIND_REFERENCE && type_data_b(pool, expected) == type_data_b(pool, actual) && type_kind(pool, type_data_a(pool, expected)) == TY_KIND_GENERIC_INSTANCE && type_kind(pool, type_data_a(pool, actual)) == TY_KIND_GENERIC_INSTANCE ->
+                            compatible_outer_instances(pool, type_data_a(pool, expected), type_data_a(pool, actual)),
                         _ -> false
                     }
                 }
