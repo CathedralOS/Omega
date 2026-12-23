@@ -97,12 +97,19 @@ machine build(builder: @mutable BuildPlan) {
     let (returned, inputs) = return_build(&entry, true);
     let dependency = returned.settle_dependency(inputs.clone()).unwrap();
     let pending = dependency
-        .open_pending_for_handoff_isolated(inputs)
+        .open_pending_for_handoff_isolated(inputs.clone())
         .unwrap();
     let handoff = pending.build_handoff(TargetProfile::LinuxX64).unwrap();
     let product = pending.settle().unwrap();
     let build = &product.evaluated().configuration;
     assert_eq!(build.product_selection_requests.len(), 1);
+    assert!(
+        !product.source().parsed.files.selected_files().any(|file| {
+            file.dependency_scope == source_provenance::DependencyScope::Product
+                && file.path.ends_with("checks.omg")
+        }),
+        "dependency handoff must not seed package-local test files into Product scope"
+    );
     assert_eq!(
         handoff.selection_observation(),
         Some(
@@ -117,6 +124,35 @@ machine build(builder: @mutable BuildPlan) {
     assert!(handoff.provider_selections().is_empty());
     assert!(handoff.native_declarations().is_empty());
     assert!(handoff.deferred_services().is_empty());
+
+    // Twin: full package open still includes package-local test files in Product
+    // scope while deriving the exact same dependency handoff commitment.
+    let (full_returned, full_inputs) = return_build(&entry, true);
+    let full_product = full_returned
+        .settle_dependency(full_inputs.clone())
+        .unwrap()
+        .open_pending(full_inputs, DependencyCheck::DemandedClosure)
+        .unwrap()
+        .settle()
+        .unwrap();
+    assert!(
+        full_product
+            .source()
+            .parsed
+            .files
+            .selected_files()
+            .any(|file| {
+                file.dependency_scope == source_provenance::DependencyScope::Product
+                    && file.path.ends_with("checks.omg")
+            }),
+        "full package open must retain package-local test files in Product scope"
+    );
+    let full_handoff = full_product.build_handoff(TargetProfile::LinuxX64).unwrap();
+    assert_eq!(
+        full_handoff.source_consumption_commitment(),
+        handoff.source_consumption_commitment(),
+        "narrow dependency handoff and full package open must commit to identical handoff sources"
+    );
 }
 
 #[test]

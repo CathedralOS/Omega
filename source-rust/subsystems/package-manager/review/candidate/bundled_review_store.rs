@@ -414,8 +414,6 @@ fn matches_occurrence(
         || handoff.target() != occurrence.checked_target
         || handoff.build_execution_profile() != execution_profile
         || handoff.source_consumption_commitment() != record.handoff_source_consumption_commitment
-        || (occurrence.purpose.is_product()
-            && record.handoff_source_consumption_commitment != record.source_consumption_commitment)
     {
         return false;
     }

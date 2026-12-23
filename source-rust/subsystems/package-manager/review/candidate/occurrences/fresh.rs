@@ -64,8 +64,6 @@ impl PackageReviewRound<'_> {
         // before accepting the review or caching it in `bundled-review-store/v1`.
         if subject.root() != key.identity()
             || handoff_subject.root() != subject.root()
-            || (occurrence.purpose.is_product()
-                && handoff_source_consumption_commitment != source_consumption_commitment)
             || build_handoff.package() != subject.root()
             || build_handoff.source_consumption_commitment()
                 != handoff_source_consumption_commitment
@@ -97,7 +95,8 @@ impl PackageReviewRound<'_> {
         let policy_bytes = policy.byte_len;
         let facts = OccurrenceFacts {
             consumed_units: subject.consumed_units().to_vec(),
-            handoff_consumed_units: (!occurrence.purpose.is_product())
+            handoff_consumed_units: (handoff_source_consumption_commitment
+                != source_consumption_commitment)
                 .then(|| handoff_subject.consumed_units().to_vec()),
             component_description: checked.component_description,
         };
