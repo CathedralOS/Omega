@@ -18,8 +18,8 @@
 //      only downstream bindings changed.
 //
 // Eligible immutable bundled dependencies (`bundled_review_store.rs`) can hit
-// `bundled-review-store/v1` and skip live Product review after full custody,
-// digest, and canonical-policy verification.
+// the in-process retained review table and skip duplicate Product review within
+// one invocation after full occurrence-key and eligibility verification.
 
 // Scope Boundary
 //
