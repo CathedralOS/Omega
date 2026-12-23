@@ -396,6 +396,7 @@ pub(crate) fn check_exits(
                 if !exact_control_privileged_exit {
                     validate_preservation_writes(
                         machine_instruction,
+                        &program.exit_requirements.unit_pool,
                         encoding_row,
                         &callee_saved,
                         &link_units,
@@ -436,11 +437,15 @@ pub(crate) fn check_exits(
                         });
                     }
                 } else if let Control::HostedExitProcess { completion_edge } = control {
-                    if machine_instruction
-                        .unit_defs
-                        .as_slice()
+                    if program
+                        .exit_requirements
+                        .units(machine_instruction.unit_defs)
                         .iter()
-                        .chain(machine_instruction.unit_clobbers.as_slice())
+                        .chain(
+                            program
+                                .exit_requirements
+                                .units(machine_instruction.unit_clobbers),
+                        )
                         .any(|unit| stack_units.contains(unit))
                         || transformed_implicit_writes_any(encoding_row, &stack_units, encoded)
                     {
@@ -522,11 +527,15 @@ pub(crate) fn check_exits(
                     let is_privileged_stop = machine_instruction.alternative.encoded.control
                         == MachineEncodedControlEffect::PrivilegedStopV1;
                     if !is_privileged_stop
-                        && (machine_instruction
-                            .unit_defs
-                            .as_slice()
+                        && (program
+                            .exit_requirements
+                            .units(machine_instruction.unit_defs)
                             .iter()
-                            .chain(machine_instruction.unit_clobbers.as_slice())
+                            .chain(
+                                program
+                                    .exit_requirements
+                                    .units(machine_instruction.unit_clobbers),
+                            )
                             .any(|unit| stack_units.contains(unit))
                             || transformed_implicit_writes_any(encoding_row, &stack_units, encoded))
                     {

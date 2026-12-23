@@ -48,10 +48,21 @@ impl std::fmt::Display for WholeFunctionExitContractError {
 
 impl std::error::Error for WholeFunctionExitContractError {}
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExitUnitSpan {
+    pub start: u32,
+    pub len: u32,
+}
+
+impl ExitUnitSpan {
+    pub const EMPTY: Self = Self { start: 0, len: 0 };
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncodedExitRequirements {
     pub encoding: ExitEncoding,
     pub abi: register_environment::TargetExitAbi,
+    pub unit_pool: Vec<RegisterUnitId>, // Flat slab backing every `ExitRowRequirements::{unit_defs, unit_clobbers}`.
     pub functions: Vec<ExitFunctionRequirements>,
 }
 /// The exit checker compares final layout bytes and register effects with the
@@ -136,6 +147,13 @@ impl ExitInstructionEncoding {
 }
 
 impl EncodedExitRequirements {
+    #[inline]
+    pub fn units(&self, span: ExitUnitSpan) -> &[RegisterUnitId] {
+        let start = span.start as usize;
+        let end = start + span.len as usize;
+        &self.unit_pool[start..end]
+    }
+
     pub fn function(&self, machine: MachineId) -> Option<&ExitFunctionRequirements> {
         // :DenseMachineLookup
         if let Ok(index) = usize::try_from(machine.get().saturating_sub(1))
@@ -162,8 +180,8 @@ pub struct ExitRowRequirements {
     pub encoding: ExitInstructionEncoding,
     pub instruction: SelectedInstructionId,
     pub alternative: EncodedAlternativeDeclaration,
-    pub unit_defs: register_model::RegisterUnitList,
-    pub unit_clobbers: register_model::RegisterUnitList,
+    pub unit_defs: ExitUnitSpan,
+    pub unit_clobbers: ExitUnitSpan,
     pub source: ExitSourceRequirements,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]

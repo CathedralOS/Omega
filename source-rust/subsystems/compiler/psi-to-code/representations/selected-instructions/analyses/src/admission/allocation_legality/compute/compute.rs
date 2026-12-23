@@ -10,7 +10,10 @@ mod function;
 mod live_points;
 mod view_candidates;
 
-pub(crate) use function::compute_reusing as compute_function_reusing;
+pub(crate) use function::{
+    LegalityScratch, compute_reusing as compute_function_reusing,
+    compute_reusing_with_scratch as compute_function_reusing_with_scratch,
+};
 
 use register_model::{
     PreparedRegisterConstraintCatalog, TargetRegisterEnvironmentConstraintKeys,

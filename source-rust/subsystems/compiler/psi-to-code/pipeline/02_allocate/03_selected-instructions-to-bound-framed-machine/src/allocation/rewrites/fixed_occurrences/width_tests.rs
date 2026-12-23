@@ -47,17 +47,17 @@ fn suspension_calls_keep_the_execution_owners_incoming_register() {
         provenance: Default::default(),
     };
     let occurrences = OccurrencePlan {
-        registers: vec![PreparedOccurrenceRegister {
+        registers: &[PreparedOccurrenceRegister {
             id: owner.id,
             source_index: 0,
             instruction_local: false,
         }],
-        instructions: vec![PreparedInstruction {
+        instructions: &[PreparedInstruction {
             id: call.id,
             operand_start: 0,
             operand_len: 1,
         }],
-        prepared_operands: vec![0],
+        prepared_operands: &[0],
     };
     let mut registers = vec![owner.clone()];
     let rewrite = |instruction: &mut SelectedInstruction, registers: &mut Vec<VirtualRegister>| {
@@ -139,17 +139,17 @@ fn repeated_float_scratch_argument_gets_independent_fixed_views() {
     };
     let original = call.clone();
     let occurrences = OccurrencePlan {
-        registers: vec![PreparedOccurrenceRegister {
+        registers: &[PreparedOccurrenceRegister {
             id: scratch.id,
             source_index: 0,
             instruction_local: false,
         }],
-        instructions: vec![PreparedInstruction {
+        instructions: &[PreparedInstruction {
             id: call.id,
             operand_start: 0,
             operand_len: 2,
         }],
-        prepared_operands: vec![0, 0],
+        prepared_operands: &[0, 0],
     };
     let mut registers = vec![scratch.clone()];
     let (before, after) = materialize(

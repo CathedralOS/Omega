@@ -17,7 +17,9 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 
 mod local_lifetimes;
-pub use local_lifetimes::local_storage_overlays;
+pub use local_lifetimes::{
+    LocalOverlayScratch, local_storage_overlays, local_storage_overlays_with_scratch,
+};
 
 use std::sync::Arc;
 
@@ -305,12 +307,47 @@ pub fn call_site_stack_contract(
     })
 }
 
+#[derive(Clone, Copy)]
+struct UnitMask<'a> {
+    low: u128,
+    has_high: bool,
+    units: &'a [RegisterUnitId],
+}
+
+impl<'a> UnitMask<'a> {
+    fn from_slice(units: &'a [RegisterUnitId]) -> Self {
+        let mut low = 0u128;
+        let mut has_high = false;
+        for &unit in units {
+            if (unit.0 as usize) < 128 {
+                low |= 1u128 << unit.0;
+            } else {
+                has_high = true;
+            }
+        }
+        Self {
+            low,
+            has_high,
+            units,
+        }
+    }
+
+    #[inline]
+    fn contains(self, unit: &RegisterUnitId) -> bool {
+        if (unit.0 as usize) < 128 {
+            (self.low & (1u128 << unit.0)) != 0
+        } else {
+            self.has_high && self.units.contains(unit)
+        }
+    }
+}
+
 fn scan_function_frame_facts(
     function: &post_allocation_machine::PostAllocationMachineFunction,
     selected_function: Option<&selected_instructions::SelectedFunction>,
     selected_plan: &selected_instructions::SelectedInstructionPlan,
-    stack_pointer_units: Option<&[RegisterUnitId]>,
-    link_units: Option<&[RegisterUnitId]>,
+    stack_pointer_units: Option<UnitMask<'_>>,
+    link_units: Option<UnitMask<'_>>,
 ) -> (Option<u16>, bool, bool, Vec<LocalStorageSlotId>) {
     let is_windows_x64 = selected_plan.target == NativeTarget::windows_x64();
     let mut has_call = false;
@@ -810,7 +847,7 @@ pub fn prepare_frame_demands(
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<machine_code::frame_demands::MachineFrameDemands, TargetFrameLayoutError> {
     use machine_code::frame_demands::*;
-    let (stack_pointer_units, link_units): (Option<&[RegisterUnitId]>, Option<&[RegisterUnitId]>) =
+    let (stack_pointer_units, link_units): (Option<UnitMask<'_>>, Option<UnitMask<'_>>) =
         if machine.functions.is_empty() {
             (None, None)
         } else {
@@ -824,7 +861,7 @@ pub fn prepare_frame_demands(
                 .units
                 .as_slice();
             let link_units = match policy.continuation {
-                FrameContinuationCustody::LinkRegister { view, .. } => Some(
+                FrameContinuationCustody::LinkRegister { view, .. } => Some(UnitMask::from_slice(
                     environment
                         .physical()
                         .model()
@@ -832,12 +869,13 @@ pub fn prepare_frame_demands(
                         .ok_or(TargetFrameLayoutError::MissingLinkRegisterView)?
                         .units
                         .as_slice(),
-                ),
+                )),
                 FrameContinuationCustody::CallerActivationStack { .. } => None,
             };
-            (Some(stack_pointer_units), link_units)
+            (Some(UnitMask::from_slice(stack_pointer_units)), link_units)
         };
-    let build_demands = |function_index: usize| -> FunctionFrameDemands {
+    let mut overlay_scratch = local_lifetimes::LocalOverlayScratch::default();
+    let mut build_demands = |function_index: usize| -> FunctionFrameDemands {
         let function = &machine.functions[function_index];
         let selected_function = machine
             .selected
@@ -854,7 +892,11 @@ pub fn prepare_frame_demands(
                 link_units,
             );
         let private_windows_x64 = machine.selected.uses_private_windows_x64(function.machine);
-        let local_overlays = local_storage_overlays(function, selected_function);
+        let local_overlays = local_lifetimes::local_storage_overlays_with_scratch(
+            function,
+            selected_function,
+            &mut overlay_scratch,
+        );
         FunctionFrameDemands {
             machine: function.machine,
             call_shadow_bytes,
@@ -868,7 +910,8 @@ pub fn prepare_frame_demands(
         }
     };
     let function_count = machine.functions.len();
-    let functions: Vec<FunctionFrameDemands> = (0..function_count).map(build_demands).collect();
+    let functions: Vec<FunctionFrameDemands> =
+        (0..function_count).map(&mut build_demands).collect();
     Ok(MachineFrameDemands {
         plan: post_allocation_machine::PostAllocationMachinePlanHandle::of(machine),
         selected: selected_instructions::SelectedInstructionPlanHandle::of(&machine.selected),

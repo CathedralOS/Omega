@@ -1564,7 +1564,7 @@ mod tests {
                 SelectedInstructionKind::VZeroUpper,
                 &[],
             );
-            let destroyed = clear.clobbers.clone();
+            let destroyed = clear.clobbers;
             clearing.blocks[0].instructions[0] = clear;
             clearing.virtual_registers.clear();
             let program = make_program(target, vec![caller.clone(), clearing]);

@@ -30,6 +30,7 @@ pub(super) fn frame_permissions(
 
 pub(super) fn validate_preservation_writes(
     machine: &ExitRowRequirements,
+    unit_pool: &[RegisterUnitId],
     encoding: &ExitInstructionEncoding,
     callee_saved: &UnitSet,
     link_units: &UnitSet,
@@ -56,7 +57,14 @@ pub(super) fn validate_preservation_writes(
         }
         Ok(())
     };
-    for unit in machine.unit_defs.iter().chain(&machine.unit_clobbers) {
+    let defs_start = machine.unit_defs.start as usize;
+    let defs_end = defs_start + machine.unit_defs.len as usize;
+    let clobbers_start = machine.unit_clobbers.start as usize;
+    let clobbers_end = clobbers_start + machine.unit_clobbers.len as usize;
+    for unit in unit_pool[defs_start..defs_end]
+        .iter()
+        .chain(&unit_pool[clobbers_start..clobbers_end])
+    {
         validate(unit)?;
     }
     if let Some(footprint) = encoded.footprint(encoding.footprint) {

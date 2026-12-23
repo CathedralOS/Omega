@@ -330,6 +330,20 @@ fn lower_functions(
     Vec<(PostAllocationMachineFunction, FunctionRuleRun)>,
     OptimizedPostAllocationMachinePipelineError,
 > {
+    let max_view_id = physical
+        .model()
+        .views
+        .iter()
+        .map(|view| usize::from(view.id.0))
+        .max()
+        .unwrap_or(0);
+    let mut view_units = vec![(RegisterUnitList::new(), RegisterUnitList::new()); max_view_id + 1];
+    for view in &physical.model().views {
+        view_units[usize::from(view.id.0)] = (
+            RegisterUnitList::from_slice(&view.units),
+            RegisterUnitList::from_slice(&view.write_units),
+        );
+    }
     let build_one =
         |function_index: usize, effect_function: &selected_instructions::FunctionMachineEffects| {
             let function = &selected.functions[function_index];
@@ -361,6 +375,7 @@ fn lower_functions(
                     &effect_function.blocks[block_index],
                     &prepared_homes,
                     physical,
+                    &view_units,
                 )?);
             }
             Ok(PostAllocationMachineFunction {
@@ -398,6 +413,7 @@ fn build_block(
     effects: &BlockMachineEffects,
     homes: &PreparedHomes<'_>,
     physical: &ValidatedPhysicalRegisterModel,
+    view_units: &[(RegisterUnitList, RegisterUnitList)],
 ) -> Result<PostAllocationMachineBlock, PostAllocationMachineError> {
     if effects.block != selected.id {
         return Err(PostAllocationMachineError::BlockMismatch {
@@ -419,6 +435,7 @@ fn build_block(
             effects,
             homes,
             physical,
+            view_units,
         )?);
     }
     Ok(PostAllocationMachineBlock {
@@ -438,6 +455,7 @@ fn build_instruction(
     effects: &InstructionMachineEffects,
     homes: &PreparedHomes<'_>,
     physical: &ValidatedPhysicalRegisterModel,
+    view_units: &[(RegisterUnitList, RegisterUnitList)],
 ) -> Result<PostAllocationMachineInstruction, PostAllocationMachineError> {
     let mismatch = PostAllocationMachineError::InstructionMismatch {
         function: function_index,
@@ -479,20 +497,21 @@ fn build_instruction(
         }
         let reads = reads(operand.access);
         let writes = writes(operand.access);
+        let (view_read_units, view_write_units) = &view_units[usize::from(home.view.0)];
         operands.push(PhysicalOperandFootprint {
             operand: operand.operand,
             virtual_register: operand.virtual_register,
             class: operand.class,
             view: home.view,
             access: operand.access,
-            storage_units: RegisterUnitList::from_slice(&view.units),
+            storage_units: view_read_units.clone(),
             read_units: if reads {
-                RegisterUnitList::from_slice(&view.units)
+                view_read_units.clone()
             } else {
                 RegisterUnitList::new()
             },
             write_units: if writes {
-                RegisterUnitList::from_slice(&view.write_units)
+                view_write_units.clone()
             } else {
                 RegisterUnitList::new()
             },
@@ -761,7 +780,8 @@ mod tests {
                 &selected,
                 &effects,
                 &super::PreparedHomes::Borrowed(&[]),
-                physical()
+                physical(),
+                &[],
             ),
             Err(super::PostAllocationMachineError::InstructionMismatch {
                 function: 3,

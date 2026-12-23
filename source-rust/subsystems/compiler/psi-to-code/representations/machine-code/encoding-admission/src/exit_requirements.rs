@@ -50,7 +50,20 @@ pub fn prepare_exit_requirements(
         cursor = cursor.saturating_add(count);
     }
 
-    let prepare_function =
+    let mut unit_pool: Vec<register_model::RegisterUnitId> = Vec::new();
+    let push_units = |pool: &mut Vec<register_model::RegisterUnitId>,
+                      units: &[register_model::RegisterUnitId]|
+     -> Result<ExitUnitSpan, WholeFunctionExitContractError> {
+        if units.is_empty() {
+            return Ok(ExitUnitSpan::EMPTY);
+        }
+        let start = u32::try_from(pool.len()).map_err(|_| Error::OffsetOverflow)?;
+        let len = u32::try_from(units.len()).map_err(|_| Error::OffsetOverflow)?;
+        start.checked_add(len).ok_or(Error::OffsetOverflow)?;
+        pool.extend_from_slice(units);
+        Ok(ExitUnitSpan { start, len })
+    };
+    let mut prepare_function =
         |(function, fn_rows): (
             &selected_instructions::SelectedFunction,
             &[SelectedFormEncodingRow],
@@ -241,13 +254,16 @@ pub fn prepare_exit_requirements(
                         ),
                         special,
                     };
+                    let unit_defs = push_units(&mut unit_pool, machine.unit_defs.as_slice())?;
+                    let unit_clobbers =
+                        push_units(&mut unit_pool, machine.unit_clobbers.as_slice())?;
                     instructions.push(ExitRowRequirements {
                         encoding: ExitInstructionEncoding::from_row(row),
                         instruction: instruction.id,
                         alternative: crate::layout_requirements::prepare_alternative(machine)
                             .alternative,
-                        unit_defs: machine.unit_defs.clone(),
-                        unit_clobbers: machine.unit_clobbers.clone(),
+                        unit_defs,
+                        unit_clobbers,
                         source,
                     });
                 }
@@ -264,7 +280,7 @@ pub fn prepare_exit_requirements(
 
     let functions = function_slices
         .into_iter()
-        .map(prepare_function)
+        .map(&mut prepare_function)
         .collect::<Result<Vec<_>, _>>()?;
     if let Some(row) = all_rows.get(cursor) {
         return Err(Error::DuplicateInstruction(row.instruction));
@@ -277,6 +293,7 @@ pub fn prepare_exit_requirements(
             frame: encoding.frame.clone(),
             decoded: std::sync::Arc::clone(&encoding.encoded),
         },
+        unit_pool,
         functions,
     })
 }
