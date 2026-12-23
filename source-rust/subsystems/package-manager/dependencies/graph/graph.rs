@@ -542,35 +542,43 @@ fn insert_sorted_unique<T: Ord>(sorted: &mut Vec<T>, value: T) -> bool {
     }
 }
 
-/// Packages reachable from `root` by depth-first search over the edges `follow`
-/// admits. Edges are visited in authored order; a key with no node is still
-/// reachable but has no outgoing edges.
-pub(crate) fn reachable_packages<'node>(
+/// Dense reachability mask indexed by `graph.packages()` slot, plus sorted
+/// reachable `PackageKey`s, computed in O(V + E) with zero key cloning during traversal.
+pub(crate) fn reachable_package_mask(
+    graph: &ResolvedPackageClosure,
     root: &PackageKey,
-    node: impl Fn(&PackageKey) -> Option<&'node ResolvedPackageNode>,
     follow: impl Fn(&PackageKey, &ResolvedDependency) -> bool,
-) -> Vec<PackageKey> {
-    let mut visited: Vec<PackageKey> = Vec::new();
-    let mut pending = vec![root.clone()];
-    while let Some(key) = pending.pop() {
-        let insert_at = match lookup_sorted(&visited, &key) {
-            Ok(_) => continue,
-            Err(insert_at) => insert_at,
-        };
-        if let Some(package_node) = node(&key) {
-            for dependency in package_node.dependencies().iter().rev() {
-                let target = dependency.target();
-                if follow(&key, dependency)
-                    && target != &key
-                    && lookup_sorted(&visited, target).is_err()
-                {
-                    pending.push(target.clone());
-                }
+) -> (Vec<bool>, Vec<PackageKey>) {
+    let packages = graph.packages();
+    let Some(root_slot) = graph.package_position(root) else {
+        return (vec![false; packages.len()], vec![root.clone()]);
+    };
+    let mut visited = vec![false; packages.len()];
+    visited[root_slot] = true;
+    let mut pending = vec![root_slot];
+    let mut reachable_slots = Vec::new();
+    while let Some(slot) = pending.pop() {
+        reachable_slots.push(slot);
+        let package_node = &packages[slot];
+        let key = package_node.source().key();
+        for dependency in package_node.dependencies().iter().rev() {
+            let target = dependency.target();
+            if follow(key, dependency)
+                && target != key
+                && let Some(target_slot) = graph.package_position(target)
+                && !visited[target_slot]
+            {
+                visited[target_slot] = true;
+                pending.push(target_slot);
             }
         }
-        visited.insert(insert_at, key);
     }
-    visited
+    let mut keys: Vec<PackageKey> = reachable_slots
+        .into_iter()
+        .map(|slot| packages[slot].source().key().clone())
+        .collect();
+    keys.sort_unstable();
+    (visited, keys)
 }
 
 // Iterative three-color DFS cycle detector: `states` uses 0 = unvisited,

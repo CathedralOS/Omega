@@ -97,10 +97,38 @@ pub struct BuildSourceAcquisitions<'operation> {
     pub(crate) local_members: Option<Arc<LocalWorkspaceMembers>>,
     git_sources: Vec<(GitSourceRequest, ResolvedGitSource)>, // Memoized per-operation Git acquisitions so reuse never re-fetches.
     canonical_local_roots: Vec<(PathBuf, ExternalSourceContext, ExternalLocalLineage)>, // Sorted memo of local path canonicalizations within this operation.
-    last_verified_root_request: Option<PackageRootSourceRequest>, // Fast-path cache for repeated `acquire_or_reuse` calls with the same sub-root.
+    source_indices_by_root: Vec<u32>, // Indices into `sources` sorted by `root_request`, rebuilt lazily when `sources.len()` grows.
     pub(super) sources: Vec<AcquiredBuildSource>, // Sorted by `(lineage, navigation)` for binary search; capped at `max_packages`.
     pub(super) bundled: Option<super::bundled::BundledPackages>,
     pub(super) workspaces: Vec<super::workspace_acquisition::ExecutedWorkspace>,
+}
+
+fn compare_root_request(
+    left: &PackageRootSourceRequest,
+    right: &PackageRootSourceRequest,
+) -> std::cmp::Ordering {
+    use PackageRootSourceRequest::{Bundled, ExternalLocal, Git};
+    match (left, right) {
+        (Bundled { name: l }, Bundled { name: r }) => l.cmp(r),
+        (Bundled { .. }, ExternalLocal { .. } | Git(_)) => std::cmp::Ordering::Less,
+        (ExternalLocal { .. } | Git(_), Bundled { .. }) => std::cmp::Ordering::Greater,
+        (
+            ExternalLocal {
+                requested_root: l_root,
+                source_context: l_ctx,
+            },
+            ExternalLocal {
+                requested_root: r_root,
+                source_context: r_ctx,
+            },
+        ) => l_root.cmp(r_root).then_with(|| l_ctx.cmp(r_ctx)),
+        (ExternalLocal { .. }, Git(_)) => std::cmp::Ordering::Less,
+        (Git(_), ExternalLocal { .. }) => std::cmp::Ordering::Greater,
+        (Git(l), Git(r)) => l
+            .requested_locator()
+            .cmp(r.requested_locator())
+            .then_with(|| l.requested_revision().cmp(r.requested_revision())),
+    }
 }
 
 fn compare_acquired_source(
@@ -164,7 +192,7 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
             local_members: None,
             git_sources: Vec::new(),
             canonical_local_roots: Vec::new(),
-            last_verified_root_request: None,
+            source_indices_by_root: Vec::new(),
             sources: Vec::new(),
             bundled: None,
             workspaces: Vec::new(),
@@ -247,20 +275,40 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
         frozen: Option<AcquiredBuildSource>,
     ) -> Result<BuildSourceAcquisition, String> {
         let pending_root = pending.request.root_request();
-        if pending_root != &self.root_request
-            && self.last_verified_root_request.as_ref() != Some(pending_root)
-        {
-            if !self
-                .sources
+        if pending_root != &self.root_request {
+            if self.source_indices_by_root.len() != self.sources.len() {
+                self.source_indices_by_root.clear();
+                self.source_indices_by_root.extend(
+                    (0..self.sources.len())
+                        .map(|index| u32::try_from(index).expect("source count fits in u32")),
+                );
+                let sources = &self.sources;
+                self.source_indices_by_root
+                    .sort_unstable_by(|&left, &right| {
+                        compare_root_request(
+                            &sources[left as usize].root_request,
+                            &sources[right as usize].root_request,
+                        )
+                    });
+            }
+            let sources = &self.sources;
+            let start = self.source_indices_by_root.partition_point(|&slot| {
+                compare_root_request(&sources[slot as usize].root_request, pending_root)
+                    == std::cmp::Ordering::Less
+            });
+            let found = self.source_indices_by_root[start..]
                 .iter()
-                .any(|source| &source.root_request == pending_root)
-            {
+                .take_while(|&&slot| {
+                    compare_root_request(&sources[slot as usize].root_request, pending_root)
+                        == std::cmp::Ordering::Equal
+                })
+                .any(|&slot| &sources[slot as usize].root_request == pending_root);
+            if !found {
                 return Err(pending
                     .request
                     .fail("source acquisition policy belongs to another project request")
                     .to_string());
             }
-            self.last_verified_root_request = Some(pending_root.clone());
         }
         if let Some(source) = self.locked_source
             && let Err(error) = admit_locked_source_request(source, &pending.request)
