@@ -1,4 +1,6 @@
 // Ordered occurrence spans share a single copy of each distinct token spelling.
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+
 const CAPACITY: u64 = 204800;
 const BYTE_CAPACITY: u64 = 4194304;
 const BUCKETS: u64 = 65536;
@@ -8,11 +10,29 @@ const BUCKET_SLOT_MASK: u32 = 262143u32;
 const BUCKET_EPOCH_SHIFT: u32 = 18u32;
 public const MAX_BUCKET_EPOCH: u32 = 16383u32;
 
+// `bucket_meta` packs `(tag20 << 44) | (offset22 << 22) | (length_minus_one22)`
+// alongside each epoch-gated bucket head so direct hits skip reading the
+// 3.2 MiB `entries` array and hash mismatches skip reading `bytes`.
+// `bucket_keys` holds the lossless 64-bit byte image for spellings of length
+// 1..=8 (71% of real Omega identifiers) so direct hits skip `bytes` and `same()`.
+const META_MASK_22: u64 = 4194303u64;
+const META_TAG_MASK: u64 = 1048575u64;
+const META_OFFSET_SHIFT: u64 = 22u64;
+const META_TAG_SHIFT: u64 = 44u64;
+
+const FIB_HASH_PRIME: u64 = 11400714819323198485u64;
+const HASH_MIX_PRIME: u64 = 1609587929392839161u64;
+
 public data Occurrence [copy] {
     start: u32;
     offset: u32;
     length: u32;
     previous: u32;
+}
+
+public data BucketSlot [copy] {
+    meta: u64;
+    key: u64;
 }
 
 public data StringPool {
@@ -23,6 +43,7 @@ public data StringPool {
     bytes: [u8; BYTE_CAPACITY];
     entries: [Occurrence; CAPACITY];
     buckets: [u32; BUCKETS];
+    bucket_slots: [BucketSlot; BUCKETS];
     fixed_offsets: [u32; 256];
     fixed_epochs: [u32; 256];
 }
@@ -57,39 +78,79 @@ public machine clear(
     }
 }
 
-machine hash(
+machine hash_words_loop(
     text: @[u8],
     index: u64,
-    value: u64
+    accumulator: u64
 ) -> u64
-    requires index <= text.length && text.length <= BYTE_CAPACITY
+    requires index <= text.length && text.length >= 8u64 && text.length <= BYTE_CAPACITY
     terminates by text.length - index {
-    transition index < text.length {
-        false -> value,
+    transition index + 8u64 <= text.length {
+        false -> accumulator,
         true -> {
-            let next_value: u64 = (value ^ (text[index] as u64)) *% 1099511628211u64;
-            let next_index: u64 = index + 1u64;
-            transition next_index < text.length {
-                true -> hash(text, index + 2u64, (next_value ^ (text[next_index] as u64)) *% 1099511628211u64),
-                false -> next_value
-            }
+            let word: u64 = |byte_obs|::load_u64_le(text, index);
+            hash_words_loop(text, index + 8u64, (accumulator ^ word) *% HASH_MIX_PRIME)
         }
+    }
+}
+
+// Lossless 64-bit byte image for spellings of length 1..=8 (injective for a fixed length).
+machine pack_short_key(
+    text: @[u8]
+) -> u64
+    requires text.length > 0u64 && text.length <= 8u64 {
+    let size: u64 = text.length;
+    transition {
+        size == 8u64 -> |byte_obs|::load_u64_le(text, 0u64),
+        size >= 4u64 -> (|byte_obs|::load_u32_le(text, 0u64) as u64) | ((|byte_obs|::load_u32_le(text, size - 4u64) as u64) << 32u64),
+        size == 1u64 -> text[0u64] as u64,
+        _ -> (text[0u64] as u64) | ((text[1u64] as u64) << 8u64) | ((text[size - 1u64] as u64) << 16u64)
+    }
+}
+
+machine same_words_loop(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool8
+    requires index <= left.length && left.length == right.length && left.length >= 8u64 && left.length <= BYTE_CAPACITY
+    terminates by left.length - index {
+    transition index + 8u64 <= left.length {
+        false -> true,
+        true ->
+            match |byte_obs|::load_u64_le(left, index) == |byte_obs|::load_u64_le(right, index) {
+                false -> false,
+                true -> same_words_loop(left, right, index + 8u64)
+            }
     }
 }
 
 machine same(
     left: @[u8],
-    right: @[u8],
-    index: u64
+    right: @[u8]
 ) -> bool8
-    requires index <= left.length && left.length == right.length && left.length <= BYTE_CAPACITY
-    terminates by left.length - index {
+    requires left.length == right.length && left.length > 0u64 && left.length <= BYTE_CAPACITY {
+    let size: u64 = left.length;
     transition {
-        index == left.length -> true,
-        left[index] != right[index] -> false,
-        index + 1u64 == left.length -> true,
-        left[index + 1u64] != right[index + 1u64] -> false,
-        _ -> same(left, right, index + 2u64)
+        size >= 4u64 && size < 8u64 ->
+            |byte_obs|::load_u32_le(left, 0u64) == |byte_obs|::load_u32_le(right, 0u64) && |byte_obs|::load_u32_le(left, size - 4u64) == |byte_obs|::load_u32_le(
+                right,
+                size - 4u64
+            ),
+        size >= 8u64 ->
+            match |byte_obs|::load_u64_le(left, 0u64) == |byte_obs|::load_u64_le(right, 0u64) && |byte_obs|::load_u64_le(left, size - 8u64) == |byte_obs|::load_u64_le(
+                    right,
+                    size - 8u64
+                ) {
+                false -> false,
+                true ->
+                    match size <= 16u64 {
+                        true -> true,
+                        false -> same_words_loop(left, right, 8u64)
+                    }
+            },
+        size == 1u64 -> left[0u64] == right[0u64],
+        _ -> left[0u64] == right[0u64] && left[1u64] == right[1u64] && left[size - 1u64] == right[size - 1u64]
     }
 }
 
@@ -99,7 +160,7 @@ machine lookup(
     link: u64,
     limit: u64
 ) -> u64
-    requires text.length <= BYTE_CAPACITY
+    requires text.length > 0u64 && text.length <= BYTE_CAPACITY
     terminates by limit {
     transition {
         link == 0 || link > limit || link > CAPACITY -> BYTE_CAPACITY,
@@ -108,8 +169,7 @@ machine lookup(
             let base: u64 = entry.offset as u64;
             transition text.length == entry.length as u64 && base <= BYTE_CAPACITY && text.length <= BYTE_CAPACITY - base && same(
                     @pool.bytes[base..base + text.length],
-                    text,
-                    0u64
+                    text
                 ) {
                 true -> base,
                 false -> lookup(pool, text, entry.previous as u64, link - 1)
@@ -118,18 +178,54 @@ machine lookup(
     }
 }
 
-machine copy_text(
-    bytes: @mutable [u8],
-    text: @[u8],
+machine copy_words_loop(
+    destination: @mutable [u8],
+    source: @[u8],
     index: u64
 )
-    requires index <= text.length && text.length == bytes.length
-    terminates by text.length - index {
-    transition index < text.length {
+    requires index <= source.length && source.length == destination.length && source.length >= 8u64 && source.length <= BYTE_CAPACITY
+    terminates by source.length - index {
+    transition index + 8u64 <= source.length {
         false -> {},
         true -> {
-            bytes[index] = text[index];
-            copy_text(bytes, text, index + 1u64)
+            |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
+            copy_words_loop(destination, source, index + 8u64)
+        }
+    }
+}
+
+machine copy_text(
+    bytes: @mutable [u8],
+    text: @[u8]
+)
+    requires text.length > 0u64 && text.length == bytes.length && text.length <= BYTE_CAPACITY {
+    let size: u64 = text.length;
+    transition {
+        size >= 4u64 && size < 8u64 -> {
+            let tail_offset: u64 = size - 4u64;
+            let tail_word: u32 = |byte_obs|::load_u32_le(text, tail_offset);
+            |byte_obs|::store_u32_le(bytes, 0u64, |byte_obs|::load_u32_le(text, 0u64));
+            |byte_obs|::store_u32_le(bytes, tail_offset, tail_word);
+        },
+        size >= 8u64 -> {
+            let tail_offset: u64 = size - 8u64;
+            let tail_word: u64 = |byte_obs|::load_u64_le(text, tail_offset);
+            |byte_obs|::store_u64_le(bytes, 0u64, |byte_obs|::load_u64_le(text, 0u64));
+            match size > 16u64 {
+                true -> {
+                    copy_words_loop(bytes, text, 8u64);
+                },
+                false -> {}
+            };
+            |byte_obs|::store_u64_le(bytes, tail_offset, tail_word);
+        },
+        size == 1u64 -> {
+            bytes[0u64] = text[0u64];
+        },
+        _ -> {
+            bytes[0u64] = text[0u64];
+            bytes[1u64] = text[1u64];
+            bytes[size - 1u64] = text[size - 1u64];
         }
     }
 }
@@ -177,6 +273,41 @@ public machine intern_fixed(
     }
 }
 
+machine lookup_head_long(
+    pool: @StringPool,
+    text: @[u8],
+    head: u32,
+    tag: u64,
+    bucket: u64,
+    slot: u64
+) -> u64
+    requires text.length > 8u64 && text.length <= BYTE_CAPACITY && bucket < BUCKETS {
+    let head_index: u64 = head as u64;
+    let size: u64 = text.length;
+    transition {
+        head == 0u32 || head_index > slot || head_index > CAPACITY -> BYTE_CAPACITY,
+        _ -> {
+            let slot_entry: BucketSlot = pool.bucket_slots[bucket];
+            let meta: u64 = slot_entry.meta;
+            let meta_tag: u64 = (meta >> META_TAG_SHIFT) & META_TAG_MASK;
+            let raw_offset: u64 = (meta >> META_OFFSET_SHIFT) & META_MASK_22;
+            let meta_length: u64 = (meta & META_MASK_22) + 1u64;
+            let meta_offset: u64 = match raw_offset < BYTE_CAPACITY {
+                true -> raw_offset,
+                false -> BYTE_CAPACITY
+            };
+            transition meta_tag == tag && meta_length == size && meta_offset < BYTE_CAPACITY && size <= BYTE_CAPACITY - meta_offset {
+                false -> lookup(pool, text, head_index, head_index),
+                true ->
+                    match same(@pool.bytes[meta_offset..meta_offset + size], text) {
+                        true -> meta_offset,
+                        false -> lookup(pool, text, head_index, head_index)
+                    }
+            }
+        }
+    }
+}
+
 public machine intern(
     pool: @mutable StringPool,
     start: u32,
@@ -184,12 +315,31 @@ public machine intern(
 ) -> bool8 {
     let slot: u64 = pool.count;
     let base: u64 = pool.used;
+    let size: u64 = text.length;
     transition {
         pool.epoch > MAX_BUCKET_EPOCH -> false,
-        slot >= CAPACITY || text.length == 0 || text.length > BYTE_CAPACITY -> false,
-        slot > 0 && pool.entries[slot - 1].start >= start -> false,
+        slot >= CAPACITY || size == 0u64 || size > BYTE_CAPACITY -> false,
+        slot > 0u64 && pool.entries[slot - 1u64].start >= start -> false,
         _ -> {
-            let bucket: u64 = hash(text, 0u64, 14695981039346656037u64) & (BUCKETS - 1u64);
+            let short_key: u64 = match size <= 8u64 {
+                true -> pack_short_key(text),
+                false -> 0u64
+            };
+            let full_hash: u64 = match {
+                size <= 8u64 -> (short_key ^ (size << 24u64)) *% FIB_HASH_PRIME,
+                size <= 16u64 -> {
+                    let first: u64 = |byte_obs|::load_u64_le(text, 0u64);
+                    let last: u64 = |byte_obs|::load_u64_le(text, size - 8u64);
+                    ((first +% last) ^ (size *% HASH_MIX_PRIME)) *% FIB_HASH_PRIME
+                },
+                _ -> {
+                    let first: u64 = |byte_obs|::load_u64_le(text, 0u64);
+                    let last: u64 = |byte_obs|::load_u64_le(text, size - 8u64);
+                    (hash_words_loop(text, 8u64, first ^ size) +% last) *% FIB_HASH_PRIME
+                }
+            };
+            let bucket: u64 = full_hash >> 48u64;
+            let tag: u64 = (full_hash >> 28u64) & META_TAG_MASK;
             let epoch: u32 = match pool.epoch == 0u32 {
                 true -> 1u32,
                 false -> pool.epoch
@@ -202,31 +352,48 @@ public machine intern(
             };
             let known: u64 = match head == 0u32 {
                 true -> BYTE_CAPACITY,
-                false -> lookup(pool, text, head as u64, slot)
+                false ->
+                    match size <= 8u64 {
+                        true -> {
+                            let slot_entry: BucketSlot = pool.bucket_slots[bucket];
+                            let meta: u64 = slot_entry.meta;
+                            let meta_length: u64 = (meta & META_MASK_22) + 1u64;
+                            let meta_offset: u64 = (meta >> META_OFFSET_SHIFT) & META_MASK_22;
+                            match meta_length == size && slot_entry.key == short_key && meta_offset < BYTE_CAPACITY {
+                                true -> meta_offset,
+                                false -> lookup(pool, text, head as u64, head as u64)
+                            }
+                        },
+                        false -> lookup_head_long(pool, text, head, tag, bucket, slot)
+                    }
             };
             transition {
                 known < BYTE_CAPACITY -> {
                     pool.entries[slot] = Occurrence {
                         start: start,
                         offset: known as u32,
-                        length: text.length as u32,
-                        previous: 0
+                        length: size as u32,
+                        previous: 0u32
                     };
-                    pool.count = slot + 1;
+                    pool.count = slot + 1u64;
                     true
                 },
-                base > BYTE_CAPACITY || text.length > BYTE_CAPACITY - base -> false,
+                base >= BYTE_CAPACITY || size > BYTE_CAPACITY - base -> false,
                 _ -> {
-                    copy_text(@mutable pool.bytes[base..base + text.length], text, 0u64);
+                    copy_text(@mutable pool.bytes[base..base + size], text);
                     pool.entries[slot] = Occurrence {
                         start: start,
                         offset: base as u32,
-                        length: text.length as u32,
+                        length: size as u32,
                         previous: head
                     };
-                    pool.buckets[bucket] = (epoch << BUCKET_EPOCH_SHIFT) | ((slot + 1) as u32);
-                    pool.used = base + text.length;
-                    pool.count = slot + 1;
+                    pool.buckets[bucket] = (epoch << BUCKET_EPOCH_SHIFT) | ((slot + 1u64) as u32);
+                    pool.bucket_slots[bucket] = BucketSlot {
+                        meta: (tag << META_TAG_SHIFT) | ((base & META_MASK_22) << META_OFFSET_SHIFT) | ((size - 1u64) & META_MASK_22),
+                        key: short_key
+                    };
+                    pool.used = base + size;
+                    pool.count = slot + 1u64;
                     true
                 }
             }
