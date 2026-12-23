@@ -768,9 +768,13 @@ fn process_verify_task<'a, 'b>(
                 return Err(rebind_verify_error(error, display_path()));
             }
 
+            let members = lookup_grouped(context.members_by_parent, record.relative_path.as_path());
+            let mut verified_listings: Option<
+                Vec<(OsString, Option<platform_custody::capability::fs::Metadata>)>,
+            > = None;
             if let Some(listed_names) = &record.listed_names {
                 let entries = directory
-                    .entries()
+                    .entries_with_volume(closing_metadata.volume_serial_number())
                     .map_err(|error| io_error(&display_path(), error))?;
                 if listed_names.is_empty() {
                     for entry in entries {
@@ -782,28 +786,65 @@ fn process_verify_task<'a, 'b>(
                         }
                     }
                 } else {
-                    let mut closed_names: Vec<OsString> = Vec::with_capacity(listed_names.len());
+                    let keep_metadata = members.is_some();
+                    let mut closed: Vec<(
+                        OsString,
+                        Option<platform_custody::capability::fs::Metadata>,
+                    )> = Vec::with_capacity(listed_names.len());
                     for entry in entries {
-                        let name = entry
-                            .map_err(|error| io_error(&display_path(), error))?
-                            .file_name();
+                        let entry = entry.map_err(|error| io_error(&display_path(), error))?;
+                        let name = entry.file_name();
                         if !excluded_from_capture(context.policy, &record.relative_path, &name) {
-                            if closed_names.len() == listed_names.len() {
+                            if closed.len() == listed_names.len() {
                                 return Err(local_source_changed(&display_path()));
                             }
-                            closed_names.push(name);
+                            let meta = if keep_metadata {
+                                entry.listing_metadata()
+                            } else {
+                                None
+                            };
+                            closed.push((name, meta));
                         }
                     }
-                    if closed_names.len() != listed_names.len() {
+                    if closed.len() != listed_names.len() {
                         return Err(local_source_changed(&display_path()));
                     }
-                    if !closed_names.is_sorted() {
-                        closed_names.sort_unstable();
+                    if !closed.is_sorted_by(|left, right| left.0 <= right.0) {
+                        closed.sort_unstable_by(|left, right| left.0.cmp(&right.0));
                     }
-                    if closed_names != *listed_names {
+                    if closed
+                        .iter()
+                        .zip(listed_names.iter())
+                        .any(|((name, _), expected)| name != expected)
+                    {
                         return Err(local_source_changed(&display_path()));
+                    }
+                    if keep_metadata {
+                        verified_listings = Some(closed);
                     }
                 }
+            } else if let Some(members) = members
+                && members.len() >= 2
+                && closing_metadata.volume_serial_number().is_some()
+            {
+                let entries = directory
+                    .entries_with_volume(closing_metadata.volume_serial_number())
+                    .map_err(|error| io_error(&display_path(), error))?;
+                let mut closed: Vec<(
+                    OsString,
+                    Option<platform_custody::capability::fs::Metadata>,
+                )> = Vec::with_capacity(members.len());
+                for entry in entries {
+                    let entry = entry.map_err(|error| io_error(&display_path(), error))?;
+                    let name = entry.file_name();
+                    if !excluded_from_capture(context.policy, &record.relative_path, &name) {
+                        closed.push((name, entry.listing_metadata()));
+                    }
+                }
+                if !closed.is_sorted_by(|left, right| left.0 <= right.0) {
+                    closed.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+                }
+                verified_listings = Some(closed);
             }
 
             if let Some(children) =
@@ -815,10 +856,16 @@ fn process_verify_task<'a, 'b>(
                 }));
             }
 
-            if let Some(members) =
-                lookup_grouped(context.members_by_parent, record.relative_path.as_path())
-            {
-                if context.parallel_members && members.len() >= 32 {
+            if let Some(members) = members {
+                if let Some(listings) = verified_listings.as_deref() {
+                    verify_member_slice_with_listings(
+                        &directory,
+                        context.root,
+                        members,
+                        listings,
+                        context.policy,
+                    )?;
+                } else if context.parallel_members && members.len() >= 32 {
                     sink.push_many(members.chunks(16).map(|batch| VerifyTask::MemberBatch {
                         directory: Arc::clone(&directory),
                         members: batch,
@@ -841,19 +888,43 @@ fn verify_member_slice(
     members: &[&CapturedMemberObservation],
     policy: SourceTreePolicy,
 ) -> Result<(), SourceResolveError> {
+    verify_member_slice_with_listings(directory, root, members, &[], policy)
+}
+
+fn verify_member_slice_with_listings(
+    directory: &CapabilityDirectory,
+    root: &Path,
+    members: &[&CapturedMemberObservation],
+    listings: &[(OsString, Option<platform_custody::capability::fs::Metadata>)],
+    policy: SourceTreePolicy,
+) -> Result<(), SourceResolveError> {
     for member in members {
         let name = member
             .relative_path
             .file_name()
             .expect("nonempty observed member path");
-        let metadata = match directory.symlink_metadata(name) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err(local_source_changed(&root.join(&member.relative_path)));
-            }
-            Err(error) => return Err(io_error(&root.join(&member.relative_path), error)),
+        let from_listing = if listings.is_empty() {
+            None
+        } else {
+            listings
+                .binary_search_by(|(entry_name, _)| entry_name.as_os_str().cmp(name))
+                .ok()
+                .and_then(|slot| listings[slot].1.as_ref())
         };
-        if let Err(error) = policy.verify_entry(&member.metadata, &metadata, Path::new("")) {
+        let owned_fallback;
+        let metadata = if let Some(metadata) = from_listing {
+            metadata
+        } else {
+            owned_fallback = match directory.symlink_metadata(name) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(local_source_changed(&root.join(&member.relative_path)));
+                }
+                Err(error) => return Err(io_error(&root.join(&member.relative_path), error)),
+            };
+            &owned_fallback
+        };
+        if let Err(error) = policy.verify_entry(&member.metadata, metadata, Path::new("")) {
             let display_path = root.join(&member.relative_path);
             let error = if matches!(error, SourceResolveError::LocalSourceChanged { .. }) {
                 local_source_changed(&display_path)

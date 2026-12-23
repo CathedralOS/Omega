@@ -589,6 +589,10 @@ impl DirEntryInner {
         Ok(self.metadata()?.file_type())
     }
 
+    pub(super) fn listing_metadata(&self) -> Option<&MetadataInner> {
+        None
+    }
+
     pub(super) fn metadata(&self) -> io::Result<MetadataInner> {
         let cname = os_str_to_cstring(&self.name)?;
         fstatat_name(self.parent.as_raw_fd(), &cname, libc::AT_SYMLINK_NOFOLLOW)
@@ -833,6 +837,13 @@ impl DirInner {
                 Ok(())
             }
         }
+    }
+
+    pub(super) fn entries_with_volume(
+        &self,
+        _volume_serial_number: Option<u32>,
+    ) -> io::Result<ReadDirInner> {
+        self.entries()
     }
 
     pub(super) fn entries(&self) -> io::Result<ReadDirInner> {
