@@ -2,8 +2,6 @@
 // assumed-installation disambiguation mirroring `entries/task_activations/stack.rs`,
 // `entries/callback_entries.rs`, and `entries/static_interrupts/scopes.rs`.
 
-use {wire}/hashes/digest_encoder.omg as de;
-use {provider_stack_contribution}/admit_same_stack_contribution.omg as ssc;
 use {provider_cohorts}/model/cohort_model.omg as coh;
 use {provider_cohorts}/checks/placements.omg as plc;
 
@@ -848,34 +846,6 @@ public machine validate_callback_placements(
     requires placement_count <= seen.length {
     clear_u8_slice(seen, placement_count, 0u64);
     validate_cb_placements_loop(placement_count, occurrence_placements, seen, 0u64)
-}
-
-// Wired facade over `provider_stack_contribution::admit_same_stack_contribution`.
-public machine admit_provider_same_stack_contribution(
-    enc: @mutable |de|::DomainDigestEncoder,
-    candidate: @|ssc|::SameStackContributionAdmissionCandidate,
-    selected_provider_plan_report_identity: u64,
-    selected_provider_plan_commitment: @[u8; 32],
-    selected_requirement_identity: u32,
-    out: @mutable |ssc|::AdmittedSameStackContribution
-) -> u8 {
-    |ssc|::admit_same_stack_contribution(
-        enc,
-        candidate,
-        selected_provider_plan_report_identity,
-        selected_provider_plan_commitment,
-        selected_requirement_identity,
-        out
-    )
-}
-
-// Wired facade over `provider_stack_contribution::with_hosted_foreign_frames`.
-public machine attach_hosted_foreign_frames_to_contribution(
-    enc: @mutable |de|::DomainDigestEncoder,
-    contribution: @mutable |ssc|::AdmittedSameStackContribution,
-    frames: @[[u8; 32]]
-) -> u8 {
-    |ssc|::with_hosted_foreign_frames(enc, contribution, frames)
 }
 
 // Wired facade over `provider_cohorts::check_entry_execution_current`.

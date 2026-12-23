@@ -5,8 +5,6 @@
 use {wire}/hashes/digest_encoder.omg as de;
 use {wire}/hashes/fnv1a.omg as fnv;
 
-public const MAX_HOSTED_FOREIGN_FRAMES: u64 = 64u64;
-
 public const ERR_OK: u8 = 0u8;
 public const ERR_ZERO_NORMALIZED_IDENTITY: u8 = 1u8;
 public const ERR_ZERO_SELECTED_REPORT_IDENTITY: u8 = 2u8;
@@ -18,11 +16,6 @@ public const ERR_REQUIREMENT_IDENTITY_MISMATCH: u8 = 7u8;
 public const ERR_INVALID_ALIGNMENT: u8 = 8u8;
 public const ERR_HOSTED_FRAMES_CAPACITY: u8 = 9u8;
 
-public data NormalizedIdResult [copy] {
-    status: u8;
-    identity: u64;
-}
-
 public data SameStackContributionAdmissionCandidate [copy] {
     provider_plan_report_identity: u64;
     provider_plan_commitment: [u8; 32];
@@ -32,26 +25,11 @@ public data SameStackContributionAdmissionCandidate [copy] {
     alignment: u64;
 }
 
-public data AdmittedSameStackContribution {
+public data AdmittedSameStackContribution [copy] {
+    candidate: SameStackContributionAdmissionCandidate;
     report_identity: u64;
     commitment: [u8; 32];
-    provider_plan_report_identity: u64;
-    provider_plan_commitment: [u8; 32];
-    requirement_identity: u32;
-    receipt: u64;
-    bytes: u64;
-    alignment: u64;
     hosted_foreign_frame_count: u64;
-    hosted_foreign_frames: [[u8; 32]; 64];
-}
-
-public machine normalized_id_from_u64(
-    identity: u64
-) -> NormalizedIdResult {
-    match identity == 0u64 {
-        true -> NormalizedIdResult { status: ERR_ZERO_NORMALIZED_IDENTITY, identity: 0u64 },
-        _ -> NormalizedIdResult { status: ERR_OK, identity: identity }
-    }
 }
 
 public machine is_power_of_two(
@@ -77,7 +55,7 @@ public machine digest_is_zero(
                     true -> walk(digest, i + 1u64),
                     _ -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -101,7 +79,7 @@ public machine digest_eq(
                     true -> walk(a, b, i + 1u64),
                     _ -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -182,12 +160,7 @@ public machine admit_same_stack_contribution(
         _ -> {
             out.report_identity = admitted_contribution_report_fingerprint(candidate);
             out.commitment = admitted_contribution_commitment(enc, candidate);
-            out.provider_plan_report_identity = candidate.provider_plan_report_identity;
-            out.provider_plan_commitment = candidate.provider_plan_commitment;
-            out.requirement_identity = candidate.requirement_identity;
-            out.receipt = candidate.receipt;
-            out.bytes = candidate.bytes;
-            out.alignment = candidate.alignment;
+            out.candidate = $candidate;
             out.hosted_foreign_frame_count = 0u64;
             ERR_OK
         }
@@ -356,53 +329,46 @@ machine digest_present_sorted_loop(
     }
 }
 
-// Append `item` in O(1) while spare capacity remains; compact via heapsort+dedup
-// only when full so duplicates never cause false capacity overflow.
-machine append_digest_compacting(
-    arr: @mutable [[u8; 32]],
-    cnt: u64,
-    item: [u8; 32]
-) -> DigestAppendResult
-    requires cnt <= arr.length
-    ensures result.count <= arr.length {
-    transition cnt < arr.length {
-        true -> {
-            arr[cnt] = item;
-            DigestAppendResult { ok: true, count: cnt + 1u64 }
-        },
-        _ -> {
-            let compacted: u64 = sort_dedup_digests(arr, cnt);
-            transition compacted < arr.length {
-                true -> {
-                    arr[compacted] = item;
-                    DigestAppendResult { ok: true, count: compacted + 1u64 }
-                },
-                _ ->
-                    match digest_present_sorted_loop(@arr[..], 0u64, compacted, @item) {
-                        true -> DigestAppendResult { ok: true, count: compacted },
-                        false -> DigestAppendResult { ok: false, count: compacted }
-                    }
-            }
-        }
+// Once a compacted buffer is full, duplicates are still legal. Search the
+// sorted set for the remaining receipts without sorting it again.
+machine all_present(
+    frames: @[[u8; 32]],
+    receipts: @[[u8; 32]],
+    i: u64
+) -> bool8
+    requires i <= receipts.length
+    terminates by receipts.length - i {
+    transition i < receipts.length {
+        true ->
+            match digest_present_sorted_loop(frames, 0u64, frames.length, @receipts[i]) {
+                true -> all_present(frames, receipts, i + 1u64),
+                false -> false
+            },
+        false -> true
     }
 }
 
 machine collect_unique_digests_loop(
     receipts: @[[u8; 32]],
     i: u64,
-    n: u64,
     dst: @mutable [[u8; 32]],
     cnt: u64
 ) -> DigestAppendResult
-    requires i <= n && n <= receipts.length && cnt <= dst.length
+    requires i <= receipts.length && cnt <= dst.length
     ensures result.count <= dst.length
-    terminates by n - i {
-    transition i < n {
+    terminates by receipts.length - i {
+    transition i < receipts.length {
         true -> {
-            let step: DigestAppendResult = append_digest_compacting(dst, cnt, receipts[i]);
-            match step.ok {
-                true -> collect_unique_digests_loop(receipts, i + 1u64, n, dst, step.count),
-                false -> DigestAppendResult { ok: false, count: step.count }
+            let next: u64 = match cnt < dst.length {
+                true -> cnt,
+                false -> sort_dedup_digests(dst, cnt)
+            };
+            transition next < dst.length {
+                true -> {
+                    dst[next] = receipts[i];
+                    collect_unique_digests_loop(receipts, i + 1u64, dst, next + 1u64)
+                },
+                false -> DigestAppendResult { ok: all_present(@dst[..], receipts, i), count: dst.length }
             }
         },
         false -> DigestAppendResult { ok: true, count: sort_dedup_digests(dst, cnt) }
@@ -426,136 +392,83 @@ machine hash_unique_digests_loop(
     }
 }
 
-machine admitted_base_commitment(
-    enc: @mutable |de|::DomainDigestEncoder,
-    admitted: @AdmittedSameStackContribution
-) -> [u8; 32] {
-    let domain: [u8; 38] = "omega.task.same-stack-contribution.v1\0";
-    |de|::dde_init(enc, @domain[..]);
-    |de|::dde_u64(enc, admitted.provider_plan_report_identity);
-    |de|::dde_raw(enc, @admitted.provider_plan_commitment[..]);
-    |de|::dde_u32(enc, admitted.requirement_identity);
-    |de|::dde_u64(enc, admitted.receipt);
-    |de|::dde_u64(enc, admitted.bytes);
-    |de|::dde_u64(enc, admitted.alignment);
-    |de|::dde_finish(enc)
-}
-
-machine digests_prefix_eq(
-    left: @[[u8; 32]],
-    right: @[[u8; 32]],
-    index: u64,
-    count: u64
+machine ordered_frames(
+    frames: @[[u8; 32]],
+    n: u64
 ) -> bool8
-    requires index <= count && count <= left.length && count <= right.length
-    terminates by count - index {
-    transition index < count {
+    requires n <= frames.length
+    terminates by n {
+    transition n > 1u64 {
         true ->
-            match digest_eq(@left[index], @right[index]) {
-                true -> digests_prefix_eq(left, right, index + 1u64, count),
+            match digest_cmp(@frames[n - 2u64], @frames[n - 1u64]) < 0i8 {
+                true -> ordered_frames(frames, n - 1u64),
                 false -> false
             },
         false -> true
     }
 }
 
-// Carry the hosted native bindings an opaque same-stack provider reaches on
-// arbitrary caller-owned digest slices, deriving the commitment canonically
-// from `base_commitment` and the full merged sorted deduplicated receipt set.
-public machine with_hosted_foreign_frames_from_base_into(
+machine frame_commitment(
     enc: @mutable |de|::DomainDigestEncoder,
-    base_commitment: @[u8; 32],
-    commitment: @mutable [u8; 32],
-    frames: @mutable [[u8; 32]],
-    frame_count: @mutable u64,
-    receipts: @[[u8; 32]],
-    unique_scratch: @mutable [[u8; 32]],
-    staged_scratch: @mutable [[u8; 32]]
-) -> u8 {
-    let cur_cnt: u64 = $frame_count;
-    transition {
-        digest_is_zero(base_commitment) -> ERR_ZERO_SELECTED_COMMITMENT,
-        cur_cnt > frames.length || cur_cnt > staged_scratch.length -> ERR_HOSTED_FRAMES_CAPACITY,
-        receipts.length == 0u64 -> ERR_OK,
-        _ -> {
-            let unique_res: DigestAppendResult = collect_unique_digests_loop(receipts, 0u64, receipts.length, unique_scratch, 0u64);
-            match !unique_res.ok {
-                true -> ERR_HOSTED_FRAMES_CAPACITY,
-                _ -> {
-                    let u_cnt: u64 = unique_res.count;
-                    copy_digests_loop(staged_scratch, @frames[..], 0u64, cur_cnt);
-                    let merged_res: DigestAppendResult = collect_unique_digests_loop(@unique_scratch[..], 0u64, u_cnt, staged_scratch, cur_cnt);
-                    match !merged_res.ok || merged_res.count > frames.length {
-                        true -> ERR_HOSTED_FRAMES_CAPACITY,
-                        _ ->
-                            match merged_res.count == cur_cnt && digests_prefix_eq(@frames[..], @staged_scratch[..], 0u64, cur_cnt) {
-                                true -> ERR_OK,
-                                _ -> {
-                                    let domain: [u8; 45] = "omega.task.same-stack-contribution.hosted.v1\0";
-                                    |de|::dde_init(enc, @domain[..]);
-                                    |de|::dde_raw(enc, @base_commitment[..]);
-                                    |de|::dde_u64(enc, merged_res.count);
-                                    hash_unique_digests_loop(enc, @staged_scratch[..], 0u64, merged_res.count);
-                                    copy_digests_loop(frames, @staged_scratch[..], 0u64, merged_res.count);
-                                    $commitment = |de|::dde_finish(enc);
-                                    $frame_count = merged_res.count;
-                                    ERR_OK
-                                }
-                            }
-                    }
-                }
-            }
+    base: [u8; 32],
+    frames: @[[u8; 32]],
+    count: u64
+) -> [u8; 32]
+    requires count <= frames.length {
+    transition count == 0u64 {
+        true -> base,
+        false -> {
+            let domain: [u8; 45] = "omega.task.same-stack-contribution.hosted.v1\0";
+            |de|::dde_init(enc, @domain[..]);
+            |de|::dde_raw(enc, @base[..]);
+            |de|::dde_u64(enc, count);
+            hash_unique_digests_loop(enc, frames, 0u64, count);
+            |de|::dde_finish(enc)
         }
     }
 }
 
-// Carry the hosted native bindings an opaque same-stack provider reaches on
-// arbitrary caller-owned digest slices. Deduplicates and sorts `receipts`
-// canonically (matching Rust's sorted deduped `Vec<[u8; 32]>`), updates the
-// commitment under `omega.task.same-stack-contribution.hosted.v1\0`, and
-// merges atomically into `frames`/`frame_count`.
-public machine with_hosted_foreign_frames_into(
-    enc: @mutable |de|::DomainDigestEncoder,
-    commitment: @mutable [u8; 32],
-    frames: @mutable [[u8; 32]],
-    frame_count: @mutable u64,
-    receipts: @[[u8; 32]],
-    unique_scratch: @mutable [[u8; 32]],
-    staged_scratch: @mutable [[u8; 32]]
-) -> u8 {
-    let base_comm: [u8; 32] = $commitment;
-    with_hosted_foreign_frames_from_base_into(enc, @base_comm, commitment, frames, frame_count, receipts, unique_scratch, staged_scratch)
-}
-
-// Carry the hosted native bindings an opaque same-stack provider reaches.
-// Recomputes the canonical leaf commitment from `admitted`'s base fields and
-// folds the full sorted deduplicated set so incremental, reordered, and
-// repeated calls produce the exact same commitment.
+// The caller owns the backing storage. Authenticate its published prefix
+// before extending the set. Every update folds the original admission once.
 public machine with_hosted_foreign_frames(
     enc: @mutable |de|::DomainDigestEncoder,
     admitted: @mutable AdmittedSameStackContribution,
-    receipts: @[[u8; 32]]
+    frames: @mutable [[u8; 32]],
+    receipts: @[[u8; 32]],
+    staged: @mutable [[u8; 32]]
 ) -> u8 {
+    let count: u64 = admitted.hosted_foreign_frame_count;
     transition {
-        admitted.report_identity == 0u64 || admitted.provider_plan_report_identity == 0u64 -> ERR_ZERO_SELECTED_REPORT_IDENTITY,
-        digest_is_zero(@admitted.provider_plan_commitment) -> ERR_ZERO_SELECTED_COMMITMENT,
-        admitted.requirement_identity == 0u32 -> ERR_ABSENT_REQUIREMENT_IDENTITY,
-        admitted.receipt == 0u64 -> ERR_ZERO_NORMALIZED_IDENTITY,
-        !is_power_of_two(admitted.alignment) -> ERR_INVALID_ALIGNMENT,
+        admitted.report_identity == 0u64 || admitted.candidate.provider_plan_report_identity == 0u64 -> ERR_ZERO_SELECTED_REPORT_IDENTITY,
+        digest_is_zero(@admitted.candidate.provider_plan_commitment) -> ERR_ZERO_SELECTED_COMMITMENT,
+        admitted.candidate.requirement_identity == 0u32 -> ERR_ABSENT_REQUIREMENT_IDENTITY,
+        admitted.candidate.receipt == 0u64 -> ERR_ZERO_NORMALIZED_IDENTITY,
+        !is_power_of_two(admitted.candidate.alignment) -> ERR_INVALID_ALIGNMENT,
+        admitted.report_identity != admitted_contribution_report_fingerprint(@admitted.candidate) -> ERR_REPORT_IDENTITY_MISMATCH,
+        count > frames.length -> ERR_HOSTED_FRAMES_CAPACITY,
         _ -> {
-            let base_comm: [u8; 32] = admitted_base_commitment(enc, admitted);
-            mutable unique_scratch: [[u8; 32]; 64];
-            mutable staged_scratch: [[u8; 32]; 64];
-            with_hosted_foreign_frames_from_base_into(
-                enc,
-                @base_comm,
-                @mutable admitted.commitment,
-                @mutable admitted.hosted_foreign_frames[..],
-                @mutable admitted.hosted_foreign_frame_count,
-                receipts,
-                @mutable unique_scratch[..],
-                @mutable staged_scratch[..]
-            )
+            let base: [u8; 32] = admitted_contribution_commitment(enc, @admitted.candidate);
+            let prior: [u8; 32] = frame_commitment(enc, base, @frames[..], count);
+            transition {
+                !digest_eq(@prior, @admitted.commitment) || !ordered_frames(@frames[..], count) -> ERR_COMMITMENT_MISMATCH,
+                receipts.length == 0u64 -> ERR_OK,
+                count > staged.length -> ERR_HOSTED_FRAMES_CAPACITY,
+                _ -> {
+                    copy_digests_loop(staged, @frames[..], 0u64, count);
+                    let merged: DigestAppendResult = collect_unique_digests_loop(receipts, 0u64, staged, count);
+                    transition {
+                        !merged.ok || merged.count > frames.length -> ERR_HOSTED_FRAMES_CAPACITY,
+                        merged.count == count -> ERR_OK,
+                        _ -> {
+                            let next: [u8; 32] = frame_commitment(enc, base, @staged[..], merged.count);
+                            copy_digests_loop(frames, @staged[..], 0u64, merged.count);
+                            admitted.commitment = next;
+                            admitted.hosted_foreign_frame_count = merged.count;
+                            ERR_OK
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -627,16 +627,18 @@ public machine test_wired_same_stack_cohorts_and_authority_subpackages(
         bytes: 64u64,
         alignment: 16u64
     };
-    require_ok(|tse|::admit_provider_same_stack_contribution(@mutable bufs.enc, @cand_ok, 101u64, @plan_comm, 7u32, @mutable bufs.ssc_out) == |ssc|::ERR_OK);
-    require_ok(bufs.ssc_out.bytes == 64u64 && bufs.ssc_out.alignment == 16u64);
+    require_ok(|ssc|::admit_same_stack_contribution(@mutable bufs.enc, @cand_ok, 101u64, @plan_comm, 7u32, @mutable bufs.ssc_out) == |ssc|::ERR_OK);
+    require_ok(bufs.ssc_out.candidate.bytes == 64u64 && bufs.ssc_out.candidate.alignment == 16u64);
     let foreign_frames: [[u8; 32]; 2] = [pa_fill32(4u8), pa_fill32(2u8)];
-    require_ok(|tse|::attach_hosted_foreign_frames_to_contribution(@mutable bufs.enc, @mutable bufs.ssc_out, @foreign_frames[..]) == |ssc|::ERR_OK);
+    mutable frames: [[u8; 32]; 2];
+    mutable staged: [[u8; 32]; 2];
+    require_ok(|ssc|::with_hosted_foreign_frames(@mutable bufs.enc, @mutable bufs.ssc_out, @mutable frames[..], @foreign_frames[..], @mutable staged[..]) == |ssc|::ERR_OK);
     require_ok(bufs.ssc_out.hosted_foreign_frame_count == 2u64);
 
-    require_ok(|tse|::admit_provider_same_stack_contribution(@mutable bufs.enc, @cand_ok, 101u64, @wrong_comm, 7u32, @mutable bufs.ssc_out) == |ssc|::ERR_COMMITMENT_MISMATCH);
+    require_ok(|ssc|::admit_same_stack_contribution(@mutable bufs.enc, @cand_ok, 101u64, @wrong_comm, 7u32, @mutable bufs.ssc_out) == |ssc|::ERR_COMMITMENT_MISMATCH);
     mutable cand_bad_align: |ssc|::SameStackContributionAdmissionCandidate = cand_ok;
     cand_bad_align.alignment = 12u64;
-    require_ok(|tse|::admit_provider_same_stack_contribution(@mutable bufs.enc, @cand_bad_align, 101u64, @plan_comm, 7u32, @mutable bufs.ssc_out) == |ssc|::ERR_INVALID_ALIGNMENT);
+    require_ok(|ssc|::admit_same_stack_contribution(@mutable bufs.enc, @cand_bad_align, 101u64, @plan_comm, 7u32, @mutable bufs.ssc_out) == |ssc|::ERR_INVALID_ALIGNMENT);
 
     // 2. Wired `provider_cohorts` (`cohorts`): callback placement destination kind + entry execution check.
     require_ok(|tse|::callback_destination_application_valid(|plc|::dest_app_direct(55u64)));
