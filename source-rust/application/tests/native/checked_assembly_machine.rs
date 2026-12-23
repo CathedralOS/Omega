@@ -655,6 +655,43 @@ public machine main() terminates? crashes? Trap {
     );
     assert!(run.status.success() && run.stdout.is_empty(), "{report}");
 
+    // Both forms of transition must reach the next physical block. A real
+    // jump may skip a block, but a synthesized trampoline would change the code.
+    for (before, after) in [
+        ("transition -> check;", "transition -> done;"),
+        ("transition -> step;", "transition -> done;"),
+    ] {
+        let (output, report) = check_x86_source(&drain.replace(before, after));
+        assert!(
+            !output.status.success()
+                && report.contains("assembly transition requires an adjacent visible block"),
+            "{report}"
+        );
+    }
+    for (before, after, reason) in [
+        (
+            "jz done;",
+            "jz done; test ecx, ecx;",
+            "follows a terminating instruction",
+        ),
+        (
+            "transition -> check;",
+            "ret; transition -> check;",
+            "follows a completed transfer",
+        ),
+        (
+            "transition -> check;",
+            "",
+            "requires an explicit transfer or exit",
+        ),
+    ] {
+        let (output, report) = check_x86_source(&drain.replace(before, after));
+        assert!(
+            !output.status.success() && report.contains(reason),
+            "{report}"
+        );
+    }
+
     // Negative twin 1: conditional branch without explicit adjacent `transition -> next;`.
     let missing_not_taken = drain.replace("transition -> step;", "");
     let (bad_term, bad_term_report) = check_x86_source(&missing_not_taken);

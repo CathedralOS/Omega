@@ -289,12 +289,8 @@ pub(super) fn lower_authored_assembly(
         })
         .collect();
 
-    let mut lowered_blocks: Vec<AssemblyGraphBlock> = Vec::with_capacity(authored.blocks.len() + 2);
-    // Track any deferred trampoline jumps `(block_index_in_lowered, fallthrough_raw_target)`
-    // where a `ZeroFlag` branch is followed by `transition -> non_adjacent_label`.
-    let mut block_raw_to_lowered: Vec<usize> = Vec::with_capacity(authored.blocks.len());
-    let mut raw_exits: Vec<PendingExit> = Vec::with_capacity(authored.blocks.len());
-
+    // Each authored block occupies exactly one slot in lexical preorder.
+    let mut lowered_blocks = Vec::with_capacity(authored.blocks.len());
     for (block_index, block) in authored.blocks.iter().enumerate() {
         let block_source = block
             .label
@@ -369,8 +365,7 @@ pub(super) fn lower_authored_assembly(
             });
         }
 
-        let mut pending_exit = PendingExit::Fallthrough;
-        lower_block_instructions(
+        let mut exit = lower_block_instructions(
             lowerer,
             block,
             &raw_labels,
@@ -378,44 +373,52 @@ pub(super) fn lower_authored_assembly(
             zf_slot,
             flag_slots.as_ref(),
             &mut block_stmts,
-            &mut pending_exit,
         )?;
 
-        if let Some(ref adj) = block.adjacent {
-            let adj_name = adj.as_str(lowerer.context.syntax);
-            if let Some(target_idx) = raw_labels.iter().position(|label| label == adj_name) {
-                match pending_exit {
-                    PendingExit::Fallthrough => {
-                        pending_exit = PendingExit::JumpRaw(target_idx);
-                    }
-                    PendingExit::ZeroFlagRaw {
-                        zf_slot,
-                        target_raw,
-                        when_set,
-                    } => {
-                        pending_exit = PendingExit::ZeroFlagWithFallthrough {
-                            zf_slot,
-                            target_raw,
-                            when_set,
-                            fallthrough_raw: target_idx,
-                        };
-                    }
-                    _ => {}
-                }
-            } else {
+        if let Some(adjacent) = &block.adjacent {
+            let name = adjacent.as_str(lowerer.context.syntax);
+            let next = block_index + 1;
+            let visible = authored.blocks.get(next).is_some_and(|target| {
+                (target.parent == Some(block_index as u32) || target.parent == block.parent)
+                    && target
+                        .label
+                        .as_ref()
+                        .is_some_and(|label| label.as_str(lowerer.context.syntax) == name)
+            });
+            if !visible {
                 return Err(reject(
                     lowerer.machine_id,
-                    block_source,
+                    SourceOrigin::of(adjacent.source_span()),
                     format!(
-                        "assembly transition requires an adjacent visible block; unknown block `{adj_name}`"
+                        "assembly transition requires an adjacent visible block named `{name}`"
                     ),
                 ));
             }
+            match exit {
+                AssemblyGraphExit::Fallthrough => exit = AssemblyGraphExit::Jump(next),
+                // The not-taken edge already enters the next block.
+                AssemblyGraphExit::ZeroFlag { .. } => {}
+                _ => {
+                    return Err(reject(
+                        lowerer.machine_id,
+                        block_source,
+                        "assembly transition follows a completed transfer",
+                    ));
+                }
+            }
+        } else if matches!(exit, AssemblyGraphExit::ZeroFlag { .. }) {
+            return Err(reject(
+                lowerer.machine_id,
+                block_source,
+                "a conditional branch requires a complete explicit terminator followed by `transition -> next;`",
+            ));
+        } else if exit == AssemblyGraphExit::Fallthrough {
+            return Err(reject(
+                lowerer.machine_id,
+                block_source,
+                "assembly block requires an explicit transfer or exit",
+            ));
         }
-
-        let lowered_idx = lowered_blocks.len();
-        block_raw_to_lowered.push(lowered_idx);
-        raw_exits.push(pending_exit);
 
         lowered_blocks.push(AssemblyGraphBlock {
             label: raw_labels[block_index].clone(),
@@ -423,70 +426,9 @@ pub(super) fn lower_authored_assembly(
             ranking,
             statements: block_stmts,
             ensures,
-            exit: AssemblyGraphExit::Fallthrough,
+            exit,
             source: block_source,
         });
-
-        // If a ZeroFlag branch had an explicit fallthrough transition to a non-next raw block,
-        // insert a trampoline block immediately after so ZeroFlag's fallthrough edge reaches it.
-        if let PendingExit::ZeroFlagWithFallthrough {
-            fallthrough_raw, ..
-        } = pending_exit
-            && fallthrough_raw != block_index + 1
-        {
-            lowered_blocks.push(AssemblyGraphBlock {
-                label: format!("__asm_fallthrough_{block_index}"),
-                requires: Vec::new(),
-                ranking: None,
-                statements: Vec::new(),
-                ensures: Vec::new(),
-                exit: AssemblyGraphExit::Fallthrough,
-                source: block_source,
-            });
-        }
-    }
-
-    // 5. Patch final exit target indices using `block_raw_to_lowered`.
-    for (raw_idx, pending_exit) in raw_exits.into_iter().enumerate() {
-        let lowered_idx = block_raw_to_lowered[raw_idx];
-        match pending_exit {
-            PendingExit::Fallthrough => {
-                lowered_blocks[lowered_idx].exit = AssemblyGraphExit::Fallthrough;
-            }
-            PendingExit::Return => {
-                lowered_blocks[lowered_idx].exit = AssemblyGraphExit::Return;
-            }
-            PendingExit::PrivilegeExit => {
-                lowered_blocks[lowered_idx].exit = AssemblyGraphExit::PrivilegeExit;
-            }
-            PendingExit::JumpRaw(target_raw) => {
-                lowered_blocks[lowered_idx].exit =
-                    AssemblyGraphExit::Jump(block_raw_to_lowered[target_raw]);
-            }
-            PendingExit::ZeroFlagRaw { .. } => {
-                return Err(reject(
-                    lowerer.machine_id,
-                    lowered_blocks[lowered_idx].source,
-                    "a conditional branch requires a complete explicit terminator followed by `transition -> next;`",
-                ));
-            }
-            PendingExit::ZeroFlagWithFallthrough {
-                zf_slot,
-                target_raw,
-                when_set,
-                fallthrough_raw,
-            } => {
-                lowered_blocks[lowered_idx].exit = AssemblyGraphExit::ZeroFlag {
-                    zf_slot,
-                    target: block_raw_to_lowered[target_raw],
-                    when_set,
-                };
-                if fallthrough_raw != raw_idx + 1 {
-                    lowered_blocks[lowered_idx + 1].exit =
-                        AssemblyGraphExit::Jump(block_raw_to_lowered[fallthrough_raw]);
-                }
-            }
-        }
     }
 
     // Only a bare system return consumes the hardware arrival registers.
@@ -517,7 +459,7 @@ pub(super) fn lower_authored_assembly(
         if !syscall_parameters
             || lowerer.result_type.is_some()
             || lowered_blocks.iter().any(|block| {
-                matches!(block.exit, AssemblyGraphExit::Return | AssemblyGraphExit::Fallthrough)
+                block.exit == AssemblyGraphExit::Return
                 || block.statements.iter().any(|statement| matches!(
                     statement, Statement::PrivilegeExit { kind, .. } if kind.is_interrupt_return()
                 ))
@@ -546,25 +488,6 @@ pub(super) fn lower_authored_assembly(
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-enum PendingExit {
-    Fallthrough,
-    Return,
-    PrivilegeExit,
-    JumpRaw(usize), // Index into `authored.blocks`, patched via `block_raw_to_lowered`.
-    ZeroFlagRaw {
-        zf_slot: usize,
-        target_raw: usize, // Taken-branch raw block index; falls through to `block_index + 1`.
-        when_set: bool,
-    },
-    ZeroFlagWithFallthrough {
-        zf_slot: usize,
-        target_raw: usize,
-        when_set: bool,
-        fallthrough_raw: usize, // Explicit non-adjacent fallthrough; gets a trampoline block when `!= block_index + 1`.
-    },
-}
-
 fn lower_block_instructions(
     lowerer: &mut BodyLowerer<'_, '_>,
     block: &AuthoredAssemblyBlock,
@@ -573,8 +496,8 @@ fn lower_block_instructions(
     zf_slot: Option<usize>,
     flag_slots: Option<&FlagSlots>,
     out: &mut Vec<Statement>,
-    pending_exit: &mut PendingExit,
-) -> Checked<()> {
+) -> Checked<AssemblyGraphExit> {
+    let mut exit = AssemblyGraphExit::Fallthrough;
     let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"));
     let u8_ty = ValueType::plain(u8_scalar);
     let u16_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 16).expect("u16"));
@@ -587,9 +510,17 @@ fn lower_block_instructions(
 
     for instr in &block.instructions {
         let instr_source = SourceOrigin::of(instr.source_span);
+        if exit != AssemblyGraphExit::Fallthrough {
+            return Err(reject(
+                lowerer.machine_id,
+                instr_source,
+                "assembly instruction follows a terminating instruction",
+            ));
+        }
         let mnemonic = instr.mnemonic.as_str(lowerer.context.syntax).to_owned();
 
-        // Handle `transition -> label;` directly.
+        // A jump with a parsed target still emits a branch. Zero-instruction
+        // transitions are carried separately by the enclosing block.
         if let AssemblyOperands::Transition(target_handle) = instr.operands {
             let target_node = lowerer
                 .context
@@ -617,19 +548,7 @@ fn lower_block_instructions(
                     format!("assembly transition names unknown block `{label_name}`"),
                 ));
             };
-            *pending_exit = match *pending_exit {
-                PendingExit::ZeroFlagRaw {
-                    zf_slot,
-                    target_raw: branch_target,
-                    when_set,
-                } => PendingExit::ZeroFlagWithFallthrough {
-                    zf_slot,
-                    target_raw: branch_target,
-                    when_set,
-                    fallthrough_raw: target_raw,
-                },
-                _ => PendingExit::JumpRaw(target_raw),
-            };
+            exit = AssemblyGraphExit::Jump(target_raw);
             continue;
         }
 
@@ -672,7 +591,7 @@ fn lower_block_instructions(
                         "assembly `ret` takes no operands",
                     ));
                 }
-                *pending_exit = PendingExit::Return;
+                exit = AssemblyGraphExit::Return;
             }
             AsmInstructionShape::JumpState => {
                 let [target_handle] = operand_handles.as_ref() else {
@@ -698,7 +617,7 @@ fn lower_block_instructions(
                         format!("assembly jump names unknown block `{label_name}`"),
                     ));
                 };
-                *pending_exit = PendingExit::JumpRaw(target_raw);
+                exit = AssemblyGraphExit::Jump(target_raw);
             }
             AsmInstructionShape::JumpZeroFlag { when_set } => {
                 let [target_handle] = operand_handles.as_ref() else {
@@ -725,9 +644,9 @@ fn lower_block_instructions(
                     ));
                 };
                 let zf = zf_slot.expect("zf slot allocated when JumpZeroFlag is present");
-                *pending_exit = PendingExit::ZeroFlagRaw {
+                exit = AssemblyGraphExit::ZeroFlag {
                     zf_slot: zf,
-                    target_raw,
+                    target: target_raw,
                     when_set,
                 };
             }
@@ -2029,7 +1948,7 @@ fn lower_block_instructions(
                     interrupt_control,
                     source: instr_source,
                 });
-                *pending_exit = PendingExit::PrivilegeExit;
+                exit = AssemblyGraphExit::PrivilegeExit;
             }
             _ => {
                 return Err(refuse(
@@ -2052,7 +1971,7 @@ fn lower_block_instructions(
                 )
             })?;
     }
-    Ok(())
+    Ok(exit)
 }
 
 fn assembly_array_matches(

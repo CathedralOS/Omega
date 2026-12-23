@@ -3798,12 +3798,9 @@ fn lowers_boundary_declaration_and_boundary_call() {
 }
 
 #[test]
-fn lowers_requirement_binding_assembly_and_root_binding() {
+fn lowers_requirement_binding_and_root_binding() {
     use syntax_trees::expression::TableRequirementBinding;
-    use syntax_trees::statement::{
-        AssemblyBlock, AssemblyControlFlow, AssemblyExit, AuthoredAssembly, AuthoredAssemblyBlock,
-        RootBinding,
-    };
+    use syntax_trees::statement::RootBinding;
 
     let mut syntax = SyntaxTrees::new(SourceId(1));
 
@@ -3840,7 +3837,7 @@ fn lowers_requirement_binding_assembly_and_root_binding() {
         ..Default::default()
     }));
 
-    // Caller exercising RootBinding, Assembly, AuthoredAssembly, and RequirementBinding
+    // An ordinary machine can bind the root and then select a requirement.
     let caller_ret_ty = make_named_type(&mut syntax, "u64");
     let root_stmt = syntax
         .statements
@@ -3851,40 +3848,6 @@ fn lowers_requirement_binding_assembly_and_root_binding() {
             implementation_operand: ExpressionHandle::invalid(),
             source_span: dummy_span(10, 28),
         });
-    let asm_blocks = syntax.statements.insert_assembly_blocks([AssemblyBlock {
-        label: make_ident("asm_entry", 30),
-        requires: HandleSpan::empty(),
-        ensures: HandleSpan::empty(),
-        ranking: HandleSpan::empty(),
-        instructions: HandleSpan::empty(),
-        exit: AssemblyExit::Fallthrough,
-    }]);
-    let asm_graph = syntax.statements.insert_assembly(AssemblyControlFlow {
-        blocks: asm_blocks,
-        ..Default::default()
-    });
-    let asm_stmt = syntax.statements.insert(StatementNode::Assembly(asm_graph));
-    let authored_asm = syntax
-        .statements
-        .insert_authored_assembly(AuthoredAssembly {
-            source_span: dummy_span(40, 50),
-            requires: Box::new([]),
-            ensures: Box::new([]),
-            registers: Box::new([]),
-            blocks: Box::new([AuthoredAssemblyBlock {
-                parent: None,
-                adjacent: None,
-                label: Some(make_ident("authored_entry", 42)),
-                requires: Box::new([]),
-                ensures: Box::new([]),
-                ranking: None,
-                instructions: Box::new([]),
-            }]),
-        });
-    let authored_stmt = syntax
-        .statements
-        .insert(StatementNode::AuthoredAssembly(authored_asm));
-
     let req_machine = make_name_expr(&mut syntax, &["step_fn"]);
     let req_binding = syntax
         .expressions
@@ -3912,10 +3875,7 @@ fn lowers_requirement_binding_assembly_and_root_binding() {
     let tail_stmt = syntax
         .statements
         .insert(StatementNode::Expression(zero_ret));
-    let caller_stmts = push_statements(
-        &mut syntax,
-        &[root_stmt, asm_stmt, authored_stmt, req_local, tail_stmt],
-    );
+    let caller_stmts = push_statements(&mut syntax, &[root_stmt, req_local, tail_stmt]);
     let caller_state = syntax.items.insert_state(&State {
         name: make_ident("driver", 10),
         parameters: HandleSpan::empty(),
@@ -3966,7 +3926,7 @@ fn lowers_requirement_binding_assembly_and_root_binding() {
         prepared: &prepared,
         entry_specialization: None,
     })
-    .expect("RequirementBinding, Assembly, AuthoredAssembly, and RootBinding should lower");
+    .expect("RequirementBinding and RootBinding should lower");
 
     assert_eq!(elaboration.module.machines.len(), 2);
 }
