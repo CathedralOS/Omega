@@ -1435,7 +1435,21 @@ machine same_difference_operand(
     target_is_length: bool8
 ) -> bool8 {
     match target_is_length {
-        false -> same_scalar_operand(program, verdict, candidate, target),
+        false -> {
+            let cand_init: u32 = |bounds|::unique_immutable_init(program, candidate);
+            let target_init: u32 = |bounds|::unique_immutable_init(program, target);
+            let cand_row: |ir|::LoweredInst = instruction(program, cand_init);
+            let target_row: |ir|::LoweredInst = instruction(program, target_init);
+            let cand_col: u32 = match cand_init != 0u32 && cand_row.op == |ir|::OP_COLLECTION_LENGTH {
+                true -> |bounds|::stable_collection_local(program, facts, cand_row.arg_a),
+                false -> 0u32
+            };
+            let target_col: u32 = match target_init != 0u32 && target_row.op == |ir|::OP_COLLECTION_LENGTH {
+                true -> |bounds|::stable_collection_local(program, facts, target_row.arg_a),
+                false -> 0u32
+            };
+            same_scalar_operand(program, verdict, candidate, target) || (cand_col != 0u32 && cand_col == target_col)
+        },
         true -> {
             let target_col: u32 = |bounds|::stable_collection_local(program, facts, target);
             let cand_init: u32 = |bounds|::unique_immutable_init(program, candidate);
@@ -1761,6 +1775,101 @@ machine before_step(
     }
 }
 
+machine difference_operand(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    collection_lengths: @[|checks|::Interval],
+    value_id: u32,
+    is_length: bool8
+) -> |bounds|::Operand {
+    match is_length {
+        true -> {
+            let slot: u64 = value_id as u64;
+            let iv: |checks|::Interval = match slot > 0u64 && slot <= collection_lengths.length {
+                true -> collection_lengths[slot - 1u64],
+                false -> |checks|::Interval { .. }
+            };
+            |bounds|::Operand {
+                local: |bounds|::stable_collection_local(program, facts, value_id),
+                range: iv,
+                ..
+            }
+        },
+        false -> |bounds|::operand(program, facts, verdict, value_id)
+    }
+}
+
+machine param_comparison_le(
+    program: @|ir|::LoweredProgram,
+    owner: u64,
+    carrier: u32,
+    left: |ir|::GuardSubject,
+    right: |ir|::GuardSubject,
+    remaining: u64
+) -> bool8
+    requires remaining <= program.comparisons.length
+    terminates by remaining {
+    transition remaining == 0u64 || left.local == 0u32 || right.local == 0u32 {
+        true -> false,
+        false -> {
+            let pair: |ir|::ParameterComparison = program.comparisons[remaining - 1u64];
+            let matched: bool8 = pair.owner == owner && pair.carrier == carrier && pair.left == left.local && pair.left_length == left.is_length
+                && pair.right == right.local && pair.right_length == right.is_length && (pair.relation in |ir|::ParameterRelation::Less || pair.relation in |ir|::ParameterRelation::LessOrEqual
+                || pair.relation in |ir|::ParameterRelation::Equal);
+            transition matched {
+                true -> true,
+                false -> param_comparison_le(program, owner, carrier, left, right, remaining - 1u64)
+            }
+        }
+    }
+}
+
+// When the subtracted lower offset is provably zero, `value <= upper - 0`
+// reduces directly to `value <= upper` with no subtraction overflow.
+machine zero_lower_difference_proved(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    collection_lengths: @[|checks|::Interval],
+    caller_machine_idx: u32,
+    carrier: u32,
+    v_arg: u32,
+    v_is_length: bool8,
+    v_subj: |ir|::GuardSubject,
+    l_arg: u32,
+    l_is_length: bool8,
+    u_arg: u32,
+    u_is_length: bool8,
+    u_subj: |ir|::GuardSubject,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let l_op: |bounds|::Operand = |bounds|::operand(program, facts, verdict, l_arg);
+    let lower_is_zero: bool8 = !l_is_length && l_op.range.known && l_op.range.minimum == 0i128 && l_op.range.maximum == 0i128;
+    transition lower_is_zero {
+        false -> false,
+        true -> {
+            let v_op: |bounds|::Operand = difference_operand(program, facts, verdict, collection_lengths, v_arg, v_is_length);
+            let u_op: |bounds|::Operand = difference_operand(program, facts, verdict, collection_lengths, u_arg, u_is_length);
+            let rel: |bounds|::Order = |bounds|::relative(branches, positive, negative, v_op, u_op);
+            let by_branch: bool8 = !rel.greater && (rel.less || rel.equal);
+            let by_range: bool8 = v_op.range.known && u_op.range.known && v_op.range.maximum <= u_op.range.minimum;
+            let by_same: bool8 = v_is_length == u_is_length && v_op.local != 0u32 && v_op.local == u_op.local && v_op.delta <= u_op.delta;
+            let by_param: bool8 = caller_machine_idx > 0u32 && program.comparison_count <= program.comparisons.length && param_comparison_le(
+                program,
+                (caller_machine_idx - 1u32) as u64,
+                carrier,
+                v_subj,
+                u_subj,
+                program.comparison_count
+            );
+            by_branch || by_range || by_same || by_param
+        }
+    }
+}
+
 machine difference_bound_proved(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -1806,7 +1915,25 @@ machine difference_bound_proved(
         true -> positive.limit,
         false -> negative.limit
     };
-    (!v_is_length && is_sub_of(program, facts, verdict, collection_lengths, v_arg, carrier, u_arg, u_is_length, l_arg, l_is_length)) || branch_proves_difference(
+    (!v_is_length && is_sub_of(program, facts, verdict, collection_lengths, v_arg, carrier, u_arg, u_is_length, l_arg, l_is_length)) || zero_lower_difference_proved(
+        program,
+        facts,
+        verdict,
+        collection_lengths,
+        caller_machine_idx,
+        carrier,
+        v_arg,
+        v_is_length,
+        v_subj,
+        l_arg,
+        l_is_length,
+        u_arg,
+        u_is_length,
+        u_subj,
+        branches,
+        positive,
+        negative
+    ) || branch_proves_difference(
         program,
         facts,
         verdict,
