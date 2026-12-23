@@ -395,6 +395,50 @@ public machine relative_translation_route(
     }
 }
 
+machine eval_chain_rem_step(
+    state: ChainState,
+    arg: i64,
+    is_signed: bool8,
+    invalid: ChainState
+) -> ChainState {
+    let c_abs: CheckedI64 = checked_abs_i64(arg);
+    transition !c_abs.ok || c_abs.value <= 0i64 {
+        true -> invalid,
+        false -> {
+            let max_mag: i64 = c_abs.value - 1i64;
+            match 0u8 {
+                _ if state.lower && is_signed && state.val < 0i64 -> ChainState { valid: true, val: 0i64 - max_mag, lower: true },
+                _ if state.lower -> ChainState { valid: true, val: 0i64, lower: true },
+                _ if is_signed && state.val <= 0i64 -> ChainState { valid: true, val: 0i64, lower: false },
+                _ if !is_signed && state.val <= max_mag -> ChainState { valid: true, val: state.val, lower: false },
+                _ -> ChainState { valid: true, val: max_mag, lower: false }
+            }
+        }
+    }
+}
+
+machine eval_chain_bit_or_step(
+    state: ChainState,
+    arg: i64,
+    invalid: ChainState
+) -> ChainState {
+    match 0u8 {
+        _ if arg < 0i64 -> invalid,
+        _ if state.lower -> ChainState { valid: true, val: state.val, lower: true },
+        _ if state.val < 0i64 -> ChainState { valid: true, val: -1i64, lower: false },
+        _ -> {
+            let w1: u64 = bit_length_nonneg(state.val);
+            let w2: u64 = bit_length_nonneg(arg);
+            let width: u64 = max_u64(w1, w2);
+            match 0u8 {
+                _ if width == 63u64 -> ChainState { valid: true, val: 9223372036854775807i64, lower: false },
+                _ if width <= 62u64 -> ChainState { valid: true, val: pow2_i64(width) - 1i64, lower: false },
+                _ -> invalid
+            }
+        }
+    }
+}
+
 public machine eval_chain_step(
     state: ChainState,
     step: ChainStep,
@@ -404,289 +448,113 @@ public machine eval_chain_step(
     hi: i64
 ) -> ChainState {
     let invalid: ChainState = ChainState { valid: false, val: 0i64, lower: state.lower };
-    transition !state.valid {
-        true -> state,
-        false -> {
-            transition strict && !step_supports_strict(step.op) {
+    match 0u8 {
+        _ if !state.valid -> state,
+        _ if strict && !step_supports_strict(step.op) -> invalid,
+        _ if step.op == OP_ADD -> {
+            let next_v: CheckedI64 = checked_add_i64(state.val, step.arg);
+            transition next_v.ok {
+                true -> ChainState { valid: true, val: next_v.value, lower: state.lower },
+                false -> invalid
+            }
+        },
+        _ if step.op == OP_SUB -> {
+            let next_v: CheckedI64 = checked_sub_i64(state.val, step.arg);
+            transition next_v.ok {
+                true -> ChainState { valid: true, val: next_v.value, lower: state.lower },
+                false -> invalid
+            }
+        },
+        _ if step.op == OP_MUL ->
+            match step.arg == 0i64 {
+                true -> ChainState { valid: true, val: 0i64, lower: state.lower },
+                false -> {
+                    let next_lower: bool8 = state.lower != (step.arg < 0i64);
+                    let next_v: CheckedI64 = checked_mul_i64(state.val, step.arg);
+                    transition next_v.ok {
+                        true -> ChainState { valid: true, val: next_v.value, lower: next_lower },
+                        false -> invalid
+                    }
+                }
+            },
+        _ if step.op == OP_REM -> eval_chain_rem_step(state, step.arg, is_signed, invalid),
+        _ if step.op == OP_BIT_AND ->
+            match 0u8 {
+                _ if step.arg < 0i64 -> invalid,
+                _ if state.lower -> ChainState { valid: true, val: 0i64, lower: true },
+                _ -> ChainState { valid: true, val: step.arg, lower: false }
+            },
+        _ if step.op == OP_BIT_OR -> eval_chain_bit_or_step(state, step.arg, invalid),
+        _ if step.op == OP_SAT_ADD -> {
+            let sum: CheckedI64 = checked_add_i64(state.val, step.arg);
+            transition sum.ok && lo <= hi {
+                true -> ChainState {
+                        valid: true,
+                        val: clamp_range_i64(lo, hi, sum.value),
+                        lower: state.lower
+                    },
+                false -> invalid
+            }
+        },
+        _ if step.op == OP_SAT_SUB_UNSIGNED -> {
+            let diff: CheckedI64 = checked_sub_i64(state.val, step.arg);
+            transition diff.ok && 0i64 <= hi {
+                true -> ChainState {
+                        valid: true,
+                        val: clamp_range_i64(0i64, hi, diff.value),
+                        lower: state.lower
+                    },
+                false -> invalid
+            }
+        },
+        _ if step.op == OP_SAT_SUB_SIGNED -> {
+            let diff: CheckedI64 = checked_sub_i64(state.val, step.arg);
+            transition diff.ok && lo <= hi {
+                true -> ChainState {
+                        valid: true,
+                        val: clamp_range_i64(lo, hi, diff.value),
+                        lower: state.lower
+                    },
+                false -> invalid
+            }
+        },
+        _ if step.op == OP_WRAP_ADD -> {
+            let next_val: CheckedI64 = checked_wrapping_next_val(state.val, step.arg, step.is_sub);
+            let wrap_ok: bool8 = step.no_wrap_proven || (!strict && !state.lower && next_val.value >= hi) || (!strict && state.lower && next_val.value <= lo);
+            transition next_val.ok && wrap_ok {
+                true -> ChainState { valid: true, val: next_val.value, lower: state.lower },
+                false -> invalid
+            }
+        },
+        _ if step.op == OP_WRAP_ADD_BACKWARD -> {
+            let split_ok: bool8 = (step.arg > 0i64 && state.lower && state.val <= hi) || (step.arg < 0i64 && !state.lower && state.val >= lo);
+            let next_val: CheckedI64 = checked_sub_i64(state.val, step.arg);
+            transition (step.no_wrap_proven || split_ok) && next_val.ok {
+                true -> ChainState { valid: true, val: next_val.value, lower: state.lower },
+                false -> invalid
+            }
+        },
+        _ if step.op == OP_SHL -> {
+            let scale: CheckedI64 = checked_pow2_i64(step.arg);
+            transition !scale.ok {
                 true -> invalid,
                 false -> {
-                    transition step.op == OP_ADD {
-                        true -> {
-                            let next_v: CheckedI64 = checked_add_i64(state.val, step.arg);
-                            transition next_v.ok {
-                                true -> ChainState { valid: true, val: next_v.value, lower: state.lower },
-                                false -> invalid
-                            }
-                        },
-                        false -> {
-                            transition step.op == OP_SUB {
-                                true -> {
-                                    let next_v: CheckedI64 = checked_sub_i64(state.val, step.arg);
-                                    transition next_v.ok {
-                                        true -> ChainState { valid: true, val: next_v.value, lower: state.lower },
-                                        false -> invalid
-                                    }
-                                },
-                                false -> {
-                                    transition step.op == OP_MUL {
-                                        true -> {
-                                            transition step.arg == 0i64 {
-                                                true -> ChainState { valid: true, val: 0i64, lower: state.lower },
-                                                false -> {
-                                                    let next_lower: bool8 = state.lower != (step.arg < 0i64);
-                                                    let next_v: CheckedI64 = checked_mul_i64(state.val, step.arg);
-                                                    transition next_v.ok {
-                                                        true -> ChainState { valid: true, val: next_v.value, lower: next_lower },
-                                                        false -> invalid
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        false -> {
-                                            transition step.op == OP_REM {
-                                                true -> {
-                                                    let c_abs: CheckedI64 = checked_abs_i64(step.arg);
-                                                    transition !c_abs.ok || c_abs.value <= 0i64 {
-                                                        true -> invalid,
-                                                        false -> {
-                                                            let max_mag: i64 = c_abs.value - 1i64;
-                                                            transition state.lower {
-                                                                true -> {
-                                                                    transition is_signed && state.val < 0i64 {
-                                                                        true -> ChainState { valid: true, val: 0i64 - max_mag, lower: true },
-                                                                        false -> ChainState { valid: true, val: 0i64, lower: true }
-                                                                    }
-                                                                },
-                                                                false -> {
-                                                                    transition is_signed && state.val <= 0i64 {
-                                                                        true -> ChainState { valid: true, val: 0i64, lower: false },
-                                                                        false -> {
-                                                                            transition !is_signed && state.val <= max_mag {
-                                                                                true -> ChainState { valid: true, val: state.val, lower: false },
-                                                                                false -> ChainState { valid: true, val: max_mag, lower: false }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                false -> {
-                                                    transition step.op == OP_BIT_AND {
-                                                        true -> {
-                                                            transition step.arg < 0i64 {
-                                                                true -> invalid,
-                                                                false -> {
-                                                                    transition state.lower {
-                                                                        true -> ChainState { valid: true, val: 0i64, lower: true },
-                                                                        false -> ChainState { valid: true, val: step.arg, lower: false }
-                                                                    }
-                                                                }
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            transition step.op == OP_BIT_OR {
-                                                                true -> {
-                                                                    transition step.arg < 0i64 {
-                                                                        true -> invalid,
-                                                                        false -> {
-                                                                            transition state.lower {
-                                                                                true -> ChainState { valid: true, val: state.val, lower: true },
-                                                                                false -> {
-                                                                                    transition state.val < 0i64 {
-                                                                                        true -> ChainState { valid: true, val: -1i64, lower: false },
-                                                                                        false -> {
-                                                                                            let w1: u64 = bit_length_nonneg(state.val);
-                                                                                            let w2: u64 = bit_length_nonneg(step.arg);
-                                                                                            let width: u64 = max_u64(w1, w2);
-                                                                                            transition width == 63u64 {
-                                                                                                true ->
-                                                                                                    ChainState {
-                                                                                                        valid: true,
-                                                                                                        val: 9223372036854775807i64,
-                                                                                                        lower: false
-                                                                                                    },
-                                                                                                false -> {
-                                                                                                    transition width <= 62u64 {
-                                                                                                        true -> {
-                                                                                                            let p2: i64 = pow2_i64(width);
-                                                                                                            ChainState {
-                                                                                                                valid: true,
-                                                                                                                val: p2 - 1i64,
-                                                                                                                lower: false
-                                                                                                            }
-                                                                                                        },
-                                                                                                        false -> invalid
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                },
-                                                                false -> {
-                                                                    transition step.op == OP_SAT_ADD {
-                                                                        true -> {
-                                                                            let sum: CheckedI64 = checked_add_i64(state.val, step.arg);
-                                                                            transition sum.ok && lo <= hi {
-                                                                                true ->
-                                                                                    ChainState {
-                                                                                        valid: true,
-                                                                                        val: clamp_range_i64(lo, hi, sum.value),
-                                                                                        lower: state.lower
-                                                                                    },
-                                                                                false -> invalid
-                                                                            }
-                                                                        },
-                                                                        false -> {
-                                                                            transition step.op == OP_SAT_SUB_UNSIGNED {
-                                                                                true -> {
-                                                                                    let diff: CheckedI64 = checked_sub_i64(state.val, step.arg);
-                                                                                    transition diff.ok && 0i64 <= hi {
-                                                                                        true ->
-                                                                                            ChainState {
-                                                                                                valid: true,
-                                                                                                val: clamp_range_i64(0i64, hi, diff.value),
-                                                                                                lower: state.lower
-                                                                                            },
-                                                                                        false -> invalid
-                                                                                    }
-                                                                                },
-                                                                                false -> {
-                                                                                    transition step.op == OP_SAT_SUB_SIGNED {
-                                                                                        true -> {
-                                                                                            let diff: CheckedI64 = checked_sub_i64(state.val, step.arg);
-                                                                                            transition diff.ok && lo <= hi {
-                                                                                                true ->
-                                                                                                    ChainState {
-                                                                                                        valid: true,
-                                                                                                        val: clamp_range_i64(lo, hi, diff.value),
-                                                                                                        lower: state.lower
-                                                                                                    },
-                                                                                                false -> invalid
-                                                                                            }
-                                                                                        },
-                                                                                        false -> {
-                                                                                            transition step.op == OP_WRAP_ADD {
-                                                                                                true -> {
-                                                                                                    let next_val: CheckedI64 = checked_wrapping_next_val(
-                                                                                                        state.val,
-                                                                                                        step.arg,
-                                                                                                        step.is_sub
-                                                                                                    );
-                                                                                                    transition !next_val.ok {
-                                                                                                        true -> invalid,
-                                                                                                        false -> {
-                                                                                                            transition step.no_wrap_proven || (!strict
-                                                                                                                    && !state.lower && next_val.value >= hi)
-                                                                                                                    || (!strict && state.lower
-                                                                                                                    && next_val.value <= lo) {
-                                                                                                                true ->
-                                                                                                                    ChainState {
-                                                                                                                        valid: true,
-                                                                                                                        val: next_val.value,
-                                                                                                                        lower: state.lower
-                                                                                                                    },
-                                                                                                                false -> invalid
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                },
-                                                                                                false -> {
-                                                                                                    transition step.op == OP_WRAP_ADD_BACKWARD {
-                                                                                                        true -> {
-                                                                                                            let split_ok: bool8 = (step.arg > 0i64
-                                                                                                                && state.lower && state.val <= hi)
-                                                                                                                || (step.arg < 0i64 && !state.lower
-                                                                                                                && state.val >= lo);
-                                                                                                            let next_val: CheckedI64 = checked_sub_i64(
-                                                                                                                state.val,
-                                                                                                                step.arg
-                                                                                                            );
-                                                                                                            transition (step.no_wrap_proven || split_ok)
-                                                                                                                    && next_val.ok {
-                                                                                                                true ->
-                                                                                                                    ChainState {
-                                                                                                                        valid: true,
-                                                                                                                        val: next_val.value,
-                                                                                                                        lower: state.lower
-                                                                                                                    },
-                                                                                                                false -> invalid
-                                                                                                            }
-                                                                                                        },
-                                                                                                        false -> {
-                                                                                                            transition step.op == OP_SHL {
-                                                                                                                true -> {
-                                                                                                                    let scale: CheckedI64 = checked_pow2_i64(step.arg);
-                                                                                                                    transition !scale.ok {
-                                                                                                                        true -> invalid,
-                                                                                                                        false -> {
-                                                                                                                            let prod: CheckedI64 = checked_mul_i64(
-                                                                                                                                state.val,
-                                                                                                                                scale.value
-                                                                                                                            );
-                                                                                                                            transition prod.ok {
-                                                                                                                                true ->
-                                                                                                                                    ChainState {
-                                                                                                                                        valid: true,
-                                                                                                                                        val: prod.value,
-                                                                                                                                        lower: state.lower
-                                                                                                                                    },
-                                                                                                                                false -> invalid
-                                                                                                                            }
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                },
-                                                                                                                false -> {
-                                                                                                                    transition step.op == OP_SHR {
-                                                                                                                        true -> {
-                                                                                                                            let q: CheckedI64 = checked_floor_div_pow2(
-                                                                                                                                state.val,
-                                                                                                                                step.arg
-                                                                                                                            );
-                                                                                                                            transition q.ok {
-                                                                                                                                true ->
-                                                                                                                                    ChainState {
-                                                                                                                                        valid: true,
-                                                                                                                                        val: q.value,
-                                                                                                                                        lower: state.lower
-                                                                                                                                    },
-                                                                                                                                false -> invalid
-                                                                                                                            }
-                                                                                                                        },
-                                                                                                                        false -> invalid
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    let prod: CheckedI64 = checked_mul_i64(state.val, scale.value);
+                    transition prod.ok {
+                        true -> ChainState { valid: true, val: prod.value, lower: state.lower },
+                        false -> invalid
                     }
                 }
             }
-        }
+        },
+        _ if step.op == OP_SHR -> {
+            let q: CheckedI64 = checked_floor_div_pow2(state.val, step.arg);
+            transition q.ok {
+                true -> ChainState { valid: true, val: q.value, lower: state.lower },
+                false -> invalid
+            }
+        },
+        _ -> invalid
     }
 }
 

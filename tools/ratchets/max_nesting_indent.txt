@@ -867,7 +867,6 @@
 64 source/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/arithmetic/integer_bounds_and_open_terms/modular_normal_form.omg
 60 source/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/arithmetic/integer_bounds_and_open_terms/polynomial_normal_form.omg
 84 source/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/arithmetic/open_terms_and_order.omg
-136 source/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/bounds/chain/bounds_chain.omg
 56 source/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/bounds/correlated_rem/bounds_correlated_rem.omg
 56 source/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/bounds/shift_mul_quot/bounds_shift_mul_quot.omg
 92 source/subsystems/compiler/psi/semantics/proofs/bounded/kernel/kernel_decision_rules.omg
