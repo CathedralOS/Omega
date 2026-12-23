@@ -2588,3 +2588,170 @@ public machine test_side_table_preserves_core_resident_and_each_primitives_acros
     require_ok(!|primitives|::lookup_sealed_primitive(@resolved.primitives, init_sym).found);
     require_ok(|primitives|::lookup_intrinsic_decl(@resolved.primitives, resident_sym) == |primitives|::INTRINSIC_DECL_NONE);
 }
+
+public machine test_qualified_const_implementation_binder_retains_selected_trait()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap {
+    // 0..13: "read_variable"  14..18: "File"  19..24: "Plain"
+    // 25..31: "reader"  32..44: "ArgumentFile"  45..54: "PlainData"
+    // 55..59: "open"  60..63: "u64"
+    let source: @[u8] = "read_variable File Plain reader ArgumentFile PlainData open u64";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+    let reader_alias: u32 = |rside|::intern_name(@mutable resolved.names, "reader");
+    let imported_module: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, 0u32, 0u32, false, 0u32, 0u64, 0u64);
+    let trait_name: u32 = |rside|::intern_name(@mutable resolved.names, "ArgumentFile");
+    let trait_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TRAIT, imported_module, trait_name, true, 0u32, 32u64, 44u64);
+    let open_name: u32 = |rside|::intern_name(@mutable resolved.names, "open");
+    let open_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_STATE, trait_sym, open_name, true, 0u32, 55u64, 59u64);
+    let data_name: u32 = |rside|::intern_name(@mutable resolved.names, "PlainData");
+    let data_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, imported_module, data_name, true, 1u32, 45u64, 54u64);
+    require_ok(imported_module != 0u32 && trait_sym != 0u32 && open_sym != 0u32 && data_sym != 0u32);
+    resolved.has_file_selection = true;
+    resolved.file_alias_count = 1u64;
+    resolved.file_aliases[0] = |rside|::FileAlias {
+        importer: 0u64,
+        name: reader_alias,
+        scope: imported_module,
+        ..
+    };
+
+    tables.type_references.names[0] = make_ident(32u64, 44u64);
+    tables.type_references.names[1] = make_ident(45u64, 54u64);
+    tables.type_references.names[2] = make_ident(60u64, 63u64);
+    tables.type_references.used = 3u64;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName {
+            qualifier: make_ident(25u64, 31u64),
+            qualifier_offset: 0u64,
+            path: make_span(0u64, 1u64)
+        }
+    };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName {
+            qualifier: make_ident(25u64, 31u64),
+            qualifier_offset: 0u64,
+            path: make_span(1u64, 1u64)
+        }
+    };
+    tables.type_references.nodes[2] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName {
+            qualifier: |ids|::ident_missing(),
+            qualifier_offset: 0u64,
+            path: make_span(2u64, 1u64)
+        }
+    };
+    tables.type_references.count = 3u64;
+
+    tables.generics.types[0] = |decl|::TypeParameter {
+        name: make_ident(14u64, 18u64),
+        kind: |decl|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+        ..
+    };
+    tables.generics.types[1] = |decl|::TypeParameter {
+        name: make_ident(19u64, 24u64),
+        kind: |decl|::TypeParameterKind::Const { type_reference: make_handle(1u64) },
+        ..
+    };
+    tables.generics.type_count = 2u32;
+
+    tables.expressions.path_members[0] = make_ident(14u64, 18u64);
+    tables.expressions.path_members[1] = make_ident(19u64, 24u64);
+    tables.expressions.path_count = 2u32;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: make_ident(14u64, 18u64),
+        members: make_span(0u64, 1u64),
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        name: make_ident(55u64, 59u64),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            receiver: make_handle(0u64),
+            callee: make_handle(1u64),
+            target: make_ident(55u64, 59u64),
+            target_is_static: true,
+            ..
+        }
+    };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name {
+        name: make_ident(19u64, 24u64),
+        members: make_span(1u64, 1u64),
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            receiver: make_handle(3u64),
+            callee: make_handle(1u64),
+            target: make_ident(55u64, 59u64),
+            target_is_static: true,
+            ..
+        }
+    };
+    tables.expressions.count = 5u64;
+
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(2u64) };
+    tables.statements.count = 1u32;
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.handle_count = 1u32;
+
+    let members: [|ids|::Identifier; 1] = [make_ident(0u64, 13u64)];
+    let reader_machine: |machines|::Machine = |machines|::Machine {
+        path: make_span(0u64, 1u64),
+        generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 2u64), .. },
+        return_type: make_handle(2u64),
+        statements: make_span(0u64, 1u64),
+        is_public: true,
+        ..
+    };
+
+    let machine_sym: u32 = |resolver|::index_machine_declaration(
+        source,
+        @tables,
+        @members[0..1],
+        |resolver|::ROOT_SYMBOL,
+        reader_machine,
+        0u32,
+        false,
+        @mutable resolved
+    );
+    require_ok(|resolver|::is_ok(@resolved) && machine_sym != |resolver|::SYMBOL_NONE);
+
+    let file_binder: u32 = |rside|::formal_binder(@resolved, machine_sym, 0u32);
+    let plain_binder: u32 = |rside|::formal_binder(@resolved, machine_sym, 1u32);
+    require_ok(file_binder > 0u32 && (file_binder as u64) <= resolved.implementation_heads.length);
+    require_ok(plain_binder > 0u32 && (plain_binder as u64) <= resolved.implementation_heads.length);
+
+    mutable signatures: |machines|::MachinePage;
+    signatures.used = 0u32;
+    mutable parameters: |machines|::ParameterPage;
+    parameters.used = 0u32;
+    mutable clauses: |machines|::ClausePage;
+    clauses.realization_count = 0u32;
+    |resolver|::resolve_machine_body(source, @tables, @signatures, @parameters, @clauses, @members[0..1], reader_machine, machine_sym, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved));
+
+    // Positive twin: qualified `const File: |reader|::ArgumentFile` retains `selected_trait`
+    // and resolves `File::open()` to `ArgumentFile::open`.
+    match file_binder > 0u32 && (file_binder as u64) <= resolved.implementation_heads.length {
+        true -> require_ok(resolved.implementation_heads[(file_binder - 1u32) as u64].selected_trait == trait_sym),
+        false -> require_ok(false)
+    };
+    require_ok(resolved.expr_syms[0] == file_binder && resolved.expr_syms[1] == open_sym && resolved.expr_syms[2] == open_sym);
+
+    // Negative twin: qualified `const Plain: |reader|::PlainData` (a data type, not a trait)
+    // must leave `selected_trait == 0` and refuse `Plain::open()`.
+    match plain_binder > 0u32 && (plain_binder as u64) <= resolved.implementation_heads.length {
+        true -> require_ok(resolved.implementation_heads[(plain_binder - 1u32) as u64].selected_trait == |rside|::SYMBOL_NONE),
+        false -> require_ok(false)
+    };
+    let bad_call: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(4u64), machine_sym, @mutable resolved);
+    require_ok(bad_call != open_sym);
+}

@@ -3045,8 +3045,12 @@ machine resolve_requirement_call(
                             true -> resolved.type_syms[ref_idx - 1],
                             false -> SYMBOL_NONE
                         };
-                        let trait_sym: u32 = match bound != SYMBOL_NONE {
+                        let qualified_trait: u32 = match bound != SYMBOL_NONE {
                             true -> bound,
+                            false -> |implementations|::trait_symbol(resolved, (param_slot + 1) as u32)
+                        };
+                        let trait_sym: u32 = match qualified_trait != SYMBOL_NONE {
+                            true -> qualified_trait,
                             false -> {
                                 let schema: u32 = |declarations|::simple_type_name(source, tables, type_reference, resolved);
                                 lookup_lexical(resolved, scope, schema, NS_TYPE)
@@ -4490,9 +4494,15 @@ machine build_record_owner(
                 _ ->
                     match tables.generics.types[ordinal].kind {
                         |decl|::TypeParameterKind::Const { type_reference } -> {
-                            let schema: u32 = |declarations|::simple_type_name(source, tables, type_reference, resolved);
-                            let symbol: u32 = lookup_lexical(resolved, scope, schema, NS_TYPE);
-                            is_trait(resolved, symbol, MAX_WALK_DEPTH)
+                            let qualified: u32 = |implementations|::trait_symbol(resolved, selected);
+                            match qualified != SYMBOL_NONE {
+                                true -> true,
+                                false -> {
+                                    let schema: u32 = |declarations|::simple_type_name(source, tables, type_reference, resolved);
+                                    let symbol: u32 = lookup_lexical(resolved, scope, schema, NS_TYPE);
+                                    is_trait(resolved, symbol, MAX_WALK_DEPTH)
+                                }
+                            }
                         },
                         |decl|::TypeParameterKind::Type -> true,
                         _ -> false
@@ -6206,6 +6216,21 @@ public machine resolve_domain_declaration(
     }
 }
 
+machine retain_const_implementation_trait(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    scope: u32,
+    position: u32
+) {
+    let binder: u32 = |rside|::formal_binder(resolved, scope, position);
+    let required: u32 = |implementations|::trait_symbol(resolved, binder);
+    match required != SYMBOL_NONE && binder > 0 && (binder as u64) <= resolved.implementation_heads.length {
+        true -> {
+            resolved.implementation_heads[(binder - 1) as u64].selected_trait = required;
+        },
+        false -> {}
+    }
+}
+
 machine enqueue_const_annotations(
     page: @|decl|::GenericParameterPage,
     first: u32,
@@ -6225,11 +6250,13 @@ machine enqueue_const_annotations(
                 true -> {
                     let node: |decl|::TypeParameterKind = page.types[slot].kind;
                     match node {
-                        |decl|::TypeParameterKind::Const { type_reference } ->
+                        |decl|::TypeParameterKind::Const { type_reference } -> {
+                            retain_const_implementation_trait(resolved, scope, remaining - 1);
                             match type_reference.arena_index == 0 {
                                 true -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
                                 false -> push_work(stack, WORK_TYPE, type_reference, scope, resolved)
-                            },
+                            }
+                        },
                         |decl|::TypeParameterKind::Value { type_reference } ->
                             match type_reference.arena_index == 0 {
                                 true -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
