@@ -717,6 +717,35 @@ public data OperationDispatchSpec [copy] {
     delegated_ok: bool8;
 }
 
+machine row_site_insert_scalar_and_push_op_into(
+    counts: @mutable RowSiteCounts,
+    scalars: @mutable [RowScalarEntry],
+    ops: @mutable [EmittedTargetOp],
+    op_id: u64,
+    op_kind: u8,
+    result_value: u64,
+    scalar_type: u8,
+    allow_overwrite: bool8
+) -> u8 {
+    let se: u8 = row_site_insert_scalar_into(counts, scalars, op_id, result_value, scalar_type, allow_overwrite);
+    match se != ODL_OK {
+        true -> se,
+        false -> row_site_push_op_into(counts, ops, op_id, op_kind, result_value, BREAL_UNSUPPORTED)
+    }
+}
+
+machine row_site_establish_home_and_push_op_into(
+    counts: @mutable RowSiteCounts,
+    homes: @mutable [RowHomeEntry],
+    ops: @mutable [EmittedTargetOp],
+    spec: @OperationDispatchSpec
+) -> u8 {
+    match !row_site_establish_home_into(counts, homes, spec.op_id, spec.result_place, spec.result_type) {
+        true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+        false -> row_site_push_op_into(counts, ops, spec.op_id, spec.op_kind, spec.result_place, BREAL_UNSUPPORTED)
+    }
+}
+
 machine dispatch_core_operation_into(
     counts: @mutable RowSiteCounts,
     homes: @mutable [RowHomeEntry],
@@ -729,382 +758,97 @@ machine dispatch_core_operation_into(
 ) -> u8
     requires array_elem_resolved.length == array_elem_scalars.length {
     let k: u8 = spec.op_kind;
-    match k == OP_ESTABLISH_ACTIVATION_CLAIM {
-        true ->
+    let is_packed_simd: bool8 = k == OP_PACKED_INTEGER_UNARY || k == OP_PACKED_INTEGER_BINARY || k == OP_PACKED_INTEGER_TERNARY || k == OP_PACKED_FLOAT_UNARY
+        || k == OP_PACKED_FLOAT_BINARY || k == OP_PACKED_FLOAT_TERNARY;
+    match {
+        k == OP_ESTABLISH_ACTIVATION_CLAIM ->
             match !spec.operand_a_resolved || spec.operand_a_scalar != STYPE_U64 {
                 true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
-                false ->
-                    match !row_site_establish_home_into(counts, homes, spec.op_id, spec.result_place, spec.result_type) {
-                        true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
-                        false -> row_site_push_op_into(counts, ops, spec.op_id, k, spec.result_place, BREAL_UNSUPPORTED)
-                    }
+                false -> row_site_establish_home_and_push_op_into(counts, homes, ops, spec)
             },
-        false ->
-            match k == OP_RELEASE_ACTIVATION_CLAIM || k == OP_PORT_WRITE || k == OP_DECOMPOSE_STRUCTURAL_VALUE {
-                true -> row_site_push_op_into(counts, ops, spec.op_id, k, spec.result_place, BREAL_UNSUPPORTED),
-                false ->
-                    match k == OP_SPLIT_ACTIVATION_CLAIM {
-                        true ->
-                            match !spec.operand_a_resolved || !row_site_establish_home_into(counts, homes, spec.op_id, spec.result_place, spec.result_type) {
-                                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
-                                false -> row_site_push_op_into(counts, ops, spec.op_id, k, spec.result_place, BREAL_UNSUPPORTED)
-                            },
-                        false ->
-                            match k == OP_MERGE_ACTIVATION_CLAIM || k == OP_ESTABLISH_NATIVE_CODE_LAYOUT {
-                                true ->
-                                    match !row_site_establish_home_into(counts, homes, spec.op_id, spec.result_place, spec.result_type) {
-                                        true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
-                                        false -> row_site_push_op_into(counts, ops, spec.op_id, k, spec.result_place, BREAL_UNSUPPORTED)
-                                    },
-                                false ->
-                                    match k == OP_ACTIVATE_TASK_REGISTER || k == OP_RELOAD_SEGMENT_DESCRIPTORS {
-                                        true ->
-                                            match !spec.operand_a_resolved || !spec.indices_ok {
-                                                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
-                                                false -> {
-                                                    let se: u8 = row_site_insert_scalar_into(
-                                                        counts,
-                                                        scalars,
-                                                        spec.op_id,
-                                                        spec.result_value,
-                                                        spec.result_scalar_type,
-                                                        true
-                                                    );
-                                                    match se != ODL_OK {
-                                                        true -> se,
-                                                        false -> row_site_push_op_into(counts, ops, spec.op_id, k, spec.result_value, BREAL_UNSUPPORTED)
-                                                    }
-                                                }
-                                            },
-                                        false ->
-                                            match k == OP_READ_TASK_REGISTER || k == OP_READ_SEGMENT_SELECTOR {
-                                                true -> {
-                                                    let se: u8 = row_site_insert_scalar_into(
-                                                        counts,
-                                                        scalars,
-                                                        spec.op_id,
-                                                        spec.result_value,
-                                                        spec.result_scalar_type,
-                                                        true
-                                                    );
-                                                    match se != ODL_OK {
-                                                        true -> se,
-                                                        false -> row_site_push_op_into(counts, ops, spec.op_id, k, spec.result_value, BREAL_UNSUPPORTED)
-                                                    }
-                                                },
-                                                false ->
-                                                    match k == OP_GLOBAL_DESCRIPTOR_TABLE || k == OP_FX_STATE {
-                                                        true ->
-                                                            match !spec.indices_ok {
-                                                                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
-                                                                false -> row_site_push_op_into(counts, ops, spec.op_id, k, spec.result_place, BREAL_UNSUPPORTED)
-                                                            },
-                                                        false ->
-                                                            match k == OP_REGISTER_ACCESS {
-                                                                true ->
-                                                                    match !spec.operand_a_resolved {
-                                                                        true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
-                                                                        false ->
-                                                                            match spec.has_optional_result {
-                                                                                true -> {
-                                                                                    let se: u8 = row_site_insert_scalar_into(
-                                                                                        counts,
-                                                                                        scalars,
-                                                                                        spec.op_id,
-                                                                                        spec.result_value,
-                                                                                        spec.result_scalar_type,
-                                                                                        true
-                                                                                    );
-                                                                                    match se != ODL_OK {
-                                                                                        true -> se,
-                                                                                        false ->
-                                                                                            row_site_push_op_into(
-                                                                                                counts,
-                                                                                                ops,
-                                                                                                spec.op_id,
-                                                                                                k,
-                                                                                                spec.result_value,
-                                                                                                BREAL_UNSUPPORTED
-                                                                                            )
-                                                                                    }
-                                                                                },
-                                                                                false ->
-                                                                                    row_site_push_op_into(counts, ops, spec.op_id, k, 0u64, BREAL_UNSUPPORTED)
-                                                                            }
-                                                                    },
-                                                                false ->
-                                                                    match k == OP_FLOAT_RESULT_POLICY {
-                                                                        true ->
-                                                                            match !spec.operand_a_resolved || !spec.policy_accepts_operands || !spec.fixed_scalar_shape_ok {
-                                                                                true -> ODL_ERR_VALUE_TYPE_MISMATCH,
-                                                                                false -> {
-                                                                                    let se: u8 = row_site_insert_scalar_into(
-                                                                                        counts,
-                                                                                        scalars,
-                                                                                        spec.op_id,
-                                                                                        spec.result_value,
-                                                                                        spec.float_format_scalar,
-                                                                                        true
-                                                                                    );
-                                                                                    match se != ODL_OK {
-                                                                                        true -> se,
-                                                                                        false ->
-                                                                                            row_site_push_op_into(
-                                                                                                counts,
-                                                                                                ops,
-                                                                                                spec.op_id,
-                                                                                                k,
-                                                                                                spec.result_value,
-                                                                                                BREAL_UNSUPPORTED
-                                                                                            )
-                                                                                    }
-                                                                                }
-                                                                            },
-                                                                        false ->
-                                                                            match k == OP_IEEE_FLOAT_COMPARE {
-                                                                                true ->
-                                                                                    match !spec.operand_a_resolved || !spec.operand_b_resolved
-                                                                                            || spec.operand_a_scalar != spec.float_format_scalar
-                                                                                            || spec.operand_b_scalar != spec.float_format_scalar {
-                                                                                        true -> ODL_ERR_VALUE_TYPE_MISMATCH,
-                                                                                        false -> {
-                                                                                            let se: u8 = row_site_insert_scalar_into(
-                                                                                                counts,
-                                                                                                scalars,
-                                                                                                spec.op_id,
-                                                                                                spec.result_value,
-                                                                                                STYPE_BOOL,
-                                                                                                false
-                                                                                            );
-                                                                                            match se != ODL_OK {
-                                                                                                true -> se,
-                                                                                                false ->
-                                                                                                    row_site_push_op_into(
-                                                                                                        counts,
-                                                                                                        ops,
-                                                                                                        spec.op_id,
-                                                                                                        k,
-                                                                                                        spec.result_value,
-                                                                                                        BREAL_UNSUPPORTED
-                                                                                                    )
-                                                                                            }
-                                                                                        }
-                                                                                    },
-                                                                                false ->
-                                                                                    match k == OP_SCALAR_REPRESENTATION_VIEW {
-                                                                                        true ->
-                                                                                            match !spec.operand_a_resolved || !spec.rep_view_pair_valid
-                                                                                                    || !spec.fixed_scalar_shape_ok {
-                                                                                                true -> ODL_ERR_VALUE_TYPE_MISMATCH,
-                                                                                                false -> {
-                                                                                                    let se: u8 = row_site_insert_scalar_into(
-                                                                                                        counts,
-                                                                                                        scalars,
-                                                                                                        spec.op_id,
-                                                                                                        spec.result_value,
-                                                                                                        spec.result_scalar_type,
-                                                                                                        true
-                                                                                                    );
-                                                                                                    match se != ODL_OK {
-                                                                                                        true -> se,
-                                                                                                        false ->
-                                                                                                            row_site_push_op_into(
-                                                                                                                counts,
-                                                                                                                ops,
-                                                                                                                spec.op_id,
-                                                                                                                k,
-                                                                                                                spec.result_value,
-                                                                                                                BREAL_UNSUPPORTED
-                                                                                                            )
-                                                                                                    }
-                                                                                                }
-                                                                                            },
-                                                                                        false ->
-                                                                                            match k == OP_PACKED_INTEGER_UNARY || k == OP_PACKED_INTEGER_BINARY
-                                                                                                    || k == OP_PACKED_INTEGER_TERNARY || k == OP_PACKED_FLOAT_UNARY
-                                                                                                    || k == OP_PACKED_FLOAT_BINARY || k == OP_PACKED_FLOAT_TERNARY {
-                                                                                                true ->
-                                                                                                    lower_packed_simd_operation_into(
-                                                                                                        counts,
-                                                                                                        homes,
-                                                                                                        ops,
-                                                                                                        @spec.packed_spec
-                                                                                                    ),
-                                                                                                false ->
-                                                                                                    match k == OP_ESTABLISH_SCALAR_ARRAY {
-                                                                                                        true -> {
-                                                                                                            let arr_hdr: EstablishScalarArrayHeader = EstablishScalarArrayHeader {
-                                                                                                                op_id: spec.scalar_array_spec.op_id,
-                                                                                                                result_place: spec.scalar_array_spec.result_place,
-                                                                                                                result_type: spec.scalar_array_spec.result_type,
-                                                                                                                storage_found: spec.scalar_array_spec.storage_found,
-                                                                                                                storage_matches: spec.scalar_array_spec.storage_matches,
-                                                                                                                expected_elem_scalar: spec.scalar_array_spec.expected_elem_scalar
-                                                                                                            };
-                                                                                                            lower_establish_scalar_array_into(
-                                                                                                                counts,
-                                                                                                                homes,
-                                                                                                                ops,
-                                                                                                                @arr_hdr,
-                                                                                                                array_elem_resolved,
-                                                                                                                array_elem_scalars
-                                                                                                            )
-                                                                                                        },
-                                                                                                        false ->
-                                                                                                            match k == OP_MACHINE_ADDRESS {
-                                                                                                                true ->
-                                                                                                                    match spec.result_scalar_type != STYPE_ADDR {
-                                                                                                                        true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
-                                                                                                                        false -> {
-                                                                                                                            let se: u8 = row_site_insert_scalar_into(
-                                                                                                                                counts,
-                                                                                                                                scalars,
-                                                                                                                                spec.op_id,
-                                                                                                                                spec.result_value,
-                                                                                                                                STYPE_ADDR,
-                                                                                                                                true
-                                                                                                                            );
-                                                                                                                            match se != ODL_OK {
-                                                                                                                                true -> se,
-                                                                                                                                false ->
-                                                                                                                                    row_site_push_op_into(
-                                                                                                                                        counts,
-                                                                                                                                        ops,
-                                                                                                                                        spec.op_id,
-                                                                                                                                        k,
-                                                                                                                                        spec.result_value,
-                                                                                                                                        BREAL_UNSUPPORTED
-                                                                                                                                    )
-                                                                                                                            }
-                                                                                                                        }
-                                                                                                                    },
-                                                                                                                false ->
-                                                                                                                    match k == OP_SELECT_MACHINE {
-                                                                                                                        true ->
-                                                                                                                            match !spec.callable_desc_found
-                                                                                                                                    || !spec.callable_contract_matches
-                                                                                                                                    || spec.result_scalar_type != STYPE_CALLABLE {
-                                                                                                                                true ->
-                                                                                                                                    ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
-                                                                                                                                false -> {
-                                                                                                                                    let se: u8 = row_site_insert_scalar_into(
-                                                                                                                                        counts,
-                                                                                                                                        scalars,
-                                                                                                                                        spec.op_id,
-                                                                                                                                        spec.result_value,
-                                                                                                                                        STYPE_CALLABLE,
-                                                                                                                                        true
-                                                                                                                                    );
-                                                                                                                                    match se != ODL_OK {
-                                                                                                                                        true -> se,
-                                                                                                                                        false ->
-                                                                                                                                            row_site_push_op_into(
-                                                                                                                                                counts,
-                                                                                                                                                ops,
-                                                                                                                                                spec.op_id,
-                                                                                                                                                k,
-                                                                                                                                                spec.result_value,
-                                                                                                                                                BREAL_UNSUPPORTED
-                                                                                                                                            )
-                                                                                                                                    }
-                                                                                                                                }
-                                                                                                                            },
-                                                                                                                        false ->
-                                                                                                                            match k == OP_ESTABLISH_BYTE_SEQUENCE_LITERAL {
-                                                                                                                                true ->
-                                                                                                                                    match !spec.literal_place_kind_matches
-                                                                                                                                            || !spec.literal_is_borrowed_view
-                                                                                                                                            || !spec.literal_type_lookup_matches
-                                                                                                                                            || !row_site_insert_view_into(
-                                                                                                                                            counts,
-                                                                                                                                            views,
-                                                                                                                                            spec.op_id,
-                                                                                                                                            spec.result_place,
-                                                                                                                                            spec.result_type
-                                                                                                                                        ) {
-                                                                                                                                        true ->
-                                                                                                                                            ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
-                                                                                                                                        false ->
-                                                                                                                                            row_site_push_op_into(
-                                                                                                                                                counts,
-                                                                                                                                                ops,
-                                                                                                                                                spec.op_id,
-                                                                                                                                                k,
-                                                                                                                                                spec.result_place,
-                                                                                                                                                BREAL_UNSUPPORTED
-                                                                                                                                            )
-                                                                                                                                    },
-                                                                                                                                false ->
-                                                                                                                                    match k == OP_ESTABLISH_ELEMENT_VIEW {
-                                                                                                                                        true ->
-                                                                                                                                            match !spec.element_view_resolved_ok
-                                                                                                                                                    || !row_site_insert_view_into(
-                                                                                                                                                    counts,
-                                                                                                                                                    views,
-                                                                                                                                                    spec.op_id,
-                                                                                                                                                    spec.result_place,
-                                                                                                                                                    spec.result_type
-                                                                                                                                                )
-                                                                                                                                                    || !row_site_establish_home_into(
-                                                                                                                                                    counts,
-                                                                                                                                                    homes,
-                                                                                                                                                    spec.op_id,
-                                                                                                                                                    spec.result_place,
-                                                                                                                                                    spec.result_type
-                                                                                                                                                ) {
-                                                                                                                                                true ->
-                                                                                                                                                    ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
-                                                                                                                                                false ->
-                                                                                                                                                    row_site_push_op_into(
-                                                                                                                                                        counts,
-                                                                                                                                                        ops,
-                                                                                                                                                        spec.op_id,
-                                                                                                                                                        k,
-                                                                                                                                                        spec.result_place,
-                                                                                                                                                        BREAL_UNSUPPORTED
-                                                                                                                                                    )
-                                                                                                                                            },
-                                                                                                                                        false ->
-                                                                                                                                            match k == OP_BOUNDARY_CALL {
-                                                                                                                                                true ->
-                                                                                                                                                    dispatch_boundary_call_into(
-                                                                                                                                                        counts,
-                                                                                                                                                        homes,
-                                                                                                                                                        ops,
-                                                                                                                                                        spec
-                                                                                                                                                    ),
-                                                                                                                                                false ->
-                                                                                                                                                    match k == OP_DELEGATED_SUBSYSTEM
-                                                                                                                                                            && spec.delegated_ok {
-                                                                                                                                                        true ->
-                                                                                                                                                            row_site_push_op_into(
-                                                                                                                                                                counts,
-                                                                                                                                                                ops,
-                                                                                                                                                                spec.op_id,
-                                                                                                                                                                k,
-                                                                                                                                                                spec.result_place,
-                                                                                                                                                                BREAL_UNSUPPORTED
-                                                                                                                                                            ),
-                                                                                                                                                        false ->
-                                                                                                                                                            ODL_ERR_UNSUPPORTED_CONTROL_FLOW
-                                                                                                                                                    }
-                                                                                                                                            }
-                                                                                                                                    }
-                                                                                                                            }
-                                                                                                                    }
-                                                                                                            }
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+        k == OP_RELEASE_ACTIVATION_CLAIM || k == OP_PORT_WRITE || k == OP_DECOMPOSE_STRUCTURAL_VALUE ->
+            row_site_push_op_into(counts, ops, spec.op_id, k, spec.result_place, BREAL_UNSUPPORTED),
+        k == OP_SPLIT_ACTIVATION_CLAIM ->
+            match !spec.operand_a_resolved {
+                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                false -> row_site_establish_home_and_push_op_into(counts, homes, ops, spec)
+            },
+        k == OP_MERGE_ACTIVATION_CLAIM || k == OP_ESTABLISH_NATIVE_CODE_LAYOUT -> row_site_establish_home_and_push_op_into(counts, homes, ops, spec),
+        k == OP_ACTIVATE_TASK_REGISTER || k == OP_RELOAD_SEGMENT_DESCRIPTORS ->
+            match !spec.operand_a_resolved || !spec.indices_ok {
+                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                false -> row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, k, spec.result_value, spec.result_scalar_type, true)
+            },
+        k == OP_READ_TASK_REGISTER || k == OP_READ_SEGMENT_SELECTOR ->
+            row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, k, spec.result_value, spec.result_scalar_type, true),
+        k == OP_GLOBAL_DESCRIPTOR_TABLE || k == OP_FX_STATE ->
+            match !spec.indices_ok {
+                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                false -> row_site_push_op_into(counts, ops, spec.op_id, k, spec.result_place, BREAL_UNSUPPORTED)
+            },
+        k == OP_REGISTER_ACCESS ->
+            match {
+                !spec.operand_a_resolved -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                spec.has_optional_result ->
+                    row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, k, spec.result_value, spec.result_scalar_type, true),
+                _ -> row_site_push_op_into(counts, ops, spec.op_id, k, 0u64, BREAL_UNSUPPORTED)
+            },
+        k == OP_FLOAT_RESULT_POLICY ->
+            match !spec.operand_a_resolved || !spec.policy_accepts_operands || !spec.fixed_scalar_shape_ok {
+                true -> ODL_ERR_VALUE_TYPE_MISMATCH,
+                false -> row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, k, spec.result_value, spec.float_format_scalar, true)
+            },
+        k == OP_IEEE_FLOAT_COMPARE ->
+            match !spec.operand_a_resolved || !spec.operand_b_resolved || spec.operand_a_scalar != spec.float_format_scalar || spec.operand_b_scalar != spec.float_format_scalar {
+                true -> ODL_ERR_VALUE_TYPE_MISMATCH,
+                false -> row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, k, spec.result_value, STYPE_BOOL, false)
+            },
+        k == OP_SCALAR_REPRESENTATION_VIEW ->
+            match !spec.operand_a_resolved || !spec.rep_view_pair_valid || !spec.fixed_scalar_shape_ok {
+                true -> ODL_ERR_VALUE_TYPE_MISMATCH,
+                false -> row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, k, spec.result_value, spec.result_scalar_type, true)
+            },
+        is_packed_simd -> lower_packed_simd_operation_into(counts, homes, ops, @spec.packed_spec),
+        k == OP_ESTABLISH_SCALAR_ARRAY -> {
+            let arr_hdr: EstablishScalarArrayHeader = EstablishScalarArrayHeader {
+                op_id: spec.scalar_array_spec.op_id,
+                result_place: spec.scalar_array_spec.result_place,
+                result_type: spec.scalar_array_spec.result_type,
+                storage_found: spec.scalar_array_spec.storage_found,
+                storage_matches: spec.scalar_array_spec.storage_matches,
+                expected_elem_scalar: spec.scalar_array_spec.expected_elem_scalar
+            };
+            lower_establish_scalar_array_into(counts, homes, ops, @arr_hdr, array_elem_resolved, array_elem_scalars)
+        },
+        k == OP_MACHINE_ADDRESS ->
+            match spec.result_scalar_type != STYPE_ADDR {
+                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                false -> row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, k, spec.result_value, STYPE_ADDR, true)
+            },
+        k == OP_SELECT_MACHINE ->
+            match !spec.callable_desc_found || !spec.callable_contract_matches || spec.result_scalar_type != STYPE_CALLABLE {
+                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                false -> row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, k, spec.result_value, STYPE_CALLABLE, true)
+            },
+        k == OP_ESTABLISH_BYTE_SEQUENCE_LITERAL ->
+            match !spec.literal_place_kind_matches || !spec.literal_is_borrowed_view || !spec.literal_type_lookup_matches || !row_site_insert_view_into(
+                    counts,
+                    views,
+                    spec.op_id,
+                    spec.result_place,
+                    spec.result_type
+                ) {
+                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                false -> row_site_push_op_into(counts, ops, spec.op_id, k, spec.result_place, BREAL_UNSUPPORTED)
+            },
+        k == OP_ESTABLISH_ELEMENT_VIEW ->
+            match !spec.element_view_resolved_ok || !row_site_insert_view_into(counts, views, spec.op_id, spec.result_place, spec.result_type) {
+                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                false -> row_site_establish_home_and_push_op_into(counts, homes, ops, spec)
+            },
+        k == OP_BOUNDARY_CALL -> dispatch_boundary_call_into(counts, homes, ops, spec),
+        k == OP_DELEGATED_SUBSYSTEM && spec.delegated_ok -> row_site_push_op_into(counts, ops, spec.op_id, k, spec.result_place, BREAL_UNSUPPORTED),
+        _ -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW
     }
 }
 
