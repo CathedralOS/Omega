@@ -546,6 +546,7 @@ public data ResultUpperBound [copy] {
     owner: u64;
     param_local: u32;
     is_length: bool8;
+    offset: u64;
 }
 
 public const MAX_RESULT_LOWER_BOUNDS: u64 = 1024u64;
@@ -1523,18 +1524,33 @@ public machine append_result_upper_bound(
     param_local: u32,
     is_length: bool8
 ) -> bool8 {
+    append_result_upper_bound_with_offset(program, owner, param_local, is_length, 0u64)
+}
+
+public machine append_result_upper_bound_with_offset(
+    program: @mutable LoweredProgram,
+    owner: u64,
+    param_local: u32,
+    is_length: bool8,
+    offset: u64
+) -> bool8 {
     transition owner >= MAX_LOWERED_MACHINES || param_local == 0u32 || program.result_upper_bound_count > MAX_RESULT_UPPER_BOUNDS {
         true -> false,
         false -> {
-            let existing: bool8 = has_upper_bound(program, owner, param_local, is_length, 0u64, program.result_upper_bound_count);
+            let existing: bool8 = has_upper_bound(program, owner, param_local, is_length, offset, 0u64, program.result_upper_bound_count);
             transition {
                 existing -> true,
                 program.result_upper_bound_count >= MAX_RESULT_UPPER_BOUNDS -> false,
                 _ -> {
                     let slot: u64 = program.result_upper_bound_count;
-                    program.result_upper_bounds[slot] = ResultUpperBound { owner: owner, param_local: param_local, is_length: is_length };
+                    program.result_upper_bounds[slot] = ResultUpperBound {
+                        owner: owner,
+                        param_local: param_local,
+                        is_length: is_length,
+                        offset: offset
+                    };
                     program.result_upper_bound_count = slot + 1u64;
-                    match program.result_upper_param[owner] == 0u32 {
+                    match offset == 0u64 && program.result_upper_param[owner] == 0u32 {
                         true -> {
                             program.result_upper_param[owner] = param_local;
                             program.result_upper_param_is_length[owner] = is_length;
@@ -1552,6 +1568,7 @@ public machine append_result_upper_bound(
         owner: u64,
         param_local: u32,
         is_length: bool8,
+        offset: u64,
         index: u64,
         limit: u64
     ) -> bool8
@@ -1561,9 +1578,9 @@ public machine append_result_upper_bound(
             true -> false,
             false -> {
                 let row: ResultUpperBound = program.result_upper_bounds[index];
-                transition row.owner == owner && row.param_local == param_local && row.is_length == is_length {
+                transition row.owner == owner && row.param_local == param_local && row.is_length == is_length && row.offset == offset {
                     true -> true,
-                    false -> has_upper_bound(program, owner, param_local, is_length, index + 1u64, limit)
+                    false -> has_upper_bound(program, owner, param_local, is_length, offset, index + 1u64, limit)
                 }
             }
         }

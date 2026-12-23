@@ -337,7 +337,19 @@ machine call_result_upper_param_range(
                 let next_acc: |cverdict|::Interval = match row.owner == callee_slot {
                     false -> acc,
                     true -> {
-                        let iv: |cverdict|::Interval = upper_param_arg_range(program, callee, row.param_local, row.is_length, inst, workspace, verdict);
+                        let raw_iv: |cverdict|::Interval = upper_param_arg_range(program, callee, row.param_local, row.is_length, inst, workspace, verdict);
+                        let iv: |cverdict|::Interval = match row.offset == 0u64 {
+                            true -> raw_iv,
+                            false ->
+                                match raw_iv.known && raw_iv.maximum >= 0i128 && raw_iv.maximum <= 18446744073709551615i128 - (row.offset as i128) {
+                                    true -> |cverdict|::Interval {
+                                            known: true,
+                                            minimum: 0i128,
+                                            maximum: raw_iv.maximum + (row.offset as i128)
+                                        },
+                                    false -> |cverdict|::Interval { .. }
+                                }
+                        };
                         match {
                             acc.known && iv.known -> |scalar_facts|::intersect_intervals(acc, iv),
                             iv.known -> iv,
@@ -745,6 +757,81 @@ machine proves_upper_param_bound(
     }
 }
 
+machine addend_at_most_offset(
+    program: @|lpir|::LoweredProgram,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    val_id: u32,
+    offset: u64
+) -> bool8 {
+    let idx: u64 = val_id as u64;
+    match idx > 0u64 && idx <= (program.inst_count as u64) && idx <= verdict.ranges.length {
+        false -> false,
+        true -> {
+            let iv: |cverdict|::Interval = verdict.ranges[idx - 1u64];
+            iv.known && iv.minimum >= 0i128 && iv.maximum <= (offset as i128)
+        }
+    }
+}
+
+// Prove `value <= param + offset` (`offset > 0`) for an unsigned return value:
+// either `value <= param` directly, or `value` is an exact `OP_ADD(a, b)` where
+// one addend is `<= param` and the other is bounded in `[0, offset]`.
+machine proves_upper_param_offset_bound(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    machine_id: u32,
+    block_id: u32,
+    block_local_slot: u64,
+    value_id: u32,
+    param_local: u32,
+    is_length: bool8,
+    offset: u64,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool8 {
+    let direct: bool8 = proves_upper_param_bound(program, facts, workspace, machine_id, block_id, block_local_slot, value_id, param_local, is_length, verdict);
+    let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
+    let idx: u64 = unwrapped as u64;
+    let owner: u64 = (machine_id as u64) -| 1u64;
+    transition {
+        direct -> true,
+        machine_id == 0u32 || owner >= program.machines.length || idx == 0u64 || idx >(program.inst_count as u64) || idx > program.insts.length || idx > verdict.exact_arithmetic_proved.length ->
+            false,
+        !verdict.exact_arithmetic_proved[idx - 1u64] -> false,
+        _ -> {
+            let row: |lpir|::LoweredInst = program.insts[idx - 1u64];
+            let ret_ty: u32 = program.machines[owner].return_type;
+            transition row.op == |lpir|::OP_ADD && row.imm_u64 == 0u64 && row.type_id == ret_ty {
+                false -> false,
+                true ->
+                    (addend_at_most_offset(program, verdict, row.arg_b, offset) && proves_upper_param_bound(
+                        program,
+                        facts,
+                        workspace,
+                        machine_id,
+                        block_id,
+                        block_local_slot,
+                        row.arg_a,
+                        param_local,
+                        is_length,
+                        verdict
+                    )) || (addend_at_most_offset(program, verdict, row.arg_a, offset) && proves_upper_param_bound(
+                        program,
+                        facts,
+                        workspace,
+                        machine_id,
+                        block_id,
+                        block_local_slot,
+                        row.arg_b,
+                        param_local,
+                        is_length,
+                        verdict
+                    ))
+            }
+        }
+    }
+}
+
 machine proves_all_result_upper_bounds(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -787,18 +874,35 @@ machine proves_all_result_upper_bounds(
                 let ok: bool8 = match row.owner == owner {
                     false -> true,
                     true ->
-                        proves_upper_param_bound(
-                            program,
-                            facts,
-                            workspace,
-                            machine_id,
-                            block_id,
-                            block_local_slot,
-                            value_id,
-                            row.param_local,
-                            row.is_length,
-                            verdict
-                        )
+                        match row.offset == 0u64 {
+                            true ->
+                                proves_upper_param_bound(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    machine_id,
+                                    block_id,
+                                    block_local_slot,
+                                    value_id,
+                                    row.param_local,
+                                    row.is_length,
+                                    verdict
+                                ),
+                            false ->
+                                proves_upper_param_offset_bound(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    machine_id,
+                                    block_id,
+                                    block_local_slot,
+                                    value_id,
+                                    row.param_local,
+                                    row.is_length,
+                                    row.offset,
+                                    verdict
+                                )
+                        }
                 };
                 transition ok {
                     false -> false,
