@@ -108,14 +108,60 @@ public machine test_storage_interpretation_membership_walk()
         }
     ];
 
+    mutable pending: [u64; 8];
+    mutable visited: [bool8; 8];
     // Read-only shared borrow of plain referent 1 from qualified source 3 is allowed
-    require_true(|sf|::validate_storage_interpretation(true, 1u64, 3u64, |sf|::ACCESS_SHARED_BORROW, false, @nodes[..], @edges[..], @rows[..]) == |sf|::ERR_OK);
+    require_true(|sf|::validate_storage_interpretation_into(
+        true,
+        1u64,
+        3u64,
+        |sf|::ACCESS_SHARED_BORROW,
+        false,
+        @nodes[..],
+        @edges[..],
+        @rows[..],
+        @mutable pending[..],
+        @mutable visited[..]
+    ) == |sf|::ERR_OK);
     // Mutable borrow of plain referent 1 from qualified source 3 is rejected
-    require_true(|sf|::validate_storage_interpretation(true, 1u64, 3u64, |sf|::ACCESS_MUTABLE_BORROW, false, @nodes[..], @edges[..], @rows[..]) == |sf|::ERR_INTERP_NO_CORRESPONDENCE);
+    require_true(|sf|::validate_storage_interpretation_into(
+        true,
+        1u64,
+        3u64,
+        |sf|::ACCESS_MUTABLE_BORROW,
+        false,
+        @nodes[..],
+        @edges[..],
+        @rows[..],
+        @mutable pending[..],
+        @mutable visited[..]
+    ) == |sf|::ERR_INTERP_NO_CORRESPONDENCE);
     // Any borrow of qualified referent 3 is rejected immediately
-    require_true(|sf|::validate_storage_interpretation(true, 3u64, 1u64, |sf|::ACCESS_SHARED_BORROW, false, @nodes[..], @edges[..], @rows[..]) == |sf|::ERR_INTERP_NO_CORRESPONDENCE);
+    require_true(|sf|::validate_storage_interpretation_into(
+        true,
+        3u64,
+        1u64,
+        |sf|::ACCESS_SHARED_BORROW,
+        false,
+        @nodes[..],
+        @edges[..],
+        @rows[..],
+        @mutable pending[..],
+        @mutable visited[..]
+    ) == |sf|::ERR_INTERP_NO_CORRESPONDENCE);
     // Unknown referent type fails with ERR_INTERP_LOST_STORED_TYPE
-    require_true(|sf|::validate_storage_interpretation(true, 99u64, 1u64, |sf|::ACCESS_SHARED_BORROW, false, @nodes[..], @edges[..], @rows[..]) == |sf|::ERR_INTERP_LOST_STORED_TYPE);
+    require_true(|sf|::validate_storage_interpretation_into(
+        true,
+        99u64,
+        1u64,
+        |sf|::ACCESS_SHARED_BORROW,
+        false,
+        @nodes[..],
+        @edges[..],
+        @rows[..],
+        @mutable pending[..],
+        @mutable visited[..]
+    ) == |sf|::ERR_INTERP_LOST_STORED_TYPE);
 }
 
 public machine test_contains_membership_dense_bitset_and_sparse_cycle()
@@ -169,7 +215,16 @@ public machine test_contains_membership_dense_bitset_and_sparse_cycle()
             child_type_id: 10u64
         }
     ];
-    let plain_cycle: |sf|::MembershipCheck = |sf|::contains_membership(@nodes[..], @edges[..], @rows[..], 10u64);
+    mutable pending: [u64; 8];
+    mutable visited: [bool8; 8];
+    let plain_cycle: |sf|::MembershipCheck = |sf|::contains_membership_into(
+        @nodes[..],
+        @edges[..],
+        @rows[..],
+        10u64,
+        @mutable pending[..],
+        @mutable visited[..]
+    );
     require_true(plain_cycle.code == |sf|::ERR_OK && !plain_cycle.found);
 
     let qualified_edges: [|sf|::TypeFieldEdge; 3] = [
@@ -182,7 +237,14 @@ public machine test_contains_membership_dense_bitset_and_sparse_cycle()
             child_type_id: 0u64
         }
     ];
-    let qualified_hit: |sf|::MembershipCheck = |sf|::contains_membership(@nodes[..], @qualified_edges[..], @rows[..], 10u64);
+    let qualified_hit: |sf|::MembershipCheck = |sf|::contains_membership_into(
+        @nodes[..],
+        @qualified_edges[..],
+        @rows[..],
+        10u64,
+        @mutable pending[..],
+        @mutable visited[..]
+    );
     require_true(qualified_hit.code == |sf|::ERR_OK && qualified_hit.found);
 
     // Out-of-bounds domain/field spans and unknown type shape tags fail closed.
@@ -191,9 +253,9 @@ public machine test_contains_membership_dense_bitset_and_sparse_cycle()
     require_true(|sf|::validate_write(@oob_rows[..], @pool_one[..], 10u64, true, true, @pool_one[..]) == |sf|::ERR_INVALID_SPAN);
 
     let oob_nodes: [|sf|::TypeGraphNode; 1] = [|sf|::TypeGraphNode { type_id: 10u64, shape_kind: |sf|::TYPE_SHAPE_COMPOSITE, array_is_zero_len: false, elem_type_id: 0u64, field_start: 2u64, field_count: 4u64 }];
-    require_true(|sf|::contains_membership(@oob_nodes[..], @edges[..], @rows[..], 10u64).code == |sf|::ERR_INVALID_SPAN);
+    require_true(|sf|::contains_membership_into(@oob_nodes[..], @edges[..], @rows[..], 10u64, @mutable pending[..], @mutable visited[..]).code == |sf|::ERR_INVALID_SPAN);
     let bad_shape_nodes: [|sf|::TypeGraphNode; 1] = [|sf|::TypeGraphNode { type_id: 10u64, shape_kind: 99u32, array_is_zero_len: false, elem_type_id: 0u64, field_start: 0u64, field_count: 0u64 }];
-    require_true(|sf|::contains_membership(@bad_shape_nodes[..], @edges[..], @rows[..], 10u64).code == |sf|::ERR_INVALID_TAG);
+    require_true(|sf|::contains_membership_into(@bad_shape_nodes[..], @edges[..], @rows[..], 10u64, @mutable pending[..], @mutable visited[..]).code == |sf|::ERR_INVALID_TAG);
 }
 
 public machine test_contains_membership_and_storage_interpretation_into_unbounded()
@@ -207,9 +269,22 @@ public machine test_contains_membership_and_storage_interpretation_into_unbounde
     let empty_rows: [|sf|::FieldQualRow; 0] = [];
     let deep_qual_rows: [|sf|::FieldQualRow; 1] = [|sf|::FieldQualRow { field_id: 579u64, scalar_type: 64u64, qual_set_id: 1u64, dom_start: 0u64, dom_count: 1u64, qual_set_present: true }];
 
-    // Legacy 64-entry wrappers refuse the 80-node graph fail-closed with ERR_CAPACITY.
-    require_true(|sf|::contains_membership(@nodes[..], @edges[..], @empty_rows[..], 10000u64).code == |sf|::ERR_CAPACITY);
-    require_true(|sf|::validate_storage_interpretation(true, 10000u64, 10000u64, |sf|::ACCESS_MUTABLE_BORROW, false, @nodes[..], @edges[..], @empty_rows[..]) == |sf|::ERR_CAPACITY);
+    // Undersized 64-entry scratch buffers refuse the 80-node graph fail-closed with ERR_CAPACITY.
+    mutable pending_64: [u64; 64];
+    mutable visited_64: [bool8; 64];
+    require_true(|sf|::contains_membership_into(@nodes[..], @edges[..], @empty_rows[..], 10000u64, @mutable pending_64[..], @mutable visited_64[..]).code == |sf|::ERR_CAPACITY);
+    require_true(|sf|::validate_storage_interpretation_into(
+        true,
+        10000u64,
+        10000u64,
+        |sf|::ACCESS_MUTABLE_BORROW,
+        false,
+        @nodes[..],
+        @edges[..],
+        @empty_rows[..],
+        @mutable pending_64[..],
+        @mutable visited_64[..]
+    ) == |sf|::ERR_CAPACITY);
 
     // Caller-owned 80-slot scratch buffers traverse the full 80-node cycle cleanly.
     mutable pending_ok: [u64; 80];

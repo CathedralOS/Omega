@@ -14,8 +14,6 @@ public const II_ERR_BAD_CALLBACK: u8 = 3u8;
 public const II_ERR_UNMATCHED_INSTALL_CALL: u8 = 4u8;
 public const II_ERR_OVERFLOW: u8 = 5u8;
 
-public const II_MAX_ITEMS: u64 = 32u64;
-
 public data InterruptInstallCall [copy] {
     machine_id: u32;
     operation_id: u32;
@@ -35,14 +33,6 @@ public data InterruptRegistrationSpec [copy] {
     installer_boundary: u32;
     callbacks_start: u32;
     callbacks_len: u32;
-}
-
-public data InstalledInterruptsScratch [copy] {
-    calls: [InterruptInstallCall; 32];
-    calls_matched: [bool8; 32];
-    calls_len: u64;
-    callback_ids: [u32; 32];
-    callback_ids_len: u64;
 }
 
 data IiCountResult [copy] {
@@ -542,32 +532,6 @@ public machine ii_validate_installed_interrupts_slice(
                     }
                 }
             }
-        }
-    }
-}
-
-public machine ii_validate_installed_interrupts(
-    install_calls: @[InterruptInstallCall],
-    existing_cb_ids: @[u32],
-    regs: @[InterruptRegistrationSpec],
-    callbacks: @[InterruptCallbackSpec],
-    scratch: @mutable InstalledInterruptsScratch
-) -> u8
-    reaches none {
-    transition install_calls.length == 0u64 && regs.length == 0u64 {
-        true -> II_OK,
-        _ -> {
-            scratch.calls_len = 0u64;
-            scratch.callback_ids_len = 0u64;
-            ii_validate_installed_interrupts_slice(
-                install_calls,
-                existing_cb_ids,
-                regs,
-                callbacks,
-                @mutable scratch.calls[..],
-                @mutable scratch.calls_matched[..],
-                @mutable scratch.callback_ids[..]
-            )
         }
     }
 }

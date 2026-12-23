@@ -21,8 +21,6 @@ public const TA_ERR_CROSSING_IDENTITY: u8 = 11u8;
 public const TA_ERR_LIVE_CARRY: u8 = 12u8;
 public const TA_ERR_OVERFLOW: u8 = 13u8;
 
-public const TA_MAX_ITEMS: u64 = 32u64;
-
 public data ActivationFrameSpec [copy] {
     identity: u64;
     machine_callable_identity: u32;
@@ -72,39 +70,9 @@ public data ActivationDemandSpec [copy] {
     crossings_len: u32;
 }
 
-public data TaskActivationModule [copy] {
-    demands: [ActivationDemandSpec; 8];
-    demands_len: u64;
-    frames: [ActivationFrameSpec; 32];
-    frames_len: u64;
-    states: [u32; 32];
-    states_len: u64;
-    calls: [u64; 32];
-    calls_len: u64;
-    unresolved: [ActivationUnresolvedCall; 32];
-    unresolved_len: u64;
-    crossings: [ActivationCrossingSpec; 16];
-    crossings_len: u64;
-    live_carry: [ActivationLiveCarry; 32];
-    live_carry_len: u64;
-}
-
 public data FrameKeyEntry [copy] {
     identity: u64;
     may_suspend: bool8;
-}
-
-public data TaskActivationScratch [copy] {
-    owned_preps: [u32; 32];
-    owned_preps_len: u64;
-    frame_keys: [FrameKeyEntry; 32];
-    frame_keys_len: u64;
-    frame_states: [u32; 32];
-    frame_states_len: u64;
-    coords: [ActivationUnresolvedCall; 32];
-    coords_len: u64;
-    places: [u32; 32];
-    places_len: u64;
 }
 
 data CollectResult [copy] {
@@ -950,43 +918,5 @@ public machine ta_validate_module_slice(
                 places,
                 0u64
             )
-    }
-}
-
-public machine ta_validate_module(
-    m: @TaskActivationModule,
-    scratch: @mutable TaskActivationScratch
-) -> u8
-    reaches none {
-    let n: u64 = m.demands_len;
-    transition n == 0u64 {
-        true -> TA_OK,
-        _ -> {
-            transition n <= 8u64 && m.frames_len <= TA_MAX_ITEMS && m.states_len <= TA_MAX_ITEMS && m.calls_len <= TA_MAX_ITEMS && m.unresolved_len <= TA_MAX_ITEMS
-                    && m.crossings_len <= 16u64 && m.live_carry_len <= TA_MAX_ITEMS {
-                true -> {
-                    scratch.owned_preps_len = 0u64;
-                    scratch.frame_keys_len = 0u64;
-                    scratch.frame_states_len = 0u64;
-                    scratch.coords_len = 0u64;
-                    scratch.places_len = 0u64;
-                    ta_validate_module_slice(
-                        @m.demands[..n],
-                        @m.frames[..m.frames_len],
-                        @m.states[..m.states_len],
-                        @m.calls[..m.calls_len],
-                        @m.unresolved[..m.unresolved_len],
-                        @m.crossings[..m.crossings_len],
-                        @m.live_carry[..m.live_carry_len],
-                        @mutable scratch.owned_preps[..],
-                        @mutable scratch.frame_keys[..],
-                        @mutable scratch.frame_states[..],
-                        @mutable scratch.coords[..],
-                        @mutable scratch.places[..]
-                    )
-                },
-                _ -> TA_ERR_OVERFLOW
-            }
-        }
     }
 }
