@@ -71,15 +71,6 @@ public machine acq_git_cache_init_arg_count(
     |git_cache|::git_init_arg_count(algorithm)
 }
 
-public machine acq_git_verify_exact_revision_ok(
-    requested_rev: @[u8; 64],
-    requested_len: u64,
-    selected_commit: @[u8; 64],
-    selected_len: u64
-) -> bool8 {
-    |git_auth|::verify_exact_git_revision(requested_rev, requested_len, selected_commit, selected_len) == 0u64
-}
-
 public machine acq_git_deadline_timeout_ms(
     remaining_ms: u64,
     resolution_timeout_ms: u64

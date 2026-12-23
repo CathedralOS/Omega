@@ -164,16 +164,6 @@ public machine filter_catalog_inventory_slice(
     }
 }
 
-public machine filter_catalog_inventory(
-    kinds: @[u64; 8],
-    raw_count: u64
-) -> u64 {
-    transition (raw_count > 8u64) {
-        true -> CATALOG_ERR_INVALID_INPUT,
-        false -> filter_catalog_inventory_slice(@kinds[0u64..raw_count])
-    }
-}
-
 // `prefix_state`: 0 = before matching prefix, 1 = inside matching prefix, 2 = exited matching prefix.
 // Continues scanning after exiting the prefix so non-contiguous rows revisiting `member_prefix_id`
 // fail closed instead of silently dropping later rows (including submodules).
@@ -304,25 +294,6 @@ public machine plan_member_projection_slice(
     }
 }
 
-public machine plan_member_projection(
-    entries: @[GraphRow; 8],
-    raw_count: u64,
-    member_prefix_id: u64,
-    member_root_exists: bool8,
-    member_root_is_tree: bool8,
-    max_depth: u64,
-    max_entries: u64
-) -> MemberProjectPlan {
-    transition (raw_count > 8u64) {
-        true -> MemberProjectPlan {
-                status: PROJ_ERR_INVALID_INPUT,
-                projected_entries: 0u64,
-                projected_blobs: 0u64
-            },
-        false -> plan_member_projection_slice(@entries[0u64..raw_count], member_prefix_id, member_root_exists, member_root_is_tree, max_depth, max_entries)
-    }
-}
-
 machine merge_sorted_union_slice_loop(
     declaration_ids: @[u64],
     declaration_index: u64,
@@ -393,20 +364,6 @@ public machine merge_selected_payload_paths_slice(
                 }
             }
         }
-    }
-}
-
-// Mirrors `GitTreeProjectionPlan::from_graph` O(D + M) sorted two-pointer payload union (legacy fixed-8 wrapper).
-public machine merge_selected_payload_paths(
-    decl_ids: @[u64; 8],
-    raw_decl_count: u64,
-    member_blob_ids: @[u64; 8],
-    raw_member_count: u64,
-    max_entries: u64
-) -> PayloadSelectPlan {
-    transition (raw_decl_count > 8u64 || raw_member_count > 8u64) {
-        true -> PayloadSelectPlan { status: SELECT_ERR_INVALID_INPUT, unique_count: 0u64 },
-        false -> merge_selected_payload_paths_slice(@decl_ids[0u64..raw_decl_count], @member_blob_ids[0u64..raw_member_count], max_entries)
     }
 }
 
@@ -492,24 +449,5 @@ public machine hydrate_projected_member_entries_slice(
                 false -> hydrate_member_merge_slice_loop(member_ids, member_kinds, 0u64, opened_ids, 0u64, 0u64)
             }
         }
-    }
-}
-
-// Mirrors `GitTreeProjectionPlan::open_and_authenticate` O(M + N) two-pointer member hydration (legacy fixed-8 wrapper).
-public machine hydrate_projected_member_entries(
-    member_ids: @[u64; 8],
-    member_kinds: @[u64; 8],
-    raw_member_count: u64,
-    opened_ids: @[u64; 8],
-    raw_opened_count: u64
-) -> HydrationResult {
-    transition (raw_member_count > 8u64 || raw_opened_count > 8u64) {
-        true -> HydrationResult { status: HYDRATE_ERR_INVALID_INPUT, hydrated_blobs: 0u64 },
-        false ->
-            hydrate_projected_member_entries_slice(
-                @member_ids[0u64..raw_member_count],
-                @member_kinds[0u64..raw_member_count],
-                @opened_ids[0u64..raw_opened_count]
-            )
     }
 }

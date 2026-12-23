@@ -391,70 +391,9 @@ public machine test_wired_source_acquisition_subpackages()
     // All-zero bytes fails hex decode; 40 ASCII '0' bytes passes.
     require_true(|acq_id|::parse_git_object_id(@oid_hex[..40]) in |acq_id|::GitObjectId::Invalid);
     let all_zero_ascii: [u8; 64] = [
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8
+        48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8,
+        48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8,
+        48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8
     ];
     require_true(|acq_id|::parse_git_object_id(@all_zero_ascii[..40]) in |acq_id|::GitObjectId::Sha1);
     require_true(|acq_id|::parse_git_object_id(@all_zero_ascii[..39]) in |acq_id|::GitObjectId::Invalid);
@@ -476,8 +415,8 @@ public machine test_wired_source_acquisition_subpackages()
     require_true(|ae|::acq_git_cache_init_arg_count(1u64) != 7u64);
 
     // 7. git/commit-and-tree-auth
-    require_true(|ae|::acq_git_verify_exact_revision_ok(@all_zero_ascii, 40u64, @all_zero_ascii, 40u64));
-    require_true(!|ae|::acq_git_verify_exact_revision_ok(@all_zero_ascii, 40u64, @all_zero_ascii, 64u64));
+    require_true(|ae|::acq_git_verify_exact_revision_ok_slice(@all_zero_ascii[0u64..40u64], @all_zero_ascii[0u64..40u64]));
+    require_true(!|ae|::acq_git_verify_exact_revision_ok_slice(@all_zero_ascii[0u64..40u64], @all_zero_ascii[..]));
 
     // 8. git/executable-and-budget (GIT_COMMAND_TIMEOUT_MS=120000)
     require_true(|ae|::acq_git_deadline_timeout_ms(5000u64, 600000u64) == 5000u64);
@@ -500,38 +439,8 @@ public machine test_wired_source_acquisition_subpackages()
 
     // 13. git/objects/tree-objects
     let gm_buf: [u8; 32] = [
-        46u8,
-        103u8,
-        105u8,
-        116u8,
-        109u8,
-        111u8,
-        100u8,
-        117u8,
-        108u8,
-        101u8,
-        115u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        46u8, 103u8, 105u8, 116u8, 109u8, 111u8, 100u8, 117u8, 108u8, 101u8, 115u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     require_true(|ae|::acq_git_is_dot_gitmodules(@gm_buf, 0u64, 11u64));
     require_true(!|ae|::acq_git_is_dot_gitmodules(@gm_buf, 0u64, 4u64));
