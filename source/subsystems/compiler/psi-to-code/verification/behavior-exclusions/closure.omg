@@ -1219,45 +1219,6 @@ public machine establish_behavior_exclusions_into(
     }
 }
 
-public machine establish_behavior_exclusions(
-    machines: @[MachineBehaviorNode],
-    ops: @[BehaviorOpNode],
-    boundaries: @[BoundaryNode],
-    services: @[ServiceParentsNode],
-    parent_edges: @[u64],
-    service_pool: @[u64],
-    realization_pool: @[u64],
-    entries: @[u64],
-    exclusions: |ex|::BehaviorExclusions
-) -> ClosureReport {
-    mutable visited: [u64; 64] = zero_value::<[u64; 64]>();
-    mutable queue: [u64; 64] = zero_value::<[u64; 64]>();
-    mutable svc_visited: [u64; 32] = zero_value::<[u64; 32]>();
-    mutable svc_stack: [u64; 32] = zero_value::<[u64; 32]>();
-    let counts: |ex|::ExclusionCounts = |ex|::ExclusionCounts {
-        crash_mask: exclusions.crash_mask,
-        physical_mask: exclusions.physical_mask,
-        service_count: exclusions.service_count,
-        absent_service_count: exclusions.absent_service_count
-    };
-    establish_behavior_exclusions_into(
-        machines,
-        ops,
-        boundaries,
-        services,
-        parent_edges,
-        service_pool,
-        realization_pool,
-        entries,
-        counts,
-        @exclusions.services[..],
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable svc_visited[..],
-        @mutable svc_stack[..]
-    )
-}
-
 data RemainingResult [copy] {
     count: u64;
     overflowed: bool8;
@@ -1422,51 +1383,6 @@ public machine validate_semantic_scope_into(
             _ -> RemainingResult { count: used, overflowed: false }
         }
     }
-}
-
-public machine validate_semantic_scope(
-    machines: @[MachineBehaviorNode],
-    ops: @[BehaviorOpNode],
-    boundaries: @[BoundaryNode],
-    services: @[ServiceParentsNode],
-    parent_edges: @[u64],
-    service_pool: @[u64],
-    realization_pool: @[u64],
-    entry: u64,
-    has_selected_scope: bool8,
-    selected_machines: @[u64],
-    exclusions: |ex|::BehaviorExclusions
-) -> u8 {
-    mutable visited: [u64; 64] = zero_value::<[u64; 64]>();
-    mutable queue: [u64; 64] = zero_value::<[u64; 64]>();
-    mutable svc_visited: [u64; 32] = zero_value::<[u64; 32]>();
-    mutable svc_stack: [u64; 32] = zero_value::<[u64; 32]>();
-    mutable remaining: [u64; 64] = zero_value::<[u64; 64]>();
-    let counts: |ex|::ExclusionCounts = |ex|::ExclusionCounts {
-        crash_mask: exclusions.crash_mask,
-        physical_mask: exclusions.physical_mask,
-        service_count: exclusions.service_count,
-        absent_service_count: exclusions.absent_service_count
-    };
-    validate_semantic_scope_into(
-        machines,
-        ops,
-        boundaries,
-        services,
-        parent_edges,
-        service_pool,
-        realization_pool,
-        entry,
-        has_selected_scope,
-        selected_machines,
-        counts,
-        @exclusions.services[..],
-        @mutable visited[..],
-        @mutable queue[..],
-        @mutable svc_visited[..],
-        @mutable svc_stack[..],
-        @mutable remaining[..]
-    )
 }
 
 // Mirrors 1-based flat intrusive singly-linked reverse-child adjacency (`child_head`,
