@@ -343,13 +343,13 @@ machine index_roots(
                         boundary && |rside|::name_equals(@resolved.names, name, "BuildRequestOperations") -> {
                             resolved.request_protocol = sym;
                         },
-                        boundary && name == |rside|::lookup_name_id(@resolved.names, |ops|::selection_protocol_name()) -> {
+                        boundary && |rside|::name_equals(@resolved.names, name, |ops|::selection_protocol_name()) -> {
                             resolved.selection_protocol = sym;
                         },
-                        resolved.symbol_kind[slot] == |rside|::KIND_MACHINE && name == |rside|::lookup_name_id(@resolved.names, "build_selection_receiver") -> {
+                        resolved.symbol_kind[slot] == |rside|::KIND_MACHINE && |rside|::name_equals(@resolved.names, name, "build_selection_receiver") -> {
                             resolved.selection_receiver = sym;
                         },
-                        resolved.symbol_kind[slot] == |rside|::KIND_MACHINE && name == |rside|::lookup_name_id(@resolved.names, "build_selection_target") -> {
+                        resolved.symbol_kind[slot] == |rside|::KIND_MACHINE && |rside|::name_equals(@resolved.names, name, "build_selection_target") -> {
                             resolved.selection_target = sym;
                         },
                         _ -> {}
