@@ -3291,35 +3291,6 @@ fn attach_provider_policies(
     Ok(())
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 additive side-tables directly into
-/// canonical Terminal Psi ([`Elaboration`]) alongside explicitly seeded extra root
-/// symbols (such as target entry calling-policy conformance machines), returning
-/// the `(symbol_id, MachineId)` mapping for every lowered extra root.
-pub fn lower_from_side_tables_with_extra_roots(
-    input: SideTableLoweringInput<'_>,
-    extra_root_symbols: &[u32],
-    address_type: IntegerType,
-) -> Checked<(Elaboration, Vec<(u32, MachineId)>)> {
-    let (elaboration, _, _, extra_roots, ..) = lower_from_side_tables_internal(
-        input,
-        None,
-        SideTableTarget {
-            address_type,
-            ..Default::default()
-        },
-        extra_root_symbols,
-        &[],
-        &[],
-        &[],
-        &[],
-        terminal_codec::TerminalPublication::Portable,
-        None,
-        EntryScope::PrimaryFile,
-        BuildPreludeLoweringReuse::default(),
-    )?;
-    Ok((elaboration, extra_roots.into_machines()))
-}
-
 /// A plan and the helper machines it invokes may come from different packages.
 /// Keep their declaration origins until the proof scope has been published.
 pub struct SideTableLoweredRoots {
@@ -3548,12 +3519,6 @@ impl SideTableLoweredRoots {
             .collect()
     }
 
-    /// Once proof scopes have their source identities, consumers that only
-    /// need declaration-to-body bindings can release the source table.
-    pub fn into_machines(self) -> Vec<(u32, MachineId)> {
-        self.machines
-    }
-
     pub fn into_review_bindings(
         self,
     ) -> (
@@ -3701,12 +3666,6 @@ pub fn lower_from_side_tables(input: SideTableLoweringInput<'_>) -> Checked<Elab
 /// Lowers a single compile-time entry specialization rooted strictly at
 /// `input.entry_specialization` without seeding uncalled peer machines in the
 /// primary source file.
-pub fn lower_from_side_tables_entry_only(
-    input: SideTableLoweringInput<'_>,
-) -> Checked<Elaboration> {
-    lower_invocation(input, EntryScope::Specialization, &[])
-}
-
 pub fn lower_from_side_tables_entry_only_with_providers(
     input: SideTableLoweringInput<'_>,
     provider_conformance_symbols: &[(u32, bool)],
@@ -3723,13 +3682,6 @@ pub fn lower_from_side_tables_entry_only_with_providers(
 
 /// Check the initializer as a caller. Entering the helper directly would
 /// assume its preconditions instead of proving them for the authored arguments.
-pub fn lower_from_side_tables_initializer(
-    input: SideTableLoweringInput<'_>,
-    item: syntax_trees::item::ItemHandle,
-) -> Checked<Elaboration> {
-    lower_from_side_tables_initializer_with_providers(input, item, &[], &[])
-}
-
 pub fn lower_from_side_tables_initializer_with_providers(
     input: SideTableLoweringInput<'_>,
     item: syntax_trees::item::ItemHandle,
@@ -3778,14 +3730,6 @@ enum EntryScope {
     Initializer(syntax_trees::item::ItemHandle),
 }
 
-fn lower_invocation(
-    input: SideTableLoweringInput<'_>,
-    scope: EntryScope,
-    roots: &[u32],
-) -> Checked<Elaboration> {
-    lower_invocation_with_providers(input, scope, roots, &[], &[])
-}
-
 fn lower_invocation_with_providers(
     input: SideTableLoweringInput<'_>,
     scope: EntryScope,
@@ -3822,36 +3766,6 @@ pub fn lower_from_side_tables_with_publication(
     Ok(elaboration)
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 additive side-tables directly into
-/// canonical Terminal Psi ([`Elaboration`]) with explicit provider selections and an
-/// explicit [`terminal_codec::TerminalPublication`] mode (e.g. Build invocations with
-/// interpreted provider overrides or defaults).
-pub fn lower_from_side_tables_with_providers_and_publication(
-    input: SideTableLoweringInput<'_>,
-    sources: &source_symbol_table::source_inputs::SourceMap,
-    provider_conformance_symbols: &[(u32, bool)],
-    calling_policy_specs: &[SideTableCallingPolicySpec],
-    prepared_provider_selections: &[PreparedProviderSelection],
-    publication: terminal_codec::TerminalPublication,
-) -> Checked<Elaboration> {
-    let scope = input.entry_scope();
-    let (elaboration, ..) = lower_from_side_tables_internal(
-        input,
-        Some(sources),
-        SideTableTarget::default(),
-        &[],
-        provider_conformance_symbols,
-        calling_policy_specs,
-        prepared_provider_selections,
-        &[],
-        publication,
-        None,
-        scope,
-        BuildPreludeLoweringReuse::default(),
-    )?;
-    Ok(elaboration)
-}
-
 /// Optional Stage 05 Build-prelude reuse handles supplied by activations that
 /// share one immutable `BuildPrelude`.
 #[derive(Clone, Copy, Default)]
@@ -3859,25 +3773,6 @@ pub struct BuildPreludeLoweringReuse<'a> {
     pub declarations: Option<&'a BuildPreludeDeclarations>,
     pub finished_storage:
         Option<&'a crate::elaboration::prelude_storage::FinishedPreludeStorageLedger>,
-}
-
-pub fn lower_from_side_tables_with_providers_publication_and_calls(
-    input: SideTableLoweringInput<'_>,
-    sources: &source_symbol_table::source_inputs::SourceMap,
-    provider_conformance_symbols: &[(u32, bool)],
-    calling_policy_specs: &[SideTableCallingPolicySpec],
-    prepared_provider_selections: &[PreparedProviderSelection],
-    publication: terminal_codec::TerminalPublication,
-) -> Checked<(Elaboration, Vec<SideTableCallSite>)> {
-    lower_from_side_tables_with_providers_publication_calls_and_prelude(
-        input,
-        sources,
-        provider_conformance_symbols,
-        calling_policy_specs,
-        prepared_provider_selections,
-        publication,
-        BuildPreludeLoweringReuse::default(),
-    )
 }
 
 pub fn lower_from_side_tables_with_providers_publication_calls_and_prelude(
@@ -3932,7 +3827,7 @@ pub fn lower_from_side_tables_with_metrics(
 /// Lowers frozen [`SyntaxTrees`] and Stage 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]) with an explicit publication mode, returning
 /// extracted call-site metadata and Stage 05 scratch buffer watermarks.
-pub fn lower_from_side_tables_with_metrics_and_publication(
+fn lower_from_side_tables_with_metrics_and_publication(
     input: SideTableLoweringInput<'_>,
     publication: terminal_codec::TerminalPublication,
 ) -> Checked<(Elaboration, Vec<SideTableCallSite>, SideTableScratchStats)> {
