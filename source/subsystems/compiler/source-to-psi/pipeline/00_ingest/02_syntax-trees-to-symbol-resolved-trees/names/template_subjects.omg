@@ -7,17 +7,10 @@ Stage 00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/template_subjects
 
 use domain_projections.omg as dp;
 
-public const TS_MAX_ROWS: u64 = 128u64;
-
 public data TemplateSubjectRow [copy] {
     name_start: u32;
     name_len: u32;
     subject: |dp|::SymKey;
-}
-
-public data TemplateSubjectTable [copy] {
-    rows: [TemplateSubjectRow; 128];
-    len: u64;
 }
 
 public data TemplateSubjectLookup [copy] {
@@ -80,13 +73,6 @@ machine ts_cmp_row_to_slice(
         true -> ts_bytes_cmp(pool, rs, rs + rl, query, q_start, q_start + q_len),
         _ -> 0i8
     }
-}
-
-public machine ts_reset(
-    tbl: @mutable TemplateSubjectTable
-)
-    reaches none {
-    tbl.len = 0u64;
 }
 
 public data TemplateSubjectInsertResult [copy] {
@@ -473,39 +459,5 @@ public machine ts_finalize_slices(
                 }
             },
         false -> len
-    }
-}
-
-// Insert or replace `(name, subject)` in sorted order with O(1) ascending tail
-// fast path. Preserves exact last-wins semantics (including invalid symbols).
-public machine ts_insert(
-    tbl: @mutable TemplateSubjectTable,
-    pool: @[u8],
-    name_start: u32,
-    name_len: u32,
-    subject: |dp|::SymKey
-) -> bool8
-    reaches none {
-    let len: u64 = tbl.len;
-    transition len <= TS_MAX_ROWS {
-        true -> {
-            let res: TemplateSubjectInsertResult = ts_insert_slice(@mutable tbl.rows[..], len, pool, name_start, name_len, subject);
-            tbl.len = res.new_len;
-            res.ok
-        },
-        false -> false
-    }
-}
-
-public machine ts_get(
-    tbl: @TemplateSubjectTable,
-    pool: @[u8],
-    query: @[u8]
-) -> TemplateSubjectLookup
-    reaches none {
-    let len: u64 = tbl.len;
-    transition len <= TS_MAX_ROWS {
-        true -> ts_get_slice(@tbl.rows[..], len, pool, query),
-        false -> TemplateSubjectLookup { found: false, subject: |dp|::sym_key_invalid() }
     }
 }

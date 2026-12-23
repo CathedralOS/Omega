@@ -5,8 +5,6 @@ qualification single-publisher check from
 `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/names/declarations/domain_attachments.rs`.
 */
 
-public const DP_MAX_ROWS: u64 = 128u64;
-
 public data SymKey [copy] {
     arena_index: u32;
     generation: u32;
@@ -15,11 +13,6 @@ public data SymKey [copy] {
 public data DomainProjectionEdge [copy] {
     domain: SymKey;
     projection: SymKey;
-}
-
-public data DomainProjectionIndex [copy] {
-    edges: [DomainProjectionEdge; 128];
-    len: u64;
 }
 
 public data DomainRange [copy] {
@@ -60,30 +53,6 @@ public machine sym_key_eq(
 ) -> bool8
     reaches none {
     a.arena_index == b.arena_index && a.generation == b.generation
-}
-
-public machine dp_reset(
-    idx: @mutable DomainProjectionIndex
-)
-    reaches none {
-    idx.len = 0u64;
-}
-
-public machine dp_push(
-    idx: @mutable DomainProjectionIndex,
-    domain: SymKey,
-    projection: SymKey
-) -> bool8
-    reaches none {
-    let len: u64 = idx.len;
-    transition len < DP_MAX_ROWS {
-        true -> {
-            idx.edges[len] = DomainProjectionEdge { domain: domain, projection: projection };
-            idx.len = len + 1u64;
-            true
-        },
-        _ -> false
-    }
 }
 
 machine dp_is_domain_sorted_slice(
@@ -275,20 +244,6 @@ public machine dp_finalize_slices(
     }
 }
 
-public machine dp_finalize(
-    idx: @mutable DomainProjectionIndex
-)
-    reaches none {
-    let len: u64 = idx.len;
-    transition len > 1u64 && len <= DP_MAX_ROWS {
-        true -> {
-            mutable scratch: [DomainProjectionEdge; 128] = zero_value::<[DomainProjectionEdge; 128]>();
-            dp_finalize_slices(@mutable idx.edges[..], len, @mutable scratch[..]);
-        },
-        _ -> {}
-    }
-}
-
 machine dp_lower_bound_slice(
     edges: @[DomainProjectionEdge],
     lo: u64,
@@ -383,18 +338,6 @@ public machine dp_range_for_domain_slice(
     }
 }
 
-public machine dp_range_for_domain(
-    idx: @DomainProjectionIndex,
-    domain: SymKey
-) -> DomainRange
-    reaches none {
-    let len: u64 = idx.len;
-    transition len > 0u64 && len <= DP_MAX_ROWS {
-        true -> dp_range_for_domain_slice(@idx.edges[..], len, domain),
-        _ -> DomainRange { start: 0u64, end: 0u64 }
-    }
-}
-
 machine dp_check_publishers_slice_loop(
     edges: @[DomainProjectionEdge],
     pos: u64,
@@ -437,19 +380,4 @@ public machine dp_check_exact_single_publisher_slice(
     reaches none {
     let range: DomainRange = dp_range_for_domain_slice(edges, len, domain);
     dp_check_publishers_slice_loop(edges, range.start, range.end, prior_first, 0u64)
-}
-
-// Verify an exact (unparameterized) domain publishes at most one distinct
-// core Content projection, honoring any prior cohort publisher `prior_first`.
-public machine dp_check_exact_single_publisher(
-    idx: @DomainProjectionIndex,
-    domain: SymKey,
-    prior_first: SymKey
-) -> SinglePublisherVerdict
-    reaches none {
-    let len: u64 = idx.len;
-    transition len <= DP_MAX_ROWS {
-        true -> dp_check_exact_single_publisher_slice(@idx.edges[..], len, domain, prior_first),
-        _ -> SinglePublisherVerdict { ok: true, first_publisher: prior_first, conflict_count: 0u64 }
-    }
 }
