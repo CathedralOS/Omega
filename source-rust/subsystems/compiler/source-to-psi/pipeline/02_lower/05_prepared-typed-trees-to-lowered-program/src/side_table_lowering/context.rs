@@ -914,6 +914,16 @@ impl DerivedRecordIndex {
     }
 }
 
+impl Clone for DerivedRecordIndex {
+    fn clone(&self) -> Self {
+        let mut copy = Self::default();
+        for &(key, id) in &self.entries {
+            copy.insert_if_absent(key, id);
+        }
+        copy
+    }
+}
+
 pub(crate) struct SideTableContext<'a> {
     pub(super) checked_numeric: Vec<super::CheckedNumericImplementation>,
     pub(super) structural_laws: Vec<(&'a Machine, u32, MachineId, u32)>,
@@ -1832,6 +1842,308 @@ impl<'a> SideTableContext<'a> {
         self.builtin_signed_width_symbols.clone()
     }
 
+    pub(super) fn intern_state_snapshot(
+        &self,
+    ) -> super::prelude_declarations::SideTableInternSnapshot {
+        super::prelude_declarations::SideTableInternSnapshot {
+            records: self.records.clone(),
+            record_metadata: self.record_metadata.clone(),
+            next_field_id: self.next_field_id,
+            next_case_id: self.next_case_id,
+            type_to_record: self.type_to_record.clone(),
+            data_instances: self.data_instances.clone(),
+            scalar_element_records: self.scalar_element_records.clone(),
+            reference_records: self.reference_records.clone(),
+            derived_records: self.derived_records.clone(),
+            tuple_records: self.tuple_records.clone(),
+            shared_byte_view_record: self.shared_byte_view_record,
+            symbol_to_record: self.symbol_to_record.clone(),
+            scalar_applications: self.scalar_applications.clone(),
+            nominal: self.nominal.clone(),
+            nominal_indices: self.nominal_indices.clone(),
+            data_type_requires_origins: self.data_type_requires_origins.clone(),
+            pending_cleanups: self.pending_cleanups.clone(),
+            issued_domains: self.issued_domains.clone(),
+            generic_access_domains: self.generic_access_domains.clone(),
+            trait_records: self.trait_records.clone(),
+            service_keys: self.service_keys.clone(),
+            service_aliases: self.service_aliases.clone(),
+            layout_observations: self.layout_observations.clone(),
+            qualified_record_bases: self.qualified_record_bases.clone(),
+            boundaries: self.boundaries.clone(),
+            disambiguated_boundaries: self.disambiguated_boundaries.clone(),
+            build_requests: self.build_requests.clone(),
+            build_protocols: self.build_protocols.clone(),
+            description_boundaries: self.description_boundaries.clone(),
+            boundary_requires: self.boundary_requires.clone(),
+            boundary_display_names: self.boundary_display_names.clone(),
+            lowered_requirements: self.lowered_requirements.clone(),
+            selected_generic_members: self.selected_generic_members.clone(),
+            symbol_to_boundary: self.symbol_to_boundary.clone(),
+            application_to_boundary: self.application_to_boundary.clone(),
+            boundary_groups: self.boundary_groups.clone(),
+            boundary_group_by_id: self.boundary_group_by_id.clone(),
+        }
+    }
+
+    pub(super) fn restore_intern_state(
+        &mut self,
+        snap: &super::prelude_declarations::SideTableInternSnapshot,
+    ) {
+        self.records.clone_from(&snap.records);
+        self.record_metadata.clone_from(&snap.record_metadata);
+        self.next_field_id = snap.next_field_id;
+        self.next_case_id = snap.next_case_id;
+        self.type_to_record.clone_from(&snap.type_to_record);
+        self.data_instances.clone_from(&snap.data_instances);
+        self.scalar_element_records
+            .clone_from(&snap.scalar_element_records);
+        self.reference_records.clone_from(&snap.reference_records);
+        self.derived_records.clone_from(&snap.derived_records);
+        self.tuple_records.clone_from(&snap.tuple_records);
+        self.shared_byte_view_record = snap.shared_byte_view_record;
+        self.symbol_to_record.clone_from(&snap.symbol_to_record);
+        self.scalar_applications
+            .clone_from(&snap.scalar_applications);
+        self.nominal.clone_from(&snap.nominal);
+        self.nominal_indices.clone_from(&snap.nominal_indices);
+        self.data_type_requires_origins
+            .clone_from(&snap.data_type_requires_origins);
+        self.pending_cleanups.clone_from(&snap.pending_cleanups);
+        self.issued_domains.clone_from(&snap.issued_domains);
+        self.generic_access_domains
+            .clone_from(&snap.generic_access_domains);
+        self.trait_records.clone_from(&snap.trait_records);
+        self.service_keys.clone_from(&snap.service_keys);
+        self.service_aliases.clone_from(&snap.service_aliases);
+        self.layout_observations
+            .clone_from(&snap.layout_observations);
+        self.qualified_record_bases
+            .clone_from(&snap.qualified_record_bases);
+        self.boundaries.clone_from(&snap.boundaries);
+        self.disambiguated_boundaries
+            .clone_from(&snap.disambiguated_boundaries);
+        self.build_requests.clone_from(&snap.build_requests);
+        self.build_protocols.clone_from(&snap.build_protocols);
+        self.description_boundaries
+            .clone_from(&snap.description_boundaries);
+        self.boundary_requires.clone_from(&snap.boundary_requires);
+        self.boundary_display_names
+            .clone_from(&snap.boundary_display_names);
+        self.lowered_requirements
+            .clone_from(&snap.lowered_requirements);
+        self.selected_generic_members
+            .clone_from(&snap.selected_generic_members);
+        self.symbol_to_boundary.clone_from(&snap.symbol_to_boundary);
+        self.application_to_boundary
+            .clone_from(&snap.application_to_boundary);
+        self.boundary_groups.clone_from(&snap.boundary_groups);
+        self.boundary_group_by_id
+            .clone_from(&snap.boundary_group_by_id);
+    }
+
+    pub(super) fn pass3c_pre_state_matches(
+        &self,
+        pre: &super::prelude_declarations::InternPreKey,
+    ) -> bool {
+        self.boundaries.rows.is_empty()
+            && self.disambiguated_boundaries.is_empty()
+            && self.build_requests.is_empty()
+            && self.build_protocols.is_empty()
+            && self.description_boundaries.is_empty()
+            && self.boundary_requires.is_empty()
+            && self.boundary_display_names.is_empty()
+            && self.lowered_requirements.is_empty()
+            && self.selected_generic_members.is_empty()
+            && self.symbol_to_boundary.is_empty()
+            && self.application_to_boundary.is_empty()
+            && self.boundary_groups.is_empty()
+            && self.boundary_group_by_id.is_empty()
+            && self.service_keys.is_empty()
+            && self.service_aliases.is_empty()
+            && self.next_field_id == pre.next_field_id
+            && self.next_case_id == pre.next_case_id
+            && self.shared_byte_view_record == pre.shared_byte_view_record
+            && self.records.len() == pre.records.len()
+            && self
+                .records
+                .iter()
+                .map(|(_, r)| r)
+                .zip(&pre.records)
+                .all(|(a, b)| a == b)
+            && self.scalar_applications == pre.scalar_applications
+            && self.nominal == pre.nominal
+            && self.data_type_requires_origins == pre.data_type_requires_origins
+            && self.scalar_element_records == pre.scalar_element_records
+            && self.tuple_records == pre.tuple_records
+    }
+
+    pub(super) fn intern_pre_key(&self) -> super::prelude_declarations::InternPreKey {
+        super::prelude_declarations::InternPreKey {
+            next_field_id: self.next_field_id,
+            next_case_id: self.next_case_id,
+            shared_byte_view_record: self.shared_byte_view_record,
+            records: self.records.iter().map(|(_, r)| r.clone()).collect(),
+            boundaries: self
+                .boundaries
+                .rows
+                .iter()
+                .map(|(_, r)| r.clone())
+                .collect(),
+            service_keys: self.service_keys.clone(),
+            scalar_applications: self.scalar_applications.clone(),
+            nominal: self.nominal.clone(),
+            data_type_requires_origins: self.data_type_requires_origins.clone(),
+            scalar_element_records: self.scalar_element_records.clone(),
+            tuple_records: self.tuple_records.clone(),
+        }
+    }
+
+    pub(super) fn tail_pre_state_matches(
+        &self,
+        pre: &super::prelude_declarations::InternPreKey,
+    ) -> bool {
+        self.next_field_id == pre.next_field_id
+            && self.next_case_id == pre.next_case_id
+            && self.shared_byte_view_record == pre.shared_byte_view_record
+            && self.records.len() == pre.records.len()
+            && self
+                .records
+                .iter()
+                .map(|(_, r)| r)
+                .zip(&pre.records)
+                .all(|(a, b)| a == b)
+            && self.boundaries.rows.len() == pre.boundaries.len()
+            && self
+                .boundaries
+                .rows
+                .iter()
+                .map(|(_, r)| r)
+                .zip(&pre.boundaries)
+                .all(|(a, b)| a == b)
+            && self.service_keys == pre.service_keys
+            && self.scalar_applications == pre.scalar_applications
+            && self.nominal == pre.nominal
+            && self.data_type_requires_origins == pre.data_type_requires_origins
+            && self.scalar_element_records == pre.scalar_element_records
+            && self.tuple_records == pre.tuple_records
+    }
+
+    pub(super) fn tail_binding_snapshot(
+        &self,
+        _spec_count_before: usize,
+        plans_before: usize,
+        item_to_machine_before: usize,
+        operator_plans_before: usize,
+        trait_issuer_plans_before: usize,
+        exact_shifts_before: usize,
+        erased_before: usize,
+        contract_texts_before: usize,
+        symbol_to_machine_before: &FlatFnvMap<u32, MachineId>,
+        conformance_sym_before: &FlatFnvMap<u32, MachineId>,
+    ) -> super::prelude_declarations::TailBindingSnapshot {
+        let plans = self.machine_plans[plans_before..].to_vec();
+        let spec_key_of = |spec_id: SpecId| -> (u32, Vec<u32>) {
+            let entry = self.prepared.specs[spec_id.zero_based_index()];
+            let args = self.prepared.specialization_type_args(spec_id).to_vec();
+            (entry.declaration_symbol_id, args)
+        };
+        let plan_spec_keys: Vec<Option<(u32, Vec<u32>)>> = plans
+            .iter()
+            .map(|plan| plan.spec_id.map(spec_key_of))
+            .collect();
+        let first_tail_id = plans
+            .first()
+            .map(|p| p.machine_id.get())
+            .unwrap_or(u64::MAX);
+        let mut all_spec_keys = Vec::new();
+        for (slot, entry) in self.spec_to_machine.iter().enumerate() {
+            if let Some(machine_id) = entry
+                && machine_id.get() >= first_tail_id
+            {
+                let spec_id = SpecId::from_zero_based(slot);
+                all_spec_keys.push((spec_key_of(spec_id), *machine_id));
+            }
+        }
+        let mut new_symbol_bindings = Vec::new();
+        for &(k, v) in self.symbol_to_machine.iter() {
+            if symbol_to_machine_before.get(k).copied() != Some(v) {
+                new_symbol_bindings.push((k, v));
+            }
+        }
+        let mut new_conformance_bindings = Vec::new();
+        for &(k, v) in self.conformance_method_symbol_to_machine.iter() {
+            if conformance_sym_before.get(k).copied() != Some(v) {
+                new_conformance_bindings.push((k, v));
+            }
+        }
+        super::prelude_declarations::TailBindingSnapshot {
+            plans,
+            plan_spec_keys,
+            all_spec_keys,
+            symbol_bindings: new_symbol_bindings,
+            conformance_bindings: new_conformance_bindings,
+            item_to_machine: self.item_to_machine[item_to_machine_before..].to_vec(),
+            operator_plans: self.operator_plans[operator_plans_before..].to_vec(),
+            trait_issuer_plans: self.trait_issuer_plans[trait_issuer_plans_before..].to_vec(),
+            exact_shifts: self.exact_shifts[exact_shifts_before..].to_vec(),
+            erased_private_machines: self.erased_private_machines[erased_before..].to_vec(),
+            contract_texts: self.machine_contract_texts[contract_texts_before..].to_vec(),
+        }
+    }
+
+    pub(super) fn restore_tail_bindings_resolved(
+        &mut self,
+        snap: &super::prelude_declarations::TailBindingSnapshot,
+        resolved_plan_specs: &[Option<SpecId>],
+        resolved_extra_specs: &[(SpecId, MachineId)],
+    ) {
+        for (idx, &plan) in snap.plans.iter().enumerate() {
+            let mut remapped = plan;
+            remapped.spec_id = resolved_plan_specs[idx];
+            if let Some(live_spec) = remapped.spec_id {
+                self.bind_spec_machine(live_spec, remapped.machine_id);
+            }
+            self.push_machine_plan(remapped);
+        }
+        for &(live_spec, machine_id) in resolved_extra_specs {
+            self.bind_spec_machine(live_spec, machine_id);
+        }
+        for &(sym, machine_id) in &snap.symbol_bindings {
+            self.bind_symbol_machine(sym, machine_id);
+        }
+        for &(sym, machine_id) in &snap.conformance_bindings {
+            self.bind_symbol_machine(sym, machine_id);
+        }
+        for &(item, machine_id) in &snap.item_to_machine {
+            self.bind_item_machine(item, machine_id);
+        }
+        self.operator_plans.extend_from_slice(&snap.operator_plans);
+        self.trait_issuer_plans
+            .extend_from_slice(&snap.trait_issuer_plans);
+        self.exact_shifts.extend_from_slice(&snap.exact_shifts);
+        for &erased in &snap.erased_private_machines {
+            self.record_erased_private_machine(erased);
+        }
+        self.machine_contract_texts
+            .extend(snap.contract_texts.iter().cloned());
+    }
+
+    pub(super) fn clone_symbol_to_machine(&self) -> FlatFnvMap<u32, MachineId> {
+        self.symbol_to_machine.clone()
+    }
+
+    pub(super) fn item_to_machine_len(&self) -> usize {
+        self.item_to_machine.len()
+    }
+
+    pub(super) fn operator_plans_len(&self) -> usize {
+        self.operator_plans.len()
+    }
+
+    pub(super) fn clone_conformance_symbol_to_machine(&self) -> FlatFnvMap<u32, MachineId> {
+        self.conformance_method_symbol_to_machine.clone()
+    }
     pub(super) fn restore_prelude_pass1_bindings(
         &mut self,
         snapshot: &super::prelude_declarations::BuildPreludeDeclarations,

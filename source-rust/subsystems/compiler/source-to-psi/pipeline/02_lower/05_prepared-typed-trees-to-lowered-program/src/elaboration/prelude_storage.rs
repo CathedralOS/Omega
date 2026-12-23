@@ -61,6 +61,7 @@ const MAX_ENTRIES_PER_BUCKET: usize = 16;
 pub struct FinishedPreludeStorageLedger {
     buckets: Vec<RwLock<Vec<StoredFinishedPreludeMachine>>>,
     module_envs: RwLock<Vec<Arc<NormalizedPreludeModuleEnv>>>,
+    published_boundaries: RwLock<Vec<StoredPublishedBoundaries>>,
 }
 
 impl Default for FinishedPreludeStorageLedger {
@@ -78,6 +79,7 @@ impl FinishedPreludeStorageLedger {
         Self {
             buckets,
             module_envs: RwLock::new(Vec::new()),
+            published_boundaries: RwLock::new(Vec::new()),
         }
     }
 
@@ -159,6 +161,108 @@ impl FinishedPreludeStorageLedger {
         });
     }
 
+    pub(crate) fn lookup_published_boundaries(
+        &self,
+        rows: &arena::IdTable<BoundaryMachineId, crate::declare::boundaries::BoundarySource>,
+        structural_types: &[StructuralTypeDeclaration],
+        domain_sources: &arena::IdTable<
+            semantic_vocabulary::DomainSemanticId,
+            terminal_check_tables::program::DomainSource,
+        >,
+        services: &[ServiceDeclaration],
+        pre_identities: &TerminalIdentityTable,
+    ) -> Option<(Vec<String>, Vec<BoundaryMachineDeclaration>)> {
+        let guard = self.published_boundaries.read().ok()?;
+        let row_count = rows.len();
+        for stored in guard.iter() {
+            if stored.sources.len() != row_count
+                || stored.structural_types != structural_types
+                || stored.services != services
+                || !domain_sources_eq(&stored.domain_sources, domain_sources)
+                || !stored
+                    .sources
+                    .iter()
+                    .zip(rows.iter().map(|(_, row)| row))
+                    .all(|(a, b)| a == b)
+                || !identity_prefix_compatible(
+                    pre_identities,
+                    stored.pre_identities_len,
+                    &stored.added_identities,
+                    &stored.pre_identities,
+                )
+                || !stored.declarations.iter().all(|decl| {
+                    boundary_prefix_identities_match(
+                        decl,
+                        stored.pre_identities_len,
+                        &stored.pre_identities,
+                        pre_identities,
+                    )
+                })
+            {
+                continue;
+            }
+            return Some((stored.added_identities.clone(), stored.declarations.clone()));
+        }
+        None
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_published_boundaries(
+        &self,
+        rows: &arena::IdTable<BoundaryMachineId, crate::declare::boundaries::BoundarySource>,
+        structural_types: &[StructuralTypeDeclaration],
+        domain_sources: &arena::IdTable<
+            semantic_vocabulary::DomainSemanticId,
+            terminal_check_tables::program::DomainSource,
+        >,
+        services: &[ServiceDeclaration],
+        pre_identities: TerminalIdentityTable,
+        added_identities: Vec<String>,
+        declarations: &[BoundaryMachineDeclaration],
+    ) {
+        let Ok(mut guard) = self.published_boundaries.write() else {
+            return;
+        };
+        if guard.len() >= MAX_ENTRIES_PER_BUCKET {
+            return;
+        }
+        let sources: Vec<crate::declare::boundaries::BoundarySource> =
+            rows.iter().map(|(_, row)| row.clone()).collect();
+        let domain_sources_vec: Vec<terminal_check_tables::program::DomainSource> =
+            domain_sources.iter().map(|(_, row)| row.clone()).collect();
+        if guard.iter().any(|stored| {
+            stored.pre_identities == pre_identities
+                && stored.sources == sources
+                && stored.structural_types == structural_types
+                && stored.services == services
+                && stored.domain_sources.len() == domain_sources_vec.len()
+                && stored
+                    .domain_sources
+                    .iter()
+                    .zip(&domain_sources_vec)
+                    .all(|(a, b)| a.application == b.application && a.label == b.label)
+        }) {
+            return;
+        }
+        let mut pre_identities_len = 1u32;
+        while pre_identities
+            .text(TerminalIdentityIndex(pre_identities_len))
+            .is_some()
+        {
+            pre_identities_len += 1;
+        }
+        guard.push(StoredPublishedBoundaries {
+            sources,
+            structural_types: structural_types.to_vec(),
+            domain_sources: domain_sources_vec,
+            services: services.to_vec(),
+            pre_identities_len,
+            pre_identities,
+            added_identities,
+            declarations: declarations.to_vec(),
+        });
+    }
+
     #[cfg(test)]
     fn entry_count(&self) -> usize {
         self.buckets
@@ -169,9 +273,162 @@ impl FinishedPreludeStorageLedger {
 }
 
 #[derive(Debug)]
+struct StoredPublishedBoundaries {
+    sources: Vec<crate::declare::boundaries::BoundarySource>,
+    structural_types: Vec<StructuralTypeDeclaration>,
+    domain_sources: Vec<terminal_check_tables::program::DomainSource>,
+    services: Vec<ServiceDeclaration>,
+    pre_identities_len: u32,
+    pre_identities: TerminalIdentityTable,
+    added_identities: Vec<String>,
+    declarations: Vec<BoundaryMachineDeclaration>,
+}
+
+/// Checks whether a live `TerminalIdentityTable` has the exact same length as a
+/// recorded prelude snapshot, keeps every shared identity string that is NOT
+/// solely `M1`'s unique package/machine name at the same slot, and has no
+/// collision with `added_identities`.
+fn identity_prefix_compatible(
+    live: &TerminalIdentityTable,
+    stored_len: u32,
+    added_identities: &[String],
+    stored: &TerminalIdentityTable,
+) -> bool {
+    if live.text(TerminalIdentityIndex(stored_len)).is_some()
+        || (stored_len > 1 && live.text(TerminalIdentityIndex(stored_len - 1)).is_none())
+    {
+        return false;
+    }
+    let _ = stored;
+    for (offset, text) in added_identities.iter().enumerate() {
+        if let Some(existing) = live.index_of(text)
+            && existing.0 != stored_len + offset as u32
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn check_prefix_id(
+    id: TerminalIdentityIndex,
+    stored_len: u32,
+    stored: &TerminalIdentityTable,
+    live: &TerminalIdentityTable,
+) -> bool {
+    if id.is_absent() || id.0 >= stored_len {
+        return true;
+    }
+    stored.text(id) == live.text(id)
+}
+
+fn boundary_prefix_identities_match(
+    decl: &BoundaryMachineDeclaration,
+    stored_len: u32,
+    stored: &TerminalIdentityTable,
+    live: &TerminalIdentityTable,
+) -> bool {
+    if !check_prefix_id(decl.identity, stored_len, stored, live)
+        || !check_prefix_id(decl.owner.identity(), stored_len, stored, live)
+    {
+        return false;
+    }
+    if let Some(checked) = &decl.declaration {
+        let src = &checked.source;
+        if !check_prefix_id(src.machine.identity(), stored_len, stored, live)
+            || !check_prefix_id(src.state.identity(), stored_len, stored, live)
+            || !check_prefix_id(src.semantic_declaration, stored_len, stored, live)
+            || !check_prefix_id(src.callable, stored_len, stored, live)
+            || !check_prefix_id(src.result_type, stored_len, stored, live)
+            || !src
+                .parameter_types
+                .iter()
+                .all(|&id| check_prefix_id(id, stored_len, stored, live))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn domain_sources_eq(
+    stored: &[terminal_check_tables::program::DomainSource],
+    live: &arena::IdTable<
+        semantic_vocabulary::DomainSemanticId,
+        terminal_check_tables::program::DomainSource,
+    >,
+) -> bool {
+    stored.len() == live.len()
+        && stored
+            .iter()
+            .zip(live.iter().map(|(_, row)| row))
+            .all(|(a, b)| a.application == b.application && a.label == b.label)
+}
+
+#[derive(Debug)]
 struct StoredFinishedPreludeMachine {
     key: FinishedPreludeKey,
     entry: Arc<FinishedPreludeEntry>,
+}
+
+/// Frozen Stage 05 elaboration + finished-storage payload for a closed immutable
+/// prelude tail range (`first_machine_id..=last_machine_id`).
+#[derive(Debug)]
+pub(crate) struct FrozenTailElaboration {
+    pub(crate) first_machine_id: MachineId,
+    pub(crate) last_machine_id: MachineId,
+    pub(crate) pre_identities: TerminalIdentityTable,
+    pub(crate) added_identities: Vec<String>,
+    pub(crate) entries: Vec<FinishedPreludeEntry>,
+}
+
+impl FrozenTailElaboration {
+    pub(crate) fn prefix_identities_compatible(&self, live: &TerminalIdentityTable) -> bool {
+        let mut stored_len = 1u32;
+        while self
+            .pre_identities
+            .text(TerminalIdentityIndex(stored_len))
+            .is_some()
+        {
+            stored_len += 1;
+        }
+        if !identity_prefix_compatible(
+            live,
+            stored_len,
+            &self.added_identities,
+            &self.pre_identities,
+        ) {
+            return false;
+        }
+        for entry in &self.entries {
+            if let Some(decl) = &entry.machine.declaration
+                && (!check_prefix_id(
+                    decl.machine.identity(),
+                    stored_len,
+                    &self.pre_identities,
+                    live,
+                ) || !check_prefix_id(
+                    decl.state.identity(),
+                    stored_len,
+                    &self.pre_identities,
+                    live,
+                ) || !check_prefix_id(
+                    decl.semantic_declaration,
+                    stored_len,
+                    &self.pre_identities,
+                    live,
+                ) || !check_prefix_id(decl.callable, stored_len, &self.pre_identities, live)
+                    || !check_prefix_id(decl.result_type, stored_len, &self.pre_identities, live)
+                    || !decl
+                        .parameter_types
+                        .iter()
+                        .all(|&id| check_prefix_id(id, stored_len, &self.pre_identities, live)))
+            {
+                return false;
+            }
+        }
+        true
+    }
 }
 
 /// Completed Stage 05 `finish_side_table_storage` outputs for one closed prelude machine.
@@ -416,6 +673,107 @@ impl FinishedPreludeSession {
             spliced_contract_updates,
             seeded_semantics,
             pending_records: candidate_misses,
+        })
+    }
+
+    pub(crate) fn try_capture_frozen_tail(
+        elaboration: &Elaboration,
+        sources: Option<&SourceMap>,
+        retained_analyses: Option<&mut terminal_semantics::ReusableModuleAnalyses>,
+        first_machine_id: MachineId,
+        last_machine_id: MachineId,
+        pre_identities: TerminalIdentityTable,
+        added_identities: Vec<String>,
+    ) -> Option<FrozenTailElaboration> {
+        let source_map = sources?;
+        if !storage_closure_is_eligible(elaboration) {
+            return None;
+        }
+        if !elaboration
+            .module
+            .execution
+            .suspension_call_sites
+            .is_empty()
+            || !elaboration
+                .module
+                .execution
+                .suspension_call_plans
+                .is_empty()
+        {
+            return None;
+        }
+        let prelude_source_mask = compute_prelude_source_mask(elaboration, source_map);
+        let module = &elaboration.module;
+        let machine_count = module.machines.len();
+        let first_slot = usize::try_from(first_machine_id.get().checked_sub(1)?).ok()?;
+        let last_slot = usize::try_from(last_machine_id.get().checked_sub(1)?).ok()?;
+        if first_slot == 0 || last_slot < first_slot || last_slot >= machine_count {
+            return None;
+        }
+        for slot in first_slot..=last_slot {
+            let machine = &module.machines[slot];
+            if usize::try_from(machine.id.get() - 1).ok() != Some(slot)
+                || !prelude_source_mask[slot]
+                || machine.blocks.is_empty()
+                || machine.contract.closed_reach_application.is_some()
+                || machine.callable_invocations().next().is_some()
+                || machine
+                    .operations()
+                    .any(|op| op.static_reach_binding.is_some() || op.suspension_crossing.is_some())
+                || machine.blocks.iter().any(|block| {
+                    matches!(
+                        block.terminator,
+                        terminal_psi::Terminator::InvokeNoNormal {
+                            static_reach_binding: Some(_),
+                            ..
+                        }
+                    )
+                })
+            {
+                return None;
+            }
+            for invocation in machine.module_invocations() {
+                let callee_slot =
+                    usize::try_from(invocation.inputs.callee.get().checked_sub(1)?).ok()?;
+                if callee_slot < first_slot || callee_slot > last_slot {
+                    return None;
+                }
+            }
+        }
+        let mut retained = retained_analyses;
+        let mut entries = Vec::with_capacity(last_slot - first_slot + 1);
+        for (slot, machine) in module
+            .machines
+            .iter()
+            .enumerate()
+            .take(last_slot + 1)
+            .skip(first_slot)
+        {
+            let tables = elaboration.tables.machines.get(machine.id)?;
+            let machine_sources = elaboration.sources.get(machine.id)?;
+            let data_requires_origins: Vec<(MachineId, OperationId, u32, u32)> = elaboration
+                .data_requires_origins
+                .iter()
+                .copied()
+                .filter(|&(machine_id, _, _, _)| machine_id == machine.id)
+                .collect();
+            let semantics = retained
+                .as_deref_mut()
+                .and_then(|analyses| analyses.take_borrowed_storage_semantics(slot, machine.id));
+            entries.push(FinishedPreludeEntry {
+                machine: machine.clone(),
+                tables: tables.clone(),
+                sources: machine_sources.clone(),
+                data_requires_origins,
+                semantics,
+            });
+        }
+        Some(FrozenTailElaboration {
+            first_machine_id,
+            last_machine_id,
+            pre_identities,
+            added_identities,
+            entries,
         })
     }
 
@@ -2703,6 +3061,52 @@ mod tests {
         .expect("two-machine lowering must succeed");
         assert_eq!(elab.module.machines.len(), 2);
         (elab, files)
+    }
+
+    #[test]
+    fn identity_prefix_compatible_allows_user_slot_drift_and_refuses_collisions() {
+        use terminal_psi::TerminalIdentityTableBuilder;
+
+        let mut stored_builder = TerminalIdentityTableBuilder::default();
+        let user_slot = stored_builder.intern("pkg_a::build::entry");
+        let shared_slot = stored_builder.intern("BuildBindingOperations::describe_service");
+        let stored = stored_builder.build();
+        let added = vec![String::from("prelude::helper::entry")];
+
+        // Positive: user M1 slot changed, length unchanged, referenced prelude slot unchanged.
+        let mut live_ok = TerminalIdentityTableBuilder::default();
+        let _ = live_ok.intern("pkg_b::build::entry");
+        let live_shared = live_ok.intern("BuildBindingOperations::describe_service");
+        let live_ok = live_ok.build();
+        assert_eq!(live_shared, shared_slot);
+        assert!(super::identity_prefix_compatible(
+            &live_ok, 3, &added, &stored
+        ));
+        assert!(super::check_prefix_id(shared_slot, 3, &stored, &live_ok));
+        assert!(!super::check_prefix_id(user_slot, 3, &stored, &live_ok));
+
+        // Negative: live table length differs.
+        let mut live_short = TerminalIdentityTableBuilder::default();
+        let _ = live_short.intern("pkg_b::build::entry");
+        let live_short = live_short.build();
+        assert!(!super::identity_prefix_compatible(
+            &live_short,
+            3,
+            &added,
+            &stored
+        ));
+
+        // Negative: an added identity already exists at a prefix slot (collision).
+        let mut live_collide = TerminalIdentityTableBuilder::default();
+        let _ = live_collide.intern("prelude::helper::entry");
+        let _ = live_collide.intern("BuildBindingOperations::describe_service");
+        let live_collide = live_collide.build();
+        assert!(!super::identity_prefix_compatible(
+            &live_collide,
+            3,
+            &added,
+            &stored
+        ));
     }
 
     #[test]

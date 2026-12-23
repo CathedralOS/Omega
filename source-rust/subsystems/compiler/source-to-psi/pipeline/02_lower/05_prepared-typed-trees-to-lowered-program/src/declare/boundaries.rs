@@ -13,7 +13,7 @@ use terminal_psi::{
 
 use crate::{Outcome, Signature};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GeneratedAccessorBoundary {
     pub identity: String, // Interned callable identity for the generated accessor boundary.
     pub owner_identity: String, // Interned nominal identity of the owning data type.
@@ -26,7 +26,7 @@ pub(crate) struct BoundaryResultLifetimeInput {
     pub stored: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct BoundarySource {
     pub source: SymbolHandle, // Invalid handle marks an anonymous provider-backed boundary; valid handle requires `execution`.
     pub kind: semantic_vocabulary::BoundaryRequirementKind, // Distinguishes standalone boundary machines from trait requirement slots.
@@ -83,6 +83,7 @@ impl BoundaryNamespace {
             },
         })
     }
+    #[allow(dead_code)]
     pub fn publish(
         &self,
         context: MachineId,
@@ -92,6 +93,30 @@ impl BoundaryNamespace {
         callables: &crate::callables::CallableNamespace,
         qualifications: &mut crate::qualifications::Qualifications,
         module: &mut TerminalModule,
+    ) -> Checked<()> {
+        self.publish_with_prelude(
+            context,
+            signatures,
+            outcomes,
+            records,
+            callables,
+            qualifications,
+            module,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn publish_with_prelude(
+        &self,
+        context: MachineId,
+        signatures: &IdTable<MachineId, Signature>,
+        outcomes: &IdTable<MachineId, Outcome>,
+        records: &crate::lower::places::Records<'_>,
+        callables: &crate::callables::CallableNamespace,
+        qualifications: &mut crate::qualifications::Qualifications,
+        module: &mut TerminalModule,
+        prelude_ledger: Option<&crate::elaboration::prelude_storage::FinishedPreludeStorageLedger>,
     ) -> Checked<()> {
         let foreign = |detail: &str| crate::publication::identity(context, detail);
         let refusal = |detail: &str| Refusal {
@@ -107,6 +132,44 @@ impl BoundaryNamespace {
         if self.rows.is_empty() {
             return Ok(());
         }
+        let eligible_for_frozen = prelude_ledger.is_some()
+            && callables.contracts.is_empty()
+            && callables.descriptors.is_empty()
+            && callables.envelopes.is_empty()
+            && callables.stored_result_sources.is_empty()
+            && self.rows.iter().all(|(_, row)| {
+                !matches!(row.signature.crashes, crate::body::CrashCeiling::Inferred)
+                    && !matches!(row.signature.reaches, crate::Ceiling::Inferred)
+                    && !matches!(row.signature.invokes, crate::Ceiling::Inferred)
+                    && row.signature.membership_requires.is_empty()
+                    && row.signature.membership_ensures.is_empty()
+                    && row.signature.content_ensures.is_empty()
+            });
+        let pre_identities_snapshot = if eligible_for_frozen {
+            if let Some(ledger) = prelude_ledger
+                && let Some((added_identities, declarations)) = ledger.lookup_published_boundaries(
+                    &self.rows,
+                    &module.types.structural_types,
+                    &qualifications.domain_sources,
+                    &module.interfaces.services,
+                    &module.identities,
+                )
+            {
+                let mut builder = std::mem::take(&mut module.identities).into_builder();
+                for text in &added_identities {
+                    let _ = builder.intern(text);
+                }
+                module.identities = builder.build();
+                module.interfaces.boundary_machines = declarations;
+                return Ok(());
+            }
+            Some(module.identities.clone())
+        } else {
+            None
+        };
+        let hoisted_type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+            &module.types.structural_types,
+        );
         qualifications.identities = std::mem::take(&mut module.identities).into_builder();
         for (id, source) in self.rows.iter() {
             let envelope = source.envelope.lower(context)?;
@@ -281,13 +344,9 @@ impl BoundaryNamespace {
                 {
                     // `Each::merge` / `EachQuantity::merge_quantity` / `SparseEach::sparse_merge`
                     // conservatively retain the union of all lenders carried by both inputs.
-                    let type_index =
-                        terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
-                            &module.types.structural_types,
-                        );
                     let leaves = |root, multiplicity| {
                         terminal_semantics::borrowed_result_leaves(
-                            &type_index,
+                            &hoisted_type_index,
                             root,
                             multiplicity,
                             4096,
@@ -321,13 +380,9 @@ impl BoundaryNamespace {
                     // The written lifetime relation ties each borrowed result
                     // leaf to the inputs carrying that lifetime, so the caller
                     // keeps their loans live while the result is used.
-                    let type_index =
-                        terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
-                            &module.types.structural_types,
-                        );
                     let leaves = |root, multiplicity| {
                         terminal_semantics::borrowed_result_leaves(
-                            &type_index,
+                            &hoisted_type_index,
                             root,
                             multiplicity,
                             4096,
@@ -390,7 +445,7 @@ impl BoundaryNamespace {
                     // input carries a borrow (lifetimes.md, "Returned views").
                     Some(
                         elided_boundary_result_lifetimes(
-                            &module.types.structural_types,
+                            &hoisted_type_index,
                             header.structural_parameters.as_slice(),
                             output,
                         )
@@ -485,6 +540,32 @@ impl BoundaryNamespace {
             });
         }
         module.identities = std::mem::take(&mut qualifications.identities).build();
+        if let (Some(ledger), Some(pre_identities)) = (prelude_ledger, pre_identities_snapshot) {
+            let mut added_identities = Vec::new();
+            let mut idx = 1u32;
+            while pre_identities
+                .text(terminal_psi::TerminalIdentityIndex(idx))
+                .is_some()
+            {
+                idx += 1;
+            }
+            while let Some(text) = module
+                .identities
+                .text(terminal_psi::TerminalIdentityIndex(idx))
+            {
+                added_identities.push(text.to_owned());
+                idx += 1;
+            }
+            ledger.record_published_boundaries(
+                &self.rows,
+                &module.types.structural_types,
+                &qualifications.domain_sources,
+                &module.interfaces.services,
+                pre_identities,
+                added_identities,
+                &module.interfaces.boundary_machines,
+            );
+        }
         Ok(())
     }
 }
@@ -558,13 +639,12 @@ fn side_table_declared_reference_outputs(
 }
 
 fn elided_boundary_result_lifetimes(
-    types: &[terminal_psi::StructuralTypeDeclaration],
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     parameters: &[terminal_psi::StructuralParameterDeclaration],
     output: &BoundaryStructuralResultDeclaration,
 ) -> Result<Vec<terminal_psi::DeclaredResultLifetime>, &'static str> {
-    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(types);
     let results = terminal_semantics::borrowed_result_leaves(
-        &type_index,
+        type_index,
         output.structural_type,
         output.multiplicity,
         4096,
@@ -584,17 +664,17 @@ fn elided_boundary_result_lifetimes(
             });
         }
         if parameter.access != terminal_psi::StructuralAccess::WriteOnlyBorrow {
-            let direct_view_access = types
-                .iter()
-                .find(|decl| decl.id == parameter.structural_type)
-                .and_then(|decl| match decl.shape {
-                    terminal_psi::StructuralTypeShape::ElementView { access, .. }
-                    | terminal_psi::StructuralTypeShape::ByteSequence(
-                        terminal_psi::ByteSequenceCarrier::BorrowedView { access }
-                        | terminal_psi::ByteSequenceCarrier::BoundedView { access, .. },
-                    ) => access,
-                    _ => None,
-                });
+            let direct_view_access =
+                type_index
+                    .find(parameter.structural_type)
+                    .and_then(|decl| match decl.shape {
+                        terminal_psi::StructuralTypeShape::ElementView { access, .. }
+                        | terminal_psi::StructuralTypeShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BorrowedView { access }
+                            | terminal_psi::ByteSequenceCarrier::BoundedView { access, .. },
+                        ) => access,
+                        _ => None,
+                    });
             if let Some(view_access) = direct_view_access {
                 if parameter.access == terminal_psi::StructuralAccess::Owned {
                     candidates.push(terminal_psi::BoundaryLifetimeDependency::Stored {
@@ -605,7 +685,7 @@ fn elided_boundary_result_lifetimes(
                 }
             } else {
                 let leaves = terminal_semantics::borrowed_result_leaves(
-                    &type_index,
+                    type_index,
                     parameter.structural_type,
                     parameter.multiplicity,
                     4096,
@@ -757,7 +837,8 @@ mod side_table_boundary_output_tests {
             projected_qualifications: Vec::new(),
         };
 
-        let lifetimes = super::elided_boundary_result_lifetimes(&types, &parameters, &output)
+        let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+        let lifetimes = super::elided_boundary_result_lifetimes(&type_index, &parameters, &output)
             .expect("single borrowed linear-view input must bind elided result lifetime");
         assert_eq!(
             lifetimes,
@@ -820,7 +901,8 @@ mod side_table_boundary_output_tests {
             projected_qualifications: Vec::new(),
         };
 
-        let error = super::elided_boundary_result_lifetimes(&types, &parameters, &output)
+        let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+        let error = super::elided_boundary_result_lifetimes(&type_index, &parameters, &output)
             .expect_err("two borrowed inputs must reject ambiguous elided result lifetime");
         assert!(
             error.contains("ambiguous elided boundary result lifetime"),

@@ -511,11 +511,28 @@ pub(crate) fn lower_open_generic_layout_body_with_formals(
     })
 }
 
+#[allow(dead_code)]
 pub(crate) fn lower_machine_bodies(
     context: &mut SideTableContext<'_>,
     signatures: &mut IdTable<MachineId, Signature>,
     collected_calls: &mut Vec<SideTableCallSite>,
     names: &mut terminal_check_tables::CheckingRows<MachineId, crate::MachineNames>,
+) -> Checked<(IdTable<MachineId, Body>, SideTableScratchStats)> {
+    lower_machine_bodies_with_tail(context, signatures, collected_calls, names, None, None)
+}
+
+pub(super) fn lower_machine_bodies_with_tail(
+    context: &mut SideTableContext<'_>,
+    signatures: &mut IdTable<MachineId, Signature>,
+    collected_calls: &mut Vec<SideTableCallSite>,
+    names: &mut terminal_check_tables::CheckingRows<MachineId, crate::MachineNames>,
+    frozen_tail: Option<&super::prelude_declarations::FrozenPreludeTail>,
+    mut capture_tail: Option<(
+        MachineId,
+        MachineId,
+        &mut Vec<crate::MachineNames>,
+        &mut Vec<SideTableCallSite>,
+    )>,
 ) -> Checked<(IdTable<MachineId, Body>, SideTableScratchStats)> {
     let mut bodies: IdTable<MachineId, Body> = IdTable::default();
     let mut scratch = BodyLoweringScratch::default();
@@ -524,14 +541,39 @@ pub(crate) fn lower_machine_bodies(
     let plan_count = context.machine_plans.len();
     for slot in 0..plan_count {
         let plan = context.machine_plans[slot];
+        if let Some(tail) = frozen_tail
+            && plan.machine_id >= tail.first_machine_id
+            && plan.machine_id <= tail.last_machine_id
+        {
+            continue;
+        }
         if let Some(signature) = signatures.get(plan.machine_id) {
             super::indexed::prepare(context, plan, signature)?;
         }
     }
     // Both lists follow signature order. Consume the sparse witness rows once.
     let mut witness_slot = 0;
+    let mut appended_frozen_calls = false;
     for slot in 0..plan_count {
         let plan = context.machine_plans[slot];
+        if let Some(tail) = frozen_tail
+            && plan.machine_id >= tail.first_machine_id
+            && plan.machine_id <= tail.last_machine_id
+        {
+            let offset = (plan.machine_id.get() - tail.first_machine_id.get()) as usize;
+            let pushed_id = bodies.push(Body {
+                assembly_target_requirement: Default::default(),
+                slots: Vec::new(),
+                statements: Vec::new(),
+            });
+            names.push(tail.names[offset].clone());
+            if !appended_frozen_calls {
+                appended_frozen_calls = true;
+                collected_calls.extend_from_slice(&tail.calls);
+            }
+            debug_assert_eq!(pushed_id, plan.machine_id);
+            continue;
+        }
         let signature = signatures.get(plan.machine_id).ok_or_else(|| {
             refuse(
                 plan.machine_id,
@@ -560,6 +602,7 @@ pub(crate) fn lower_machine_bodies(
             context.active_some_witnesses.extend_from_slice(witnesses);
             witness_slot += 1;
         }
+        let calls_before = collected_calls.len();
         let lowered_result = lower_single_machine(
             context,
             signatures,
@@ -580,7 +623,15 @@ pub(crate) fn lower_machine_bodies(
             sig_mut.ranking = Some(ranking_clause);
         }
         let pushed_id = bodies.push(body);
-        names.push(std::mem::take(&mut scratch.names));
+        let machine_names = std::mem::take(&mut scratch.names);
+        if let Some((first_id, last_id, cap_names, cap_calls)) = capture_tail.as_mut()
+            && plan.machine_id >= *first_id
+            && plan.machine_id <= *last_id
+        {
+            cap_names.push(machine_names.clone());
+            cap_calls.extend_from_slice(&collected_calls[calls_before..]);
+        }
+        names.push(machine_names);
         debug_assert_eq!(pushed_id, plan.machine_id);
     }
 

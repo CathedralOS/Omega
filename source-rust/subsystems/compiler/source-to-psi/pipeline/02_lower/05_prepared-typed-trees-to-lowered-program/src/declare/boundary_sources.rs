@@ -22,7 +22,7 @@ pub(crate) enum BoundaryOrigin {
 
 // A bodyless requirement keeps the declaration identities and formal types the
 // reader resolved; publication hashes them together with the lowered public contract.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct BoundaryDeclarationSource {
     pub callable: String,
     pub(crate) origin: BoundaryOrigin,
