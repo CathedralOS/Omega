@@ -55,7 +55,7 @@ impl ScalarCaptureAnalysis {
                     machine
                         .payload_scalar_parameters
                         .get(&edge.target.0)
-                        .cloned()
+                        .map(|ids| ids.as_slice().to_vec())
                         .unwrap_or_default()
                 } else {
                     Vec::new()
@@ -66,7 +66,7 @@ impl ScalarCaptureAnalysis {
                 definitions: machine
                     .payload_scalar_definitions
                     .get(&position)
-                    .cloned()
+                    .map(|ids| ids.as_slice().to_vec())
                     .unwrap_or_default(),
                 successors,
             });

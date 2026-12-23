@@ -804,6 +804,63 @@ mod flat_id_set_tests {
     }
 }
 
+/// Inline storage for zero or one scalar `ValueId`s so per-operation
+/// definitions and single-parameter blocks avoid heap allocation.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ScalarIdList {
+    #[default]
+    Empty,
+    Single(ValueId),
+    Many(Box<[ValueId]>),
+}
+
+impl ScalarIdList {
+    #[inline]
+    pub fn as_slice(&self) -> &[ValueId] {
+        match self {
+            Self::Empty => &[],
+            Self::Single(value) => std::slice::from_ref(value),
+            Self::Many(values) => values,
+        }
+    }
+}
+
+impl std::ops::Deref for ScalarIdList {
+    type Target = [ValueId];
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.as_slice()
+    }
+}
+
+impl From<Vec<ValueId>> for ScalarIdList {
+    fn from(mut values: Vec<ValueId>) -> Self {
+        match values.len() {
+            0 => Self::Empty,
+            1 => Self::Single(values.pop().expect("len == 1")),
+            _ => Self::Many(values.into_boxed_slice()),
+        }
+    }
+}
+
+impl FromIterator<ValueId> for ScalarIdList {
+    fn from_iter<I: IntoIterator<Item = ValueId>>(iter: I) -> Self {
+        let mut iter = iter.into_iter();
+        let Some(first) = iter.next() else {
+            return Self::Empty;
+        };
+        let Some(second) = iter.next() else {
+            return Self::Single(first);
+        };
+        let mut values = Vec::with_capacity(2 + iter.size_hint().0);
+        values.push(first);
+        values.push(second);
+        values.extend(iter);
+        Self::Many(values.into_boxed_slice())
+    }
+}
+
 pub struct DescriptorMachine {
     pub id: MachineId,
     pub returns: Option<Vec<(DescriptorPosition, DescriptorLocation)>>,
@@ -829,9 +886,9 @@ pub struct DescriptorMachine {
     /// Only literal definitions have rows. Their value IDs are sorted and
     /// unique within this machine. Their ordinals survive calls.
     pub unsigned_index_literals: Vec<(ValueId, u64)>,
-    pub payload_scalar_definitions: FlatIdMap<DescriptorPosition, Vec<ValueId>>,
+    pub payload_scalar_definitions: FlatIdMap<DescriptorPosition, ScalarIdList>,
     pub payload_scalar_postconditions: FlatIdMap<DescriptorPosition, Vec<Proposition>>,
-    pub payload_scalar_parameters: FlatIdMap<semantic_vocabulary::BlockId, Vec<ValueId>>,
+    pub payload_scalar_parameters: FlatIdMap<semantic_vocabulary::BlockId, ScalarIdList>,
     pub scalar_payload_reads: FlatIdMap<DescriptorPosition, Vec<(DescriptorLocation, ScalarTerm)>>,
     pub payload_edge_predicates: FlatIdMap<DescriptorPosition, Vec<Option<Proposition>>>,
     pub payload_scalar_bindings: FlatIdMap<DescriptorPosition, Vec<Vec<(ValueId, ScalarTerm)>>>,

@@ -43,8 +43,8 @@ struct Graph {
     flow: FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     predicates: FlatIdMap<DescriptorPosition, Vec<Option<Proposition>>>,
     bindings: FlatIdMap<DescriptorPosition, Vec<Vec<(ValueId, ScalarTerm)>>>,
-    parameters: FlatIdMap<BlockId, Vec<ValueId>>,
-    definitions: FlatIdMap<DescriptorPosition, Vec<ValueId>>,
+    parameters: FlatIdMap<BlockId, ScalarIdList>,
+    definitions: FlatIdMap<DescriptorPosition, ScalarIdList>,
 }
 impl Graph {
     fn query(&self) -> QueryFlow<'_> {
@@ -125,7 +125,7 @@ fn differently_bound_edges_to_one_target_remain_distinct() {
                 vec![(value(1), ScalarTerm::Boolean(false))],
             ],
         )]),
-        parameters: FlatIdMap::from([(position(2).0, vec![value(1)])]),
+        parameters: FlatIdMap::from([(position(2).0, ScalarIdList::Single(value(1)))]),
         ..Default::default()
     };
     let reachable = graph.query().predecessors(position(3)).unwrap();
@@ -176,7 +176,7 @@ fn pre_definition_and_post_definition_queries_observe_different_instances() {
             (position(3), step(&[])),
         ]),
         predicates: FlatIdMap::from([(after, vec![selected(1, true), selected(1, false)])]),
-        definitions: FlatIdMap::from([(before, vec![value(1)])]),
+        definitions: FlatIdMap::from([(before, ScalarIdList::Single(value(1)))]),
         ..Default::default()
     };
     assert!(!graph.query().predecessors(before).unwrap().contains(after));
@@ -191,7 +191,10 @@ fn pre_definition_and_post_definition_queries_observe_different_instances() {
 #[test]
 fn parameter_rebinding_is_simultaneous_and_missing_bindings_forget_demands() {
     let mut graph = Graph {
-        parameters: FlatIdMap::from([(position(2).0, vec![value(1), value(2)])]),
+        parameters: FlatIdMap::from([(
+            position(2).0,
+            ScalarIdList::from(vec![value(1), value(2)]),
+        )]),
         bindings: FlatIdMap::from([(
             position(1),
             vec![vec![(value(1), boolean(2)), (value(2), boolean(1))]],
@@ -225,7 +228,7 @@ fn query_keeps_backedges_and_retires_new_scalar_instances() {
             (position(5), step(&[])),
         ]),
         predicates: FlatIdMap::from([(position(2), vec![selected(1, true), selected(1, false)])]),
-        parameters: FlatIdMap::from([(position(2).0, vec![value(1)])]),
+        parameters: FlatIdMap::from([(position(2).0, ScalarIdList::Single(value(1)))]),
         bindings: FlatIdMap::from([
             (
                 position(1),
@@ -233,7 +236,7 @@ fn query_keeps_backedges_and_retires_new_scalar_instances() {
             ),
             (position(4), vec![vec![(value(1), boolean(7))]]),
         ]),
-        definitions: FlatIdMap::from([(position(4), vec![value(7)])]),
+        definitions: FlatIdMap::from([(position(4), ScalarIdList::Single(value(7)))]),
     };
     let reachable = graph.query().predecessors(position(3)).unwrap();
     assert!(reachable.includes_edge(position(3), 0));
@@ -267,7 +270,7 @@ fn conflicting_unknown_successors_weaken_demands_and_reopen_predecessors() {
             (position(5), step(&[])),
         ]),
         predicates: FlatIdMap::from([(position(2), vec![selected(1, true), selected(1, false)])]),
-        parameters: FlatIdMap::from([(position(2).0, vec![value(1)])]),
+        parameters: FlatIdMap::from([(position(2).0, ScalarIdList::Single(value(1)))]),
         bindings: FlatIdMap::from([(
             position(1),
             vec![vec![(value(1), ScalarTerm::Boolean(false))]],

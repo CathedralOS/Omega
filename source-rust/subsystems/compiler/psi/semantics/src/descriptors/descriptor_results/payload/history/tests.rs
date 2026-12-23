@@ -168,7 +168,7 @@ fn joined_payload_keeps_both_paths_facts_but_not_a_retired_instance() {
             if retire {
                 machine
                     .payload_scalar_definitions
-                    .insert(position(3), vec![ValueId::new(1).unwrap()]);
+                    .insert(position(3), ScalarIdList::Single(ValueId::new(1).unwrap()));
             }
             let observed = current_payload_contract(
                 &[],
@@ -249,9 +249,10 @@ fn predicate_edge_captures_both_arrival_routes_before_instance_retirement() {
             .payload_edge_predicates
             .insert(position(2), vec![Some(predicate.clone())]);
         if retire {
-            machine
-                .payload_scalar_parameters
-                .insert(position(4).0, vec![ValueId::new(3).unwrap()]);
+            machine.payload_scalar_parameters.insert(
+                position(4).0,
+                ScalarIdList::Single(ValueId::new(3).unwrap()),
+            );
         }
         let mut expected = vec![condition(1), condition(2), condition(4)];
         if !retire {

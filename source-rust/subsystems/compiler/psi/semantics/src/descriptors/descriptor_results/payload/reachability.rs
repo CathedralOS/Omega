@@ -404,8 +404,8 @@ struct QueryFlow<'flow> {
     flow: &'flow FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     predicates: &'flow FlatIdMap<DescriptorPosition, Vec<Option<Proposition>>>,
     bindings: &'flow FlatIdMap<DescriptorPosition, Vec<Vec<(ValueId, ScalarTerm)>>>,
-    parameters: &'flow FlatIdMap<semantic_vocabulary::BlockId, Vec<ValueId>>,
-    definitions: &'flow FlatIdMap<DescriptorPosition, Vec<ValueId>>,
+    parameters: &'flow FlatIdMap<semantic_vocabulary::BlockId, ScalarIdList>,
+    definitions: &'flow FlatIdMap<DescriptorPosition, ScalarIdList>,
 }
 
 // Both backward searches queue each position once without predicates. With
